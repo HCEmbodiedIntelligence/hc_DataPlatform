@@ -9,12 +9,17 @@ from hc_data_platform.episode_store.export_formats import from_archive, get_form
 from hc_data_platform.hc_lerobot.dataset import convert, prepared, write_dataset
 
 
-def original(path):
+def original(path, frames=None):
     with path.open("wb") as out:
         writer = Writer(out)
-        schema = writer.register_msgdef(
-            "sensor_msgs/msg/JointState", "string[] name\nfloat64[] position"
-        )
+        definition = "string[] name\nfloat64[] position"
+        if frames is not None:
+            definition = (
+                "std_msgs/Header header\n" + definition + "\n" + "=" * 80
+                + "\nMSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n"
+                + "=" * 80 + "\nMSG: builtin_interfaces/Time\nint32 sec\nuint32 nanosec"
+            )
+        schema = writer.register_msgdef("sensor_msgs/msg/JointState", definition)
         origin = 1_700_000_000_000_000_000
         for dt, topic, names, values in (
             (0, "/observation/joint_states", ["l", "r"], [1.0, 2.0]),
@@ -22,10 +27,14 @@ def original(path):
             (200, "/action/joint_states", ["r"], [9.0]),
             (500, "/observation/joint_states", ["r", "l"], [3.0, 4.0]),
         ):
+            payload = {"name": names, "position": values}
+            if frames is not None:
+                payload["header"] = {"stamp": {"sec": 1700000000, "nanosec": dt * 10**6},
+                                     "frame_id": frames.get(dt, "base_link")}
             writer.write_message(
                 topic,
                 schema,
-                {"name": names, "position": values},
+                payload,
                 log_time=origin + dt * 10**6,
                 publish_time=origin + dt * 10**6,
             )
@@ -88,3 +97,18 @@ def test_live_contract_has_mergeable_statistics_and_integer_frame_clock(tmp_path
     assert data["observation.timestamp_ns"][0].as_py() == origin
     meta = pq.read_schema(next((root / "meta/episodes").rglob("*.parquet")))
     assert str(meta.field("stats/action.valid/min").type.value_type) == "double"
+
+
+@pytest.mark.parametrize("frames", [{100: ""}, {200: ""}])
+def test_named_joint_targets_allow_unspecified_frame(tmp_path, frames):
+    raw = tmp_path / "source.mcap"
+    original(raw, frames)
+    manifest = prepared(raw, tmp_path, 10, "demo", "test_robot")
+    assert manifest["source_frame_ids"]["/action/joint_states"] == "base_link"
+
+
+def test_named_joint_targets_reject_conflicting_frames(tmp_path):
+    raw = tmp_path / "source.mcap"
+    original(raw, {200: "other_base"})
+    with pytest.raises(ValueError, match="Reference frame changed"):
+        prepared(raw, tmp_path, 10, "demo", "test_robot")

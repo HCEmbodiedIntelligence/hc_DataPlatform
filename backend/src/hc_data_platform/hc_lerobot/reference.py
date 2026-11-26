@@ -435,6 +435,10 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
             if header is not None:
                 frame_id = str(header.frame_id)
                 previous_frame = source_frame_ids.get(topic)
+                if kind == 'sensor_msgs/msg/JointState' and decoded.name:
+                    # Older HC joint targets alternate between an omitted frame and base_link.
+                    previous_frame = previous_frame or None
+                    frame_id = frame_id or previous_frame or ''
                 if previous_frame is not None and previous_frame != frame_id:
                     raise ValueError(f'Reference frame changed during recording: {topic}')
                 source_frame_ids[topic] = frame_id
