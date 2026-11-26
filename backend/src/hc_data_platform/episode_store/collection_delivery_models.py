@@ -38,7 +38,12 @@ class RequestCollectionDelivery(FrozenModel):
         adapter = get_format(self.output_format)
         if len(self.members) > 10000 and adapter.name != "holobrain":
             raise ValueError("this collection format supports at most 10000 Episodes")
-        if not adapter.homogeneous and self.modalities != "rgbd":
+        if not adapter.supports_annotations and any(member.annotation for member in self.members):
+            raise ValueError("annotations reference processed Episode coordinates")
+        if adapter.name == "hc_lerobot":
+            if self.modalities != "rgb":
+                raise ValueError("HC raw LeRobot requires RGB")
+        elif not adapter.homogeneous and self.modalities != "rgbd":
             raise ValueError("this export format retains all collected modalities")
         data = [m.data for m in self.members]
         if len({d.identity.scope for d in data}) != 1:

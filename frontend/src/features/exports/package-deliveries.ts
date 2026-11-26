@@ -394,6 +394,7 @@ export async function createPackageBatch(
   members.forEach((m) => scopeData(dataWire.parse(m.data), scope));
   if (mode === "independent" && members.some((m) => m.annotation))
     throw new Error("带选定标注的批量交付请选择 LeRobot 集合。");
+  const modalities = mode === "rgb" || mode === "hc_lerobot" ? "rgb" : "rgbd";
   const expectedArchive =
     mode === "rgb" || mode === "rgbd"
       ? "lerobot_collection_zip/1"
@@ -411,7 +412,7 @@ export async function createPackageBatch(
         }
       : {
           members,
-          modalities: mode === "rgb" || mode === "rgbd" ? mode : "rgbd",
+          modalities,
           ...(mode !== "rgb" && mode !== "rgbd" ? { output_format: mode } : {}),
         };
   const job = checkedPackageJob(
@@ -441,8 +442,7 @@ export async function createPackageBatch(
   } else {
     if (
       job.plan.format !== "hc-collection-delivery-plan/1" ||
-      job.plan.modalities !==
-        (mode === "rgb" || mode === "rgbd" ? mode : "rgbd") ||
+      job.plan.modalities !== modalities ||
       job.plan.archive_format !== expectedArchive
     )
       throw new Error("集合模态与所选格式不一致。");

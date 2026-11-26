@@ -58,7 +58,11 @@ class CollectionDelivery:
                 from .normalized_export import selected_source
 
                 selected_source(package, holobrain=adapter.name == "holobrain")
-            if adapter.originals:
+            if adapter.name == "hc_lerobot":
+                from .original_export import require_original_mcap
+
+                require_original_mcap(package)
+            elif adapter.originals:
                 from .original_export import originals
 
                 originals(package, self.owner.storage)

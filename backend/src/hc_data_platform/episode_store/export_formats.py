@@ -22,6 +22,7 @@ class ExportFormat:
     reader_version: str = "original-bytes/1"
     # Write dataset files at the ZIP root without platform delivery sidecars.
     standalone_dataset: bool = False
+    supports_annotations: bool = True
 
 
 MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/9"
@@ -110,7 +111,7 @@ def formats():
             "id": a.name,
             "title": a.title,
             "archive_format": a.archive,
-            "supports_annotations": True,
+            "supports_annotations": a.supports_annotations,
             "requires_originals": a.originals,
         }
         for a in _FORMATS.values()
@@ -201,3 +202,13 @@ register(ExportFormat("original", "original_collection_zip/1", "原始文件", F
 register(ExportFormat("holobrain", "holobrain_collection_zip/8", "HoloBrain（16维，双臂和夹爪）", False,
                       partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True),
                       reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True))
+
+
+def hc_lerobot(root, selections, **kwargs):
+    from hc_data_platform.hc_lerobot.collection import write_collection
+    return write_collection(root, selections, **kwargs)
+
+
+register(ExportFormat("hc_lerobot", "hc_lerobot_collection_zip/1", "LeRobot（原始 MCAP，HC 对齐）", False,
+                      hc_lerobot, originals=True, reader_version="hc-raw-lerobot/1",
+                      standalone_dataset=True, supports_annotations=False))
