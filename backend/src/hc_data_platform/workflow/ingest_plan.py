@@ -827,6 +827,8 @@ class _LocalProjectionSession:
         self._staging_root = staging_root
         self._artifact_store = artifact_store
         self._path: Path | None = None
+        self._task_view = None
+        self._task_view_path: Path | None = None
         self._frame_selection: FrameSelectionManifestRefV1 | None = None
         self._decoded_path: Path | None = None
         self.package_images = False
@@ -904,8 +906,11 @@ class _LocalProjectionSession:
             try:
                 with tempfile.TemporaryDirectory(prefix="capture-validation-") as directory:
                     config = frozen["effective_adapter"]["configuration"]
-                    convert: Callable[[Path, Path, Any], Any] = prepare
-                    _, evidence = convert(path, Path(directory) / "recording", config)
+                    from hc_data_platform.continuous_recordings.motion_task_input import motion_task_input
+
+                    self._task_view = motion_task_input(path, McapProcessingConfig.model_validate(config), frozen)
+                    self._task_view_path = self._task_view.__enter__()
+                    _, evidence = prepare(self._task_view_path, Path(directory) / "recording", config)
                     validate_mcap_output(
                         OutputContract.model_validate(frozen["output"]),
                         McapProcessingConfig.model_validate(config),
@@ -917,6 +922,9 @@ class _LocalProjectionSession:
         return self
 
     def __exit__(self, *_args: object) -> None:
+        if self._task_view is not None:
+            self._task_view.__exit__(None, None, None)
+            self._task_view = self._task_view_path = None
         if self._decoded_path is not None:
             with suppress(OSError):
                 self._decoded_path.unlink()
@@ -991,7 +999,7 @@ class _LocalProjectionSession:
         seen_topics: set[str] = set()
         topic_counts: dict[str, int] = defaultdict(int)
         last_alignment_timestamp: dict[str, int] = {}
-        for schema, channel, message in self._messages():
+        for schema, channel, message in self._messages(task_values=True):
             topic = str(channel.topic)
             timestamp_ns = int(message.log_time)
             seen_topics.add(topic)
@@ -1054,13 +1062,14 @@ class _LocalProjectionSession:
             raise RuntimeError("alignment stream was not completely consumed")
         return self._frame_selection
 
-    def _messages(self) -> Iterator[tuple[Any, Any, Any]]:
+    def _messages(self, *, task_values: bool = False) -> Iterator[tuple[Any, Any, Any]]:
         try:
             from mcap.reader import make_reader
         except ImportError as exc:
             raise _blocked("the production MCAP data dependency is not installed") from exc
         PROJECTION_SCAN.inc()
-        with self.open_reader() as stream:
+        source = self._task_view_path if task_values else None
+        with (source.open("rb") if source else self.open_reader()) as stream:
             messages = make_reader(stream).iter_messages(log_time_order=self.package_images)
             for count, item in enumerate(messages, start=1):
                 if count > self._maximum_messages:
@@ -1120,7 +1129,19 @@ class _LocalProjectionSession:
     def numeric_quality_input(self, profile):
         from .mcap_quality import numeric_quality_input
 
-        return numeric_quality_input(self.quality_data, profile, self._messages(), self._decoder)
+        if self._task_view_path is None or self._task_view_path == self._path:
+            return numeric_quality_input(self.quality_data, profile, self._messages(), self._decoder)
+        # Numeric QC sees actual writes and their two original clocks. The package
+        # projection combines writes on state frames only when building training rows.
+        from dataclasses import replace
+        from hc_data_platform.hc_lerobot.motion_capture_projection import COMMAND, STATE
+        def raw_signals():
+            for schema, channel, message in self._messages():
+                if channel.topic == COMMAND:
+                    yield schema, replace(channel, topic=profile.action.topic), message
+                elif channel.topic == STATE:
+                    yield schema, replace(channel, topic=profile.joint_topic), message
+        return numeric_quality_input(self.quality_data, profile, raw_signals(), self._decoder)
 
     def quality_observations(self) -> Iterator[QualityStreamObservationV1]:
         if self.package_images:
@@ -1170,7 +1191,7 @@ class _LocalProjectionSession:
             try:
                 build_projection(
                     path,
-                    self._messages(),
+                    self._messages(task_values=True),
                     camera_topics={camera.topic for camera in self.preflight.manifest.cameras},
                     expected_topics=set(self.preflight.manifest.actual_topics),
                     decoder=self._decoder,

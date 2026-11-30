@@ -337,9 +337,10 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
     from .action_origins import ActionOriginIndex, append_origin_range
     from .action_origins import PROVENANCE_TOPIC
     metadata = read_recording_metadata(source)
+    primary = None
     if metadata.get('capture_snapshot'):
         from .capture_plan import validate_snapshot
-        validate_snapshot(json.loads(metadata['capture_snapshot']), recording_id=metadata.get('recording_id'))
+        primary = validate_snapshot(json.loads(metadata['capture_snapshot']), recording_id=metadata.get('recording_id'))
     snapshot = lerobot_snapshot(metadata)
     if snapshot:
         from .capture_plan import validate_snapshot
@@ -348,9 +349,12 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
             expected_id += '-lerobot'
         validate_snapshot(snapshot, source_format='LEROBOT_V3', recording_id=expected_id)
 
+    from .motion_capture_projection import MOTION_CAPTURE_KEY, MOTION_CAPTURE_VERSION, projection_for_capture
+    motion_task = projection_for_capture(metadata, primary, snapshot)
+
     progress = progress or Progress()
     progress.update("读取 MCAP", 0, force=True)
-    action_sources = action_sources or []
+    action_sources = [] if motion_task else (action_sources or [])
     action_map = {item["topic"]: item for item in action_sources}
     extra_keys = {topic: "action.source." + str(index) for index, topic in enumerate(action_map)}
     joint_keys = {'/observation/joint_states': 'observation.state', '/action/joint_states': 'action', **extra_keys}
@@ -381,7 +385,11 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
     if sidecar.is_file():
         correction = json.loads(sidecar.read_text())
     profile = metadata.get('profile_id') or metadata.get('robot_name') or robot_type
-    ordinary = not (snapshot or session or correction or metadata.get('capture_mode'))
+    ordinary = not (motion_task or snapshot or session or correction or metadata.get('capture_mode'))
+    if motion_task:
+        joint_keys.pop('/action/joint_states', None)
+        joint_keys.update({motion_task.state_topic: 'observation.state', motion_task.action_topic: 'action',
+                           motion_task.grip_topic: 'motion_grips'})
     robot_info = json.loads(metadata.get('robot_api_info') or '{}') if ordinary else {}
     live_recording = _recording_body(robot_info)
     if live_recording:
@@ -490,6 +498,11 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
             decoded = decode(message.data)
             header = getattr(decoded, 'header', None)
             header_ns = header_stamp_ns(decoded)
+            if motion_task and topic in (motion_task.state_topic, motion_task.action_topic, motion_task.grip_topic):
+                if kind != 'sensor_msgs/msg/JointState':
+                    raise ValueError(f'Expected JointState on {topic}')
+                motion_task.observe(topic, message.log_time, header_ns, decoded.name, decoded.position)
+                continue
             if hand_tracks:
                 for track in hand_tracks:
                     track.observe(decoded, message.log_time, header_ns)
@@ -582,7 +595,18 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         raw_cameras.setdefault('action', [])
         source_topics.setdefault('action', '/action/joint_states')
     original_actions = raw_cameras.get('action', ())
-    for collection in (() if correction or snapshot else (streams, raw_cameras)):
+    motion_times = {}
+    if motion_task:
+        # Keep the task's original state frames. Source stamps belong to each
+        # measured or published axis, including independent arm publications.
+        names = motion_task.state_names
+        streams['observation.state'], streams['action'] = [], []
+        for stamp, state, action, measured, commanded in motion_task.rows_with_sources():
+            streams['observation.state'].append((stamp, state))
+            streams['action'].append((stamp, action))
+            motion_times[stamp] = (measured, commanded)
+        source_topics.update({'observation.state': motion_task.state_topic, 'action': motion_task.action_topic})
+    for collection in (() if correction or snapshot or motion_task else (streams, raw_cameras)):
         for key in list(collection):
             source_clocks[key], collection[key] = apply_source_clock(
                 collection[key], header_stamps.get(key, []), live=live_recording is not None)
@@ -604,7 +628,7 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
     if logical_startup and not names:
         missing = ', '.join(live_recording['body']['model_names'])
         raise ValueError(f'Missing required MCAP sources: observation.state: {missing}')
-    if not names or (live_recording is None and not raw_cameras.get('action')):
+    if not names or (not motion_task and live_recording is None and not raw_cameras.get('action')):
         raise ValueError('LeRobot requires recorded /observation/joint_states and /action/joint_states; missing grid samples are explicitly masked')
     # Legacy/native X1 telemetry has model names. Its public-name intervention
     # recordings and explicitly frozen capture contracts have separate layouts.
@@ -639,7 +663,9 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
                     _check_x1_units(key, declaration, action_sources)
                 frozen[key] = list(declaration['names'])
 
-    if fixed_body:
+    if motion_task:
+        action_names = motion_task.action_names
+    elif fixed_body:
         names = list(live_recording['body']['model_names'] if live_recording else X1_BODY_JOINTS)
         action_names = names
     else:
@@ -743,10 +769,10 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         declared = [camera['feature'] for camera in live_recording.get('cameras', ())]
         live_camera_keys = [key for key in declared if key in dimensions] if declared else sorted(dimensions)
         audit['grid_clock'] = 'ros_epoch'
-    aligned = (preserved_episode(streams, fps, audit) if snapshot else
+    aligned = (preserved_episode(streams, fps, audit) if snapshot or motion_task else
                synchronized_episodes(streams, fps, audit, (recording_start, recording_end), max_ages,
                                      use_epoch_grid=live_recording is not None, first_grid_ns=first_grid_ns))
-    if snapshot and audit.get('source_frequency_hz'):
+    if (snapshot or motion_task) and audit.get('source_frequency_hz'):
         # LeRobot uses an integer nominal rate; original timestamps remain in rows.
         fps = max(1, round(audit['source_frequency_hz']))
     for episode in aligned:
@@ -767,6 +793,16 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
                          'source_available': [float(selected[key] is not None) for key in keys],
                          'source_valid': [float(selected[key] is not None and ages[i] <= max_ages.get(key, sample_max_age(key)) / 1e9) for i, key in enumerate(keys)],
                          'source_age': ages, 'grid_time': (stamp - origin) / 1e9}
+            if motion_task:
+                measured, commanded = motion_times[stamp]
+                for feature, sources in (('observation.state', measured), ('action', commanded)):
+                    index = keys.index(feature)
+                    row['source_times'][index] = (max(sources) - origin) / 1e9
+                    row['source_age'][index] = (stamp - max(sources)) / 1e9
+                row['observation.state_time_ns'] = measured
+                row['action.source_time_ns'] = commanded
+                if frozen_mask:
+                    row['action_valid'] = [True] * len(commanded)
             if fixed_body:
                 state_axis = latest_sample(state_axis_samples, stamp, sample_max_age('observation.state'))
                 row['state_valid'] = state_axis[1] if state_axis else [False] * len(names)
@@ -807,7 +843,7 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
                     audit['rejected_frames'] += 1
                     audit['retained_frames'] -= 1
                     continue
-            elif partial_action:
+            elif partial_action and not motion_task:
                 axis_sample = latest_sample(action_axis_samples, stamp, sample_max_age('action'))
                 row['action_valid'] = ([bool(value) for value in axis_sample[1]] if axis_sample
                                        else [False] * len(action_names))
@@ -866,6 +902,13 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         manifest['action_joint_names'] = output_names + grips.names
         for key, units in manifest['joint_units'].items():
             manifest['joint_units'][key] = units + ['1'] * len(grips.names)
+    if motion_task:
+        manifest[MOTION_CAPTURE_KEY] = MOTION_CAPTURE_VERSION
+        manifest['motion_grip_topic'] = motion_task.grip_topic
+        manifest['action_semantics'] = 'published Motion targets sampled at measured state source times'
+        audit['motion_sources'] = {'state': motion_task.state_topic, 'action': motion_task.action_topic,
+                                   'logical_grips': motion_task.grip_topic}
+        audit['source_clocks'].update({'observation.state': 'header', 'action': 'header'})
     if snapshot: manifest["capture_snapshot"] = snapshot
     if session:
         manifest['session'] = session

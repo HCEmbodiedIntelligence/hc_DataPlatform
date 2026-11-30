@@ -305,7 +305,45 @@ RGB_KEYFRAME_INTERVAL = 30
 DEPTH_ENCODER_POOLS = 4
 
 
-def prepare(path, destination, config, progress=lambda: None, *, preserve_source=False, fill_action_gaps=False, interpolate_short_gaps=False, source_inventory=None, source_sha256=None, preview_frames=None, rgb_keyframe_interval=RGB_KEYFRAME_INTERVAL, depth_encoder_pools=DEPTH_ENCODER_POOLS):
+def prepare(path, destination, config, progress=lambda: None, *, preserve_source=False, fill_action_gaps=False, interpolate_short_gaps=False, capture_snapshot=None, source_inventory=None, source_sha256=None, preview_frames=None, rgb_keyframe_interval=RGB_KEYFRAME_INTERVAL, depth_encoder_pools=DEPTH_ENCODER_POOLS):
+    cfg = McapProcessingConfig.model_validate(config)
+    options = dict(preserve_source=preserve_source, fill_action_gaps=fill_action_gaps,
+                   interpolate_short_gaps=interpolate_short_gaps, preview_frames=preview_frames,
+                   rgb_keyframe_interval=rgb_keyframe_interval, depth_encoder_pools=depth_encoder_pools)
+    from .motion_task_input import motion_task_input
+    from hc_data_platform.data_formats.depth_evidence import file_hash
+
+    original = Path(path)
+    with motion_task_input(original, cfg, capture_snapshot, progress) as view:
+        projected = view != original
+        raw_inventory = source_inventory
+        if projected:
+            if fill_action_gaps or interpolate_short_gaps:
+                raise ValueError("MCAP_MOTION_SOURCE_CONFLICT: task actions must use actual publications")
+            if raw_inventory is None:
+                raw_inventory = inspect(original, progress, selected_topics=selected_topics(cfg))
+            source_inventory = None  # The original inventory describes physical topics.
+            source_sha256 = source_sha256 or file_hash(original)
+        recording, evidence = _prepare(view, destination, cfg, progress,
+                                       source_inventory=source_inventory, source_sha256=source_sha256, **options)
+        if projected:
+            from hc_data_platform.hc_lerobot.motion_capture_projection import COMMAND, GRIPS, STATE, MOTION_CAPTURE_VERSION
+            from .motion_source_timing import RawTaskTiming
+            evidence["inventory"] = raw_inventory
+            evidence["motion_capture"] = dict(contract=MOTION_CAPTURE_VERSION, state_topic=STATE,
+                                               published_action_topic=COMMAND, logical_grip_topic=GRIPS,
+                                               raw_sha256=source_sha256,
+                                               raw_timing=RawTaskTiming(original, capture_snapshot).report(),
+                                               training_timeline="one causal vector per measured state")
+            if selected := evidence.get("selected_mcap"):
+                selected["contents"] = "derived task vectors; original publications retained in Raw"
+            if "selected_mcap" in evidence:
+                evidence["selected_mcap"]["source_size_bytes"] = original.stat().st_size
+            (Path(destination) / "mcap-provenance.json").write_bytes(canonical(evidence))
+        return recording, evidence
+
+
+def _prepare(path, destination, config, progress=lambda: None, *, preserve_source=False, fill_action_gaps=False, interpolate_short_gaps=False, source_inventory=None, source_sha256=None, preview_frames=None, rgb_keyframe_interval=RGB_KEYFRAME_INTERVAL, depth_encoder_pools=DEPTH_ENCODER_POOLS):
     config = McapProcessingConfig.model_validate(config).current_joint_timing()
     if config.semantic_output is not None:
         from .mcap_semantic import prepare_semantic

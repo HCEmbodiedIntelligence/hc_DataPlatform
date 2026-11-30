@@ -10,7 +10,7 @@ import math
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -921,15 +921,43 @@ class ContinuousEpisodeProcessingService:
             and request.recording_config.recorder_version
             in {"native-mcap-recording/3", "native-mcap-recording/4"}
         )
-        with self._localized_assets(
-            request,
-            roles={
-                RecordingAssetRole.RAW_VIDEO,
-                RecordingAssetRole.SENSOR_DATA,
-                RecordingAssetRole.RECORDING_CONFIG,
-            },
-            extra_paths=("source/frames.jsonl",) if preserved_clock else (),
-        ) as localized:
+        raw_timing = raw_evidence = None
+        with ExitStack() as contexts:
+            extra = ("source/frames.jsonl",) if preserved_clock else ()
+            assets = {asset.relative_path: asset for asset in request.assets}
+            localized = contexts.enter_context(self._localized_assets(
+                request, roles={RecordingAssetRole.RAW_VIDEO, RecordingAssetRole.SENSOR_DATA,
+                                RecordingAssetRole.RECORDING_CONFIG},
+                extra_paths=extra + (("mcap-provenance.json",) if request.capture_snapshot else ())))
+            if request.capture_snapshot and "mcap-provenance.json" in assets:
+                provenance = json.loads(localized[assets["mcap-provenance.json"].asset_id].read_bytes())
+                if provenance.get("motion_capture"):
+                    from hc_data_platform.lerobot_imports.mcap_original import ORIGINAL_PATH
+                    from .motion_source_timing import RawTaskTiming
+                    original = assets[ORIGINAL_PATH]
+                    if original.content_sha256 != provenance["motion_capture"]["raw_sha256"]:
+                        raise ValueError("MCAP_MOTION_SOURCE_HASH_MISMATCH")
+                    originals = contexts.enter_context(self._localized_assets(
+                        request, roles=set(), extra_paths=(ORIGINAL_PATH,)))
+                    origin = provenance["source_origin_ns"]
+                    bounds = (None, None) if recording_quality else (
+                        origin + request.start_offset_ns, origin + request.end_offset_ns)
+                    raw_timing = RawTaskTiming(originals[original.asset_id], request.capture_snapshot, *bounds, numeric=True)
+                    raw_evidence = raw_timing.report()
+                    raw_evidence["source_sha256"] = original.content_sha256
+                    raw_evidence["max_published_change_by_axis"] = raw_timing.largest_action_jumps
+                    if raw_evidence["axis_issues"]:
+                        findings.add("HC_TASK_RAW_JOINT_COVERAGE")
+                    # The generic vector comparator only sees adjacent messages.
+                    # Interleaved hands can separate consecutive writes on one axis.
+                    enabled = request.quality_profile.enabled_codes
+                    if enabled is None or "QC_ACTION_JUMP" in enabled:
+                        peak = max(raw_timing.largest_action_jumps.values(), default=0.)
+                        limits = request.quality_profile.action
+                        if limits.maximum_jump_reject is not None and peak > limits.maximum_jump_reject:
+                            findings.add("QC_ACTION_JUMP")
+                        elif limits.maximum_jump_risk is not None and peak > limits.maximum_jump_risk:
+                            warning_codes.add("QC_ACTION_JUMP")
             preserved = None
             if preserved_clock:
                 from .package import preserved_frames
@@ -992,13 +1020,21 @@ class ContinuousEpisodeProcessingService:
 
             def quality_observations() -> Iterator[QualityStreamObservationV1]:
                 for asset in _assets_for_role(request.assets, RecordingAssetRole.SENSOR_DATA):
-                    yield from self._sensor_quality_observations(
+                    observations = self._sensor_quality_observations(
                         localized[asset.asset_id],
                         request,
                         findings=findings,
                         counter=sensor_counter,
                         tolerate_declared_gaps=capture_quality is not None,
                     )
+                    for observation in observations:
+                        if raw_timing and observation.topic in (request.quality_profile.joint_topic,
+                                                                request.quality_profile.action.topic):
+                            continue
+                        yield observation
+                if raw_timing:
+                    yield from raw_timing.observations(request.quality_profile,
+                        _datetime_ns(request.projection.started_at), _datetime_ns(request.projection.ended_at))
                 for asset in _assets_for_role(request.assets, RecordingAssetRole.RAW_VIDEO):
                     camera = config_by_camera.get(asset.camera_id or "")
                     if camera is None:
@@ -1012,9 +1048,11 @@ class ContinuousEpisodeProcessingService:
                         preserved=preserved,
                     )
 
-            joints, actions = self._openarm_numeric_quality(
-                request, localized, findings, capture_quality
-            )
+            if raw_timing:
+                joints, actions = raw_timing.numeric(_datetime_ns(request.projection.started_at),
+                                                    _datetime_ns(request.projection.ended_at))
+            else:
+                joints, actions = self._openarm_numeric_quality(request, localized, findings, capture_quality)
             from .capture_quality import alignment_offsets
 
             measured_offsets = alignment_offsets(
@@ -1022,6 +1060,8 @@ class ContinuousEpisodeProcessingService:
                 request.start_offset_ns, request.end_offset_ns,
                 label_config=window_config(request.capture_snapshot),
             ) if capture_quality is not None else {}
+            if raw_timing:
+                measured_offsets = raw_timing.offsets
             quality_data = QualityInputV1(
                 rollout_id=request.projection.rollout_id,
                 source_sha256=request.projection.source_sha256,
@@ -1073,6 +1113,8 @@ class ContinuousEpisodeProcessingService:
             "sensor_message_count": sensor_count,
             "warning_codes": sorted(warning_codes),
             **({"capture_quality": capture_quality} if capture_quality is not None else {}),
+            **({"raw_task_sources": raw_evidence, "sensor_message_count_scope": "derived recording channels"}
+               if raw_evidence is not None else {}),
             "quality_report": report.model_dump(mode="json"),
             **({"rule_evidence": rule_evidence.model_dump(mode="json")} if rule_evidence else {}),
         }

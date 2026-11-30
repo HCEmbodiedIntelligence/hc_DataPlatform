@@ -262,6 +262,9 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
                     ),
                 )
                 accumulate_counts(dataset_counts, source_counts)
+            if manifest.get("hc_motion_capture_contract"):
+                sync.update(hc_motion_capture_contract=manifest["hc_motion_capture_contract"],
+                            logical_grip_topic=manifest["motion_grip_topic"])
             if window is None:
                 sync.update(
                     {

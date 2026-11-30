@@ -36,7 +36,7 @@ def features_for(manifest):
         features['observation.state_valid'] = {
             'dtype': 'bool', 'shape': (len(joint_names['observation.state']),), 'names': joint_names['observation.state']}
     live_fields = {}
-    if manifest.get('binary_hand_sources'):
+    if manifest.get('binary_hand_sources') or manifest.get('hc_motion_capture_contract'):
         live_fields = {'observation.state_time_ns': joint_names['observation.state'], 'action.source_time_ns': joint_names['action']}
     if 'live_camera_keys' in manifest:
         live_fields = {'observation.timestamp_ns': ['ros_epoch'],

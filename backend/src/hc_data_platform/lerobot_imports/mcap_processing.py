@@ -719,6 +719,7 @@ def process_file(handler, event, checkpoint):
                         output,
                         cfg,
                         checkpoint,
+                        capture_snapshot=row[8] if row[8] and row[8].get("schema_version") == "capture-recording-snapshot/v1" else None,
                         source_inventory=channels, source_sha256=original["sha256"], preview_frames=preview_frames,
                         preserve_source=bool(
                             row[8]

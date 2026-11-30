@@ -79,15 +79,18 @@ def materialize_selected(
         raw = Path(directory) / "original.mcap"
         copy_original(storage, original, raw, checkpoint)
         cfg = McapProcessingConfig.model_validate(provenance["config"])
-        select_mcap(
-            raw,
-            destination,
-            cfg,
-            checkpoint,
-            metadata_output=selected.get("format_metadata_output"),
-            # Reproduce previously accepted tails under their frozen selection hash.
-            legacy_tail=not (selected.get("normalization") or {}).get("action_tail"),
-        )
+        from hc_data_platform.continuous_recordings.motion_task_input import motion_task_input
+        frozen = provenance["capture_snapshot"] if provenance.get("motion_capture") else None
+        with motion_task_input(raw, cfg, frozen, checkpoint) as view:
+            select_mcap(
+                view,
+                destination,
+                cfg,
+                checkpoint,
+                metadata_output=selected.get("format_metadata_output"),
+                # Reproduce previously accepted tails under their frozen selection hash.
+                legacy_tail=not (selected.get("normalization") or {}).get("action_tail"),
+            )
     h = hashlib.sha256()
     with destination.open("rb") as stream:
         for block in iter(lambda: stream.read(1024**2), b""):
