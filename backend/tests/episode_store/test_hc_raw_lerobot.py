@@ -64,6 +64,11 @@ def test_original_action_hold_masks_and_half_open_slice(tmp_path):
 def test_raw_format_is_versioned_and_failed_conversion_is_atomic(tmp_path):
     adapter = get_format("hc_lerobot")
     assert from_archive(adapter.archive) is adapter
+    assert adapter.archive == "hc_lerobot_collection_zip/2"
+    assert adapter.reader_version == "hc-raw-lerobot/2"
+    frozen = from_archive("hc_lerobot_collection_zip/1")
+    assert frozen.reader_version == "hc-raw-lerobot/1"
+    assert frozen.writer.keywords == {"logical_grip_targets": False}
     assert adapter.originals and adapter.standalone_dataset and not adapter.supports_annotations
     raw = tmp_path / "bad.mcap"
     raw.write_bytes(b"not-mcap")

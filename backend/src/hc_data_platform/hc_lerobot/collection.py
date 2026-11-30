@@ -17,7 +17,7 @@ from .dataset import prepared, write_dataset
 from .inputs import read_recording_metadata
 
 
-def write_collection(root, selections, *, storage, modalities, checkpoint):
+def write_collection(root, selections, *, storage, modalities, checkpoint, logical_grip_targets=True):
     if modalities != "rgb":
         raise ValueError("HC raw LeRobot exports RGB observations")
     members = []
@@ -43,7 +43,10 @@ def write_collection(root, selections, *, storage, modalities, checkpoint):
                 robot = (
                     metadata.get("profile_id") or metadata.get("robot_name") or info["robot_type"]
                 )
-                manifest = prepared(raw, staging, info["fps"], instructions[0], robot, checkpoint)
+                manifest = prepared(
+                    raw, staging, info["fps"], instructions[0], robot, checkpoint,
+                    logical_grip_targets=logical_grip_targets,
+                )
                 whole = (
                     source.get("slice_id") == WHOLE_EPISODE_ID
                     and source["start_offset_ns"] == 0
@@ -60,4 +63,5 @@ def write_collection(root, selections, *, storage, modalities, checkpoint):
                 )
 
     write_dataset(root, manifests(), checkpoint)
-    return inventory(Path(root), members, "hc-original-lerobot/1")
+    version = "hc-original-lerobot/2" if logical_grip_targets else "hc-original-lerobot/1"
+    return inventory(Path(root), members, version)

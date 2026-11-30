@@ -16,7 +16,7 @@ from .capture_plan import LEROBOT_GENERATED_FEATURES, validate_lerobot_info
 from .features import features_for
 from .inputs import Progress
 from .reference import encode_episode_mp4, prepare_mcap
-from .training_stats import aggregate_stats, compute_episode_stats
+from .training_stats import DEFAULT_QUANTILES, aggregate_stats, compute_episode_stats
 
 
 def write_json(path, value):
@@ -25,6 +25,74 @@ def write_json(path, value):
         json.dumps(value, ensure_ascii=False, allow_nan=False, default=lambda a: a.tolist()),
         encoding="utf-8",
     )
+
+
+GRIP_MASKS = {"observation.state": "observation.state_valid", "action": "action.valid"}
+
+
+def binary_stats(zeros, ones):
+    count = zeros + ones
+    mean = ones / count if count else 0.0
+    stats = dict(
+        min=float(zeros == 0 and ones > 0),
+        max=float(ones > 0),
+        mean=mean,
+        std=np.sqrt(mean * (1 - mean)) if count else 1.0,
+    )
+    for q in DEFAULT_QUANTILES:
+        # Linear quantile of the sorted binary observations, without materializing them.
+        stats[f"q{int(100 * q):02d}"] = np.clip((count - 1) * q - zeros + 1, 0, 1) if count else 0.0
+    return stats
+
+
+def episode_stats(columns, features, grips):
+    if not grips:
+        return compute_episode_stats(columns, features), {}
+    base = columns.copy()
+    body_columns = {}
+    counts = {}
+    for key in GRIP_MASKS:
+        names = features[key]["names"]
+        body_columns[key] = [i for i, name in enumerate(names) if name not in grips]
+        if body_columns[key]:
+            base[key] = columns[key][:, body_columns[key]]
+        else:
+            del base[key]
+        counts[key] = {}
+        for name in grips:
+            bits = columns[key][:, names.index(name)]
+            counts[key][name] = np.array(
+                [np.count_nonzero(bits == bit) for bit in (0, 1)], dtype=np.int64
+            )
+    stats = compute_episode_stats(base, features)
+    for key, per_axis in counts.items():
+        names = features[key]["names"]
+        body = stats.get(key, {})
+        expanded = {"count": np.array([len(columns[key])])}
+        for name, bits in per_axis.items():
+            index = names.index(name)
+            for field, value in binary_stats(*bits).items():
+                if field not in expanded:
+                    expanded[field] = np.empty(len(names), dtype=np.float64)
+                    if body_columns[key]:
+                        expanded[field][body_columns[key]] = body[field]
+                expanded[field][index] = value
+        stats[key] = expanded
+    return stats, counts
+
+
+def accumulate_counts(totals, counts):
+    for key, per_axis in counts.items():
+        group = totals.setdefault(key, {})
+        for name, bits in per_axis.items():
+            group[name] = group[name] + bits if name in group else bits.copy()
+
+
+def valid_counts(counts):
+    return {
+        key: {name: int(bits.sum()) for name, bits in group.items()}
+        for key, group in counts.items()
+    }
 
 
 def episode_columns(rows, manifest, features, episode, task, offset):
@@ -56,6 +124,14 @@ def episode_columns(rows, manifest, features, episode, task, offset):
         if spec["dtype"] == "video":
             continue
         values = np.asarray(columns[key], dtype=spec["dtype"]).reshape(n, spec["shape"][0])
+        if key in GRIP_MASKS and manifest.get("nullable_logical_grips"):
+            mask = np.asarray(columns[GRIP_MASKS[key]], dtype=bool)
+            for name in manifest["nullable_logical_grips"]:
+                index = spec["names"].index(name)
+                valid = mask[:, index]
+                if not np.isin(values[valid, index], (0.0, 1.0)).all():
+                    raise ValueError(f"Invalid logical gripper bit marked valid: {key}.{name}")
+                values[~valid, index] = np.nan
         columns[key] = values[:, 0] if key in LEROBOT_GENERATED_FEATURES else values
         flat = pa.array(values.ravel())
         width = values.shape[1]
@@ -94,7 +170,7 @@ def write_episode(root, rows, manifest, features, i, task_index, offset, checkpo
             }
         )
     checkpoint()
-    stats = compute_episode_stats(columns, features)
+    stats, counts = episode_stats(columns, features, manifest.get("nullable_logical_grips", ()))
     if "live_camera_keys" in manifest:
         # The native writer stores all statistics except counts as floating point.
         # Its Parquet merger combines per-episode arrays through pandas.
@@ -107,7 +183,7 @@ def write_episode(root, rows, manifest, features, i, task_index, offset, checkpo
         }
     for key, values in stats.items():
         entry.update({f"stats/{key}/{k}": v.tolist() for k, v in values.items()})
-    return entry, stats
+    return entry, stats, counts
 
 
 def recording_stamp(row, origin):
@@ -126,12 +202,14 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
         root = Path(directory) / "dataset"
         episodes, tasks, stats, sources = [], [], [], []
         offset = 0
+        dataset_counts = {}
         for manifest, window in manifests:
             layout = (manifest["fps"], manifest["robot_type"], features_for(manifest))
             if not sources:
                 contract = layout
             elif contract != layout:
                 raise ValueError("Raw recordings have incompatible fps, robot or feature layouts")
+            source_counts = {}
             first = len(episodes)
             task = manifest["task"]
             if task not in tasks:
@@ -143,7 +221,7 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
                 if not rows:
                     continue
                 checkpoint()
-                entry, moments = write_episode(
+                entry, moments, counts = write_episode(
                     root,
                     rows,
                     manifest,
@@ -155,6 +233,7 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
                 )
                 episodes.append(entry)
                 stats.append(moments)
+                accumulate_counts(source_counts, counts)
                 offset += len(rows)
             if len(episodes) == first:
                 raise ValueError("Selected recording has no samples in its time window")
@@ -172,6 +251,17 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
                     "sync_audit",
                 )
             }
+            if source_counts:
+                sync.update(
+                    grip_contract_version=manifest["grip_contract_version"],
+                    binary_hand_groups=manifest["binary_hand_groups"],
+                    binary_hand_sources=manifest["binary_hand_sources"],
+                    logical_grip_valid_counts=valid_counts(source_counts),
+                    logical_grip_statistics=(
+                        "Finite binary values only. With no valid samples, std=1 and other stats=0."
+                    ),
+                )
+                accumulate_counts(dataset_counts, source_counts)
             if window is None:
                 sync.update(
                     {
@@ -237,10 +327,28 @@ def write_dataset(destination, manifests, checkpoint=lambda: None):
         pq.write_table(pa.Table.from_pylist(episodes), metadata)
         pq.write_table(make_task_table(tasks), root / "meta/tasks.parquet")
         write_json(root / "meta/info.json", info)
-        write_json(root / "meta/stats.json", aggregate_stats(stats))
+        combined = aggregate_stats(stats)
+        for key, per_axis in dataset_counts.items():
+            for name, bits in per_axis.items():
+                index = features[key]["names"].index(name)
+                for field, value in binary_stats(*bits).items():
+                    combined[key][field][index] = value
+        if dataset_counts:
+            # Stable key order lets a frozen logical-grip export rebuild the same archive.
+            combined = {key: combined[key] for key in sorted(combined)}
+        write_json(root / "meta/stats.json", combined)
         write_json(
             root / "meta/teleop_sync.json",
-            sources[0] if len(sources) == 1 else {"recordings": sources},
+            sources[0]
+            if len(sources) == 1
+            else {
+                "recordings": sources,
+                **(
+                    {"logical_grip_valid_counts": valid_counts(dataset_counts)}
+                    if dataset_counts
+                    else {}
+                ),
+            },
         )
         if len(sources) == 1 and window is None and (snapshot := manifest.get("capture_snapshot")):
             write_json(
@@ -267,6 +375,8 @@ def prepared(
     checkpoint=lambda: None,
     action_sources=None,
     record_hands=None,
+    *,
+    logical_grip_targets=True,
 ):
     if type(fps) is not int or not 1 <= fps <= 120:
         raise ValueError("fps must be an integer between 1 and 120")
@@ -279,6 +389,7 @@ def prepared(
         Progress(checkpoint),
         action_sources,
         record_hands,
+        logical_grip_targets=logical_grip_targets,
     )
     return json.loads(path.read_bytes())
 
@@ -315,7 +426,10 @@ def main():
     parser.add_argument("--task", default="teleoperation")
     parser.add_argument("--robot-type", default="x1")
     parser.add_argument("--action-sources", type=json.loads, default=[])
-    parser.add_argument("--record-hands", choices=("none", "left", "right", "both"))
+    parser.add_argument(
+        "--record-hands",
+        help="none, left, right, both, or comma-separated hand groups from the robot profile",
+    )
     info = convert(**vars(parser.parse_args()))
     print(f"{info['total_episodes']} episodes, {info['total_frames']} frames")
 

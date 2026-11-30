@@ -8,12 +8,18 @@ def features_for(manifest):
                    'action': manifest.get('action_joint_names', manifest['joint_names'])}
     features = {key: {'dtype': 'float32', 'shape': (len(names),), 'names': names}
                 for key, names in joint_names.items()}
-    for key, units in manifest.get('joint_units', {}).items():
-        features[key]['units'] = units
+    for key in joint_names:
+        if key in manifest.get('joint_units', {}):
+            features[key]['units'] = manifest['joint_units'][key]
         if manifest.get('binary_hand_sources'):
-            features[key]['hc.hand_semantics'] = {
-                name.removesuffix('_grip')+'_hand': 'binary_grasp'
-                for name in manifest['binary_hand_sources'][key]}
+            groups = manifest.get('binary_hand_groups')
+            if groups is None:
+                groups = [name.removesuffix('_grip')+'_hand' for name in manifest['binary_hand_sources'][key]]
+            features[key]['hc.hand_semantics'] = {group: 'binary_grasp' for group in groups}
+        if manifest.get('grip_contract_version'):
+            features[key]['hc.grip_contract_version'] = manifest['grip_contract_version']
+            if key == 'observation.state':
+                features[key]['hc.grip_state_semantics'] = 'previous_command_target'
     shared_training = 'live_camera_keys' in manifest
     for key, names in manifest.get('numeric_names', {}).items():
         features[key] = {'dtype': 'float32', 'shape': (len(names),), 'names': names}

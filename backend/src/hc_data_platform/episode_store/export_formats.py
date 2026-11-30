@@ -50,6 +50,12 @@ def get_format(name):
 
 
 def from_archive(archive):
+    if archive == "hc_lerobot_collection_zip/1":
+        return ExportFormat(
+            "hc_lerobot", archive, get_format("hc_lerobot").title, False,
+            partial(hc_lerobot, logical_grip_targets=False), originals=True,
+            reader_version="hc-raw-lerobot/1", standalone_dataset=True, supports_annotations=False,
+        )
     if archive == "mcap_collection_zip/1":
         return ExportFormat("mcap", archive, "MCAP（历史原话题）", False, legacy_mcap, True, "mcap/1")
     if archive == "mcap_collection_zip/2":
@@ -209,6 +215,6 @@ def hc_lerobot(root, selections, **kwargs):
     return write_collection(root, selections, **kwargs)
 
 
-register(ExportFormat("hc_lerobot", "hc_lerobot_collection_zip/1", "LeRobot（原始 MCAP，HC 对齐）", False,
-                      hc_lerobot, originals=True, reader_version="hc-raw-lerobot/1",
+register(ExportFormat("hc_lerobot", "hc_lerobot_collection_zip/2", "LeRobot（原始 MCAP，HC 对齐）", False,
+                      hc_lerobot, originals=True, reader_version="hc-raw-lerobot/2",
                       standalone_dataset=True, supports_annotations=False))

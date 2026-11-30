@@ -14,7 +14,9 @@ from .inputs import Progress, decode_rgb, save_rgb, lerobot_snapshot, read_event
 
 from functools import lru_cache
 
-from .recording_grips import HAND_COMMANDS, SIDES, RecordingGrips, hand_selection
+from .recording_grips import (
+    HAND_COMMANDS, SIDES, RecordingGrips, hand_selection, logical_grip_groups, logical_hand_selection,
+)
 from .recording_time import CAMERA_MAX_AGE_NS, JOINT_MAX_AGE_NS, epoch_grid
 X1_BODY_JOINTS = tuple(f'Joint{i}_{side}' for side in ('R', 'L') for i in range(1, 8)) + (
     'leg_1', 'leg_2', 'zhi',
@@ -142,6 +144,49 @@ def _project_joint_stream(samples, names, correction, axis_times=None):
     return values, validity
 
 
+def first_logical_grid(grips, axis_times, presence, body_names, cameras, streams, grid):
+    """Locate the first usable grid tick. Later source gaps stay on the timeline."""
+    missing = []
+    first_sources = {}
+    for role in ('observation.state', 'action'):
+        samples = axis_times[role]
+        last = samples[-1][1] if samples else [-1] * len(body_names)
+        absent = [name for name, stamp in zip(body_names, last, strict=True) if stamp < 0]
+        if absent:
+            missing.append(f"{role}: {', '.join(absent)}")
+        else:
+            first_sources[role] = next(stamp for stamp, times in samples if all(t >= 0 for t in times))
+    for (role, name), history in grips.timeline.items():
+        label = f'{name}.{"state" if role == "observation.state" else "action"}'
+        first = next((stamp for stamp, (_, _, active) in history if active), None)
+        if first is None:
+            missing.append(f'{grips.logical_topic}: {label}')
+        else:
+            first_sources[label] = first
+    for key, topic in cameras.items():
+        history = streams.get(key)
+        if not history:
+            missing.append(f'{key} ({topic})')
+        else:
+            first_sources[key] = history[0][0]
+    if missing:
+        raise ValueError('Missing required MCAP sources: ' + '; '.join(missing))
+
+    ready = max(first_sources.values())
+    for stamp in grid:
+        if stamp < ready:
+            continue
+        # Every selected numeric field must be present and fresh on this first
+        # grid. Any preceding real camera image is usable regardless of age.
+        if not all((sample := latest_sample(samples, stamp, LOGICAL_MAX_AGE_NS)) and all(sample[1])
+                   for samples in presence):
+            continue
+        if grips.logical_ready(stamp, LOGICAL_MAX_AGE_NS):
+            return stamp, first_sources
+    raise ValueError('No initial grid with available cameras and complete body/hand state and action '
+                     'within 30 ms before the end of this MCAP')
+
+
 def latest_sample(samples: list[tuple[int, Any]], stamp: int, max_age_ns: int | None):
     index = bisect.bisect_right(samples, stamp, key=lambda sample: sample[0]) - 1
     if index < 0 or (max_age_ns is not None and stamp - samples[index][0] > max_age_ns):
@@ -151,6 +196,7 @@ def latest_sample(samples: list[tuple[int, Any]], stamp: int, max_age_ns: int | 
 
 # A header stamp may trail its MCAP receive time by queueing/transport delay,
 # but must not lead it by more than clock jitter.
+LOGICAL_MAX_AGE_NS = 30_000_000
 HEADER_CLOCK_MAX_LAG_NS = 2_000_000_000
 HEADER_CLOCK_MAX_LEAD_NS = 20_000_000
 
@@ -205,7 +251,7 @@ def sample_max_age(key: str) -> int:
 
 def synchronized_episodes(streams: dict[str, list], fps: int, audit: dict | None = None,
                           time_range: tuple[int, int] | None = None, max_ages: dict | None = None,
-                          *, use_epoch_grid: bool = False):
+                          *, use_epoch_grid: bool = False, first_grid_ns=None):
     """One recording, one episode: retain every grid point, with causal values.
 
     Missing and stale values are represented by validity/availability/age fields
@@ -233,6 +279,11 @@ def synchronized_episodes(streams: dict[str, list], fps: int, audit: dict | None
         # forward; each grid row references the existing joint/image sample.
         indices = dict.fromkeys(streams, -1)
         for stamp in ticks:
+            if first_grid_ns is not None and stamp < first_grid_ns:
+                if audit is not None:
+                    audit['candidate_frames'] += 1
+                    audit['startup_skipped_frames'] += 1
+                continue
             selected = {}
             for key, samples in streams.items():
                 i = indices[key]
@@ -278,7 +329,9 @@ def preserved_episode(streams, fps, audit):
     return [rows]
 
 
-def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: str, progress: Progress | None = None, action_sources: list | None = None, record_hands=None) -> Path:
+def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: str,
+                 progress: Progress | None = None, action_sources: list | None = None,
+                 record_hands=None, *, logical_grip_targets: bool = True) -> Path:
     from mcap.reader import make_reader
     from mcap_ros2.decoder import DecoderFactory
     from .action_origins import ActionOriginIndex, append_origin_range
@@ -334,11 +387,25 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
     if live_recording:
         profile = robot_info.get('profile_id') or profile
     ordinary_x1 = profile == 'x1' and ordinary
-    requested_hands = hand_selection(record_hands)
+    logical_topic = (robot_info.get('endpoints', {}).get('grip_targets')
+                     if logical_grip_targets and live_recording else None)
     mapped_hands = {HAND_COMMANDS[t] for t in action_map if t in HAND_COMMANDS}
-    sides = (requested_hands if record_hands is not None else
-             tuple(side for side in SIDES if side in mapped_hands))
-    grips = (RecordingGrips(sides, robot_info, profile)
+    if logical_topic:
+        groups = logical_grip_groups(robot_info)
+        requested_hands = logical_hand_selection(record_hands)
+        if record_hands is None:
+            sides = tuple(g.removesuffix('_hand') for g in live_recording.get('hands', groups)
+                          if g in groups)
+        else:
+            sides = requested_hands
+            unknown = [side + '_hand' for side in sides if side + '_hand' not in groups]
+            if unknown:
+                raise ValueError(f'Requested recording hand groups are not configured: {unknown}')
+    else:
+        requested_hands = hand_selection(record_hands)
+        sides = (requested_hands if record_hands is not None else
+                 tuple(side for side in SIDES if side in mapped_hands))
+    grips = (RecordingGrips(sides, robot_info, profile, logical_topic=logical_topic)
              if sides and ordinary and (live_recording or ordinary_x1) else None)
     if requested_hands and ordinary and grips is None:
         raise ValueError('This recording has no verified hand calibration')
@@ -533,6 +600,10 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
                 streams.setdefault(key, [])
                 numeric_names.setdefault(key, list(declaration.get('names') or []))
                 source_topics.setdefault(key, topic)
+    logical_startup = bool(grips and grips.logical_topic and live_recording)
+    if logical_startup and not names:
+        missing = ', '.join(live_recording['body']['model_names'])
+        raise ValueError(f'Missing required MCAP sources: observation.state: {missing}')
     if not names or (live_recording is None and not raw_cameras.get('action')):
         raise ValueError('LeRobot requires recorded /observation/joint_states and /action/joint_states; missing grid samples are explicitly masked')
     # Legacy/native X1 telemetry has model names. Its public-name intervention
@@ -633,14 +704,30 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
             raise ValueError('No final human action in this correction; source remains downloadable')
     keys = sorted(streams) if fixed_body else list(streams)
     audit = {'source_counts': {key: len(samples) for key, samples in streams.items()}}
+    selected_cameras = {}
+    first_grid_ns = None
+    if logical_startup:
+        selected_cameras = {camera['feature']: camera['topic'] for camera in live_recording.get('cameras', ())}
+        # A recording without explicit camera declarations projects its actual RGB streams.
+        if 'cameras' not in live_recording:
+            selected_cameras = {key: source_topics[key] for key in dimensions}
+        first_grid_ns, first_sources = first_logical_grid(
+            grips, axis_source_times, (state_axis_samples, action_axis_samples), names, selected_cameras,
+            streams, epoch_grid(recording_start, recording_end, fps))
+        audit.update(first_required_source_ns=first_sources, startup_skipped_frames=0,
+                     first_retained_grid_ns=first_grid_ns)
     placeholders = {}
     for key, shape in (dimensions.items() if not snapshot else []):
+        if key in selected_cameras:
+            continue
         import numpy as np
         filename = staging / key / 'missing.png'
         if not save_rgb(filename, np.zeros(shape, dtype=np.uint8)):
             raise RuntimeError(f'Cannot write masked camera placeholder: {key}')
         placeholders[key] = str(filename)
     for key in streams:
+        if logical_startup and (key in selected_cameras or key in ('observation.state', 'action')):
+            continue
         if key not in placeholders:
             placeholders[key] = [0.0] * (len(names) if key == 'observation.state' else len(action_names) if key == 'action' else len(numeric_names[key]))
     for key in streams:
@@ -658,7 +745,7 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         audit['grid_clock'] = 'ros_epoch'
     aligned = (preserved_episode(streams, fps, audit) if snapshot else
                synchronized_episodes(streams, fps, audit, (recording_start, recording_end), max_ages,
-                                     use_epoch_grid=live_recording is not None))
+                                     use_epoch_grid=live_recording is not None, first_grid_ns=first_grid_ns))
     if snapshot and audit.get('source_frequency_hz'):
         # LeRobot uses an integer nominal rate; original timestamps remain in rows.
         fps = max(1, round(audit['source_frequency_hz']))
@@ -736,7 +823,12 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
             if canonical_x1:
                 append_origin_range(origin_ranges, len(rows), selected['action'], aligned_origins)
             if grips:
-                grips.append(row, stamp, sample_max_age('action'))
+                grips.append(row, stamp, LOGICAL_MAX_AGE_NS if grips.logical_topic else sample_max_age('action'))
+                if grips.logical_topic:
+                    source_times = row['observation.source_timestamp_ns']
+                    for key, field in (('action', 'action.source_time_ns'),
+                                       ('observation.state', 'observation.state_time_ns')):
+                        source_times[keys.index(key)] = max(row[field])
             rows.append(row)
         if rows:
             episodes.append(rows)
@@ -766,6 +858,10 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         if set(grips.names) & set(output_names):
             raise ValueError('binary hand names overlap another configured action source')
         manifest['binary_hand_sources'] = grips.sources
+        if grips.logical_topic:
+            manifest['grip_contract_version'] = 1
+            manifest['binary_hand_groups'] = [side + '_hand' for side in sides]
+            manifest['nullable_logical_grips'] = grips.names
         manifest['joint_names'] = names + grips.names
         manifest['action_joint_names'] = output_names + grips.names
         for key, units in manifest['joint_units'].items():
