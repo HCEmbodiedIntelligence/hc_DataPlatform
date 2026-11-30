@@ -1,3 +1,4 @@
+import hashlib
 import json
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from hc_data_platform.annotation.automation import (
 from hc_data_platform.annotation.validation import validate_tag_revision
 from hc_data_platform.continuous_recordings.mcap_contracts import McapDraftConfig
 from hc_data_platform.continuous_recordings.takeovers import (
+    add_bundle_takeovers,
     committed_takeover_steps,
     parse_takeovers,
 )
@@ -48,6 +50,36 @@ def test_only_exact_sibling_is_bound_to_the_processing_receipt():
     assert matched["takeover_file"]["object_key"] == "raw/batch/a/demo.takeovers.json"
     assert matched["takeover_file"]["sha256"] == members[names[1]]["sha256"]
     assert "takeover_file" not in mcap_document(members[names[2]], members, raw)
+
+
+def test_bundle_binds_renamed_companion_by_manifest_hash(tmp_path):
+    content = sidecar([(12, 14)], recording="teleop_20261130_103621.mcap")
+    sidecar_path = tmp_path / "takeovers.json"
+    manifest_path = tmp_path / "manifest.json"
+    evidence = {"clock": "mcap_log_time"}
+    manifest_path.write_text(json.dumps({"committed": []}))
+    add_bundle_takeovers(tmp_path, None, evidence)
+    assert "takeover_intervals_ns" not in evidence
+    sidecar_path.write_bytes(content)
+    with pytest.raises(ValueError, match="undeclared"):
+        add_bundle_takeovers(tmp_path, None, evidence)
+
+    receipt = {
+        "path": "takeovers.json",
+        "size_bytes": len(content),
+        "sha256": hashlib.sha256(content).hexdigest(),
+    }
+    manifest_path.write_text(json.dumps({"committed": [receipt]}))
+    add_bundle_takeovers(tmp_path, None, evidence)
+    assert evidence["takeover_intervals_ns"] == [(12, 14)]
+    with pytest.raises(ValueError, match="no ROS timeline"):
+        add_bundle_takeovers(tmp_path, None, {"clock": "media"})
+    sidecar_path.write_bytes(content.replace(b"103621", b"102651"))
+    with pytest.raises(ValueError, match="differs"):
+        add_bundle_takeovers(tmp_path, None, evidence)
+    sidecar_path.unlink()
+    with pytest.raises(ValueError, match="missing"):
+        add_bundle_takeovers(tmp_path, None, evidence)
 
 
 def test_recorder_checkpoint_only_contributes_closed_nonempty_intervals():

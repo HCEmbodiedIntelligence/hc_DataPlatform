@@ -1,10 +1,11 @@
-"""Decode timestamped RGB references in HC sensor-MCAP + MP4 capture bundles."""
+"""Decode timestamped RGB and depth references in HC sensor-MCAP capture bundles."""
 
 import base64
 import io
 import json
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
+from tempfile import TemporaryDirectory
 
 import av
 from mcap.reader import make_reader
@@ -20,7 +21,7 @@ def restore(root, destination, progress=lambda: None):
     session = json.loads((root / "session.json").read_text())
     if session.get("schema_version") != VERSION:
         raise ValueError("unsupported topic video bundle")
-    declarations = {entry["path"]: entry["frame_count"] for entry in session["videos"]}
+    declarations = {entry["path"]: entry for entry in session["videos"]}
     if len(declarations) != len(session["videos"]):
         raise ValueError("invalid video inventory")
     counts, readers, channels, schemas = {}, {}, {}, {}
@@ -47,10 +48,20 @@ def restore(root, destination, progress=lambda: None):
                     or not (root / relative).resolve().is_relative_to(root.resolve())
                 ):
                     raise ValueError("video reference escapes committed bundle")
+                declared = declarations[relative]
+                kind = declared.get("kind", "rgb")  # Early v1 bundles only externalized RGB.
+                if (
+                    kind not in {"rgb", "depth"}
+                    or binding.get("kind", kind) != kind
+                    or declared.get("topic", channel.topic) != channel.topic
+                ):
+                    raise ValueError("video binding differs from its declared topic or image kind")
                 if relative not in readers:
                     container = stack.enter_context(av.open(str(root / relative)))
                     if len(container.streams.video) != 1:
                         raise ValueError("video must contain exactly one image stream")
+                    if kind == "depth" and container.streams.video[0].codec_context.name != "ffv1":
+                        raise ValueError("depth video requires a lossless FFV1 stream")
                     readers[relative], counts[relative] = iter(container.decode(video=0)), 0
                 if (
                     type(binding["frame_index"]) is not int
@@ -66,10 +77,28 @@ def restore(root, destination, progress=lambda: None):
                 if frame.width * frame.height > 16 * 1024 * 1024:
                     raise ValueError("video dimensions exceed decode limit")
                 buffer = io.BytesIO()
-                Image.fromarray(frame.to_ndarray(format="rgb24")).save(buffer, format="PNG")
+                image_encoding = "png"
+                if kind == "depth":
+                    source_type = (
+                        binding.get("source_encoding", "").split(";", 1)[0].strip().lower()
+                    )
+                    if (
+                        source_type not in {"16uc1", "mono16"}
+                        or declared.get("codec", "ffv1") != "ffv1"
+                        or binding.get("codec", "ffv1") != "ffv1"
+                        or declared.get("pix_fmt", "gray16le") != "gray16le"
+                        or binding.get("pix_fmt", "gray16le") != "gray16le"
+                        or frame.format.name != "gray16le"
+                    ):
+                        raise ValueError("unsupported depth video encoding or pixel layout")
+                    image_encoding = "16UC1" if source_type == "16uc1" else "mono16"
+                    pixels = frame.to_ndarray()
+                else:
+                    pixels = frame.to_ndarray(format="rgb24")
+                Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
                 payload = json.dumps(
                     {
-                        "encoding": "png",
+                        "encoding": image_encoding,
                         "width": frame.width,
                         "height": frame.height,
                         "header": binding.get("header"),
@@ -93,7 +122,7 @@ def restore(root, destination, progress=lambda: None):
                 message.publish_time,
                 message.sequence,
             )
-        if counts != declarations or any(
+        if counts != {path: entry["frame_count"] for path, entry in declarations.items()} or any(
             next(reader, None) is not None for reader in readers.values()
         ):
             raise ValueError("video inventory differs from frame bindings")
@@ -107,6 +136,7 @@ def prepare(root, destination, command, snapshot, progress=lambda: None):
 
     from .mcap_native import McapProcessingConfig
     from .mcap_native import prepare as prepare_mcap
+    from .takeovers import add_bundle_takeovers
 
     snapshot = require_snapshot(
         snapshot or {"error": "CAPTURE_PLAN_REQUIRED", "detail": "原始包缺少冻结采集方案"}
@@ -114,9 +144,11 @@ def prepare(root, destination, command, snapshot, progress=lambda: None):
     session = json.loads((root / "session.json").read_text())
     if session.get("capture_snapshot") and session["capture_snapshot"] != snapshot:
         raise ValueError("CAPTURE_SNAPSHOT_MISMATCH: original bundle has a different frozen plan")
-    source = restore(root, root.parent / "decoded-topic-video.mcap", progress)
     cfg = McapProcessingConfig.model_validate(snapshot["effective_adapter"]["configuration"])
-    config, evidence = prepare_mcap(source, destination, cfg, progress, preserve_source=True)
+    with TemporaryDirectory(dir=root.parent, prefix="decoded-topic-video-") as temporary:
+        source = restore(root, Path(temporary) / "decoded.mcap", progress)
+        config, evidence = prepare_mcap(source, destination, cfg, progress, preserve_source=True)
+    add_bundle_takeovers(root, cfg.postprocessing_rules, evidence)
     validation = validate_mcap_output(
         OutputContract.model_validate(snapshot["output"]), cfg, evidence
     )

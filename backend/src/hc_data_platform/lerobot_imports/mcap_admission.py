@@ -56,7 +56,7 @@ def existing_recording(lock, scope, raw_id, original, checkpoint):
     failed = lock.execute(
         """SELECT processing_id FROM ingest.mcap_processing_files f
            WHERE (organization_id,project_id,region_code)=(%s,%s,%s)
-             AND source_document->>'sha256'=%s AND status='FAILED' AND duplicate_of IS NULL
+             AND COALESCE(source_document->'projection'->>'sha256',source_document->>'sha256')=%s AND status='FAILED' AND duplicate_of IS NULL
              AND (raw_source_id,source_path)<>(%s,%s)
              AND COALESCE(error,'') NOT LIKE 'MCAP_DUPLICATE_RECORDING:%%'
              AND NOT EXISTS (SELECT 1 FROM ingest.mcap_processing_files newer

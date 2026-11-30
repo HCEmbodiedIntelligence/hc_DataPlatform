@@ -6,6 +6,7 @@ import {
   detectLeRobotFolder,
   detectOriginalCapture,
   findManifestFiles,
+  findTopicVideoManifests,
   findRawPackageFile,
   LocalManifestError,
   LocalLeRobotError,
@@ -175,7 +176,7 @@ function inspectParsedPackage(
 export async function inspectLocalUploadSelection(
   input: InspectLocalSelectionInput,
 ): Promise<LocalUploadSelection> {
-  const manifestFiles = findManifestFiles(input.files);
+  let manifestFiles = findManifestFiles(input.files);
   const rawFiles = input.files.filter((file) =>
     /\.(?:mcap|raw)$/iu.test(file.name),
   );
@@ -190,6 +191,17 @@ export async function inspectLocalUploadSelection(
   ) {
     try {
       lerobot = await detectLeRobotFolder(input.files);
+      if (!lerobot && manifestFiles.length > 0) {
+        const recorderManifests = await findTopicVideoManifests(input.files, manifestFiles);
+        if (recorderManifests.length === manifestFiles.length) {
+          manifestFiles = [];
+        } else if (recorderManifests.length > 0) {
+          throw new LocalLeRobotError(
+            "LEROBOT_SOURCE_INVALID",
+            "请选择同一类采集数据。独立视频录制和带 Rollout 清单的数据包需要分别上传。",
+          );
+        }
+      }
       if (!lerobot && manifestFiles.length === 0) {
         lerobot = detectOriginalCapture(input.files);
       }
@@ -233,6 +245,7 @@ export async function inspectLocalUploadSelection(
 
   if (
     !lerobot &&
+    !lerobotInspectionFailed &&
     input.sourceType === "BROWSER_MULTIPART" &&
     input.browserSelectionMode === "folder"
   ) {
@@ -269,14 +282,14 @@ export async function inspectLocalUploadSelection(
         );
       }
     }
-  } else if (!lerobot && manifestFiles.length > 1) {
+  } else if (!lerobot && !lerobotInspectionFailed && manifestFiles.length > 1) {
     problems.push(
       problem(
         "MANIFEST_FILE_AMBIGUOUS",
         `当前上传单元找到 ${manifestFiles.length} 个数据清单文件，请只保留一个。`,
       ),
     );
-  } else if (!lerobot && manifestFiles[0]) {
+  } else if (!lerobot && !lerobotInspectionFailed && manifestFiles[0]) {
     try {
       const manifest = await parseManifestFile(manifestFiles[0]);
       if (input.sourceType === "OBJECT_STORAGE_REFERENCE") {

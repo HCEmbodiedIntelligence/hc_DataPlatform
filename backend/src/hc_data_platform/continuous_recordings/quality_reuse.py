@@ -9,7 +9,9 @@ def scan_fingerprint(request):
     source = request.projection
     return canonical_hash(
         {
-            "scan_version": 2,
+            "scan_version": 3 if request.recording_config.recorder_version in {
+                "native-mcap-recording/3", "native-mcap-recording/4"
+            } and request.recording_config.cameras else 2,
             "recording_upload_id": source.recording_upload_id,
             "manifest": source.manifest_fingerprint,
             "start_offset_ns": request.start_offset_ns,

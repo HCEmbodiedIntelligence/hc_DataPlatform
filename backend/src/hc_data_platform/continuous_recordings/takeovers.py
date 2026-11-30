@@ -1,14 +1,19 @@
 """Project the recorder's ROS-clock takeover intervals onto committed Episode rows."""
 
+import hashlib
 import json
 from bisect import bisect_left
 from itertools import pairwise
+from pathlib import Path
 
 from .mcap_contracts import JointEditRules
 
 
 def parse_takeovers(content, recording, *, rules=None):
-    document = json.loads(content)
+    return _parse_document(json.loads(content), recording, rules)
+
+
+def _parse_document(document, recording, rules):
     if (
         not isinstance(document, dict)
         or document.get("schema") != "hc-dagger-takeovers/v1"
@@ -37,6 +42,34 @@ def parse_takeovers(content, recording, *, rules=None):
     if isinstance(rules, JointEditRules) and "clean_dagger_intervals" in rules.active:
         return _clean_dagger_intervals(ordered)
     return ordered
+
+
+def add_bundle_takeovers(root, rules, evidence):
+    """Bind the renamed takeover file by its recorder manifest and preserve its ROS intervals."""
+    root = Path(root)
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    entries = [entry for entry in manifest["committed"] if entry["path"] == "takeovers.json"]
+    path = root / "takeovers.json"
+    if not entries and not path.exists():
+        return
+    if len(entries) != 1 or not path.is_file() or path.stat().st_size > 1024**2:
+        raise ValueError(
+            "MCAP_TAKEOVERS_INVALID: missing, undeclared or oversized bundle companion"
+        )
+    content = path.read_bytes()
+    receipt = entries[0]
+    if (len(content), hashlib.sha256(content).hexdigest()) != (
+        receipt["size_bytes"], receipt["sha256"]
+    ):
+        raise ValueError("MCAP_TAKEOVERS_INVALID: companion differs from recording manifest")
+    document = json.loads(content)
+    # The recorder renames the original MCAP to raw.mcap when building the bundle.
+    name = document.get("recording") if isinstance(document, dict) else None
+    if not isinstance(name, str) or not name.endswith(".mcap") or "/" in name or "\\" in name:
+        raise ValueError("MCAP_TAKEOVERS_INVALID: invalid original recording name")
+    if evidence["clock"] not in {"ros_header_stamp", "mcap_log_time"}:
+        raise ValueError("MCAP_TAKEOVERS_INVALID: recording has no ROS timeline")
+    evidence["takeover_intervals_ns"] = _parse_document(document, name, rules)
 
 
 def _clean_dagger_intervals(ordered: list[tuple[int, int]]) -> list[tuple[int, int]]:

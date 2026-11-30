@@ -673,10 +673,17 @@ def prepare(path, destination, config, progress=lambda: None, *, preserve_source
                 for t in TOPICS
             ],
         }
+        recording_duration_ns = round(count * 1e9 / cfg.fps)
+        if preserve_source:
+            # Registration stores datetimes at microsecond precision. A whole-recording
+            # half-open slice must still include the last actual exposure after truncation.
+            minimum_end_us = primary[-1] // 1000 + 1
+            minimum_duration_ns = (minimum_end_us - start // 1000) * 1000
+            recording_duration_ns = max(recording_duration_ns, minimum_duration_ns)
         provenance = {
             "format": version,
             "source_origin_ns": start,
-            "duration_ns": round(count * 1e9 / cfg.fps),
+            "duration_ns": recording_duration_ns,
             "clock": "ros_header_stamp" if cfg.normalization else "mcap_log_time",
             "time_source": cfg.time_source,
             "collection_mode": cfg.collection_mode,

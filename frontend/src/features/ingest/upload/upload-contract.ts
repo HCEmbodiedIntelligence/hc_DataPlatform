@@ -210,6 +210,29 @@ export function findManifestFiles(files: readonly File[]): readonly File[] {
   );
 }
 
+/** A topic-video manifest inventories sidecars for raw.mcap in the same directory. */
+export async function findTopicVideoManifests(
+  files: readonly File[],
+  candidates: readonly File[],
+): Promise<readonly File[]> {
+  const byPath = new Map(files.map((file) => [selectedRelativePath(file), file]));
+  const manifests: File[] = [];
+  for (const file of candidates) {
+    const path = selectedRelativePath(file);
+    if (file.name !== "manifest.json" || !path) continue;
+    const prefix = path.slice(0, -"manifest.json".length);
+    const session = byPath.get(prefix + "session.json");
+    if (!session || session.size > MAX_MANIFEST_BYTES || !byPath.has(prefix + "raw.mcap")) continue;
+    try {
+      if (JSON.parse(await readBrowserText(session))?.schema_version === "hc-topic-video/v1")
+        manifests.push(file);
+    } catch {
+      // Other capture layouts can also have a session.json beside a rollout manifest.
+    }
+  }
+  return manifests;
+}
+
 export function findRawPackageFile(
   files: readonly File[],
   manifest: UploadManifest,

@@ -915,6 +915,12 @@ class ContinuousEpisodeProcessingService:
         sensor_count = 0
         capture_quality = None
         warning_codes = set()
+        preserved_clock = (
+            request.storage_format == "lerobot_v3"
+            and bool(request.recording_config.cameras)
+            and request.recording_config.recorder_version
+            in {"native-mcap-recording/3", "native-mcap-recording/4"}
+        )
         with self._localized_assets(
             request,
             roles={
@@ -922,7 +928,22 @@ class ContinuousEpisodeProcessingService:
                 RecordingAssetRole.SENSOR_DATA,
                 RecordingAssetRole.RECORDING_CONFIG,
             },
+            extra_paths=("source/frames.jsonl",) if preserved_clock else (),
         ) as localized:
+            preserved = None
+            if preserved_clock:
+                from .package import preserved_frames
+
+                trace_paths = {
+                    a.relative_path: localized[a.asset_id]
+                    for a in request.assets if a.relative_path == "source/frames.jsonl"
+                }
+                try:
+                    preserved = preserved_frames(request, trace_paths)
+                except (KeyError, ValueError, TypeError):
+                    findings.add("VIDEO_EPISODE_WINDOW_MISSING")
+                    preserved = []
+
             config_asset = _only_role(request.assets, RecordingAssetRole.RECORDING_CONFIG)
             try:
                 raw_config = json.loads(localized[config_asset.asset_id].read_bytes())
@@ -988,6 +1009,7 @@ class ContinuousEpisodeProcessingService:
                         request=request,
                         camera=camera,
                         findings=findings,
+                        preserved=preserved,
                     )
 
             joints, actions = self._openarm_numeric_quality(
@@ -1625,8 +1647,11 @@ class ContinuousEpisodeProcessingService:
         request: ContinuousEpisodeWorkflowInput,
         *,
         roles: set[RecordingAssetRole],
+        extra_paths: tuple[str, ...] = (),
     ) -> Iterator[dict[str, Path]]:
-        selected = tuple(item for item in request.assets if item.role in roles)
+        selected = tuple(
+            item for item in request.assets if item.role in roles or item.relative_path in extra_paths
+        )
         with tempfile.TemporaryDirectory(prefix="continuous-episode-") as raw_directory:
             root = Path(raw_directory)
             localized: dict[str, Path] = {}
@@ -1837,6 +1862,7 @@ class ContinuousEpisodeProcessingService:
         request: ContinuousEpisodeWorkflowInput,
         camera: Any,
         findings: set[str],
+        preserved=None,
     ) -> Iterator[QualityStreamObservationV1]:
         frame_inventory = path.with_name(f"{path.name}.frames.csv")
         try:
@@ -1876,6 +1902,13 @@ class ContinuousEpisodeProcessingService:
                 findings.add("VIDEO_WIDTH_MISMATCH")
             if camera.height is not None and int(stream.get("height", 0)) != camera.height:
                 findings.add("VIDEO_HEIGHT_MISMATCH")
+            if preserved is not None:
+                origin = _datetime_ns(request.projection.started_at) - request.start_offset_ns
+                if preserved:
+                    yield from self._preserved_video_observations(
+                        path, camera, preserved, origin, findings
+                    )
+                return
             clip_start_ns = request.start_offset_ns - camera.capture_start_offset_ns
             clip_end_ns = request.end_offset_ns - camera.capture_start_offset_ns
             duration_ns = round(float(stream.get("duration") or 0) * 1_000_000_000)
@@ -1970,6 +2003,45 @@ class ContinuousEpisodeProcessingService:
         finally:
             with suppress(OSError):
                 frame_inventory.unlink()
+
+    @staticmethod
+    def _preserved_video_observations(path, camera, frames, origin, findings):
+        """Decode the CFR media indices selected by the recording's acquisition-time trace."""
+        import av
+
+        fps = Fraction(str(camera.fps))
+        first = frames[0][0]
+        matched = 0
+        with span("QC_VIDEO_DECODE"), av.open(str(path)) as container:
+            video = container.streams.video[0]
+            if first:
+                container.seek(int(first / fps / video.time_base), stream=video)
+            for decoded in container.decode(video):
+                if decoded.pts is None:
+                    findings.add("VIDEO_PTS_MISSING")
+                    return
+                media_time = decoded.pts * decoded.time_base
+                index = round(media_time * fps)
+                if abs(media_time - index / fps) > decoded.time_base / 2:
+                    findings.add("VIDEO_PTS_NOT_STRICT")
+                    return
+                if index < first and matched == 0:
+                    continue  # A seek may land on a preceding keyframe.
+                expected, offset = frames[matched]
+                if index != expected:
+                    findings.add("VIDEO_EPISODE_WINDOW_MISSING")
+                    return
+                if decoded.is_corrupt:
+                    findings.add("VIDEO_DECODE_FAILED")
+                    return
+                yield QualityStreamObservationV1(
+                    topic=camera.modality_key, timestamp_ns=origin + offset,
+                    is_camera=True, corrupt=False,
+                )
+                matched += 1
+                if matched == len(frames):
+                    return
+        findings.add("VIDEO_EPISODE_WINDOW_MISSING")
 
     @timed("QC_VIDEO_DECODE")
     def _decode_video_window(self, path: Path, start_ns: int, end_ns: int) -> None:

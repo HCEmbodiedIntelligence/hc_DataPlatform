@@ -15,7 +15,7 @@ from hc_data_platform.continuous_recordings.mcap_native import inspect, prepare,
 from tests.workflow.test_mcap_camera import SCHEMA, message
 
 
-def synthetic_mcap(path, missing=(), joint_only=False, rgb_only=False):
+def synthetic_mcap(path, missing=(), joint_only=False, rgb_only=False, *, offsets=None):
     image = io.BytesIO()
     Image.new("RGB", (32, 24), (80, 110, 160)).save(image, "JPEG")
     depth = io.BytesIO()
@@ -34,8 +34,10 @@ def synthetic_mcap(path, missing=(), joint_only=False, rgb_only=False):
                 for k in ("/joint_states", "/joint_cmd")
             }
         )
-        for i in range(12):
-            stamp = 1_000_000_000 + i * 10**9 // 30
+        if offsets is None:
+            offsets = [i * 10**9 // 30 for i in range(12)]
+        for i, offset in enumerate(offsets):
+            stamp = 1_000_000_000 + offset
             for topic, body in (
                 ("/color", message(image.getvalue(), "jpeg", i).data),
                 ("/depth", message(depth.getvalue(), "16UC1; png", i).data),
@@ -135,3 +137,32 @@ def test_frame_alignment_uses_memory_then_spills_and_keeps_first_duplicate(tmp_p
         assert cache.get("/d", 30) is None
     finally:
         cache.close()
+
+@pytest.mark.parametrize("last_offset", [3_000_000_000, 3_033_333_332, 3_040_000_000])
+def test_preserved_slice_contains_last_exposure_after_datetime_truncation(tmp_path, last_offset):
+    from types import SimpleNamespace
+
+    from hc_data_platform.continuous_recordings.package import preserved_frames
+
+    count = 91
+    offsets = [411 + i * last_offset // (count - 1) for i in range(count)]
+    source = synthetic_mcap(tmp_path / "raw.mcap", rgb_only=True, offsets=offsets)
+    cfg = {"primary_camera": "/color", "state_topic": "/joint_states", "action_topic": "/joint_cmd"}
+    target = tmp_path / "recording"
+    recording, evidence = prepare(source, target, cfg, preserve_source=True)
+    duration_us = evidence["duration_ns"] // 1000
+    start_us = evidence["source_origin_ns"] // 1000
+    assert start_us * 1000 + duration_us * 1000 > 1_000_000_000 + offsets[-1]
+    if last_offset == 3_000_000_000:
+        assert evidence["duration_ns"] == round(count * 1e9 / 30)
+    request = SimpleNamespace(
+        recording_config=RecordingConfigurationV1.model_validate(recording),
+        start_offset_ns=0,
+        end_offset_ns=duration_us * 1000,
+    )
+    trace = {"source/frames.jsonl": target / "source/frames.jsonl"}
+    rows = preserved_frames(request, trace)
+    assert rows == [(index, off - offsets[0]) for index, off in enumerate(offsets)]
+    camera = recording["cameras"][0]
+    with av.open(str(target / "videos" / (camera["camera_id"] + ".mp4"))) as video:
+        assert sum(1 for _ in video.decode(video=0)) == len(rows)

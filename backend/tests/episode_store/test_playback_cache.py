@@ -9,7 +9,8 @@ from hc_data_platform.episode_store.errors import PackageConflict
 from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef, FileEntry
 from hc_data_platform.episode_store.playback_cache import record_verified, verified_frames
 from hc_data_platform.episode_store.previews import EpisodePreviews, PreviewReceipt
-from hc_data_platform.storage.local_cache import LocalCacheBucket
+from hc_data_platform.storage.local_cache import CacheRoutingBucket, LocalCacheBucket
+from hc_data_platform.storage.s3_cache_access import S3CacheAccessClient
 from tests.episode_store.test_writer import identity
 
 
@@ -54,7 +55,8 @@ def test_warm_grant_checks_binding_and_audits_without_object_reads(playback, mon
     cache, key, commit, receipt = playback
     record_verified(cache, key, commit, receipt, 75)
     files = Mock()
-    files.storage = SimpleNamespace(_client=SimpleNamespace(lifecycle_cache=cache))
+    remote = SimpleNamespace(bucket_name="test", key_prefix="")
+    files.storage = SimpleNamespace(_bucket=CacheRoutingBucket(remote, cache))
     files.repository.get.return_value = commit
     cursor = Mock()
     files.repository.transaction.side_effect = lambda: nullcontext(cursor)
@@ -72,3 +74,20 @@ def test_warm_grant_checks_binding_and_audits_without_object_reads(playback, mon
     with pytest.raises(KeyError):
         previews.authorize(*args, actor_id="first")
     assert cursor.execute.call_count == 2
+
+
+def test_s3_access_ledger_serves_original_playback_object(playback):
+    cache, _, commit, receipt = playback
+    client = S3CacheAccessClient(Mock(), cache, "test")
+    files = Mock()
+    files.storage = SimpleNamespace(_bucket="test", _client=client)
+    files.open.return_value.receipt = commit
+    previews = EpisodePreviews(files, None, None)
+    previews._source = Mock(return_value=({}, {}, receipt.file, receipt.source_hash))
+    previews._row = Mock(return_value=("READY", receipt.source_hash, receipt.model_dump(mode="json")))
+    previews._verified = Mock(return_value=receipt)
+    assert previews._prime(files.open.return_value, receipt, {}) == receipt
+    assert previews.playback(commit.data.identity, commit.data.data_version_id, receipt.feature) == (
+        receipt, commit.data.frame_count, receipt.object_key
+    )
+    assert previews._verified.call_args.kwargs["verify_bytes"]

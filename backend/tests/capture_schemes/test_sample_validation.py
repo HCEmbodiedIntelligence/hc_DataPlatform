@@ -162,3 +162,50 @@ def test_mcap_publication_uses_independent_axes_and_actual_output_dtype(tmp_path
     storage.objects["source/source.mcap"] += b"changed"
     result = validator.validate("org", document, sample)
     assert result["error_code"] == "CAPTURE_SOURCE_INVALID"
+
+
+def test_web_sample_reads_only_selected_recordings_committed_bundle(tmp_path):
+    root = tmp_path / "recordings"
+    selected = root / "second"
+    selected.mkdir(parents=True)
+    raw = joint_source(selected / "raw.mcap")
+    session = {"schema_version": "hc-topic-video/v1", "videos": []}
+    session_bytes = json.dumps(session, separators=(",", ":"), sort_keys=True).encode()
+    manifest = {
+        "state": "completed",
+        "session_sha256": hashlib.sha256(session_bytes).hexdigest(),
+        "committed": [
+            {
+                "path": "raw.mcap",
+                "sha256": hashlib.sha256(raw.read_bytes()).hexdigest(),
+                "size_bytes": raw.stat().st_size,
+            }
+        ],
+    }
+    (selected / "session.json").write_bytes(session_bytes)
+    (selected / "manifest.json").write_text(json.dumps(manifest))
+    other = root / "first"
+    other.mkdir()
+    for name in ("raw.mcap", "manifest.json", "session.json"):
+        (other / name).write_bytes(b"unrelated recording")
+    validator, sample, _ = stored(root, "MCAP")
+    sample = sample.model_copy(update={"source_path": "second/raw.mcap"})
+    doc = {
+        "output": contract().model_dump(mode="json"),
+        "adapters": [
+            {
+                "source_format": "MCAP",
+                "parser_version": "native-mcap-recording/2",
+                "configuration": config(),
+            }
+        ],
+    }
+    result = validator.validate("org", doc, sample)
+    assert result["status"] == "PASSED", result
+    assert result["frame_count"] == 167
+    manifest["committed"][0]["sha256"] = "0" * 64
+    (selected / "manifest.json").write_text(json.dumps(manifest))
+    validator, _, _ = stored(root, "MCAP")
+    result = validator.validate("org", doc, sample)
+    assert result["error_code"] == "CAPTURE_SOURCE_INVALID"
+    assert "checksum" in result["error_detail"]

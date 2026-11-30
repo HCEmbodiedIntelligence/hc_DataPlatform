@@ -507,12 +507,15 @@ class CacheRoutingBucket:
         return page
 
 
-def local_cache_for(storage):
+def local_payload_cache_for(storage):
+    """Only a routing bucket serves local payloads and signs their playback URLs."""
     bucket = getattr(storage, "_bucket", None)
-    return (
-        bucket.cache
-        if isinstance(bucket, CacheRoutingBucket)
-        else getattr(getattr(storage, "_client", None), "lifecycle_cache", None)
+    return bucket.cache if isinstance(bucket, CacheRoutingBucket) else None
+
+
+def local_cache_for(storage):
+    return local_payload_cache_for(storage) or getattr(
+        getattr(storage, "_client", None), "lifecycle_cache", None
     )
 
 

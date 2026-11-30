@@ -9,6 +9,7 @@ import {
   withRelativePath,
 } from "../../features/ingest/upload/capture-files";
 import { inspectLocalUploadSelection } from "./upload-flow";
+import { buildLeRobotImportManifest } from "../../features/ingest/upload/lerobot-client";
 
 async function zip(entries: string[]) {
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
@@ -57,4 +58,43 @@ it("preserves a ZIP that is part of a selected folder", async () => {
     "source/extra.zip",
   );
   expect(await prepareCaptureFiles([file])).toEqual([file]);
+});
+
+it("submits both topic-video recordings with their original sidecars", async () => {
+  const paths = ["a", "b"].flatMap((name) =>
+    [
+      "manifest.json",
+      "raw.mcap",
+      "session.json",
+      "videos/color.mp4",
+      "videos/depth.mkv",
+    ].map((member) => name + "/" + member),
+  );
+  paths.push("b/takeovers.json");
+  const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  for (const path of paths) {
+    const content = path.endsWith("/session.json")
+      ? JSON.stringify({ schema_version: "hc-topic-video/v1" })
+      : "captured bytes";
+    await writer.add("capture_bundle/" + path, new TextReader(content));
+  }
+  const files = await prepareCaptureFiles([
+    new File([await writer.close()], "capture.zip"),
+  ]);
+  const selection = await inspectLocalUploadSelection({
+    files,
+    sourceType: "BROWSER_MULTIPART",
+    browserSelectionMode: "folder",
+    objectStorageUri: "",
+  });
+  expect(selection.problems).toEqual([]);
+  expect(selection.manifestFiles).toEqual([]);
+  const manifest = buildLeRobotImportManifest(selection.lerobot!, {
+    datasetId: "test",
+    collectionTaskId: "task",
+    robotId: "robot",
+    processingMode: "PROCESS",
+  });
+  expect(manifest.source_format).toBe("MCAP");
+  expect(manifest.files.map(({ path }) => path)).toEqual(paths);
 });

@@ -42,7 +42,7 @@ class StoredSampleValidator:
 
 def localize(
     native: StoredSampleValidator, raw: Any, manifest: Document, root: Path, sample: Sample
-) -> tuple[int, ...]:
+) -> tuple[tuple[int, ...], Path]:
     files = {item["path"]: item for item in manifest["files"]}
 
     def copy(relative: str) -> Path:
@@ -73,12 +73,29 @@ def localize(
     if sample.source_format == "CAPTURE_BUNDLE":
         for relative in sorted(files):
             copy(relative)
-        return ()
+        return (), root / "session.json"
     if sample.source_format == "MCAP":
+        from hc_data_platform.lerobot_imports.topic_video_source import (
+            bundle_members,
+            restore_bundle,
+        )
+
         if not sample.source_path.lower().endswith(".mcap"):
             raise ValueError("MCAP sample must reference an MCAP file")
-        copy(sample.source_path)
-        return ()
+        members = bundle_members(sample.source_path, files)
+        if members:
+            for relative in members.values():
+                copy(relative)
+            path = root / sample.source_path
+            session_path = path.parent / "session.json"
+            if session_path.stat().st_size > 16 * 1024**2:
+                raise ValueError("sample session exceeds size limit")
+            session = json.loads(session_path.read_bytes())
+            if session.get("schema_version") == "hc-topic-video/v1":
+                path = restore_bundle(path.parent, root.parent / "restored.mcap")
+        else:
+            path = copy(sample.source_path)
+        return (), path
     import pyarrow.parquet as pq
 
     info = json.loads(copy("meta/info.json").read_text())
@@ -108,7 +125,7 @@ def localize(
             "hc/modalities.json",
         } or relative.startswith("hc/depth/"):
             copy(relative)
-    return indices
+    return indices, root / "meta/info.json"
 
 
 def validate_sample(
@@ -136,11 +153,13 @@ def validate_sample(
     }
     try:
         with TemporaryDirectory(prefix="capture-scheme-sample-") as temporary:
-            root = Path(temporary)
+            workspace = Path(temporary)
+            root = workspace / "original"
+            root.mkdir()
             manifest = browser.manifest(raw)
-            indices = localize(native, raw, manifest, root, sample)
+            indices, path = localize(native, raw, manifest, root, sample)
             if sample.source_format == "LEROBOT_V3":
-                info = json.loads((root / "meta/info.json").read_text())
+                info = json.loads(path.read_text())
                 resolved = with_frequency(document, info["fps"])
                 output = OutputContract.model_validate(resolved["output"])
                 episodes = []
@@ -151,11 +170,11 @@ def validate_sample(
                         evidence.update(result)
                 evidence["validated_episodes"] = episodes
             elif sample.source_format == "CAPTURE_BUNDLE":
-                session = json.loads((root / "session.json").read_text())
+                session = json.loads(path.read_text())
                 if session.get("schema_version") == "hc-topic-video/v1":
                     from hc_data_platform.continuous_recordings.topic_video import restore
 
-                    path = restore(root, root / "decoded-topic-video.mcap")
+                    path = restore(root, workspace / "restored.mcap")
                     frequency = document["output"].get("frequency_hz") or adapter[
                         "configuration"
                     ].get("fps")
@@ -167,7 +186,7 @@ def validate_sample(
                             resolved, sample.source_format, mapping or DeviceMapping()
                         )["configuration"]
                     )
-                    _, decoded = prepare(path, root / "decoded", cfg, preserve_source=True)
+                    _, decoded = prepare(path, workspace / "decoded", cfg, preserve_source=True)
                     evidence.update(
                         validate_mcap_output(
                             OutputContract.model_validate(resolved["output"]), cfg, decoded
@@ -182,7 +201,7 @@ def validate_sample(
                     evidence.update(
                         decode_sample(
                             root,
-                            root / "decoded",
+                            workspace / "decoded",
                             effective_adapter(
                                 resolved, sample.source_format, mapping or DeviceMapping()
                             ),
@@ -190,7 +209,6 @@ def validate_sample(
                         )
                     )
             else:
-                path = root / sample.source_path
                 from hc_data_platform.continuous_recordings.mcap_selection import selected_topics
                 initial_cfg = McapProcessingConfig.model_validate(adapter["configuration"])
                 inventory = inspect(path, selected_topics=selected_topics(initial_cfg))
@@ -219,7 +237,7 @@ def validate_sample(
                     reject("CAPTURE_STRUCTURE_MISMATCH", "深度单位换算必须有明确依据")
                 if output.algorithm not in {"capture-structure/v2", "capture-structure/v3"}:
                     cfg = resolve(cfg, inventory)  # type: ignore[no-untyped-call]
-                _, decoded = prepare(path, root / "decoded", cfg, preserve_source=True)  # type: ignore[no-untyped-call]
+                _, decoded = prepare(path, workspace / "decoded", cfg, preserve_source=True)  # type: ignore[no-untyped-call]
                 evidence.update(
                     inventory=inventory,
                     frame_count=decoded["frames"],

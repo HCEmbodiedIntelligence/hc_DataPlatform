@@ -27,7 +27,7 @@ from hc_data_platform.data_formats.holobrain_depth import DepthProfile, parallel
 from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
 from hc_data_platform.data_formats.video import preview_timescale
 
-from hc_data_platform.storage.local_cache import CacheError, local_cache_for
+from hc_data_platform.storage.local_cache import CacheError, local_cache_for, local_payload_cache_for
 
 from .errors import PackageConflict
 from .models import DataVersionRef, Digest, FileEntry, FrozenModel, canonical, digest
@@ -442,7 +442,7 @@ class EpisodePreviews:
         return key
 
     def _prime(self, package, receipt, info):
-        cache = local_cache_for(self.storage)
+        cache = local_payload_cache_for(self.storage)
         if cache is not None:
             frames = info.get("hc.media_frame_count", receipt.data.frame_count)
             try:
@@ -454,7 +454,7 @@ class EpisodePreviews:
 
     def playback(self, identity, data_version_id, feature):
         """Resolve verified media. Each caller must still obtain its own grant."""
-        cache = local_cache_for(self.storage)
+        cache = local_payload_cache_for(self.storage)
         if cache is not None:
             commit = self.repository.get(identity, data_version_id)
             row = self._row(commit.data, feature)

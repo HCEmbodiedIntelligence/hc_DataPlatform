@@ -306,6 +306,32 @@ def video_qc_inputs(tmp_path, time_base_denominator):
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="FFmpeg runtime is unavailable",
 )
+def test_preserved_video_qc_decodes_selected_frames_on_the_acquisition_clock(tmp_path):
+    processor, request = video_qc_inputs(tmp_path, 90_000)
+    # The last two exposures were acquired after the one-second CFR media duration.
+    request = request.model_copy(update={"end_offset_ns": 1_200_000_000})
+    path = tmp_path / "front.mp4"
+    camera = request.recording_config.cameras[0]
+    frames = [(28, 1_030_000_000), (29, 1_075_000_000)]
+    findings = set()
+    rows = list(processor._video_quality_observations(
+        path, request=request, camera=camera, findings=findings, preserved=frames,
+    ))
+    assert not findings
+    assert [row.timestamp_ns for row in rows] == [
+        int(START.timestamp()) * 1_000_000_000 + offset for _, offset in frames
+    ]
+    list(processor._video_quality_observations(
+        path, request=request, camera=camera, findings=findings,
+        preserved=frames + [(30, 1_100_000_000)],
+    ))
+    assert findings == {"VIDEO_EPISODE_WINDOW_MISSING"}
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg runtime is unavailable",
+)
 def test_real_qc_rejects_video_time_base_mismatch(tmp_path: Path) -> None:
     processor, request = video_qc_inputs(tmp_path, 30)
     result = processor.qc(request)

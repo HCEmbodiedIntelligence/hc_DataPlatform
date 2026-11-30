@@ -309,7 +309,14 @@ def source_receipt(file, raw):
 
 
 def mcap_document(file, members, raw):
+    from .topic_video_source import bundle_members
+
     document = {**source_receipt(file, raw), "processor_version": VERSION}
+    companions = bundle_members(file["path"], members)
+    if companions:
+        document["bundle_members"] = {
+            relative: source_receipt(members[path], raw) for relative, path in companions.items()
+        }
     companion = members.get(str(Path(file["path"]).with_suffix(".takeovers.json")))
     if companion is not None:
         document["takeover_file"] = source_receipt(companion, raw)
@@ -318,6 +325,7 @@ def mcap_document(file, members, raw):
 
 def _registered_identity(entry):
     result = dict(entry)
+    result.pop("projection", None)
     if result.get("verification_key"):
         result["sha256"] = None
     if result.get("takeover_file"):
@@ -592,6 +600,18 @@ def process_file(handler, event, checkpoint):
             parser = VERSION if cfg.get("normalization") else "native-mcap-recording/3"
             if row[8] and row[8].get("effective_adapter", {}).get("parser_version") != parser:
                 raise ValueError("CAPTURE_PARSER_UPGRADE_REQUIRED: select a plan using " + parser)
+            prefix = "/".join(("derived-mcap", *scope, ident))
+            registered = original
+            projection = None
+            if registered.get("bundle_members"):
+                from .topic_video_source import projected_source
+
+                projection = projected_source(
+                    handler.storage, registered, prefix, row[8], McapProcessingConfig.model_validate(cfg), checkpoint
+                )
+                if projection:
+                    registered = {**registered, "projection": projection}
+                    original = projection
             reprocessing = bool(row[8] and row[8].get("reprocessing"))
             if reprocessing:
                 from hc_data_platform.capture_schemes.reprocess import execution_snapshot
@@ -601,6 +621,8 @@ def process_file(handler, event, checkpoint):
                 from .mcap_admission import existing_recording, verified_original
 
                 original = verified_original(handler.storage, original, checkpoint)
+                if not projection:
+                    registered = original
                 duplicate = existing_recording(lock, scope, event.aggregate_id, original, checkpoint)
                 if duplicate:
                     with handler.connections() as db:
@@ -609,19 +631,18 @@ def process_file(handler, event, checkpoint):
                             """UPDATE ingest.mcap_processing_files
                                SET status='FAILED',error=%s,duplicate_of=%s,source_document=%s::jsonb,updated_at=now()
                                WHERE (organization_id,project_id,region_code,processing_id)=(%s,%s,%s,%s)""",
-                            (f"MCAP_DUPLICATE_RECORDING: {duplicate}", duplicate, json.dumps(original), *scope, ident),
+                            (f"MCAP_DUPLICATE_RECORDING: {duplicate}", duplicate, json.dumps(registered), *scope, ident),
                         )
                         sync_source(db, scope, event.aggregate_id)
                         db.commit()
                     return
-                if original.get("sha256") != row[0].get("sha256"):
+                if registered != row[0]:
                     with handler.connections() as db:
                         db.execute(
                             """UPDATE ingest.mcap_processing_files SET source_document=%s::jsonb
                                WHERE (organization_id,project_id,region_code,processing_id)=(%s,%s,%s,%s)""",
-                            (json.dumps(original), *scope, ident),
+                            (json.dumps(registered), *scope, ident),
                         )
-            prefix = "/".join(("derived-mcap", *scope, ident))
             receipt_key = prefix + "/receipt.json"
             uid = uuid5(NAMESPACE_URL, "native-mcap:" + ident)
             if handler.storage.head(receipt_key):
@@ -655,7 +676,7 @@ def process_file(handler, event, checkpoint):
                 ):
                     started_read = perf_counter()
                     root = Path(temporary)
-                    takeover_times = None
+                    takeover_times = original.get("bundle_takeovers")
                     companion = original.get("takeover_file")
                     if companion:
                         from hc_data_platform.continuous_recordings.takeovers import parse_takeovers
@@ -730,6 +751,10 @@ def process_file(handler, event, checkpoint):
                         robot_id=robot,
                         dataset_id=dataset,
                     )
+                    if projection:
+                        provenance.update(
+                            source_format="hc-topic-video/v1", bundle_members=registered["bundle_members"]
+                        )
                     from hc_data_platform.episode_store.selected_cache import freeze_selection
                     freeze_selection(provenance, prefix)
                     (output / "mcap-provenance.json").write_text(json.dumps(provenance))
@@ -860,7 +885,7 @@ def process_file(handler, event, checkpoint):
                     WHERE organization_id=%s AND project_id=%s
                     AND region_code=%s
                     AND processing_id=%s""",
-                    (recorded.command.recording_id, json.dumps(original), *scope, ident),
+                    (recorded.command.recording_id, json.dumps(registered if projection else original), *scope, ident),
                 )
                 sync_source(cursor, scope, event.aggregate_id)
                 db.commit()
