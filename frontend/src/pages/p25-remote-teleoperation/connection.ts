@@ -44,6 +44,74 @@ function pause(ms: number, signal: AbortSignal) {
   });
 }
 
+export function sessionIceConfiguration(
+  servers: Schema["IceServer"][],
+  relayOnly: boolean,
+): RTCConfiguration {
+  const signed = servers.map((s) => ({
+    urls: s.urls,
+    username: s.username ?? undefined,
+    credential: s.credential ?? undefined,
+  }));
+  if (!relayOnly) return { iceTransportPolicy: "all", iceServers: signed };
+  const turn = signed.filter((s) => /^turns?:/i.test(s.urls));
+  const tcp = turn.filter(
+    (s) => /^turns:/i.test(s.urls) || /[?&]transport=tcp(?:&|$)/i.test(s.urls),
+  );
+  if (!turn.length) throw new Error("平台未签发本次会话的 TURN 配置");
+  return {
+    bundlePolicy: "max-bundle",
+    iceTransportPolicy: "relay",
+    iceServers: tcp.length ? tcp : turn,
+  };
+}
+
+// All three video sections and SCTP use the same ICE transport in max-bundle
+// mode. Send a non-trickle offer as soon as its BUNDLE tag contains a relay.
+function hasBundleRelay(sdp: string) {
+  const [header, ...media] = sdp.split(/^m=/m);
+  const tag = /^a=group:BUNDLE ([^\s]+)/m.exec(header ?? "")?.[1];
+  if (!tag) return false;
+  return media.some(
+    (section) =>
+      /^a=mid:([^\s]+)/m.exec(section)?.[1] === tag &&
+      /^a=candidate:[^\r\n]* typ relay(?: |\r?$)/m.test(section),
+  );
+}
+
+export async function gatherOffer(
+  pc: RTCPeerConnection,
+  relayOnly: boolean,
+  signal: AbortSignal,
+  renew: () => Promise<unknown>,
+  allocationErrors: Set<number> = new Set(),
+) {
+  const start = performance.now();
+  let renewed = start;
+  for (;;) {
+    signal.throwIfAborted();
+    const sdp = pc.localDescription?.sdp;
+    const complete = pc.iceGatheringState === "complete";
+    if (sdp && (relayOnly ? hasBundleRelay(sdp) : complete)) return sdp;
+    const now = performance.now();
+    if (complete || now - start >= (relayOnly ? 16000 : 9000))
+      throw new Error(
+        relayOnly
+          ? "未能从平台 TURN 获取中继候选，请检查工位到 TURN 的连接" +
+            (allocationErrors.size
+              ? "（ICE " + [...allocationErrors].join(", ") + "）"
+              : "")
+          : "本机 ICE 候选收集超时",
+      );
+    if (now - renewed >= 5000) {
+      await renew();
+      renewed = performance.now();
+    } else {
+      await pause(60, signal);
+    }
+  }
+}
+
 export async function connectRobot(
   org: string,
   robot: string,
@@ -94,14 +162,12 @@ export async function connectRobot(
     active.throwIfAborted();
     assignedSession?.(id);
     const path = `${root}/${id}/sync`;
-    pc = new RTCPeerConnection({
-      iceTransportPolicy: desktop?.pico?.relayOnly ? "relay" : "all",
-      iceServers: (assigned.ice_servers ?? []).map((s) => ({
-        urls: s.urls,
-        username: s.username ?? undefined,
-        credential: s.credential ?? undefined,
-      })),
-    });
+    const relayOnly = desktop?.pico?.relayOnly === true;
+    pc = new RTCPeerConnection(
+      sessionIceConfiguration(assigned.ice_servers ?? [], relayOnly),
+    );
+    const allocationErrors = new Set<number>();
+    pc.onicecandidateerror = (event) => allocationErrors.add(event.errorCode);
     const cameraIds = desktop?.pico ? cameras : ["head"];
     const slots = cameraIds.map(() =>
       pc!.addTransceiver("video", { direction: "recvonly" }),
@@ -184,11 +250,22 @@ export async function connectRobot(
       });
     }
     active.throwIfAborted();
+    if (relayOnly) report("正在从平台 TURN 获取中继候选");
     await pc.setLocalDescription(await pc.createOffer());
-    const gathering = AbortSignal.any([active, AbortSignal.timeout(9000)]);
-    while (pc.iceGatheringState !== "complete") await pause(80, gathering);
-    let offer = pc.localDescription?.sdp;
-    if (!offer) throw new Error("本机未能生成 WebRTC 描述");
+    let offer: string | undefined = await gatherOffer(
+      pc,
+      relayOnly,
+      active,
+      () =>
+        api(
+          org,
+          path,
+          "POST",
+          {},
+          AbortSignal.any([active, AbortSignal.timeout(6000)]),
+        ),
+      allocationErrors,
+    );
     const deadline = performance.now() + 30000;
     while (!active.aborted) {
       const state = await api<Schema["OperatorState"]>(
