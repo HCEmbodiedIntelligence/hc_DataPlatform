@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
 import { createServer } from "vite";
 
+// Optionally exercise the strict WAN policy with a loopback TURN fixture.
+const relayPort = process.env.HC_TEST_TURN_PORT;
+const relay = relayPort
+  ? {
+      urls: "turn:127.0.0.1:" + relayPort + "?transport=tcp",
+      username: "fixture",
+      credential: process.env.HC_TEST_TURN_CREDENTIAL,
+    }
+  : null;
 const server = await createServer({
   configFile: false,
   appType: "custom",
@@ -23,24 +32,40 @@ try {
   );
   await page.goto(origin + "test");
   await page.evaluate(async () => {
-    const {default: styles} = await import("/src/pages/p25-remote-teleoperation/styles.module.css");
+    const { default: styles } = await import(
+      "/src/pages/p25-remote-teleoperation/styles.module.css"
+    );
     const player = document.createElement("video");
     player.className = styles.player;
     document.body.append(player);
-    if (getComputedStyle(player).display !== "block") throw new Error("desktop player is not visible");
+    if (getComputedStyle(player).display !== "block")
+      throw new Error("desktop player is not visible");
     player.hidden = true;
-    if (player.getClientRects().length) throw new Error("native PICO player occupied screen space");
+    if (player.getClientRects().length)
+      throw new Error("native PICO player occupied screen space");
     player.remove();
   });
-  const result = await page.evaluate(async () => {
+  const result = await page.evaluate(async (relay) => {
     const { picoVideo, cameras, selectedRoute } = await import(
       "/src/pages/p25-remote-teleoperation/pico-video.ts"
     );
     const grant = "regression",
       binding = "binding",
       session = "one";
-    const robot = new RTCPeerConnection(),
-      workstation = new RTCPeerConnection();
+    const { sessionIceConfiguration } = await import(
+      "/src/pages/p25-remote-teleoperation/connection.ts"
+    );
+    const { workstationSdp, watchWorkstationRelay } = await import(
+      "/src/pages/p25-remote-teleoperation/workstation-relay.ts"
+    );
+    const config = relay ? sessionIceConfiguration([relay], "workstation") : {};
+    const robot = new RTCPeerConnection(config),
+      workstation = new RTCPeerConnection(config);
+    const received = new Set();
+    robot.ondatachannel = ({ channel }) => {
+      channel.onmessage = ({ data }) =>
+        received.add(channel.label + ":" + data);
+    };
     const headsets = new Map(),
       videos = new Map(),
       sources = new Map();
@@ -126,9 +151,14 @@ try {
         sources.set(cameras[slots.indexOf(transceiver)], track);
         addVideo(track);
       };
-      await robot.setRemoteDescription(
-        await local(workstation, await workstation.createOffer()),
-      );
+      const motion = workstation.createDataChannel("vr-control.v1", {
+        ordered: false,
+        maxRetransmits: 0,
+      });
+      const operator = workstation.createDataChannel("hc-operator.v1");
+      const offer = await local(workstation, await workstation.createOffer());
+      if (relay) offer.sdp = workstationSdp(offer.sdp, "offer");
+      await robot.setRemoteDescription(offer);
       for (const [index, slot] of robot.getTransceivers().entries()) {
         const canvas = document.createElement("canvas");
         canvas.width = 96;
@@ -148,8 +178,39 @@ try {
         await slot.sender.replaceTrack(track);
         slot.direction = "sendonly";
       }
-      await workstation.setRemoteDescription(
-        await local(robot, await robot.createAnswer()),
+      const answer = await local(robot, await robot.createAnswer());
+      if (relay) {
+        answer.sdp = workstationSdp(
+          answer.sdp.replace(/^m=/m, "a=x-hc-turn:relay-tcp-v1\r\nm="),
+          "answer",
+        );
+      }
+      await workstation.setRemoteDescription(answer);
+      if (relay) {
+        let routed = false;
+        watchWorkstationRelay(
+          workstation,
+          life.signal,
+          () => {
+            routed = true;
+          },
+          (e) => {
+            failure = e;
+          },
+        );
+        await wait(() => routed, "verified WAN relay pair");
+      }
+      await wait(
+        () => motion.readyState === "open" && operator.readyState === "open",
+        "WAN data channels",
+      );
+      motion.send("sample");
+      operator.send("observe");
+      await wait(
+        () =>
+          received.has("vr-control.v1:sample") &&
+          received.has("hc-operator.v1:observe"),
+        "WAN data receipts",
       );
       await wait(
         () =>
@@ -206,7 +267,13 @@ try {
       await wait(() => !ready(), "loss of wrist video clears readiness", 15000);
       life.abort();
       await wait(() => stopped, "stop binding");
-      return { route, decoded, stopped, readyAfterDisconnect: ready() };
+      return {
+        route,
+        decoded,
+        received: [...received],
+        stopped,
+        readyAfterDisconnect: ready(),
+      };
     } finally {
       life.abort();
       for (const t of painters) clearInterval(t);
@@ -216,8 +283,8 @@ try {
       workstation.close();
       window.fetch = actualFetch;
     }
-  });
-  assert.match(result.route, /host\/host/);
+  }, relay);
+  assert.match(result.route, relay ? /relay\/relay · tcp/ : /host\/host/);
   assert.equal(result.readyAfterDisconnect, false);
   assert.equal(result.stopped, true);
   console.log(JSON.stringify(result));

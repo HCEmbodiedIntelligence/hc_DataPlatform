@@ -32,7 +32,6 @@ function Workspace({
     "desktop",
   );
   const usesPico = mode === "pico" || mode === "workstation";
-  const [relayOnly, setRelayOnly] = useState(false);
   const [videoInfo, setVideoInfo] = useState<VideoDiagnostics | null>(null);
   const project = useShellStore((s) => s.scope?.projectId ?? "");
   const lastRobotKey =
@@ -138,7 +137,6 @@ function Workspace({
                         ? ("native" as const)
                         : ("workstation" as const),
                     grant: workstationGrant(JSON.stringify([actor, org])),
-                    relayOnly: mode === "pico" || relayOnly,
                     report: setVideoInfo,
                   }
                 : undefined,
@@ -223,15 +221,7 @@ function Workspace({
         </Button>
       </Flex>
       {mode === "workstation" && (
-        <label>
-          <input
-            type="checkbox"
-            checked={relayOnly}
-            disabled={!!robot}
-            onChange={(e) => setRelayOnly(e.target.checked)}
-          />{" "}
-          仅使用 TURN 中继
-        </label>
+        <span>机器人与工位之间的视频、手柄均经平台 TURN 中继</span>
       )}
       {mode !== "vr" && (
         <Card

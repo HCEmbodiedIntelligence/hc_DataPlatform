@@ -202,7 +202,6 @@ try {
           pico: {
             path: "workstation",
             grant: "",
-            relayOnly: false,
             report() {},
           },
           operator(a, r, e, text) {

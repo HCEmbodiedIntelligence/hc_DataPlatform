@@ -20,19 +20,19 @@ it("uses the signed TCP allocation for strict relay and preserves ordinary ICE",
     username: "tcp",
     credential: "b",
   };
-  expect(sessionIceConfiguration([udp, tcp], true)).toEqual({
+  expect(sessionIceConfiguration([udp, tcp], "relay")).toEqual({
     bundlePolicy: "max-bundle",
     iceTransportPolicy: "relay",
     iceServers: [tcp],
   });
-  expect(sessionIceConfiguration([udp, tcp], false).iceServers).toEqual([
+  expect(sessionIceConfiguration([udp, tcp], "ordinary").iceServers).toEqual([
     udp,
     tcp,
   ]);
-  expect(sessionIceConfiguration([udp], true).iceServers).toEqual([udp]);
-  expect(() => sessionIceConfiguration([{ urls: "stun:test" }], true)).toThrow(
-    "TURN",
-  );
+  expect(sessionIceConfiguration([udp], "relay").iceServers).toEqual([udp]);
+  expect(() =>
+    sessionIceConfiguration([{ urls: "stun:test" }], "relay"),
+  ).toThrow("TURN");
 });
 
 it("publishes the BUNDLE relay before gathering completes and renews the reservation while waiting", async () => {

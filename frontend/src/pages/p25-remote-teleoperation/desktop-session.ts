@@ -17,7 +17,6 @@ export interface DesktopInput {
   pico?: {
     path: "native" | "workstation";
     grant: string;
-    relayOnly: boolean;
     report(value: VideoDiagnostics): void;
   };
   latest(): LocalState | null;

@@ -1,4 +1,5 @@
 import { cameras, picoVideo } from "./pico-video";
+import { workstationSdp, watchWorkstationRelay } from "./workstation-relay";
 import { signalPico } from "./pico-signaling";
 import type { DesktopInput } from "./desktop-session";
 import { request, type RequestMethod } from "../../shared/api/http-client";
@@ -47,14 +48,31 @@ function pause(ms: number, signal: AbortSignal) {
 
 export function sessionIceConfiguration(
   servers: Schema["IceServer"][],
-  relayOnly: boolean,
+  mode: "ordinary" | "relay" | "workstation",
 ): RTCConfiguration {
   const signed = servers.map((s) => ({
     urls: s.urls,
     username: s.username ?? undefined,
     credential: s.credential ?? undefined,
   }));
-  if (!relayOnly) return { iceTransportPolicy: "all", iceServers: signed };
+  if (mode === "ordinary")
+    return { iceTransportPolicy: "all", iceServers: signed };
+  if (mode === "workstation") {
+    const tcp = signed.filter(
+      (s) =>
+        s.username &&
+        s.credential &&
+        /^(?:turns:[^?]+(?:\?transport=tcp)?|turn:[^?]+\?transport=tcp)$/i.test(
+          s.urls,
+        ),
+    );
+    if (!tcp.length) throw new Error("平台未签发可用的 TURN/TCP 临时凭据");
+    return {
+      bundlePolicy: "max-bundle",
+      iceTransportPolicy: "relay",
+      iceServers: tcp,
+    };
+  }
   const turn = signed.filter((s) => /^turns?:/i.test(s.urls));
   const tcp = turn.filter(
     (s) => /^turns:/i.test(s.urls) || /[?&]transport=tcp(?:&|$)/i.test(s.urls),
@@ -163,9 +181,13 @@ export async function connectRobot(
     active.throwIfAborted();
     assignedSession?.(id);
     const path = `${root}/${id}/sync`;
-    const relayOnly = desktop?.pico?.relayOnly === true;
+    const workstation = desktop?.pico?.path === "workstation";
+    const relayOnly = !!desktop?.pico;
     pc = new RTCPeerConnection(
-      sessionIceConfiguration(assigned.ice_servers ?? [], relayOnly),
+      sessionIceConfiguration(
+        assigned.ice_servers ?? [],
+        workstation ? "workstation" : relayOnly ? "relay" : "ordinary",
+      ),
     );
     const allocationErrors = new Set<number>();
     pc.onicecandidateerror = (event) => allocationErrors.add(event.errorCode);
@@ -200,15 +222,17 @@ export async function connectRobot(
       )
         fail("机器人网络连接已中断");
     };
+    const showHead = (track: MediaStreamTrack) => {
+      video.srcObject = new MediaStream([track]);
+      void video.play().catch(() => fail("无法播放机器人视频"));
+    };
     pc.ontrack = ({ track, transceiver }) => {
       if (track.kind !== "video") return;
       track.onended = () => fail("机器人视频轨已结束");
       const camera = cameraIds[slots.indexOf(transceiver)];
       if (!camera) return;
       sources.set(camera, track);
-      if (camera !== "head") return;
-      video.srcObject = new MediaStream([track]);
-      void video.play().catch(() => fail("无法播放机器人视频"));
+      if (camera === "head" && !workstation) showHead(track);
     };
     if (desktop) {
       const { startDesktop } = await import("./desktop-session");
@@ -278,6 +302,7 @@ export async function connectRobot(
         ),
       allocationErrors,
     );
+    if (workstation) offer = workstationSdp(offer, "offer");
     const deadline = performance.now() + 30000;
     while (!active.aborted) {
       const state = await api<Schema["OperatorState"]>(
@@ -290,7 +315,12 @@ export async function connectRobot(
       active.throwIfAborted();
       offer = undefined;
       if (state.answer && !pc.remoteDescription) {
-        await pc.setRemoteDescription({ type: "answer", sdp: state.answer });
+        await pc.setRemoteDescription({
+          type: "answer",
+          sdp: workstation
+            ? workstationSdp(state.answer, "answer")
+            : state.answer,
+        });
         active.throwIfAborted();
         if (desktop?.pico && !native) {
           if (
@@ -300,19 +330,32 @@ export async function connectRobot(
             throw new Error(
               "机器人未返回头部和双腕三路视频，请检查设备视频配置",
             );
-          headsetReady = picoVideo(
-            id,
-            desktop.pico.grant,
-            pc,
-            sources,
+          const peer = pc,
+            session = id,
+            pico = desktop.pico;
+          watchWorkstationRelay(
+            peer,
             active,
-            desktop.pico.report,
+            () => {
+              showHead(sources.get("head")!);
+              headsetReady = picoVideo(
+                session,
+                pico.grant,
+                peer,
+                sources,
+                active,
+                pico.report,
+                fail,
+              );
+            },
             fail,
           );
         }
       }
       const connected =
-        pc.connectionState === "connected" && channel.readyState === "open";
+        pc.connectionState === "connected" &&
+        channel.readyState === "open" &&
+        (!workstation || !!headsetReady);
       report(connected ? "已连接" : "等待机器人建立通道");
       if (!connected && performance.now() > deadline)
         throw new Error("机器人连接超时，请检查网络和 ICE 配置");
