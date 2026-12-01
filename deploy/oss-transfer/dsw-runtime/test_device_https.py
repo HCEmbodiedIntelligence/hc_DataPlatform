@@ -57,6 +57,8 @@ def openssl(*args, cwd):
 
 
 class GatewayTest(unittest.TestCase):
+    host = HOST
+    san = "DNS:" + HOST
     @classmethod
     def setUpClass(cls):
         cls.nginx = os.environ.get("NGINX") or shutil.which("nginx")
@@ -65,6 +67,7 @@ class GatewayTest(unittest.TestCase):
         temp = TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.root = Path(temp.name)
+        cls.authority = f"[{cls.host}]" if ":" in cls.host else cls.host
         openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                 "-subj", "/CN=Device gateway test CA", "-out", "ca.pem", "-keyout", "ca.key",
                 "-addext", "basicConstraints=critical,CA:TRUE", cwd=cls.root)
@@ -74,10 +77,10 @@ class GatewayTest(unittest.TestCase):
                                                 "keyUsage=critical,keyCertSign,cRLSign\n")
         openssl("x509", "-req", "-in", "issuer.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
                 "-CAcreateserial", "-days", "1", "-extfile", "ca-extensions", "-out", "issuer.pem", cwd=cls.root)
-        openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + HOST,
+        openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + cls.host,
                 "-out", "leaf.csr", "-keyout", "leaf.key", cwd=cls.root)
         (cls.root / "extensions").write_text(
-            "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:" + HOST + "\n"
+            "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=" + cls.san + "\n"
         )
         openssl("x509", "-req", "-in", "leaf.csr", "-CA", "issuer.pem", "-CAkey", "issuer.key",
                 "-CAcreateserial", "-days", "1", "-extfile", "extensions", "-out", "leaf.pem", cwd=cls.root)
@@ -90,7 +93,7 @@ class GatewayTest(unittest.TestCase):
             probe.bind(("127.0.0.1", 0))
             cls.port = probe.getsockname()[1]
         cls.cli = [
-            sys.executable, str(SCRIPT), "--hostname", HOST, "--port", str(cls.port),
+            sys.executable, str(SCRIPT), "--hostname", cls.host, "--port", str(cls.port),
             "--fullchain", str(cls.root / "fullchain.pem"), "--key", str(cls.root / "leaf.key"),
             "--ca-file", str(cls.root / "ca.pem"),
         ]
@@ -127,8 +130,8 @@ class GatewayTest(unittest.TestCase):
             cls.proc.terminate()
         cls.proc.wait(timeout=5)
 
-    def request(self, method, path, body=b"", headers=None, hostname=HOST):
-        conn = LoopbackHTTPS(hostname, self.port, timeout=3, context=self.trust)
+    def request(self, method, path, body=b"", headers=None, hostname=None):
+        conn = LoopbackHTTPS(hostname or self.host, self.port, timeout=3, context=self.trust)
         try:
             conn.request(method, path, body, headers or {})
             response = conn.getresponse()
@@ -166,6 +169,7 @@ class GatewayTest(unittest.TestCase):
             ("PUT", REDEEM, 405), ("OPTIONS", SYNC, 405), ("GET", ME + "/", 404),
             ("GET", ME + "?query=fixture", 404), ("GET", "/api/v1/robot-ingest/tasks", 404),
             ("GET", "/health/ready", 404), ("GET", "/", 404),
+            ("GET", "/api/v1/robot-ingest/private/../me", 404), ("GET", "/api/v1//robot-ingest/me", 404),
         ]:
             with self.subTest(method=method, path=path):
                 self.assertEqual(self.request(method, path)[0], expected)
@@ -173,6 +177,27 @@ class GatewayTest(unittest.TestCase):
         with self.assertRaises(ssl.SSLCertVerificationError):
             self.request("GET", ME, hostname="other.example.test")
         self.assertEqual(len(self.backend.calls), count)
+
+    def raw_status(self, sni, request_target, host=None):
+        # Trust the test chain; isolate the gateway's own SNI and Host decisions.
+        context = ssl.create_default_context(cafile=str(self.root / "ca.pem"))
+        context.check_hostname = False
+        with socket.create_connection(("127.0.0.1", self.port), timeout=3) as sock:
+            with context.wrap_socket(sock, server_hostname=sni) as tls:
+                fields = [f"GET {request_target} HTTP/1.0", "Authorization: " + AUTH]
+                if host is not None:
+                    fields.append("Host: " + host)
+                tls.sendall(("\r\n".join(fields) + "\r\n\r\n").encode("ascii"))
+                with tls.makefile("rb") as response:
+                    return int(response.readline().split()[1])
+
+    def test_wrong_sni_never_proxies(self):
+        count = len(self.backend.calls)
+        self.assertEqual(self.raw_status("other.example.test", ME, self.authority), 421)
+        self.assertEqual(len(self.backend.calls), count)
+
+    def test_sni_optional_only_for_an_ip(self):
+        self.assertEqual(self.raw_status(None, ME, self.authority), 421)
 
     def test_mismatched_private_key_rejected_by_nginx(self):
         path = self.root / "bad-key.conf"
@@ -186,6 +211,44 @@ class GatewayTest(unittest.TestCase):
             rejection = subprocess.run(args, capture_output=True)
             self.assertNotEqual(rejection.returncode, 0)
             self.assertEqual(rejection.stdout, b"")
+
+
+class IPGatewayTest(GatewayTest):
+    # A documentation address in the certificate/Host; all sockets stay on loopback.
+    host = "192.0.2.42"
+    san = "IP:" + host
+
+    def test_sni_optional_only_for_an_ip(self):
+        self.assertEqual(self.raw_status(None, ME, self.authority), 200)
+        self.assertEqual(self.raw_status(None, ME, f"{self.authority}:{self.port}"), 200)
+        # Normal Python HTTPS verifies the IP SAN without sending a DNS SNI.
+        self.assertEqual(self.request("GET", ME, headers={"Authorization": AUTH})[0], 200)
+        count = len(self.backend.calls)
+        for target, host in ((ME, None), (ME, "192.0.2.43"), (ME, "192.0.2.42.example.test"),
+                             ("https://" + self.authority + ME, "other.example.test")):
+            with self.subTest(target=target, host=host):
+                self.assertEqual(self.raw_status(None, target, host), 421)
+        self.assertEqual(len(self.backend.calls), count)
+
+    def test_matching_ip_san_required_even_when_cn_matches(self):
+        for name, extension in (("absent", ""), ("dns", "DNS:" + self.host), ("other-ip", "IP:192.0.2.43")):
+            with self.subTest(san=extension):
+                ext = self.root / (name + ".ext")
+                ext.write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n" +
+                               ("subjectAltName=" + extension + "\n" if extension else ""))
+                leaf = self.root / (name + ".pem")
+                openssl("x509", "-req", "-in", "leaf.csr", "-CA", "issuer.pem", "-CAkey", "issuer.key",
+                        "-CAcreateserial", "-days", "1", "-extfile", str(ext), "-out", str(leaf), cwd=self.root)
+                with leaf.open("ab") as stream:
+                    stream.write((self.root / "issuer.pem").read_bytes())
+                result = subprocess.run(self.cli + ["--fullchain", str(leaf)], capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+
+
+class IPv6GatewayTest(IPGatewayTest):
+    host = "2001:db8::42"
+    san = "IP:" + host
 
 
 if __name__ == "__main__":
