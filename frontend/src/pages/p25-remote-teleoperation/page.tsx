@@ -42,6 +42,7 @@ function Workspace({
   );
   const [session, setSession] = useState("");
   const latest = useRef<LocalState | null>(null);
+  const [sampleUpdates] = useState(() => new EventTarget());
   const player = useRef<HTMLVideoElement>(null);
   const controls = useRef<OperatorControls | null>(null);
   const [operator, setOperator] = useState({
@@ -142,6 +143,7 @@ function Workspace({
                   }
                 : undefined,
               latest: () => latest.current,
+              sampleUpdates,
               operator: onOperator,
             }
           : undefined;
@@ -184,7 +186,11 @@ function Workspace({
         description="连接本机输入设备，选择机器人和观看方式。"
       />
       {actor && org && (
-        <WorkstationCard scope={JSON.stringify([actor, org])} latest={latest} />
+        <WorkstationCard
+          scope={JSON.stringify([actor, org])}
+          latest={latest}
+          sampleUpdates={sampleUpdates}
+        />
       )}
       <Flex gap={8} aria-label="观看方式">
         <Button

@@ -1,5 +1,22 @@
 import type { DesktopInput } from "./desktop-session";
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const stopReasons: Record<string, string> = {
+  "input clock proof unavailable": "还未获得输入时钟回执，请稍后重新使能",
+  "input clock proof expired": "输入时钟回执已过期",
+  "input clock ahead of receiver": "输入时钟超出机器人校验范围",
+  "inconsistent input clock": "输入时钟校验不一致",
+  "first input watchdog": "使能后未在时限内收到首个有效输入",
+  "input stream watchdog": "输入流超过停用时限",
+  "operator disabled": "操作端已停用",
+  "watchdog or local control interlock": "输入看门狗超时或机器人本地互锁断开",
+  "input watchdog": "输入看门狗超时",
+  "input latency exceeds budget": "输入时延超过预算",
+  "device not ready": "设备互锁尚未就绪",
+  "reconnect after an enable with no input": "上次使能后未收到输入，请重新连接",
+  "local control interlock": "机器人本地互锁断开",
+};
+
 export function createOperatorGate(
   pc: RTCPeerConnection,
   session: string,
@@ -7,15 +24,17 @@ export function createOperatorGate(
   life: AbortSignal,
   inputs: () => { valid: boolean; released: boolean },
   report: DesktopInput["operator"],
+  onEnabled?: (enableId: string | undefined, acknowledgedAt: number) => void,
 ) {
   const events = pc.createDataChannel("hc-operator.v1");
-  let compatible = false,
+  let boundedTiming = false,
+    compatible = false,
     enabled = false,
     pending = "",
     deadline = 0;
   let message = "仅预览：等待机器人确认控制协议",
     previous = "";
-  const send = (type: string, id: string) => {
+  const send = (type: string, id: string, extra?: object) => {
     if (events.readyState === "open")
       events.send(
         JSON.stringify({
@@ -24,6 +43,7 @@ export function createOperatorGate(
           type,
           request_id: id,
           input_profile: profile,
+          ...extra,
         }),
       );
   };
@@ -65,7 +85,12 @@ export function createOperatorGate(
     }
     return enabled && ready();
   };
-  events.onopen = () => send("hello", crypto.randomUUID());
+  events.onopen = () =>
+    send(
+      "hello",
+      crypto.randomUUID(),
+      onEnabled ? { input_timing: "bounded-v1" } : undefined,
+    );
   events.onmessage = ({ data }) => {
     if (life.aborted || typeof data !== "string" || data.length > 4096) return;
     let r;
@@ -77,16 +102,39 @@ export function createOperatorGate(
     if (!r || r.version !== 1 || r.session_id !== session) return;
     if (r.type === "ready" && r.input_profile === profile) {
       if (!compatible) message = "已就绪，确认设备和画面后可使能";
+      boundedTiming = !!onEnabled && r.input_timing === "bounded-v1";
       compatible = true;
+    } else if (r.type === "clock_probe") {
+      if (
+        boundedTiming &&
+        r.input_profile === profile &&
+        typeof r.request_id === "string" &&
+        uuid.test(r.request_id)
+      )
+        send("clock_reply", r.request_id, { time_ms: performance.now() });
+      return;
     } else if (r.type === "disabled") {
       pending = "";
       enabled = false;
-      message = "机器人已停用";
+      const reason =
+        typeof r.reason === "string" ? r.reason.trim().slice(0, 160) : "";
+      message = reason
+        ? "机器人已停用 · " + (stopReasons[reason] ?? reason)
+        : "机器人已停用";
     } else if (r.type === "enabled" && pending && r.request_id === pending) {
-      if (ready() && inputs().released && performance.now() < deadline) {
+      const acknowledgedAt = performance.now();
+      if (
+        boundedTiming &&
+        (typeof r.enable_id !== "string" || !uuid.test(r.enable_id))
+      ) {
+        disable();
+        message = "机器人使能回执缺少有效的使能标识";
+      } else if (ready() && inputs().released && acknowledgedAt < deadline) {
         pending = "";
         enabled = true;
         message = "机器人已使能";
+        // The receiver's watchdog is already running when its ACK arrives.
+        onEnabled?.(boundedTiming ? r.enable_id : undefined, acknowledgedAt);
       } else disable();
     }
     tick();

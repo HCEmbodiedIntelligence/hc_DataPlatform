@@ -12,9 +12,11 @@ import styles from "./styles.module.css";
 export function WorkstationCard({
   scope,
   latest,
+  sampleUpdates,
 }: {
   scope: string;
   latest: RefObject<LocalState | null>;
+  sampleUpdates: EventTarget;
 }) {
   const [code, setCode] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -39,6 +41,7 @@ export function WorkstationCard({
     const connect = () =>
       void readWorkstation(scope, controller.signal, (next) => {
         latest.current = next;
+        sampleUpdates.dispatchEvent(new Event("sample"));
         if (performance.now() - lastPaint > 100 || !lastPaint) {
           lastPaint = performance.now();
           setSample(next);
@@ -66,7 +69,7 @@ export function WorkstationCard({
       window.clearInterval(poll);
       latest.current = null;
     };
-  }, [scope, attempt, latest]);
+  }, [scope, attempt, latest, sampleUpdates]);
 
   const frame = freshSample(sample);
   const hand = (side: "left" | "right") =>

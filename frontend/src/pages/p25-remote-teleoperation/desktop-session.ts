@@ -1,7 +1,12 @@
 import type { VideoDiagnostics } from "./pico-video";
 import { createOperatorGate } from "./operator-gate";
 import type { DeviceStatus } from "./vr-view";
-import { freshSample, type LocalState, type Sample } from "./workstation";
+import {
+  freshSample,
+  sampleCaptureTime,
+  type LocalState,
+  type Sample,
+} from "./workstation";
 
 export interface OperatorControls {
   enable(): void;
@@ -16,6 +21,7 @@ export interface DesktopInput {
     report(value: VideoDiagnostics): void;
   };
   latest(): LocalState | null;
+  sampleUpdates?: EventTarget;
   operator(
     controls: OperatorControls | null,
     ready: boolean,
@@ -24,7 +30,13 @@ export interface DesktopInput {
   ): void;
 }
 
-export function asControlSample(frame: Sample, session: string, seq: number) {
+export function asControlSample(
+  frame: Sample,
+  session: string,
+  seq: number,
+  timeMs: number,
+  enableId?: string,
+) {
   const pose = (key: keyof Sample["poses"]) => ({
     position: frame.poses[key].position,
     orientation: frame.poses[key].quaternion,
@@ -33,7 +45,8 @@ export function asControlSample(frame: Sample, session: string, seq: number) {
     version: 1,
     session_id: session,
     seq,
-    time_ms: performance.now(),
+    time_ms: timeMs,
+    ...(enableId && { enable_id: enableId }),
     head: pose("head"),
     controllers: (["left", "right"] as const).map((hand) => {
       const input = frame.inputs[hand];
@@ -81,8 +94,8 @@ export function startDesktop(
     input.pico?.path === "native"
       ? headsetReady()
       : performance.now() - lastVideo < 500 && headsetReady();
-  const sample = () => {
-    const state = freshSample(input.latest());
+  const sample = (view = input.latest()) => {
+    const state = freshSample(view);
     return !document.hidden &&
       videoReady() &&
       motion.readyState === "open" &&
@@ -92,6 +105,22 @@ export function startDesktop(
       state.tracking.right
       ? state
       : null;
+  };
+  let enableId: string | undefined;
+  let acceptedAfter = -Infinity;
+  const sendLatest = () => {
+    const view = input.latest();
+    const frame = sample(view);
+    if (!frame || motion.bufferedAmount !== 0 || lastInput === frame.sequence)
+      return;
+    const capturedAt = sampleCaptureTime(view);
+    if (capturedAt === null || capturedAt < acceptedAfter) return;
+    motion.send(
+      JSON.stringify(
+        asControlSample(frame, session, ++seq, capturedAt, enableId),
+      ),
+    );
+    lastInput = frame.sequence;
   };
   const gate = createOperatorGate(
     pc,
@@ -107,35 +136,41 @@ export function startDesktop(
       };
     },
     input.operator,
+    (id, acknowledgedAt) => {
+      enableId = id;
+      acceptedAfter = id ? acknowledgedAt : -Infinity;
+      if (id) {
+        // A new permission may consume only new input received after its ACK.
+        lastInput = input.latest()?.frame?.sequence ?? lastInput;
+      } else {
+        sendLatest();
+      }
+    },
   );
   const visibility = () => {
     if (document.hidden) gate.pause();
   };
   document.addEventListener("visibilitychange", visibility);
   const tick = () => {
-    const frame = sample(),
-      fresh = videoReady(),
+    const fresh = videoReady(),
       open = motion.readyState === "open";
-    if (
-      gate.tick() &&
-      frame &&
-      motion.bufferedAmount === 0 &&
-      lastInput !== frame.sequence
-    ) {
-      lastInput = frame.sequence;
-      motion.send(JSON.stringify(asControlSample(frame, session, ++seq)));
-    }
+    if (gate.tick() && !input.sampleUpdates) sendLatest();
     const flags = JSON.stringify([fresh, open]);
     if (flags !== lastReport) {
       lastReport = flags;
       status({ video: fresh, control: open, inputs: [] });
     }
   };
+  const onSample = () => {
+    if (gate.tick()) sendLatest();
+  };
+  input.sampleUpdates?.addEventListener("sample", onSample);
   const timer = window.setInterval(tick, 16);
   life.addEventListener(
     "abort",
     () => {
       clearInterval(timer);
+      input.sampleUpdates?.removeEventListener("sample", onSample);
       document.removeEventListener("visibilitychange", visibility);
       if (callback !== undefined) video.cancelVideoFrameCallback(callback);
     },

@@ -128,6 +128,27 @@ export function freshSample(
     : null;
 }
 
+/** Earliest plausible Windows receipt time on the browser's monotonic clock.
+ * The bridge rounds receive age and wall time to ms. Account for that rounding
+ * and Date.now precision before comparing with an ACK or the device's bounds.
+ */
+export function sampleCaptureTime(
+  state: LocalState | null,
+  monotonicNow = performance.now(),
+  wallNow = Date.now(),
+): number | null {
+  if (
+    !state?.frame ||
+    state.age_ms === null ||
+    !Number.isFinite(state.age_ms) ||
+    state.age_ms < 0
+  )
+    return null;
+  const transit = wallNow - state.sent_ms;
+  if (!Number.isFinite(transit) || transit < -1) return null;
+  return monotonicNow - Math.max(0, transit) - state.age_ms - 2;
+}
+
 export function workstationGrant(scope: string) {
   const saved = JSON.parse(sessionStorage.getItem(grantKey) || "null");
   if (saved?.scope !== scope || typeof saved.grant !== "string")
