@@ -1,12 +1,10 @@
-import { videoRequest } from "./workstation";
-
-export const cameras = ["head", "d405_left", "d405_right"] as const;
-type Camera = (typeof cameras)[number];
-type Offer = {
-  id: string;
-  camera_id: Camera;
-  offer: RTCSessionDescriptionInit;
-};
+import {
+  cameras,
+  openPicoBridge,
+  type Camera,
+  type Offer,
+} from "./pico-bridge";
+export { cameras } from "./pico-bridge";
 
 export type VideoDiagnostics = {
   route: string;
@@ -61,11 +59,8 @@ export function picoVideo(
   const peers = new Map<Camera, RTCPeerConnection>();
   const freshUntil = new Map<Camera, number>();
   const frames = new Map<Camera, number>();
-  let binding = "";
-  let polling = false;
   let inspecting = false;
   let lastInspection = -Infinity;
-  const credentials = () => ({ session_id: session, binding });
   const timeout = (ms: number) =>
     AbortSignal.any([life, AbortSignal.timeout(ms)]);
 
@@ -94,22 +89,11 @@ export function picoVideo(
       await pc.setLocalDescription(await pc.createAnswer());
       await gathered(pc, signal);
       if (peers.get(camera) !== pc) throw new Error("offer superseded");
-      await videoRequest(
-        "answer",
-        grant,
-        { ...credentials(), id, answer: pc.localDescription },
-        signal,
-      );
+      await reply(id, pc.localDescription!);
     } catch {
       if (peers.get(camera) === pc) peers.delete(camera);
       pc.close();
-      if (!life.aborted)
-        await videoRequest(
-          "answer",
-          grant,
-          { ...credentials(), id, error: true },
-          timeout(2000),
-        ).catch(() => {});
+      if (!life.aborted) await reply(id).catch(() => {});
     }
   };
 
@@ -156,53 +140,22 @@ export function picoVideo(
     }
   };
 
-  const poll = async () => {
-    if (polling || life.aborted) return;
-    polling = true;
-    try {
-      if (!binding) {
-        const result = await videoRequest<{ binding: string }>(
-          "start",
-          grant,
-          { session_id: session, cameras },
-          timeout(4000),
-        );
-        binding = result.binding;
-      }
-      const { offers } = await videoRequest<{ offers: Offer[] }>(
-        "poll",
-        grant,
-        credentials(),
-        timeout(4000),
-      );
-      life.throwIfAborted();
-      for (const job of offers) void answer(job);
-      void inspect().catch(() => freshUntil.clear());
-    } catch (err) {
-      if (!life.aborted)
-        fail(err instanceof Error ? err.message : "PICO 工位已断开");
-    } finally {
-      polling = false;
-    }
-  };
-  const timer = window.setInterval(poll, 300);
+  const reply = openPicoBridge(
+    session,
+    grant,
+    life,
+    (job) => void answer(job),
+    fail,
+    () => void inspect().catch(() => freshUntil.clear()),
+  );
   life.addEventListener(
     "abort",
     () => {
-      window.clearInterval(timer);
       peers.forEach((pc) => pc.close());
       peers.clear();
-      if (binding)
-        void videoRequest(
-          "stop",
-          grant,
-          credentials(),
-          AbortSignal.timeout(1500),
-        ).catch(() => {});
     },
     { once: true },
   );
-  void poll();
   return () =>
     cameras.every(
       (camera) =>

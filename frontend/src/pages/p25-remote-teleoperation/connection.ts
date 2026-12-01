@@ -1,4 +1,5 @@
 import { cameras, picoVideo } from "./pico-video";
+import { signalPico } from "./pico-signaling";
 import type { DesktopInput } from "./desktop-session";
 import { request, type RequestMethod } from "../../shared/api/http-client";
 import type { components } from "../../shared/api/generated/platform";
@@ -168,7 +169,8 @@ export async function connectRobot(
     );
     const allocationErrors = new Set<number>();
     pc.onicecandidateerror = (event) => allocationErrors.add(event.errorCode);
-    const cameraIds = desktop?.pico ? cameras : ["head"];
+    const native = desktop?.pico?.path === "native";
+    const cameraIds = native ? [] : desktop?.pico ? cameras : ["head"];
     const slots = cameraIds.map(() =>
       pc!.addTransceiver("video", { direction: "recvonly" }),
     );
@@ -179,6 +181,16 @@ export async function connectRobot(
       maxRetransmits: 0,
     });
     const fail = (message: string) => life.abort(new Error(message));
+    if (native && desktop?.pico) {
+      headsetReady = signalPico(
+        id,
+        desktop.pico.grant,
+        pc,
+        active,
+        desktop.pico.report,
+        fail,
+      );
+    }
     channel.onclose = () => fail("控制通道已断开");
     channel.onerror = () => fail("控制通道异常");
     pc.onconnectionstatechange = () => {
@@ -280,7 +292,7 @@ export async function connectRobot(
       if (state.answer && !pc.remoteDescription) {
         await pc.setRemoteDescription({ type: "answer", sdp: state.answer });
         active.throwIfAborted();
-        if (desktop?.pico) {
+        if (desktop?.pico && !native) {
           if (
             slots.some((s) => s.currentDirection !== "recvonly") ||
             sources.size !== cameras.length

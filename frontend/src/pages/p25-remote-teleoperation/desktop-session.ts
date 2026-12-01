@@ -10,6 +10,7 @@ export interface OperatorControls {
 export interface DesktopInput {
   video: HTMLVideoElement;
   pico?: {
+    path: "native" | "workstation";
     grant: string;
     relayOnly: boolean;
     report(value: VideoDiagnostics): void;
@@ -72,12 +73,18 @@ export function startDesktop(
     lastVideo = performance.now();
     callback = video.requestVideoFrameCallback(newFrame);
   };
-  let callback = video.requestVideoFrameCallback(newFrame);
+  let callback =
+    input.pico?.path === "native"
+      ? undefined
+      : video.requestVideoFrameCallback(newFrame);
+  const videoReady = () =>
+    input.pico?.path === "native"
+      ? headsetReady()
+      : performance.now() - lastVideo < 500 && headsetReady();
   const sample = () => {
     const state = freshSample(input.latest());
     return !document.hidden &&
-      headsetReady() &&
-      performance.now() - lastVideo < 500 &&
+      videoReady() &&
       motion.readyState === "open" &&
       state?.protocol_version === 2 &&
       state.tracking.head &&
@@ -107,7 +114,7 @@ export function startDesktop(
   document.addEventListener("visibilitychange", visibility);
   const tick = () => {
     const frame = sample(),
-      fresh = performance.now() - lastVideo < 500,
+      fresh = videoReady(),
       open = motion.readyState === "open";
     if (
       gate.tick() &&
@@ -130,7 +137,7 @@ export function startDesktop(
     () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", visibility);
-      video.cancelVideoFrameCallback(callback);
+      if (callback !== undefined) video.cancelVideoFrameCallback(callback);
     },
     { once: true },
   );

@@ -28,7 +28,10 @@ function Workspace({
   allowed: (id: string) => boolean;
 }) {
   const actor = useShellStore((s) => s.principal?.actorId ?? "");
-  const [mode, setMode] = useState<"desktop" | "pico" | "vr">("desktop");
+  const [mode, setMode] = useState<"desktop" | "pico" | "workstation" | "vr">(
+    "desktop",
+  );
+  const usesPico = mode === "pico" || mode === "workstation";
   const [relayOnly, setRelayOnly] = useState(false);
   const [videoInfo, setVideoInfo] = useState<VideoDiagnostics | null>(null);
   const project = useShellStore((s) => s.scope?.projectId ?? "");
@@ -110,7 +113,7 @@ function Workspace({
     setPhase(mode !== "vr" ? "正在连接机器人" : "等待头显授权");
     try {
       if (mode !== "vr" && !player.current) throw new Error("播放器未就绪");
-      if (mode === "pico" && !latest.current?.pico_video)
+      if (usesPico && !latest.current?.pico_video)
         throw new Error(
           "请在 HC 遥操作中打开平台模式并配对本机，然后连接机器人。",
         );
@@ -127,14 +130,17 @@ function Workspace({
         mode !== "vr" && player.current
           ? {
               video: player.current,
-              pico:
-                mode === "pico"
-                  ? {
-                      grant: workstationGrant(JSON.stringify([actor, org])),
-                      relayOnly,
-                      report: setVideoInfo,
-                    }
-                  : undefined,
+              pico: usesPico
+                ? {
+                    path:
+                      mode === "pico"
+                        ? ("native" as const)
+                        : ("workstation" as const),
+                    grant: workstationGrant(JSON.stringify([actor, org])),
+                    relayOnly: mode === "pico" || relayOnly,
+                    report: setVideoInfo,
+                  }
+                : undefined,
               latest: () => latest.current,
               operator: onOperator,
             }
@@ -197,13 +203,20 @@ function Workspace({
         </Button>
         <Button
           disabled={!!robot}
+          type={mode === "workstation" ? "primary" : "default"}
+          onClick={() => setMode("workstation")}
+        >
+          PICO 工位转接
+        </Button>
+        <Button
+          disabled={!!robot}
           type={mode === "vr" ? "primary" : "default"}
           onClick={() => setMode("vr")}
         >
           头显 VR
         </Button>
       </Flex>
-      {mode === "pico" && (
+      {mode === "workstation" && (
         <label>
           <input
             type="checkbox"
@@ -216,10 +229,11 @@ function Workspace({
       )}
       {mode !== "vr" && (
         <Card
-          title="机器人实时画面"
+          title={mode === "pico" ? "头显遥操作" : "机器人实时画面"}
           style={{ display: robot ? undefined : "none" }}
         >
           <video
+            hidden={mode === "pico"}
             ref={player}
             className={styles.player}
             muted
@@ -332,7 +346,9 @@ function Workspace({
               {mode !== "vr"
                 ? mode === "pico"
                   ? "PICO 原应用"
-                  : "电脑屏幕模式"
+                  : mode === "workstation"
+                    ? "PICO 工位转接"
+                    : "电脑屏幕模式"
                 : robot && phase !== "等待头显授权"
                   ? "已进入 VR 会话"
                   : vr}
@@ -352,11 +368,11 @@ function Workspace({
             <dd>
               {device.video ? "正在接收画面" : robot ? "等待视频帧" : "未连接"}
             </dd>
-            {mode === "pico" && robot && videoInfo && (
+            {usesPico && robot && videoInfo && (
               <>
                 <dt>平台候选对</dt>
                 <dd>{videoInfo.route}</dd>
-                <dt>工位到头显</dt>
+                <dt>{mode === "pico" ? "机器人到头显" : "工位到头显"}</dt>
                 <dd>{videoInfo.cameras}</dd>
               </>
             )}

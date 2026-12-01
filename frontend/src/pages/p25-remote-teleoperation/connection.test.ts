@@ -74,3 +74,16 @@ it("rejects a completed offer without a relay and honors cancellation during gat
   life.abort(new Error("cancel"));
   await expect(result).rejects.toThrow("cancel");
 });
+
+it("publishes a TURN candidate from a data-only native PICO session", async () => {
+  const sdp =
+    "v=0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:0\r\n" +
+    candidate;
+  const pc = {
+    localDescription: { sdp },
+    iceGatheringState: "gathering",
+  } as RTCPeerConnection;
+  await expect(
+    gatherOffer(pc, true, new AbortController().signal, vi.fn()),
+  ).resolves.toBe(sdp);
+});
