@@ -45,6 +45,8 @@ export function RuntimePlatformShell({
   );
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const workstationLaunch =
+    pathname === "/teleoperation" && Boolean(sessionStorage.getItem("hc.teleop.ticket"));
   const { showToast } = useToast();
   const logoutInFlight = useRef(false);
   const [logoutPending, setLogoutPending] = useState(false);
@@ -114,7 +116,10 @@ export function RuntimePlatformShell({
         if (controller.signal.aborted) return;
         if (isDomainError(reason) && reason.httpStatus === 401) {
           setSession(null, null);
-          navigate("/auth/session-expired", { replace: true });
+          navigate("/auth/session-expired", {
+            replace: true,
+            state: workstationLaunch ? { workstationLaunch: true } : null,
+          });
           return;
         }
         setAuthorizationFailed();
@@ -124,6 +129,7 @@ export function RuntimePlatformShell({
     bootstrapLoaded,
     sessionToken,
     sessionRevision,
+    workstationLaunch,
     navigate,
     setAuthorizationFailed,
     setAuthorizationLoading,
@@ -135,6 +141,7 @@ export function RuntimePlatformShell({
       <Navigate
         replace
         to={sessionExpired ? "/auth/session-expired" : "/auth/login"}
+        state={workstationLaunch ? { workstationLaunch: true } : null}
       />
     );
   }

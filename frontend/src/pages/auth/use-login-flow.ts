@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   createDomainError,
   isDomainError,
@@ -40,6 +40,7 @@ function sessionContractMismatch(): Error {
 
 export function useLoginFlow() {
   const navigate = useNavigate();
+  const workstationLaunch = useLocation().state?.workstationLaunch === true;
   const setSession = useShellStore((state) => state.setSession);
   const inFlightRef = useRef(false);
   const mountedRef = useRef(false);
@@ -108,7 +109,7 @@ export function useLoginFlow() {
       setSession(toActorSummary(bootstrap.principal), token);
       installSessionBootstrap(bootstrap);
       issuedToken = null;
-      navigate("/", { replace: true });
+      navigate(workstationLaunch ? "/teleoperation" : "/", { replace: true });
     } catch (reason) {
       if (issuedToken !== null) {
         const discardedToken = issuedToken;
@@ -128,7 +129,10 @@ export function useLoginFlow() {
         isDomainError(reason) &&
         reason.httpStatus === 401
       ) {
-        navigate("/auth/session-expired", { replace: true });
+        navigate("/auth/session-expired", {
+          replace: true,
+          state: workstationLaunch ? { workstationLaunch: true } : null,
+        });
         return;
       }
       setError(authErrorMessage(reason, phase));

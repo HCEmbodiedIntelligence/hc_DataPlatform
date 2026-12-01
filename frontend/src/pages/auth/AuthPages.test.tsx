@@ -59,14 +59,18 @@ function ReturnToLoginButton() {
   return <button onClick={() => navigate("/auth/login")}>返回登录页</button>;
 }
 
-function renderLogin() {
+function renderLogin(workstationLaunch = false) {
   render(
     <ProviderHarness>
-      <MemoryRouter initialEntries={["/auth/login"]}>
+      <MemoryRouter initialEntries={[{
+        pathname: "/auth/login",
+        state: workstationLaunch ? { workstationLaunch: true } : null,
+      }]}>
         <Routes>
           <Route path="/auth/login" element={<LoginRoute />} />
           <Route path="/auth/session-expired" element={<LocationProbe />} />
           <Route path="/account" element={<LocationProbe />} />
+          <Route path="/teleoperation" element={<LocationProbe />} />
           <Route path="/" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>
@@ -474,7 +478,7 @@ describe("E01 authentication pages", () => {
       created_at: "2026-08-20T00:00:00Z",
     } as const;
     const fetchMock = vi.fn().mockImplementation((url: string) => {
-      const path = String(url);
+      const path = new URL(String(url), location.origin).pathname;
       if (path.endsWith("/auth/sessions")) {
         sessionCalls += 1;
         if (sessionCalls <= 3) return Promise.resolve(problemResponse(401));
@@ -605,7 +609,7 @@ describe("E01 authentication pages", () => {
     });
   });
 
-  it("submits with Enter, stores the opaque session in memory, and routes an empty account", async () => {
+  it.each([[false, "/"], [true, "/teleoperation"]] as const)("restores the session and routes workstationLaunch=%s to %s", async (workstationLaunch, expected) => {
     const user = userEvent.setup();
     useShellStore
       .getState()
@@ -654,15 +658,13 @@ describe("E01 authentication pages", () => {
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
-    renderLogin();
+    renderLogin(workstationLaunch);
 
     await user.type(screen.getByLabelText("用户名"), "new-user");
     await user.type(screen.getByLabelText("密码"), "test-password");
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByTestId("location")).toHaveTextContent(
-      "/",
-    );
+    expect((await screen.findByTestId("location")).textContent).toBe(expected);
     expect(useShellStore.getState().sessionToken).toBe("session-token");
     expect(useShellStore.getState().principal?.displayName).toBe(
       "Current User",
@@ -722,7 +724,7 @@ describe("E01 authentication pages", () => {
     const fetchMock = vi
       .fn()
       .mockImplementation((url: string, init: RequestInit) => {
-        const path = String(url);
+        const path = new URL(String(url), location.origin).pathname;
         if (path.endsWith("/auth/sessions")) {
           const body = JSON.parse(String(init.body)) as { username: string };
           if (body.username === "login-a") return pendingLoginA;
@@ -835,7 +837,7 @@ describe("E01 authentication pages", () => {
     });
 
     const bootstrapCalls = fetchMock.mock.calls.filter(([url]) =>
-      String(url).endsWith("/auth/session/bootstrap"),
+      new URL(String(url), location.origin).pathname.endsWith("/auth/session/bootstrap"),
     );
     const logoutCalls = fetchMock.mock.calls.filter(([url]) =>
       String(url).endsWith("/auth/session:logout"),

@@ -22,6 +22,16 @@ try {
     }),
   );
   await page.goto(origin + "test");
+  await page.evaluate(async () => {
+    const {default: styles} = await import("/src/pages/p25-remote-teleoperation/styles.module.css");
+    const player = document.createElement("video");
+    player.className = styles.player;
+    document.body.append(player);
+    if (getComputedStyle(player).display !== "block") throw new Error("desktop player is not visible");
+    player.hidden = true;
+    if (player.getClientRects().length) throw new Error("native PICO player occupied screen space");
+    player.remove();
+  });
   const result = await page.evaluate(async () => {
     const { picoVideo, cameras, selectedRoute } = await import(
       "/src/pages/p25-remote-teleoperation/pico-video.ts"

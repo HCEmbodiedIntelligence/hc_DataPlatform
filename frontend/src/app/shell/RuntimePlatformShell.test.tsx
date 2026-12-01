@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { makeScopeKey } from "../../entities/scope";
 import * as authApi from "../../features/account/session/api";
 import { useShellStore } from "../../shared/scope/shell-store";
@@ -393,3 +393,35 @@ describe("RuntimePlatformShell", () => {
     ).toContain("hcs_runtime-shell-session");
   });
 });
+
+it.each([
+  ["/teleoperation", true, "workstation"],
+  ["/teleoperation", false, "ordinary"],
+  ["/dashboard", true, "ordinary"],
+] as const)(
+  "preserves workstation login intent only for a paired launch (%s, %s)",
+  async (path, paired, expected) => {
+    useShellStore.getState().setSession(null, null);
+    if (paired) sessionStorage.setItem("hc.teleop.ticket", "a".repeat(32));
+    function Destination() {
+      const { state } = useLocation();
+      return <output>{state?.workstationLaunch === true ? "workstation" : "ordinary"}</output>;
+    }
+    try {
+      render(
+        <ProviderHarness>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route path={path} element={<RuntimePlatformShell pageAvailability={{}} />} />
+              <Route path="/auth/login" element={<Destination />} />
+            </Routes>
+          </MemoryRouter>
+        </ProviderHarness>,
+      );
+      expect(await screen.findByText(expected)).toBeVisible();
+    } finally {
+      sessionStorage.removeItem("hc.teleop.ticket");
+      cleanup();
+    }
+  },
+);
