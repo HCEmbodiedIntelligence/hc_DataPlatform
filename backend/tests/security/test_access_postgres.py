@@ -1704,7 +1704,21 @@ def test_postgres_owner_revocation_races_preserve_one_session_and_one_audit() ->
             """,
                 (principal.principal_id,),
             ).fetchall()
-            assert audits == [(target_id, {"reason": "OWNER_REVOKED"}, "SUCCEEDED")]
+            assert audits == [
+                (
+                    target_id,
+                    {
+                        "reason": "LOGOUT",
+                        "source": "OWNER_REVOKED",
+                        "initiating_session_id": ids[survivor],
+                    },
+                    "SUCCEEDED",
+                )
+            ]
+            assert connection.execute(
+                "SELECT revocation_reason FROM access_control.sessions WHERE session_id = %s::uuid",
+                (target_id,),
+            ).fetchone() == ("LOGOUT",)
     finally:
         # The first account on an empty integration database receives bootstrap grants.
         with psycopg.connect(

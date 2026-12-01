@@ -542,6 +542,7 @@ class PostgresAccessRepository(PostgresGovernance):
         reason: str,
         timestamp: datetime,
         request_id: str,
+        audit_context: Mapping[str, str] | None = None,
     ) -> bool:
         if session["revoked_at"] is not None:
             return False
@@ -568,7 +569,7 @@ class PostgresAccessRepository(PostgresGovernance):
             resource_id=str(session["session_id"]),
             request_id=request_id,
             outcome="SUCCEEDED",
-            safe_details={"reason": reason},
+            safe_details={**(audit_context or {}), "reason": reason},
             occurred_at=timestamp,
         )
         return True
@@ -2006,7 +2007,11 @@ class PostgresAccessRepository(PostgresGovernance):
                 self._mark_locked_session_invalid(
                     cursor,
                     peer,
-                    reason="OWNER_REVOKED",
+                    reason="LOGOUT",
+                    audit_context={
+                        "source": "OWNER_REVOKED",
+                        "initiating_session_id": str(current["session_id"]),
+                    },
                     timestamp=timestamp,
                     request_id=request_id,
                 )

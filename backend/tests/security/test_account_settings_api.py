@@ -92,7 +92,7 @@ def test_owner_lists_and_revokes_only_selected_other_session() -> None:
     assert [(item["session_id"], item["current"]) for item in remaining] == [(mine, True)]
     events = [event for event in repository._audit if event.action == "auth.session.revoked"]
     assert [(event.resource_id, event.safe_details) for event in events] == [
-        (peer, {"reason": "OWNER_REVOKED"})
+        (peer, {"reason": "LOGOUT", "source": "OWNER_REVOKED", "initiating_session_id": mine})
     ]
 
 

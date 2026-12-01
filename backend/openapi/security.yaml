@@ -184,6 +184,10 @@ paths:
       operationId: revokeOtherOwnSession
       tags: [access]
       summary: Revoke a selected other session of the signed-in account.
+      description: >-
+        Owner-directed logout protects the requesting session. A repeated request for an inactive
+        or unowned session returns 204. A successful change records auth.session.revoked with
+        reason LOGOUT, source OWNER_REVOKED, and the initiating session ID.
       security: [{bearerAuth: []}]
       parameters:
         - in: path

@@ -1448,7 +1448,11 @@ class InMemoryAccessRepository(MemoryGovernance):
                 ):
                     self._revoke_invalid_session(
                         session,
-                        reason="OWNER_REVOKED",
+                        reason="LOGOUT",
+                        audit_context={
+                            "source": "OWNER_REVOKED",
+                            "initiating_session_id": current.session_id,
+                        },
                         timestamp=timestamp,
                         request_id=request_id,
                     )
@@ -1578,6 +1582,7 @@ class InMemoryAccessRepository(MemoryGovernance):
         reason: str,
         timestamp: datetime,
         request_id: str,
+        audit_context: Mapping[str, str] | None = None,
     ) -> None:
         session.revoked_at = timestamp
         session.revocation_reason = reason
@@ -1590,7 +1595,7 @@ class InMemoryAccessRepository(MemoryGovernance):
             resource_id=session.session_id,
             request_id=request_id,
             outcome="SUCCEEDED",
-            safe_details={"reason": reason},
+            safe_details={**(audit_context or {}), "reason": reason},
             occurred_at=timestamp,
         )
 
