@@ -123,3 +123,7 @@ stdout_logfile_backups=2
 redirect_stderr=true
 """
 write(run/"supervisor.conf",header)
+
+if mode == "live" and (base / "config/teleoperation-turn.json").exists():
+    import managed_turn
+    managed_turn.render(base, account.pw_gid)

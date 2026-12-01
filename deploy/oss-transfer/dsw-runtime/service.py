@@ -11,6 +11,7 @@ replica = service_name in {f"worker-{index}" for index in range(2, 13)}
 role = "worker" if replica else service_name
 python=str(runtime/"venv/bin/python")
 commands={"api":[python,"-m","uvicorn","hc_data_platform.core.app:create_app","--factory","--host","127.0.0.1","--port","18001"],
+          "turn":[str(runtime/"bin/turnserver"),"-c",str(run/"turnserver.conf")],
           "worker":[python,"-m","hc_data_platform.workflow.worker"],
           "temporal":[str(runtime/"bin/temporal-server"),"--root",str(run),"--config",".","--env","dsw","start"],
           "web":["/usr/sbin/nginx","-c",str(run/"nginx.conf"),"-p",str(run/"nginx"),"-g","daemon off;"],

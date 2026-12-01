@@ -24,7 +24,7 @@ docker cp "$svc-temporal-1:/usr/local/bin/temporal-server" "$stage/bin/temporal-
 docker cp "$svc-temporal-1:/etc/temporal/config/dynamicconfig/docker.yaml" "$stage/ctl/dynamic.yaml"
 docker exec "$svc-temporal-1" cat /etc/temporal/config/docker.yaml | python3 -c 'import sys,yaml,json; c=yaml.safe_load(sys.stdin); assert c["clusterMetadata"]["currentClusterName"]=="active"; print(json.dumps({"shards":c["persistence"]["numHistoryShards"],"cluster":c["clusterMetadata"]}))' > "$stage/ctl/temporal-base.json"
 cp /usr/libexec/docker/cli-plugins/docker-compose "$stage/bin/compose-config"
-cp "$repo"/deploy/oss-transfer/dsw-runtime/{manage.sh,configure.py,service.py,frontend_digest.py,nginx.conf,final-data.sh} "$stage/ctl/"
+cp "$repo"/deploy/oss-transfer/dsw-runtime/{manage.sh,configure.py,service.py,managed_turn.py,install-turn.sh,frontend_digest.py,nginx.conf,final-data.sh} "$stage/ctl/"
 cp "$repo/deploy/oss-transfer/dsw-restore-db.sh" "$stage/ctl/db-restore.sh"
 cp "$repo/deploy/oss-transfer/verify-oss.py" "$stage/ctl/verify-oss.py"
 cp "$repo/deploy/oss-transfer/dsw-runtime/install.sh" .
