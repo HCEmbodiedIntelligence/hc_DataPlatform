@@ -26490,6 +26490,35 @@ components:
       - features
       title: OutputContract
       type: object
+    OwnSession:
+      additionalProperties: false
+      properties:
+        current:
+          type: boolean
+        issued_at:
+          format: date-time
+          type: string
+        last_seen_at:
+          format: date-time
+          type: string
+        session_id:
+          type: string
+      required:
+      - session_id
+      - issued_at
+      - last_seen_at
+      - current
+      type: object
+    OwnSessionList:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/OwnSession'
+          type: array
+      required:
+      - items
+      type: object
     PackageStepWindow:
       additionalProperties: false
       properties:
@@ -39311,6 +39340,53 @@ paths:
       security:
       - bearerAuth: []
       summary: Confirm a current-account recovery email with a single-use token.
+      tags:
+      - access
+  /api/v1/account/sessions:
+    get:
+      operationId: listOwnSessions
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnSessionList'
+          description: Current session and other active sessions, newest first.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AccessNoStore'
+        '401':
+          $ref: '#/components/responses/AccessUnauthorized'
+      security:
+      - bearerAuth: []
+      summary: List active sessions of the signed-in account.
+      tags:
+      - access
+  /api/v1/account/sessions/{session_id}:
+    delete:
+      operationId: revokeOtherOwnSession
+      parameters:
+      - in: path
+        name: session_id
+        required: true
+        schema:
+          format: uuid
+          type: string
+      responses:
+        '204':
+          description: The selected other session is no longer active for this account.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/AccessNoStore'
+        '401':
+          $ref: '#/components/responses/AccessUnauthorized'
+        '409':
+          $ref: '#/components/responses/AccessConflict'
+        '422':
+          $ref: '#/components/responses/AccessUnprocessable'
+      security:
+      - bearerAuth: []
+      summary: Revoke a selected other session of the signed-in account.
       tags:
       - access
   /api/v1/aligned-media/authorize:

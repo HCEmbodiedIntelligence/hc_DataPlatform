@@ -1650,6 +1650,78 @@ def test_postgres_session_expiry_touch_credential_revision_and_atomic_cap() -> N
         )
 
 
+def test_postgres_owner_revocation_races_preserve_one_session_and_one_audit() -> None:
+    dsn = _database_url()
+    asyncio.run(apply_migrations(dsn))
+    suffix = uuid4().hex
+    command = LoginCommand(
+        username=f"own-sessions-{suffix}", password="Fixture passphrase for session races"
+    )
+    service = AccessService(
+        PostgresAccessRepository.from_dsn(dsn),
+        password_hasher=PasswordHasher(ScryptParameters(n=2**10)),
+    )
+    principal = service.register(
+        RegistrationCommand(**command.model_dump()), request_id="register"
+    ).principal
+    try:
+        tokens = [service.login(command, request_id="login").access_token for _ in range(2)]
+        ids = [
+            next(
+                row.session_id
+                for row in service.list_own_sessions(token, request_id="list").items
+                if row.current
+            )
+            for token in tokens
+        ]
+
+        def revoke(index: int) -> str:
+            try:
+                service.revoke_other_session(
+                    tokens[index], target_id=ids[1 - index], request_id=f"revoke-{suffix}-{index}"
+                )
+                return "OK"
+            except ProblemException as exc:
+                return exc.problem.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(revoke, (0, 1)))
+        assert sorted(results) == ["OK", "SESSION_INVALID"]
+        survivor = results.index("OK")
+        target_id = ids[1 - survivor]
+        service.revoke_other_session(tokens[survivor], target_id=target_id, request_id="repeat")
+        assert [
+            (s.session_id, s.current)
+            for s in service.list_own_sessions(tokens[survivor], request_id="after").items
+        ] == [(ids[survivor], True)]
+        with psycopg.connect(
+            dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+        ) as connection:
+            audits = connection.execute(
+                """
+                SELECT resource_id, safe_details, outcome FROM access_control.audit_events
+                WHERE actor_id = %s AND action = 'auth.session.revoked'
+            """,
+                (principal.principal_id,),
+            ).fetchall()
+            assert audits == [(target_id, {"reason": "OWNER_REVOKED"}, "SUCCEEDED")]
+    finally:
+        # The first account on an empty integration database receives bootstrap grants.
+        with psycopg.connect(
+            dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+        ) as connection:
+            connection.execute(
+                "DELETE FROM access_control.platform_capability_grants WHERE principal_id = %s",
+                (principal.principal_id,),
+            )
+        _cleanup(
+            dsn,
+            principal_ids=[principal.principal_id],
+            project_ids=(f"unused-a-{suffix}", f"unused-b-{suffix}"),
+            actor_ids=(f"actor-a-{suffix}", f"actor-b-{suffix}"),
+        )
+
+
 def test_postgres_login_audit_failure_rolls_back_session_issuance() -> None:
     dsn = _database_url()
     asyncio.run(apply_migrations(dsn))

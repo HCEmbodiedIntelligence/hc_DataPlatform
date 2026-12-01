@@ -214,3 +214,4 @@ security/028_directory_cleanup.sql
 security/029_retired_business_records.sql
 security/030_directory_status_lookup.sql
 security/031_direct_member_permissions.sql
+security/032_owner_session_revocation.sql

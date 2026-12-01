@@ -31,6 +31,7 @@ from .access_models import (
     AvailableScope,
     CapabilityRequest,
     MembershipRequest,
+    OwnSession,
     ResolvedSession,
     SessionIssueCapacityRejected,
     SessionIssued,
@@ -45,6 +46,7 @@ from .access_repository import (
     _account_principal_required,
     _account_revision_conflict,
     _bounded_session_retry_after_seconds,
+    _current_session_protected,
     _fingerprint,
     _last_platform_admin_conflict,
     _not_found,
@@ -1922,6 +1924,99 @@ class PostgresAccessRepository(PostgresGovernance):
             )
             regions = tuple(str(_row(cursor, row)["region_code"]) for row in cursor.fetchall())
         return regions or ("global",)
+
+    def list_own_sessions(
+        self, *, principal_id: str, current_session_id: str
+    ) -> tuple[OwnSession, ...]:
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT s.session_id::text AS session_id, s.issued_at, s.last_seen_at,
+                       s.session_id = %s::uuid AS current
+                FROM access_control.sessions s
+                JOIN access_control.accounts a USING (principal_id)
+                WHERE s.principal_id = %s::uuid AND a.status = 'ACTIVE'
+                  AND s.credential_revision = a.credential_revision AND s.revoked_at IS NULL
+                  AND s.last_seen_at > statement_timestamp() - make_interval(secs => %s)
+                  AND s.issued_at > statement_timestamp() - make_interval(secs => %s)
+                ORDER BY s.issued_at DESC, s.session_id DESC
+                """,
+                (
+                    current_session_id,
+                    principal_id,
+                    self._session_idle_ttl_seconds,
+                    self._session_absolute_ttl_seconds,
+                ),
+            )
+            items = tuple(OwnSession.model_validate(_row(cursor, row)) for row in cursor.fetchall())
+            if not any(item.current for item in items):
+                raise _session_invalid()
+            return items
+        finally:
+            cursor.close()
+            connection.close()
+
+    def revoke_other_session(
+        self, *, principal_id: str, current_token_hash: str, target_id: str, request_id: str
+    ) -> None:
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            # Account-first locking also serializes opposite-device requests and password changes.
+            locked = self._lock_valid_mutation_session(
+                cursor,
+                principal_id=principal_id,
+                current_token_hash=current_token_hash,
+                request_id=request_id,
+            )
+            if locked is None:
+                connection.commit()
+                raise _session_invalid()
+            account, current, _, _ = locked
+            if current["session_id"] == target_id:
+                raise _current_session_protected()
+            cursor.execute(
+                """
+                SELECT session_id::text AS session_id, principal_id::text AS principal_id,
+                       issued_at, last_seen_at, revoked_at
+                FROM access_control.sessions
+                WHERE principal_id = %s::uuid AND session_id = %s::uuid
+                  AND credential_revision = %s AND revoked_at IS NULL
+                FOR UPDATE
+                """,
+                (principal_id, target_id, account["credential_revision"]),
+            )
+            row = cursor.fetchone()
+            peer = _row(cursor, row) if row is not None else None
+            # A concurrent logout can hold the peer lock beyond the caller's idle TTL.
+            timestamp = self._database_timestamp(cursor)
+            if self._session_expired_at(current, timestamp):
+                self._mark_locked_session_invalid(
+                    cursor,
+                    current,
+                    reason="EXPIRED",
+                    timestamp=timestamp,
+                    request_id=request_id,
+                )
+                connection.commit()
+                raise _session_invalid()
+            if peer is not None and not self._session_expired_at(peer, timestamp):
+                self._mark_locked_session_invalid(
+                    cursor,
+                    peer,
+                    reason="OWNER_REVOKED",
+                    timestamp=timestamp,
+                    request_id=request_id,
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            cursor.close()
+            connection.close()
 
     def revoke_session(self, *, token_hash: str, request_id: str) -> None:
         connection = self._connection_factory()

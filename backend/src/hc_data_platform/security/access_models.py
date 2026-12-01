@@ -238,6 +238,21 @@ class LoginCommand(BaseModel):
         return _validate_password_text(value, field_name="password")
 
 
+class OwnSession(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session_id: str
+    issued_at: AwareDatetime
+    last_seen_at: AwareDatetime
+    current: bool
+
+
+class OwnSessionList(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    items: tuple[OwnSession, ...]
+
+
 class SessionCreated(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

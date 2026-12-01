@@ -99,6 +99,41 @@ export const accountSettingsKeys = {
     ["account-settings", principalId, "profile"] as const,
 };
 
+export async function getOwnSessions(signal: AbortSignal) {
+  const endpoint = "/account/sessions";
+  const raw = await request<unknown>({
+    method: "GET",
+    path: endpoint,
+    scopeMode: "session",
+    cache: "no-store",
+    signal,
+  });
+  const schema: z.ZodType<components["schemas"]["OwnSessionList"]> = z
+    .object({
+      items: z.array(
+        z
+          .object({
+            session_id: z.string().uuid(),
+            issued_at: instant,
+            last_seen_at: instant,
+            current: z.boolean(),
+          })
+          .strict(),
+      ),
+    })
+    .strict();
+  return parseWire(schema, raw, { endpoint });
+}
+
+export async function revokeOtherOwnSession(sessionId: string): Promise<void> {
+  await request<void>({
+    method: "DELETE",
+    path: `/account/sessions/${encodeURIComponent(sessionId)}`,
+    scopeMode: "session",
+    cache: "no-store",
+  });
+}
+
 export async function getOwnAccountProfile(
   expectedPrincipalId: string,
   signal?: AbortSignal,

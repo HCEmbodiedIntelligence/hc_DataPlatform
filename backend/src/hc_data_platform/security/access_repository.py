@@ -33,6 +33,7 @@ from .access_models import (
     AvailableScope,
     CapabilityRequest,
     MembershipRequest,
+    OwnSession,
     ResolvedSession,
     SessionIssueCapacityRejected,
     SessionIssued,
@@ -162,6 +163,15 @@ def _account_principal_required() -> ProblemException:
         code="ACCOUNT_PRINCIPAL_REQUIRED",
         title="Platform account required",
         detail="Access requests can only be created by a registered platform account.",
+    )
+
+
+def _current_session_protected() -> ProblemException:
+    return problem(
+        status=409,
+        code="CURRENT_SESSION_PROTECTED",
+        title="Current session protected",
+        detail="Use logout to close the current session.",
     )
 
 
@@ -355,6 +365,14 @@ class AccessRepository(AccountRecoveryRepository, AdminAccountRepository, Protoc
         request_id: str | None = None,
         allow_session_mutation: bool = True,
     ) -> ResolvedSession | None: ...
+
+    def list_own_sessions(
+        self, *, principal_id: str, current_session_id: str
+    ) -> tuple[OwnSession, ...]: ...
+
+    def revoke_other_session(
+        self, *, principal_id: str, current_token_hash: str, target_id: str, request_id: str
+    ) -> None: ...
 
     def revoke_session(self, *, token_hash: str, request_id: str) -> None: ...
 
@@ -1381,6 +1399,60 @@ class InMemoryAccessRepository(MemoryGovernance):
                 managed_organization_ids=frozenset(managed),
                 platform_capabilities=tuple(sorted(platform_capabilities)),
             )
+
+    def list_own_sessions(
+        self, *, principal_id: str, current_session_id: str
+    ) -> tuple[OwnSession, ...]:
+        with self._lock:
+            account = self._accounts.get(principal_id)
+            if account is None or account.principal.status is not AccountStatus.ACTIVE:
+                raise _session_invalid()
+            now = _utc_timestamp(self._clock)
+            items = [
+                OwnSession(
+                    session_id=s.session_id,
+                    issued_at=s.issued_at,
+                    last_seen_at=s.last_seen_at,
+                    current=s.session_id == current_session_id,
+                )
+                for s in self._sessions.values()
+                if s.principal_id == principal_id
+                and s.revoked_at is None
+                and s.credential_revision == account.credential_revision
+                and not self._session_expired(s, now)
+            ]
+            if not any(item.current for item in items):
+                raise _session_invalid()
+            return tuple(
+                sorted(items, key=lambda item: (item.issued_at, item.session_id), reverse=True)
+            )
+
+    def revoke_other_session(
+        self, *, principal_id: str, current_token_hash: str, target_id: str, request_id: str
+    ) -> None:
+        with self._lock:
+            account, current, timestamp = self._require_current_session(
+                principal_id=principal_id,
+                current_token_hash=current_token_hash,
+                request_id=request_id,
+            )
+            if current.session_id == target_id:
+                raise _current_session_protected()
+            for session in self._sessions.values():
+                if (
+                    session.principal_id == principal_id
+                    and session.session_id == target_id
+                    and session.revoked_at is None
+                    and session.credential_revision == account.credential_revision
+                    and not self._session_expired(session, timestamp)
+                ):
+                    self._revoke_invalid_session(
+                        session,
+                        reason="OWNER_REVOKED",
+                        timestamp=timestamp,
+                        request_id=request_id,
+                    )
+                    return
 
     def revoke_session(self, *, token_hash: str, request_id: str) -> None:
         with self._lock:

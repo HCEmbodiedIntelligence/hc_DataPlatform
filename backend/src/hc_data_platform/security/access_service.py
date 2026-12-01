@@ -39,6 +39,7 @@ from .access_models import (
     MembershipRequestCreate,
     MembershipRequestList,
     OrganizationMembershipRequestCreate,
+    OwnSessionList,
     PasswordChangeCommand,
     PasswordChangeResult,
     PublicAuthConfiguration,
@@ -436,6 +437,24 @@ class AccessService:
                 token_hash=self.token_hash(token),
                 request_id=request_id,
             )
+
+    def list_own_sessions(self, token: str, *, request_id: str) -> OwnSessionList:
+        current = self._require_platform_session(token, request_id=request_id)
+        return OwnSessionList(
+            items=self._repository.list_own_sessions(
+                principal_id=current.principal.principal_id,
+                current_session_id=current.session_id,
+            )
+        )
+
+    def revoke_other_session(self, token: str, *, target_id: str, request_id: str) -> None:
+        current = self._require_platform_session(token, request_id=request_id)
+        self._repository.revoke_other_session(
+            principal_id=current.principal.principal_id,
+            current_token_hash=self.token_hash(token),
+            target_id=target_id,
+            request_id=request_id,
+        )
 
     def get_account_settings(self, token: str, *, request_id: str | None = None) -> AccountSettings:
         resolved = self._require_platform_session(token, request_id=request_id)

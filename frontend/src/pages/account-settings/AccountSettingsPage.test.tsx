@@ -137,6 +137,55 @@ afterEach(() => {
 });
 
 describe("account settings page", () => {
+  it("protects the current session and confirms only the selected other login", async () => {
+    const current = {
+      session_id: "b1234567-1234-4234-8234-123456789012",
+      current: true,
+      issued_at: "2026-12-01T08:43:13Z",
+      last_seen_at: "2026-12-01T09:46:09Z",
+    };
+    const old = {
+      session_id: "c1234567-1234-4234-8234-123456789012",
+      current: false,
+      issued_at: "2026-12-01T02:40:29Z",
+      last_seen_at: "2026-12-01T06:56:10Z",
+    };
+    let revoked = false;
+    const fetchMock = vi.fn(async (url: string, options: RequestInit = {}) => {
+      if (url.endsWith("/account/profile")) return response(settings);
+      if (url.endsWith("/account/sessions"))
+        return response({ items: revoked ? [current] : [current, old] });
+      if (
+        url.endsWith("/account/sessions/" + old.session_id) &&
+        options.method === "DELETE"
+      ) {
+        revoked = true;
+        return new Response(null, { status: 204 });
+      }
+      throw new Error("Unexpected account request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderPage("/account/settings?tab=sessions");
+    expect(await screen.findByText("当前会话")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: /关闭登录于/ })).toHaveLength(
+      1,
+    );
+    const closePeer = screen.getByRole("button", {
+      name: /关闭登录于.*10:40:29/,
+    });
+    await user.click(closePeer);
+    await user.click(await screen.findByRole("button", { name: /取\s*消/ }));
+    expect(revoked).toBe(false);
+    await user.click(closePeer);
+    await user.click(await screen.findByRole("button", { name: "确认关闭" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /关闭登录于/ })).toBeNull(),
+    );
+    expect(screen.getByText("当前会话")).toBeVisible();
+    expect(revoked).toBe(true);
+  });
+
   it("loads real profile facts and saves display name without clearing authorization", async () => {
     const updated: AccountSettings = {
       ...settings,

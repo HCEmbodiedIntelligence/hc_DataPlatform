@@ -164,6 +164,40 @@ paths:
           headers:
             Cache-Control: {$ref: "#/components/headers/AccessNoStore"}
         "401": {$ref: "#/components/responses/AccessUnauthorized"}
+  /api/v1/account/sessions:
+    get:
+      operationId: listOwnSessions
+      tags: [access]
+      summary: List active sessions of the signed-in account.
+      security: [{bearerAuth: []}]
+      responses:
+        "200":
+          description: Current session and other active sessions, newest first.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/AccessNoStore"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OwnSessionList"}
+        "401": {$ref: "#/components/responses/AccessUnauthorized"}
+  /api/v1/account/sessions/{session_id}:
+    delete:
+      operationId: revokeOtherOwnSession
+      tags: [access]
+      summary: Revoke a selected other session of the signed-in account.
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: path
+          name: session_id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "204":
+          description: The selected other session is no longer active for this account.
+          headers:
+            Cache-Control: {$ref: "#/components/headers/AccessNoStore"}
+        "401": {$ref: "#/components/responses/AccessUnauthorized"}
+        "409": {$ref: "#/components/responses/AccessConflict"}
+        "422": {$ref: "#/components/responses/AccessUnprocessable"}
   /api/v1/account/profile:
     get:
       operationId: getOwnAccountProfile
@@ -1331,6 +1365,21 @@ components:
         password_changed_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
         etag: {type: string, pattern: '^"v[1-9][0-9]*"$'}
+    OwnSession:
+      type: object
+      additionalProperties: false
+      required: [session_id, issued_at, last_seen_at, current]
+      properties:
+        session_id: {type: string}
+        issued_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        current: {type: boolean}
+    OwnSessionList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/OwnSession"}}
     AccountSettings:
       type: object
       additionalProperties: false

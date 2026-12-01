@@ -23,6 +23,7 @@ import { StandardPageScaffold } from "../../shared/ui/layout/StandardPageScaffol
 import { PageState } from "../../shared/ui/state/PageState";
 import { StatusTag } from "../../shared/ui/state/StatusTag";
 import { ControlledPasswordField } from "./components/ControlledPasswordField";
+import { OwnSessionsPanel } from "./components/OwnSessionsPanel";
 import { RecoveryEmailForm } from "./components/RecoveryEmailForm";
 import {
   CapabilityRequestsPanel,
@@ -625,6 +626,16 @@ function SettingsContent({
               ),
             },
             {
+              key: "sessions",
+              label: "登录会话",
+              children: (
+                <OwnSessionsPanel
+                  key={account.profile.principal_id}
+                  principalId={account.profile.principal_id}
+                />
+              ),
+            },
+            {
               key: "memberships",
               label: "我的组织与项目",
               children: <MembershipsPanel />,
@@ -664,6 +675,7 @@ export function AccountSettingsPage() {
   const activeTab = [
     "profile",
     "security",
+    "sessions",
     "memberships",
     "capabilities",
     "requests",

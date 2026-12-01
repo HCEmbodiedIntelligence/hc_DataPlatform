@@ -58,6 +58,44 @@ def _headers(token: str, **extra: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", **extra}
 
 
+def test_owner_lists_and_revokes_only_selected_other_session() -> None:
+    client, repository = _client()
+    current, old = _register_and_login(client)
+    fixture = {"username": "another-owner", "password": _ORIGINAL_PASSWORD}
+    assert client.post("/api/v1/auth/registrations", json=fixture).status_code == 201
+    foreign = client.post("/api/v1/auth/sessions", json=fixture).json()["access_token"]
+    path = "/api/v1/account/sessions"
+    assert client.get(path).status_code == 401
+    listings = client.get(path, headers=_headers(current))
+    assert listings.status_code == 200 and "no-store" in listings.headers["Cache-Control"]
+    items = listings.json()["items"]
+    assert len(items) == 2
+    assert all(
+        set(item) == {"session_id", "issued_at", "last_seen_at", "current"} for item in items
+    )
+    mine = next(item["session_id"] for item in items if item["current"])
+    peer = next(item["session_id"] for item in items if not item["current"])
+    foreign_id = client.get(path, headers=_headers(foreign)).json()["items"][0]["session_id"]
+    assert client.delete(f"{path}/{peer}").status_code == 401
+    assert (
+        client.delete(f"{path}/{mine}", headers=_headers(current)).json()["code"]
+        == "CURRENT_SESSION_PROTECTED"
+    )
+    assert client.delete(f"{path}/{foreign_id}", headers=_headers(current)).status_code == 204
+    assert client.get(path, headers=_headers(foreign)).status_code == 200
+    for _ in range(2):
+        result = client.delete(f"{path}/{peer}", headers=_headers(current))
+        assert result.status_code == 204 and result.content == b""
+        assert "no-store" in result.headers["Cache-Control"]
+    assert client.get(path, headers=_headers(old)).status_code == 401
+    remaining = client.get(path, headers=_headers(current)).json()["items"]
+    assert [(item["session_id"], item["current"]) for item in remaining] == [(mine, True)]
+    events = [event for event in repository._audit if event.action == "auth.session.revoked"]
+    assert [(event.resource_id, event.safe_details) for event in events] == [
+        (peer, {"reason": "OWNER_REVOKED"})
+    ]
+
+
 def test_default_password_policy_uses_six_character_minimum() -> None:
     policy = PasswordPolicy()
 

@@ -38,6 +38,7 @@ from .access_models import (
     MembershipRequestCreate,
     MembershipRequestList,
     OrganizationMembershipRequestCreate,
+    OwnSessionList,
     PasswordChangeCommand,
     PasswordChangeResult,
     PublicAuthConfiguration,
@@ -525,6 +526,49 @@ def logout_session(
         token,
         request_id=current_request_context().request_id,
     )
+
+
+@router.get(
+    "/account/sessions",
+    operation_id="listOwnSessions",
+    response_model=OwnSessionList,
+    responses={200: {"headers": NO_STORE_RESPONSE_HEADERS}, 401: PROBLEM_RESPONSES[401]},
+)
+def list_own_sessions(
+    token: PresentedBearerToken,
+    response: Response,
+    _: VerifiedAuth,
+    service: AccessServiceDependency,
+) -> OwnSessionList:
+    _no_store(response)
+    return service.list_own_sessions(token, request_id=current_request_context().request_id)
+
+
+@router.delete(
+    "/account/sessions/{session_id}",
+    operation_id="revokeOtherOwnSession",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        204: {
+            "description": "The selected other session is no longer active for this account.",
+            "headers": NO_STORE_RESPONSE_HEADERS,
+        },
+        401: PROBLEM_RESPONSES[401],
+        409: PROBLEM_RESPONSES[409],
+        422: PROBLEM_RESPONSES[422],
+    },
+)
+def revoke_other_own_session(
+    session_id: UUID,
+    token: PresentedBearerToken,
+    response: Response,
+    _: VerifiedAuth,
+    service: AccessServiceDependency,
+) -> None:
+    service.revoke_other_session(
+        token, target_id=str(session_id), request_id=current_request_context().request_id
+    )
+    _no_store(response)
 
 
 @router.get(
