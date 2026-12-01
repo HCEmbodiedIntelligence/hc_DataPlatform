@@ -25,6 +25,7 @@ export type Sample = {
   >;
 };
 export type LocalState = {
+  pico_video?: boolean;
   version: number;
   workstation: string;
   peer: string;
@@ -125,4 +126,34 @@ export function freshSample(
   return transport >= -25 && Math.max(0, transport) + state.age_ms < 350
     ? state.frame
     : null;
+}
+
+export function workstationGrant(scope: string) {
+  const saved = JSON.parse(sessionStorage.getItem(grantKey) || "null");
+  if (saved?.scope !== scope || typeof saved.grant !== "string")
+    throw new PairingRequired("请先将平台页与 Windows 工位配对。");
+  return saved.grant as string;
+}
+
+export async function videoRequest<T>(
+  action: "start" | "poll" | "answer" | "stop",
+  grant: string,
+  fields: object,
+  signal: AbortSignal,
+): Promise<T> {
+  const response = await fetch(base + "/video/" + action, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + grant,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(fields),
+    credentials: "omit",
+    cache: "no-store",
+    redirect: "error",
+    signal,
+  });
+  if (!response.ok)
+    throw new Error("PICO 视频工位连接失效（HTTP " + response.status + "）");
+  return (await response.json()) as T;
 }

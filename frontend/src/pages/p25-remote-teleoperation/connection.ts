@@ -1,3 +1,4 @@
+import { cameras, picoVideo } from "./pico-video";
 import type { DesktopInput } from "./desktop-session";
 import { request, type RequestMethod } from "../../shared/api/http-client";
 import type { components } from "../../shared/api/generated/platform";
@@ -94,13 +95,19 @@ export async function connectRobot(
     assignedSession?.(id);
     const path = `${root}/${id}/sync`;
     pc = new RTCPeerConnection({
+      iceTransportPolicy: desktop?.pico?.relayOnly ? "relay" : "all",
       iceServers: (assigned.ice_servers ?? []).map((s) => ({
         urls: s.urls,
         username: s.username ?? undefined,
         credential: s.credential ?? undefined,
       })),
     });
-    pc.addTransceiver("video", { direction: "recvonly" });
+    const cameraIds = desktop?.pico ? cameras : ["head"];
+    const slots = cameraIds.map(() =>
+      pc!.addTransceiver("video", { direction: "recvonly" }),
+    );
+    const sources = new Map<string, MediaStreamTrack>();
+    let headsetReady: (() => boolean) | undefined;
     const channel = pc.createDataChannel("vr-control.v1", {
       ordered: false,
       maxRetransmits: 0,
@@ -115,15 +122,27 @@ export async function connectRobot(
       )
         fail("机器人网络连接已中断");
     };
-    pc.ontrack = ({ track }) => {
+    pc.ontrack = ({ track, transceiver }) => {
       if (track.kind !== "video") return;
       track.onended = () => fail("机器人视频轨已结束");
+      const camera = cameraIds[slots.indexOf(transceiver)];
+      if (!camera) return;
+      sources.set(camera, track);
+      if (camera !== "head") return;
       video.srcObject = new MediaStream([track]);
       void video.play().catch(() => fail("无法播放机器人视频"));
     };
     if (desktop) {
       const { startDesktop } = await import("./desktop-session");
-      startDesktop(pc, channel, id, active, desktop, devices);
+      startDesktop(
+        pc,
+        channel,
+        id,
+        active,
+        desktop,
+        devices,
+        () => !desktop.pico || !!headsetReady?.(),
+      );
     } else if (xr) {
       const { showInHeadset } = await import("./vr-view");
       const { createOperatorGate } = await import("./operator-gate");
@@ -183,6 +202,25 @@ export async function connectRobot(
       offer = undefined;
       if (state.answer && !pc.remoteDescription) {
         await pc.setRemoteDescription({ type: "answer", sdp: state.answer });
+        active.throwIfAborted();
+        if (desktop?.pico) {
+          if (
+            slots.some((s) => s.currentDirection !== "recvonly") ||
+            sources.size !== cameras.length
+          )
+            throw new Error(
+              "机器人未返回头部和双腕三路视频，请检查设备视频配置",
+            );
+          headsetReady = picoVideo(
+            id,
+            desktop.pico.grant,
+            pc,
+            sources,
+            active,
+            desktop.pico.report,
+            fail,
+          );
+        }
       }
       const connected =
         pc.connectionState === "connected" && channel.readyState === "open";

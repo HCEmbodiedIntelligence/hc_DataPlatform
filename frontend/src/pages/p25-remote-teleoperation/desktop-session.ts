@@ -1,3 +1,4 @@
+import type { VideoDiagnostics } from "./pico-video";
 import { createOperatorGate } from "./operator-gate";
 import type { DeviceStatus } from "./vr-view";
 import { freshSample, type LocalState, type Sample } from "./workstation";
@@ -8,6 +9,11 @@ export interface OperatorControls {
 }
 export interface DesktopInput {
   video: HTMLVideoElement;
+  pico?: {
+    grant: string;
+    relayOnly: boolean;
+    report(value: VideoDiagnostics): void;
+  };
   latest(): LocalState | null;
   operator(
     controls: OperatorControls | null,
@@ -55,6 +61,7 @@ export function startDesktop(
   life: AbortSignal,
   input: DesktopInput,
   status: (info: DeviceStatus) => void,
+  headsetReady = () => true,
 ) {
   const video = input.video;
   let lastVideo = -Infinity,
@@ -69,6 +76,7 @@ export function startDesktop(
   const sample = () => {
     const state = freshSample(input.latest());
     return !document.hidden &&
+      headsetReady() &&
       performance.now() - lastVideo < 500 &&
       motion.readyState === "open" &&
       state?.protocol_version === 2 &&

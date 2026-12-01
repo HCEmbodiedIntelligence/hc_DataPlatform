@@ -14,7 +14,8 @@ import type { DeviceStatus } from "./vr-view";
 import styles from "./styles.module.css";
 
 import { WorkstationCard } from "./WorkstationCard";
-import type { LocalState } from "./workstation";
+import { workstationGrant, type LocalState } from "./workstation";
+import type { VideoDiagnostics } from "./pico-video";
 import type { OperatorControls } from "./desktop-session";
 
 const idle: DeviceStatus = { video: false, control: false, inputs: [] };
@@ -27,7 +28,9 @@ function Workspace({
   allowed: (id: string) => boolean;
 }) {
   const actor = useShellStore((s) => s.principal?.actorId ?? "");
-  const [mode, setMode] = useState<"desktop" | "vr">("desktop");
+  const [mode, setMode] = useState<"desktop" | "pico" | "vr">("desktop");
+  const [relayOnly, setRelayOnly] = useState(false);
+  const [videoInfo, setVideoInfo] = useState<VideoDiagnostics | null>(null);
   const project = useShellStore((s) => s.scope?.projectId ?? "");
   const lastRobotKey =
     "hc.teleop.robot/" + JSON.stringify([org, actor, project]);
@@ -102,11 +105,15 @@ function Workspace({
     active.current = life;
     setRobot(target);
     setError("");
+    setVideoInfo(null);
     setDevice(idle);
-    setPhase(mode === "desktop" ? "正在连接机器人" : "等待头显授权");
+    setPhase(mode !== "vr" ? "正在连接机器人" : "等待头显授权");
     try {
-      if (mode === "desktop" && !player.current)
-        throw new Error("播放器未就绪");
+      if (mode !== "vr" && !player.current) throw new Error("播放器未就绪");
+      if (mode === "pico" && !latest.current?.pico_video)
+        throw new Error(
+          "请在 HC 遥操作中打开平台模式并配对本机，然后连接机器人。",
+        );
       const onOperator = (
         actions: OperatorControls | null,
         ready: boolean,
@@ -117,9 +124,17 @@ function Workspace({
         if (mounted.current) setOperator({ ready, enabled, text });
       };
       const desktop =
-        mode === "desktop" && player.current
+        mode !== "vr" && player.current
           ? {
               video: player.current,
+              pico:
+                mode === "pico"
+                  ? {
+                      grant: workstationGrant(JSON.stringify([actor, org])),
+                      relayOnly,
+                      report: setVideoInfo,
+                    }
+                  : undefined,
               latest: () => latest.current,
               operator: onOperator,
             }
@@ -175,13 +190,31 @@ function Workspace({
         </Button>
         <Button
           disabled={!!robot}
+          type={mode === "pico" ? "primary" : "default"}
+          onClick={() => setMode("pico")}
+        >
+          PICO 原应用
+        </Button>
+        <Button
+          disabled={!!robot}
           type={mode === "vr" ? "primary" : "default"}
           onClick={() => setMode("vr")}
         >
           头显 VR
         </Button>
       </Flex>
-      {mode === "desktop" && (
+      {mode === "pico" && (
+        <label>
+          <input
+            type="checkbox"
+            checked={relayOnly}
+            disabled={!!robot}
+            onChange={(e) => setRelayOnly(e.target.checked)}
+          />{" "}
+          仅使用 TURN 中继
+        </label>
+      )}
+      {mode !== "vr" && (
         <Card
           title="机器人实时画面"
           style={{ display: robot ? undefined : "none" }}
@@ -287,7 +320,7 @@ function Workspace({
           extra={
             <Button
               onClick={() => void detect()}
-              disabled={!!robot || mode === "desktop"}
+              disabled={!!robot || mode !== "vr"}
             >
               检测设备
             </Button>
@@ -296,15 +329,17 @@ function Workspace({
           <dl className={styles.details}>
             <dt>VR 头显</dt>
             <dd>
-              {mode === "desktop"
-                ? "电脑屏幕模式"
+              {mode !== "vr"
+                ? mode === "pico"
+                  ? "PICO 原应用"
+                  : "电脑屏幕模式"
                 : robot && phase !== "等待头显授权"
                   ? "已进入 VR 会话"
                   : vr}
             </dd>
             <dt>输入设备</dt>
             <dd>
-              {mode === "desktop"
+              {mode !== "vr"
                 ? "Windows 客户端"
                 : device.inputs.join("、") ||
                   (robot ? "等待设备输入" : "进入 VR 后检测")}
@@ -317,6 +352,14 @@ function Workspace({
             <dd>
               {device.video ? "正在接收画面" : robot ? "等待视频帧" : "未连接"}
             </dd>
+            {mode === "pico" && robot && videoInfo && (
+              <>
+                <dt>平台候选对</dt>
+                <dd>{videoInfo.route}</dd>
+                <dt>工位到头显</dt>
+                <dd>{videoInfo.cameras}</dd>
+              </>
+            )}
             <dt>控制通道</dt>
             <dd>
               {device.control ? "已打开" : robot ? "等待通道打开" : "未连接"}
