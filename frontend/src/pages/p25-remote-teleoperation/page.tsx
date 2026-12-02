@@ -1,5 +1,5 @@
 import { CapturePanel } from "./CapturePanel";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Empty, Flex, Spin, Tag, Typography } from "antd";
 import { RefreshCw } from "lucide-react";
 import {
@@ -28,10 +28,6 @@ function Workspace({
   allowed: (id: string) => boolean;
 }) {
   const actor = useShellStore((s) => s.principal?.actorId ?? "");
-  const [mode, setMode] = useState<"desktop" | "pico" | "workstation" | "vr">(
-    "desktop",
-  );
-  const usesPico = mode === "pico" || mode === "workstation";
   const [videoInfo, setVideoInfo] = useState<VideoDiagnostics | null>(null);
   const project = useShellStore((s) => s.scope?.projectId ?? "");
   const lastRobotKey =
@@ -49,8 +45,6 @@ function Workspace({
     enabled: false,
     text: "",
   });
-  const [vr, setVr] = useState("正在检测");
-  const [supported, setSupported] = useState(false);
   const [robot, setRobot] = useState<OnlineRobot | null>(null);
   const [phase, setPhase] = useState("未连接");
   const [device, setDevice] = useState(idle);
@@ -69,38 +63,16 @@ function Workspace({
       retry: false,
     },
   );
-  const detect = useCallback(async () => {
-    let available = false;
-    let message = "本机未检测到可用头显";
-    if (!window.isSecureContext)
-      message = "请通过 HTTPS 或 localhost 访问以检测头显";
-    else if (!navigator.xr) message = "当前浏览器未提供 WebXR";
-    else {
-      try {
-        available = await navigator.xr.isSessionSupported("immersive-vr");
-        if (available) message = "本机头显可用";
-      } catch {
-        message = "无法访问 VR 设备，请检查浏览器权限";
-      }
-    }
-    if (mounted.current) {
-      setSupported(available);
-      setVr(message);
-    }
-  }, []);
   useEffect(() => {
     mounted.current = true;
-    void detect();
-    navigator.xr?.addEventListener("devicechange", detect);
     const leave = () => active.current?.abort();
     window.addEventListener("pagehide", leave);
     return () => {
       mounted.current = false;
-      navigator.xr?.removeEventListener("devicechange", detect);
       window.removeEventListener("pagehide", leave);
       leave();
     };
-  }, [detect]);
+  }, []);
 
   async function connect(target: OnlineRobot) {
     if (active.current || !allowed(target.robot_id)) return;
@@ -110,10 +82,10 @@ function Workspace({
     setError("");
     setVideoInfo(null);
     setDevice(idle);
-    setPhase(mode !== "vr" ? "正在连接机器人" : "等待头显授权");
+    setPhase("正在连接机器人");
     try {
-      if (mode !== "vr" && !player.current) throw new Error("播放器未就绪");
-      if (usesPico && !latest.current?.pico_video)
+      if (!player.current) throw new Error("播放器未就绪");
+      if (!latest.current?.pico_video)
         throw new Error(
           "请在 HC 遥操作中打开平台模式并配对本机，然后连接机器人。",
         );
@@ -126,38 +98,29 @@ function Workspace({
         controls.current = actions;
         if (mounted.current) setOperator({ ready, enabled, text });
       };
-      const desktop =
-        mode !== "vr" && player.current
-          ? {
-              video: player.current,
-              pico: usesPico
-                ? {
-                    path:
-                      mode === "pico"
-                        ? ("native" as const)
-                        : ("workstation" as const),
-                    grant: workstationGrant(JSON.stringify([actor, org])),
-                    report: setVideoInfo,
-                  }
-                : undefined,
-              latest: () => latest.current,
-              sampleUpdates,
-              operator: onOperator,
-            }
-          : undefined;
+      const workstation = {
+        video: player.current,
+        pico: {
+          path: "workstation" as const,
+          grant: workstationGrant(JSON.stringify([actor, org])),
+          report: setVideoInfo,
+        },
+        latest: () => latest.current,
+        sampleUpdates,
+        operator: onOperator,
+      };
       await connectRobot(
         org,
         target.robot_id,
         life.signal,
         setPhase,
         setDevice,
-        desktop,
+        workstation,
         (id) => {
           setSession(id);
           setCaptureRobot(target.robot_id);
           sessionStorage.setItem(lastRobotKey, target.robot_id);
         },
-        onOperator,
       );
     } catch (cause) {
       if (mounted.current && !life.signal.aborted)
@@ -172,7 +135,6 @@ function Workspace({
         setDevice(idle);
         setPhase("未连接");
         void robots.refetch();
-        void detect();
       }
     }
   }
@@ -181,7 +143,7 @@ function Workspace({
     <div className={styles.page}>
       <PageHeader
         title="远程遥操作"
-        description="连接本机输入设备，选择机器人和观看方式。"
+        description="在 PICO 原应用中选中这台 Windows 工位，再连接机器人。"
       />
       {actor && org && (
         <WorkstationCard
@@ -190,71 +152,35 @@ function Workspace({
           sampleUpdates={sampleUpdates}
         />
       )}
-      <Flex gap={8} aria-label="观看方式">
-        <Button
-          disabled={!!robot}
-          type={mode === "desktop" ? "primary" : "default"}
-          onClick={() => setMode("desktop")}
-        >
-          电脑屏幕
-        </Button>
-        <Button
-          disabled={!!robot}
-          type={mode === "pico" ? "primary" : "default"}
-          onClick={() => setMode("pico")}
-        >
-          PICO 原应用
-        </Button>
-        <Button
-          disabled={!!robot}
-          type={mode === "workstation" ? "primary" : "default"}
-          onClick={() => setMode("workstation")}
-        >
-          PICO 工位转接
-        </Button>
-        <Button
-          disabled={!!robot}
-          type={mode === "vr" ? "primary" : "default"}
-          onClick={() => setMode("vr")}
-        >
-          头显 VR
-        </Button>
-      </Flex>
-      {mode === "workstation" && (
-        <span>机器人与工位之间的视频、手柄均经平台 TURN 中继</span>
-      )}
-      {mode !== "vr" && (
-        <Card
-          title={mode === "pico" ? "头显遥操作" : "机器人实时画面"}
-          style={{ display: robot ? undefined : "none" }}
-        >
-          <video
-            hidden={mode === "pico"}
-            ref={player}
-            className={styles.player}
-            muted
-            autoPlay
-            playsInline
-          />
-          <Flex gap={10} wrap align="center">
-            <Button
-              type="primary"
-              disabled={!operator.ready || operator.enabled}
-              onClick={() => controls.current?.enable()}
-            >
-              使能遥操作
-            </Button>
-            <Button
-              danger
-              disabled={!controls.current}
-              onClick={() => controls.current?.disable()}
-            >
-              停用
-            </Button>
-            <Typography.Text>{operator.text}</Typography.Text>
-          </Flex>
-        </Card>
-      )}
+      <Card
+        title="机器人实时画面"
+        style={{ display: robot ? undefined : "none" }}
+      >
+        <video
+          ref={player}
+          className={styles.player}
+          muted
+          autoPlay
+          playsInline
+        />
+        <Flex gap={10} wrap align="center">
+          <Button
+            type="primary"
+            disabled={!operator.ready || operator.enabled}
+            onClick={() => controls.current?.enable()}
+          >
+            使能遥操作
+          </Button>
+          <Button
+            danger
+            disabled={!controls.current}
+            onClick={() => controls.current?.disable()}
+          >
+            停用
+          </Button>
+          <Typography.Text>{operator.text}</Typography.Text>
+        </Flex>
+      </Card>
       {project && captureRobot && (
         <CapturePanel
           key={JSON.stringify([org, project, captureRobot])}
@@ -304,12 +230,7 @@ function Workspace({
                     {item.busy ? "占用中" : "可连接"}
                   </Tag>
                   <Button
-                    disabled={
-                      !!robot ||
-                      item.busy ||
-                      (mode === "vr" && !supported) ||
-                      !allowed(item.robot_id)
-                    }
+                    disabled={!!robot || item.busy || !allowed(item.robot_id)}
                     onClick={() => void connect(item)}
                   >
                     连接
@@ -325,37 +246,12 @@ function Workspace({
               </Typography.Text>
             )}
         </Card>
-        <Card
-          title="会话状态"
-          extra={
-            <Button
-              onClick={() => void detect()}
-              disabled={!!robot || mode !== "vr"}
-            >
-              检测设备
-            </Button>
-          }
-        >
+        <Card title="会话状态">
           <dl className={styles.details}>
-            <dt>VR 头显</dt>
-            <dd>
-              {mode !== "vr"
-                ? mode === "pico"
-                  ? "PICO 原应用"
-                  : mode === "workstation"
-                    ? "PICO 工位转接"
-                    : "电脑屏幕模式"
-                : robot && phase !== "等待头显授权"
-                  ? "已进入 VR 会话"
-                  : vr}
-            </dd>
+            <dt>观看方式</dt>
+            <dd>PICO 工位转接</dd>
             <dt>输入设备</dt>
-            <dd>
-              {mode !== "vr"
-                ? "Windows 客户端"
-                : device.inputs.join("、") ||
-                  (robot ? "等待设备输入" : "进入 VR 后检测")}
-            </dd>
+            <dd>Windows 客户端</dd>
             <dt>目标机器人</dt>
             <dd>{robot?.name || "尚未选择"}</dd>
             <dt>网络连接</dt>
@@ -364,11 +260,11 @@ function Workspace({
             <dd>
               {device.video ? "正在接收画面" : robot ? "等待视频帧" : "未连接"}
             </dd>
-            {usesPico && robot && videoInfo && (
+            {robot && videoInfo && (
               <>
                 <dt>平台候选对</dt>
                 <dd>{videoInfo.route}</dd>
-                <dt>{mode === "pico" ? "机器人到头显" : "工位到头显"}</dt>
+                <dt>工位到头显</dt>
                 <dd>{videoInfo.cameras}</dd>
               </>
             )}
