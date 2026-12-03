@@ -7,6 +7,7 @@ import re
 import stat
 import zipfile
 from contextlib import contextmanager
+from pathlib import PurePosixPath
 from urllib.parse import quote, unquote, urlsplit
 
 from hc_data_platform.core.context import current_request_context
@@ -144,6 +145,8 @@ class OssZipSources:
             yield archive, etag, size
 
     def inventory(self, uri, *, managed=False):
+        from hc_data_platform.lerobot_imports.topic_video_source import OPTIONAL_FILES
+
         with self.opened(uri) as (archive, etag, size):
             # Dataset archives inside the managed root retain the generic import path.
             if managed and uri not in self.configured_sources():
@@ -151,6 +154,13 @@ class OssZipSources:
                 if (not any(name.endswith(".mcap") for name in names)
                         or any(name.endswith((".bag", "metadata.yaml", "meta/info.json")) for name in names)):
                     return None
+            names = {entry.orig_filename for entry in archive.infolist() if not entry.is_dir()}
+            bundle_roots = {
+                PurePosixPath(name).parent for name in names
+                if name.rsplit("/", 1)[-1] == "raw.mcap"
+                and name.removesuffix("raw.mcap") + "session.json" in names and name.removesuffix("raw.mcap") + "manifest.json" in names
+            }
+            descriptors = {"session.json", "manifest.json", *OPTIONAL_FILES}
             files, seen = [], set()
             for entry in archive.infolist():
                 path = entry.orig_filename.rstrip("/")
@@ -168,9 +178,13 @@ class OssZipSources:
                 if entry.is_dir():
                     continue
                 if not path.lower().endswith((".mcap", ".takeovers.json")):
-                    continue
+                    member = PurePosixPath(path)
+                    is_descriptor = member.parent in bundle_roots and member.name in descriptors
+                    is_video = any(p.name == "videos" and p.parent in bundle_roots for p in member.parents)
+                    if not is_descriptor and not is_video:
+                        continue
                 if not 0 < entry.file_size <= MAX_MEMBER:
-                    raise ValueError("单条录制或配套标记必须大于 0 且不超过 2 GiB。")
+                    raise ValueError("单条录制或配套文件必须大于 0 且不超过 2 GiB。")
                 locator = f"{uri}#zip={quote(path, safe='')}&etag={quote(etag, safe='')}"
                 files.append(dict(path=path, size=entry.file_size, object_key=locator, etag=etag))
             if not any(f["path"].lower().endswith(".mcap") for f in files):

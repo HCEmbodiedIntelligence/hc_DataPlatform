@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 from hc_data_platform.continuous_recordings.takeovers import add_bundle_takeovers
 from hc_data_platform.continuous_recordings.topic_video import VERSION, restore
 from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
+from hc_data_platform.storage.oss_zip import is_member
 
-from .mcap_reference import materialize
+from .mcap_reference import materialize, receipt_key
 from .mcap_workspace import mcap_workspace
 
 OPTIONAL_FILES = {"correction.json", "intervention-session.json", "takeovers.json"}
@@ -80,6 +81,50 @@ def restore_bundle(root, destination, progress=lambda: None):
     return restore(root, destination, progress)
 
 
+def recover_zip_members(storage, registered, prefix):
+    """Legacy ZIP imports registered only raw.mcap. Bind companions to that exact ZIP version."""
+    locator, path = registered["object_key"], registered["path"]
+    if (
+        not registered.get("verification_key")
+        or PurePosixPath(path).name != "raw.mcap"
+        or not is_member(locator)
+    ):
+        return {}
+    inventory = storage.zip_sources.inventory(locator.split("#zip=", 1)[0])
+    files = {entry["path"]: entry for entry in inventory["files"]}
+    raw = files.get(path)
+    etag = registered["source_etag"]
+    if (
+        inventory["archive"]["etag"] != etag
+        or not raw
+        or raw["object_key"] != locator
+        or raw["size"] != registered["size"]
+    ):
+        raise ValueError("OSS_IMPORT_SOURCE_CHANGED: registered ZIP or raw.mcap has changed")
+    members = {}
+    for relative, member_path in bundle_members(path, files).items():
+        entry = files[member_path]
+        if entry["etag"] != etag:
+            raise ValueError(
+                "OSS_IMPORT_SOURCE_CHANGED: recording members must share one ZIP version"
+            )
+        if relative == "raw.mcap":
+            members[relative] = {
+                k: registered[k]
+                for k in ("path", "size", "object_key", "sha256", "source_etag", "verification_key")
+            }
+        else:
+            members[relative] = dict(
+                path=member_path,
+                size=entry["size"],
+                object_key=entry["object_key"],
+                sha256=None,
+                source_etag=etag,
+                verification_key=receipt_key(prefix, member_path),
+            )
+    return members
+
+
 def projected_source(storage, registered, prefix, snapshot, cfg, checkpoint):
     """Freeze the projection used by native readers. Raw still owns every uploaded member."""
     if frozen := registered.get("projection"):
@@ -92,7 +137,11 @@ def projected_source(storage, registered, prefix, snapshot, cfg, checkpoint):
             raise ValueError("topic-video projection differs from its registered input")
         if storage.head(frozen["object_key"]) is not None:
             return frozen
-    members = registered["bundle_members"]
+    members = registered.get("bundle_members") or (frozen or {}).get("recovered_bundle_members")
+    if not members:
+        members = recover_zip_members(storage, registered, prefix)
+        if not members:
+            return None
     if any(members[name]["size"] > 16 * 1024**2 for name in ("session.json", "manifest.json")):
         raise ValueError("topic-video descriptor exceeds size limit")
     with (
@@ -130,6 +179,11 @@ def projected_source(storage, registered, prefix, snapshot, cfg, checkpoint):
         return {
             "path": registered["path"],
             "object_key": key,
+            **(
+                {"recovered_bundle_members": members}
+                if not registered.get("bundle_members")
+                else {}
+            ),
             "size": size,
             "sha256": sha,
             "bundle_takeovers": [list(pair) for pair in evidence["takeover_intervals_ns"]]

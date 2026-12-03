@@ -602,16 +602,14 @@ def process_file(handler, event, checkpoint):
                 raise ValueError("CAPTURE_PARSER_UPGRADE_REQUIRED: select a plan using " + parser)
             prefix = "/".join(("derived-mcap", *scope, ident))
             registered = original
-            projection = None
-            if registered.get("bundle_members"):
-                from .topic_video_source import projected_source
+            from .topic_video_source import projected_source
 
-                projection = projected_source(
-                    handler.storage, registered, prefix, row[8], McapProcessingConfig.model_validate(cfg), checkpoint
-                )
-                if projection:
-                    registered = {**registered, "projection": projection}
-                    original = projection
+            projection = projected_source(
+                handler.storage, registered, prefix, row[8], McapProcessingConfig.model_validate(cfg), checkpoint
+            )
+            if projection:
+                registered = {**registered, "projection": projection}
+                original = projection
             reprocessing = bool(row[8] and row[8].get("reprocessing"))
             if reprocessing:
                 from hc_data_platform.capture_schemes.reprocess import execution_snapshot
@@ -754,7 +752,8 @@ def process_file(handler, event, checkpoint):
                     )
                     if projection:
                         provenance.update(
-                            source_format="hc-topic-video/v1", bundle_members=registered["bundle_members"]
+                            source_format="hc-topic-video/v1",
+                            bundle_members=registered.get("bundle_members") or projection["recovered_bundle_members"],
                         )
                     from hc_data_platform.episode_store.selected_cache import freeze_selection
                     freeze_selection(provenance, prefix)

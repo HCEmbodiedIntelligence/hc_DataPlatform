@@ -176,6 +176,55 @@ def test_import_references_originals_and_export_reads_them(bodies, format):
     assert keys == {raw.manifest_key} and prefixes == set()
 
 
+def test_selected_zip_recording_registers_its_video_bundle(monkeypatch):
+    from contextlib import contextmanager
+    from zipfile import ZipFile
+
+    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.lerobot_imports.mcap_processing import mcap_document
+    from hc_data_platform.storage.oss_zip import OssZipSources
+
+    members = {"raw.mcap", "session.json", "manifest.json", "videos/color.mp4",
+               "videos/depth.mkv", "takeovers.json"}
+    bundle = BytesIO()
+    with ZipFile(bundle, "w") as archive:
+        for prefix in ("capture/one/", "capture/two/"):
+            for name in members:
+                archive.writestr(prefix + name, b"source")
+        archive.writestr("other/unrelated.json", b"ignored")
+        archive.writestr("other/videos/file.mp4", b"ignored")
+
+    uri = "oss://source/captures.zip"
+    _, storage, service = setup({})
+    storage.zip_sources = OssZipSources({"org/project/cn": [uri]}, None)
+
+    @contextmanager
+    def opened(source):
+        assert source == uri
+        with ZipFile(BytesIO(bundle.getvalue())) as archive:
+            yield archive, "v1", len(bundle.getvalue())
+
+    monkeypatch.setattr(storage.zip_sources, "opened", opened)
+    token = bind_request_context(RequestContext(**SCOPE))
+    try:
+        preview = inspect_source(storage, uri)
+        assert {f["path"] for f in preview["files"]} == {
+            prefix + name for prefix in ("capture/one/", "capture/two/") for name in members
+        }
+        selected = "capture/two/raw.mcap"
+        receipt = commit(service, preview, recording_path=selected)
+        assert commit(service, preview, recording_path=selected) == receipt
+        browser = OriginalSourceBrowser(storage, service.raw_sources)
+        raw = browser.source(**SCOPE, import_id=receipt.import_id)
+        files = {f["path"]: f for f in browser.manifest(raw)["files"]}
+        assert set(files) == {"capture/two/" + name for name in members}
+        registered = mcap_document(files[selected], files, raw)
+        assert registered["bundle_members"].keys() == members
+        assert all(f["source_etag"] == "v1" for f in registered["bundle_members"].values())
+    finally:
+        reset_request_context(token)
+
+
 def test_pagination_single_file_and_special_names():
     bodies = {"中文 # % ? .mcap": b"1", "nested/two.mcap": b"2", "three.mcap": b"3"}
     bucket, storage, service = setup(bodies)

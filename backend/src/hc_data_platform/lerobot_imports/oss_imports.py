@@ -133,7 +133,10 @@ def _commit_source(service, auth, scope, command, directory, *, inspected=None):
         selected = command.recording_path
         if not selected or not any(f["path"] == selected and selected.lower().endswith(".mcap") for f in inventory["files"]):
             raise failure("OSS_IMPORT_SELECT_RECORDING", "请选择压缩包中的一条录制。")
+        from .topic_video_source import bundle_members
+
         paths = {selected, str(Path(selected).with_suffix(".takeovers.json"))}
+        paths.update(bundle_members(selected, (f["path"] for f in inventory["files"])).values())
         inventory["files"] = [f for f in inventory["files"] if f["path"] in paths]
         inventory["total_bytes"] = sum(f["size"] for f in inventory["files"])
     elif command.recording_path is not None:
