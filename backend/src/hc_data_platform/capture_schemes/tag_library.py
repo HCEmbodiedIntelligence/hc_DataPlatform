@@ -1,13 +1,9 @@
 """Organization-owned names selected by published capture schemes."""
 
-from typing import Annotated, Any
-
-from pydantic import StringConstraints
+from typing import Any
 
 from .common import reject
-from .references import Strict
-
-TagName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+from .references import Strict, TagName
 
 
 class LibraryTag(Strict):

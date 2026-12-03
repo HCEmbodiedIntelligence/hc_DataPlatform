@@ -21,9 +21,9 @@ from .references import SetTaskPlan as SetTaskPlan
 from .references import Sha256 as Sha256
 from .references import SourceFormat as SourceFormat
 from .references import Strict as Strict
+from .references import TagName
 from .references import VersionReference as VersionReference
 from .quality_models import CaptureQualityPolicy
-from .tag_library import TagName
 
 
 class Feature(Strict):

@@ -10,6 +10,7 @@ Identifier = Annotated[
     str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")
 ]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+TagName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 SourceFormat = Literal["MCAP", "LEROBOT_V3", "CAPTURE_BUNDLE"]
 Scope = tuple[str, str, str]  # organization, project, region
 

@@ -30,6 +30,7 @@ import pytest
         ("backup.contracts", "BackupManifestV1"),
         ("audit_projection", "AuditEventEnvelope"),
         ("collection_tasks", "CollectionTask"),
+        ("capture_schemes.models", "OutputContract"),
         ("capture_schemes.references", "SetTaskPlan"),
         ("capture_schemes.references", "CaptureReference"),
         ("capture_schemes.ports", "RecordingPlans"),
@@ -54,6 +55,9 @@ value = getattr(importlib.import_module('hc_data_platform.' + module), symbol)
 assert value is not None
 assert 'hc_data_platform.lance_catalog.adapters' not in sys.modules
 assert 'hc_data_platform.lance_catalog.service' not in sys.modules
+if symbol == 'OutputContract':
+    # This type is loaded while Temporal decodes a completed alignment activity.
+    assert 'jwt' not in sys.modules and 'cryptography' not in sys.modules
 if symbol == 'DatasetSchemaSnapshot':
     value.create(project_id='p', dataset_id='d', schema_snapshot_id='s',
                  frequency_hz=30, fields={'state': 'list<float32>'})
