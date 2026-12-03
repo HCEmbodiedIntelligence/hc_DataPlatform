@@ -16,6 +16,7 @@ it("passes native SDP unchanged and requires three current robot relay and RTCP 
     offer: { type: "offer", sdp: "v=0\r\na=mid:" + camera_id + "\r\n" },
   }));
   const queue = [...offers];
+  let generation = 1;
   const responses: {
     id: string;
     answer?: RTCSessionDescriptionInit;
@@ -33,7 +34,10 @@ it("passes native SDP unchanged and requires three current robot relay and RTCP 
       if (url.endsWith("/start")) return Response.json({ binding: "active" });
       expect(body.binding).toBe("active");
       if (url.endsWith("/poll"))
-        return Response.json({ offers: queue.splice(0) });
+        return Response.json({
+          offers: queue.splice(0),
+          headset_generation: generation,
+        });
       if (url.endsWith("/answer")) responses.push(body);
       if (url.endsWith("/stop")) ended();
       return Response.json({});
@@ -124,6 +128,17 @@ it("passes native SDP unchanged and requires three current robot relay and RTCP 
   expect(ready()).toBe(true);
   tick(2);
   expect(ready()).toBe(false);
+  generation++;
+  await vi.advanceTimersByTimeAsync(310);
+  expect(ready()).toBe(false);
+  for (const o of offers) {
+    expect(dc.send).toHaveBeenCalledWith(
+      JSON.stringify({ type: "close", camera_id: o.camera_id, id: o.id }),
+    );
+    message({ type: "answer", camera_id: o.camera_id, id: o.id, answer });
+  }
+  expect(responses).toHaveLength(3);
+  expect(dc.close).not.toHaveBeenCalled();
   queue.push({ ...offers[0]!, id: "head-2" });
   await vi.advanceTimersByTimeAsync(310);
   expect(dc.send).toHaveBeenCalledWith(

@@ -263,6 +263,7 @@ def sync_robot(
             slot.delivered = True
             pending = slot.command
         return Assignment(
+            lease_remaining_ms=int((session.expires - now) * 1000),
             capture_command=pending,
             session_id=session.id,
             offer=None if session.answer else session.offer,

@@ -97,6 +97,36 @@ def test_robot_exchange_and_concurrent_reservation(endpoints):
     assert http.post(path + "/sync", json={}).status_code == 409
 
 
+def test_device_sync_reports_remaining_operator_lease_without_extending_it(endpoints, monkeypatch):
+    from types import SimpleNamespace
+
+    from hc_data_platform.teleoperation import router
+    from hc_data_platform.teleoperation.store import LEASE
+
+    now = [1000.0]
+    monkeypatch.setattr(router, "time", SimpleNamespace(time=lambda: now[0]))
+    http, org, _, headers = endpoints
+    device = {"instance_id": str(uuid4()), "name": "lab-arm"}
+    path = f"/api/v1/organizations/{org}/teleoperation/robots/r1/sessions"
+
+    def heartbeat():
+        response = http.post(SYNC, headers=headers, json=device)
+        response.raise_for_status()
+        return response.json()
+
+    assert "lease_remaining_ms" not in heartbeat()
+    reservation = http.post(path)
+    assert reservation.status_code == 201
+    sid = reservation.json()["session_id"]
+    assert heartbeat()["lease_remaining_ms"] == LEASE * 1000
+    now[0] += LEASE - 0.25
+    current = heartbeat()
+    assert current["session_id"] == sid and current["lease_remaining_ms"] == 250
+    now[0] += 0.25
+    expired = heartbeat()
+    assert "session_id" not in expired and "lease_remaining_ms" not in expired
+
+
 def test_lease_and_permission(endpoints, monkeypatch):
     from types import SimpleNamespace
 

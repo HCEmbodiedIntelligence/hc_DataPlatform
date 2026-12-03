@@ -28,7 +28,7 @@ export function AnnotationRevisionFilesPanel(props: {
   dirty: boolean;
 }) {
   const { task } = props.history;
-  const initial = task.approved_revision ?? task.current_revision;
+  const initial = task.current_revision;
   const [selected, setSelected] = useState(initial);
   const [allowUnreviewed, setAllowUnreviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -53,6 +53,7 @@ export function AnnotationRevisionFilesPanel(props: {
   const revision = props.history.revisions.find(
     (item) => item.revision === selected,
   )!;
+  const current = selected === task.current_revision;
   const approved = selected === task.approved_revision;
   const query = useQuery({
     queryKey: [
@@ -87,8 +88,15 @@ export function AnnotationRevisionFilesPanel(props: {
     if (!file) return;
     const signal = downloadController.current?.signal;
     if (!signal) return;
-    await saveFileFromClick(`annotation-r${selected}-${approved ? "approved" : "unreviewed"}.json`,
-      signal, () => downloadRevisionFile(props.scope, revision, file, !approved && allowUnreviewed, signal));
+    const filename = current
+      ? "annotation.json"
+      : `annotation-r${selected}-${approved ? "approved" : "unreviewed"}.json`;
+    await saveFileFromClick(filename, signal, () =>
+      downloadRevisionFile(
+        props.scope, revision, file, !approved && allowUnreviewed, signal,
+        current ? "current" : "revision",
+      ),
+    );
   }
   return (
     <section className={styles.revisionFilesPanel} aria-label="版本化标注 JSON">
@@ -149,7 +157,7 @@ export function AnnotationRevisionFilesPanel(props: {
         }
         onClick={() => void run(download)}
       >
-        下载{approved ? "已审核" : "未审核"} r{selected} JSON
+        {current ? "下载当前标注 annotation.json" : `下载${approved ? "已审核" : "未审核"} r${selected} JSON`}
       </button>
       {!props.canDownload && <small>当前账号没有下载权限。</small>}
       <button
@@ -189,8 +197,7 @@ export function AnnotationRevisionFilesPanel(props: {
         刷新文件状态
       </button>
       <small>
-        JSON 包含固定数据版本、完整标签、Schema
-        和区间约定。审核记录独立绑定，后续审核不会修改该文件。
+        当前 annotation.json 随保存更新，包含标签、区间和绑定的数据版本。
       </small>
     </section>
   );

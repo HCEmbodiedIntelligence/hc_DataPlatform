@@ -135,7 +135,12 @@ export function signalPico(
       typeof msg.cameras === "object"
     ) {
       lastStatus = performance.now();
-      if (!reply) reply = openPicoBridge(session, grant, life, offer, fail);
+      if (!reply)
+        reply = openPicoBridge(session, grant, life, offer, fail, {
+          headsetChanged() {
+            for (const [camera, entry] of current) close(camera, entry.id);
+          },
+        });
       const details = cameras.map((camera) => {
         const s = msg.cameras[camera] as Status | undefined;
         const entry = current.get(camera);

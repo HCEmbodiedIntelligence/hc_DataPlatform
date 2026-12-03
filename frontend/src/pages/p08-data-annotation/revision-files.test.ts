@@ -65,6 +65,19 @@ describe("annotation revision file integrity", () => {
       }),
     );
   });
+  it("reads the stable current URL and verifies it against the open revision", async () => {
+    const { revision, file, content } = fixture();
+    transport.mockResolvedValue(new Blob([content]));
+    await downloadRevisionFile(visualAnnotationScope, revision, file, true, undefined, "current");
+    expect(transport.mock.calls[0]?.[0]).toMatchObject({
+      path: `/annotation-tasks/${revision.task_id}/annotation-file/current`,
+      cache: "no-store",
+    });
+    expect(transport.mock.calls[0]?.[0]).not.toHaveProperty("query");
+    transport.mockResolvedValue(new Blob(["newer revision"]));
+    await expect(downloadRevisionFile(visualAnnotationScope, revision, file, true,
+      undefined, "current")).rejects.toThrow("校验失败");
+  });
   it("rejects a truncated or corrupted file", async () => {
     const { revision, file } = fixture();
     transport.mockResolvedValue(new Blob(["corrupt"]));

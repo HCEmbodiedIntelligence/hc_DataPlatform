@@ -14,10 +14,12 @@ export function openPicoBridge(
   life: AbortSignal,
   onOffer: (offer: Offer) => void,
   fail: (message: string) => void,
-  afterPoll?: () => void,
+  callbacks?: { afterPoll?(): void; headsetChanged(): void },
 ) {
   let binding = "",
     polling = false;
+  let generation: number | undefined;
+  let polled = false;
   const auth = () => ({ session_id: session, binding });
   const timeout = (ms: number) =>
     AbortSignal.any([life, AbortSignal.timeout(ms)]);
@@ -34,15 +36,20 @@ export function openPicoBridge(
         );
         binding = response.binding;
       }
-      const { offers } = await videoRequest<{ offers: Offer[] }>(
-        "poll",
-        grant,
-        auth(),
-        timeout(4000),
-      );
+      const { offers, headset_generation: next } = await videoRequest<{
+        offers: Offer[];
+        headset_generation?: number;
+      }>("poll", grant, auth(), timeout(4000));
       life.throwIfAborted();
+      if (next !== undefined && (!Number.isSafeInteger(next) || next < 0))
+        throw new Error("无效的头显连接代次");
+      if (generation !== undefined && (next === undefined || next < generation))
+        throw new Error("头显连接代次已失效");
+      if (polled && next !== generation) callbacks?.headsetChanged();
+      generation = next;
+      polled = true;
       offers.forEach(onOffer);
-      afterPoll?.();
+      callbacks?.afterPoll?.();
     } catch (error) {
       if (!life.aborted)
         fail(error instanceof Error ? error.message : "PICO 工位已断开");

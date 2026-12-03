@@ -9,6 +9,7 @@ import {
 export type ModelScope = RuntimeAnnotationScope;
 export type Guide = components["schemas"]["Guide"];
 export type Connection = components["schemas"]["ModelConnectionStatus"];
+export type InferenceMethod = components["schemas"]["InferenceCommand"]["method"];
 export type RunResult = components["schemas"]["InferenceResult"];
 
 export function useModelScope() {

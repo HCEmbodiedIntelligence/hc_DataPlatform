@@ -72,6 +72,7 @@ class RobotSync(Wire):
 
 
 class Assignment(Wire):
+    lease_remaining_ms: int | None = Field(default=None, ge=0)
     capture_command: CaptureCommand | None = None
     session_id: UUID | None = None
     offer: str | None = None

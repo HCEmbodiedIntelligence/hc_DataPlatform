@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hc_data_platform.core.context import select_request_scope
 from hc_data_platform.episode_store.dependencies import PackageServices
@@ -13,7 +13,7 @@ from hc_data_platform.security.http import VerifiedAuth
 from hc_data_platform.security.scope import ScopeGuard
 
 from .model_episodes import ModelEpisode, model_episodes
-from .model_inference import completion, failure, predict
+from .model_inference import InferenceMethod, completion, failure, predict
 from .model_settings import ConnectionUpdate, Guide, ModelConnectionStatus, ProjectModelSettings
 from .service import AnnotationService
 
@@ -94,10 +94,19 @@ def save_model_guide(
 
 class InferenceCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    guide: str = Field(min_length=1, max_length=128)
-    guide_revision: int = Field(ge=1)
+    guide: str | None = Field(default=None, min_length=1, max_length=128)
+    guide_revision: int | None = Field(default=None, ge=1)
     expected_revision: int = Field(ge=0)
     mutation_id: UUID
+    method: InferenceMethod = "sampled_frames"
+
+    @model_validator(mode="after")
+    def validate_guide(self):
+        if (self.guide is None) != (self.guide_revision is None):
+            raise ValueError("标注规范名称和版本须一并提供")
+        if self.guide is None and self.method != "codex_rgb_video":
+            raise ValueError("抽帧标注需要选择已保存的标注规范")
+        return self
 
 
 class InferenceResult(BaseModel):
@@ -151,13 +160,15 @@ def run_model_annotation(
         episode_id=ref.identity.episode_id,
         version_id=ref.data_version_id,
     )
-    guide = store.get_guide(body.guide, body.guide_revision)
+    guide = store.get_guide(body.guide, body.guide_revision) if body.guide is not None else None
     config, key = store.credentials()
     package = packages.files.open(ref.identity, ref.data_version_id)
     if package.receipt.data != ref:
         raise failure(409, "MODEL_EPISODE_CHANGED", "Episode 版本与标注任务不一致")
     schema = service.get_bound_tag_schema(task_id, auth)
-    predictions = predict(config, key, package, task.allowed_tags, guide, schema)
+    predictions = predict(
+        config, key, package, task.allowed_tags, guide, schema, method=body.method
+    )
     names = {node.tag_id: node.display_name for node in schema.document.nodes}
     seen = {
         (tag.label or names.get(tag.tag_id), tag.start_step, tag.end_step) for tag in draft.tags

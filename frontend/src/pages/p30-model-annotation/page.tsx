@@ -29,6 +29,7 @@ import {
   modelRequest,
   useModelScope,
   type Guide,
+  type InferenceMethod,
   type RunResult,
   type ModelScope,
 } from "../../features/model-annotation/api";
@@ -90,7 +91,12 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
       modelRequest<Guide[]>(scope, "/guides", { method: "GET", signal }),
   });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [guideName, setGuideName] = useState<string>();
+  const [method, setMethod] = useState<InferenceMethod>("sampled_frames");
+  const [guideNames, setGuideNames] = useState<Partial<Record<InferenceMethod, string>>>({});
+  const guideName = guideNames[method];
+  const builtinGuide = method === "codex_rgb_video" && guideName === undefined;
+  const setGuideName = (name: string | undefined) =>
+    setGuideNames((current) => ({ ...current, [method]: name }));
   const [edit, setEdit] = useState<Guide | null>(null);
   const [results, setResults] = useState<
     Array<{ id: string; label: string; saved?: RunResult; error?: string }>
@@ -125,6 +131,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
   const missingTags = selected.filter((item) => !item.allowed_tags.length);
   const tags = [...new Set(selected.flatMap((item) => item.allowed_tags))];
   const guide = guides.data?.find((g) => g.name === guideName);
+  const hasGuide = Boolean(guide) || builtinGuide;
   const saveGuide = useMutation({
     mutationFn: (draft: Guide) =>
       modelRequest<Guide>(scope, "/guides", { method: "PUT", body: draft }),
@@ -140,7 +147,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
   const run = useMutation({
     mutationFn: async () => {
       if (
-        !guide ||
+        !hasGuide ||
         !selected.length ||
         missingTags.length ||
         controller.current
@@ -177,8 +184,8 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
                 ifMatch: target.etag,
                 signal: work.signal,
                 body: {
-                  guide: guide.name,
-                  guide_revision: guide.revision,
+                  method,
+                  ...(guide && { guide: guide.name, guide_revision: guide.revision }),
                   expected_revision: target.current_revision,
                   mutation_id: crypto.randomUUID(),
                 },
@@ -250,23 +257,36 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
         <div className={styles.sectionHead}>
           <h2>
             <BookOpenText size={20} aria-hidden="true" />
-            标注规范
+            预标注设置
           </h2>
         </div>
         <Form layout="vertical" disabled={run.isPending}>
+          <Form.Item label="标注方式" htmlFor="model-method">
+            <Select<InferenceMethod>
+              id="model-method"
+              value={method}
+              onChange={setMethod}
+              options={[
+                { value: "sampled_frames", label: "RGB 抽帧标注" },
+                { value: "codex_rgb_video", label: "Codex 整段 RGB 视频标注" },
+              ]}
+            />
+          </Form.Item>
           <Form.Item label="项目标注规范" htmlFor="model-guide">
-            <Select
+            <Select<string | 0>
               id="model-guide"
               showSearch
               optionFilterProp="label"
-              value={guideName}
+              value={builtinGuide ? 0 : guideName}
               loading={guides.isLoading}
               placeholder="选择已保存的规范"
-              options={guides.data?.map((g) => ({
-                value: g.name,
-                label: g.name,
-              }))}
-              onChange={setGuideName}
+              options={[
+                ...(method === "codex_rgb_video"
+                  ? [{ value: 0 as const, label: "内置 · 英文动作标注" }]
+                  : []),
+                ...(guides.data ?? []).map((g) => ({ value: g.name, label: g.name })),
+              ]}
+              onChange={(value) => setGuideName(value === 0 ? undefined : value)}
             />
           </Form.Item>
           {guide && (
@@ -363,7 +383,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
               }
             />
           )}
-          {!run.isPending && (!selected.length || !guide) && (
+          {!run.isPending && (!selected.length || !hasGuide) && (
             <p className={styles.hint}>
               {!selected.length
                 ? "请勾选要预标注的 Episode"
@@ -377,7 +397,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
             icon={<Play size={16} />}
             loading={run.isPending}
             disabled={
-              !selected.length || !!missingTags.length || !guide || list.isError
+              !selected.length || !!missingTags.length || !hasGuide || list.isError
             }
             onClick={() => run.mutate()}
           >
@@ -412,6 +432,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
                         {row.saved.added
                           ? `新增 ${row.saved.added} 个标签区间`
                           : "未发现可新增的标签区间"}
+                        {` · 草稿 r${row.saved.revision}`}
                       </span>
                       <Link
                         to={annotationRoutes.task.build({ taskId: row.id })}

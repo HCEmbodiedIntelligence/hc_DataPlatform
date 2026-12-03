@@ -4,17 +4,22 @@ import base64
 import hashlib
 import io
 import json
+from bisect import bisect_left
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import av
 import httpx
+import pyarrow.parquet as pq
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hc_data_platform.core.errors import problem
-from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
+from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
 
 from .models import AnnotationTag
+
+InferenceMethod = Literal["sampled_frames", "codex_rgb_video"]
 
 
 def failure(status, code, detail):
@@ -40,8 +45,15 @@ class ModelConnection(BaseModel):
             or url.query
             or url.fragment
         ):
-            raise ValueError("请填写 HTTPS Chat Completions 接口完整地址")
+            raise ValueError("请填写 HTTPS 服务地址或 Chat Completions 接口完整地址")
         return value
+
+    @property
+    def completion_endpoint(self) -> str:
+        url = urlsplit(self.endpoint)
+        if url.path in {"", "/", "/v1", "/v1/"}:
+            return url._replace(path="/v1/chat/completions").geturl()
+        return self.endpoint
 
 
 class ModelSpan(BaseModel):
@@ -56,24 +68,45 @@ class ModelAnswer(BaseModel):
     segments: list[ModelSpan] = Field(max_length=2000)
 
 
-def sample_images(package, config):
-    info = package.document("meta/info.json")
+def rgb_camera(info, configured):
     cameras = sorted(
         name
         for name, feature in info["features"].items()
         if feature["dtype"] == "video" and not feature.get("info", {}).get("is_depth_map")
     )
-    camera = config.camera or next(iter(cameras), None)
+    camera = configured or next(iter(cameras), None)
     if camera not in cameras:
         raise failure(422, "MODEL_CAMERA_UNAVAILABLE", "此 Episode 没有所选 RGB 相机画面")
+    return camera
+
+
+def video_frame_indices(package, info):
+    """Map each annotation step to the frame in its bound RGB media file."""
     count = package.receipt.data.frame_count
+    media_count = info.get("hc.media_frame_count", count)
+    if count == media_count:
+        return range(count)
+    with package.file(DATA_PATH) as path:
+        indices = pq.ParquetFile(path).read(columns=["hc.video_frame_index"]).column(0).to_pylist()
+    if (
+        len(indices) != count
+        or any(type(i) is not int or not 0 <= i < media_count for i in indices)
+        or any(a >= b for a, b in zip(indices, indices[1:], strict=False))
+    ):
+        raise failure(409, "MODEL_FRAMES_INCOMPLETE", "视频帧映射与 Episode 不一致")
+    return indices
+
+
+def sample_images(package, config, camera, relative, indices):
+    count = len(indices)
     steps = {i * (count - 1) // (config.sample_frames - 1) for i in range(config.sample_frames)}
-    relative = VIDEO_PATH.format(video_key=camera, chunk_index=0, file_index=0)
+    frames = {indices[step]: step for step in steps}
     images = []
     with package.file(relative) as path, av.open(str(path)) as video:
-        for step, frame in enumerate(video.decode(video=0)):
-            if step not in steps:
+        for index, frame in enumerate(video.decode(video=0)):
+            if index not in frames:
                 continue
+            step = frames[index]
             image = frame.to_image()
             image.thumbnail((640, 480))
             buffer = io.BytesIO()
@@ -101,7 +134,7 @@ def completion(config, key, messages):
             httpx.Client(timeout=httpx.Timeout(90, connect=10), follow_redirects=False) as client,
             client.stream(
                 "POST",
-                config.endpoint,
+                config.completion_endpoint,
                 headers={"Authorization": "Bearer " + key},
                 json={"model": config.model, "messages": messages},
             ) as result,
@@ -126,13 +159,31 @@ def completion(config, key, messages):
         raise failure(502, "MODEL_RESPONSE_INVALID", "模型服务超时或返回了无效响应") from None
 
 
-def predict(config, key, package, labels, guide, schema):
+def predict(
+    config, key, package, labels, guide, schema, *, method: InferenceMethod = "sampled_frames"
+):
+    info = package.document("meta/info.json")
+    camera = rgb_camera(info, config.camera)
+    relative = VIDEO_PATH.format(video_key=camera, chunk_index=0, file_index=0)
+    indices = video_frame_indices(package, info)
+    count = len(indices)
+    media_count = info.get("hc.media_frame_count", count)
     vocabulary = dict(enumerate(labels, 1))
     context = {
-        "标注规范": guide.instructions,
-        "提示词": guide.prompt,
+        "标注规范": guide.instructions
+        if guide
+        else (
+            "Use the project's exact action vocabulary. Prefer English verb-object actions "
+            "when available. Mark only actions visible in the camera."
+        ),
+        "提示词": guide.prompt
+        if guide
+        else (
+            "Inspect the beginning, middle, end and changes of action. Distinguish approaching "
+            "or aligning from contact. Check final stillness. Skip uncertain or occluded actions."
+        ),
         "标签候选": vocabulary,
-        "总帧数": package.receipt.data.frame_count,
+        "总帧数": media_count if method == "codex_rgb_video" else count,
         "任务标签规范": schema.document.model_dump(mode="json"),
     }
     system = (
@@ -141,9 +192,35 @@ def predict(config, key, package, labels, guide, schema):
         "label_id 只能从标签候选中选取。使用从零开始、左闭右开的帧区间。"
         "没有足够证据时跳过该段，可返回空数组。"
     )
+    if method == "codex_rgb_video":
+        from .codex_video import run_video_annotation
+
+        with package.file(relative) as path:
+            raw = run_video_annotation(
+                video_path=path,
+                endpoint=config.endpoint,
+                model=config.model,
+                api_key=key,
+                prompt=system + "\n" + json.dumps(context, ensure_ascii=False),
+                output_schema=ModelAnswer.model_json_schema(),
+                frame_count=media_count,
+                fps=info["fps"],
+            )
+        spans = parse_tags(raw, vocabulary, media_count)
+        if count == media_count:
+            return spans
+        # Only selected training rows have annotation steps in older sparse Episodes.
+        tags = []
+        for tag in spans:
+            start = bisect_left(indices, tag.start_step)
+            end = bisect_left(indices, tag.end_step)
+            if start < end:
+                tags.append(tag.model_copy(update={"start_step": start, "end_step": end}))
+        return tags
+
     content = [
         {"type": "text", "text": json.dumps(context, ensure_ascii=False)},
-        *sample_images(package, config),
+        *sample_images(package, config, camera, relative, indices),
     ]
     raw = completion(
         config, key, [{"role": "system", "content": system}, {"role": "user", "content": content}]

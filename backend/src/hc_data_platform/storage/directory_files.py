@@ -16,7 +16,7 @@ ASSETS = {
     "preview.artifacts": ("object_prefix",),
     "aligned_media.artifacts": ("object_prefix",),
     "annotation.frame_selection_manifests": ("object_key",),
-    "annotation.revision_files": ("object_key",),
+    "annotation.revision_files": ("object_key", "current_object_key"),
     "annotation.delivery_jobs": ("artifact_key",),
     "episode_store.delivery_jobs": ("artifact_key",),
     "episode_store.annotation_migrations": ("document_key",),

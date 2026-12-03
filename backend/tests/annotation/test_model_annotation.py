@@ -9,14 +9,17 @@ import av
 import httpx
 import numpy as np
 import psycopg
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
-from hc_data_platform.annotation import InMemoryAnnotationService, model_inference
-from hc_data_platform.annotation.model_router import annotation_service
+from hc_data_platform.annotation import InMemoryAnnotationService, codex_video, model_inference
+from hc_data_platform.annotation.model_router import InferenceCommand, annotation_service
+from hc_data_platform.annotation.models import TagSchemaDocument
 from hc_data_platform.annotation.router import get_annotation_service, router
 from hc_data_platform.core.context import (
     RequestContext,
@@ -25,6 +28,7 @@ from hc_data_platform.core.context import (
 )
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.core.migrations import apply_migrations
+from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
 from hc_data_platform.episode_store.postgres import PostgresEpisodeStore
 from hc_data_platform.security import AuthContext
@@ -43,6 +47,90 @@ def test_invalid_prediction_rejects_entire_response(span):
     valid = {"label_id": 1, "start_step": 0, "end_step": 2}
     with pytest.raises(ProblemException, match="MODEL_ANNOTATION_INVALID"):
         model_inference.parse_tags(json.dumps({"segments": [valid, span]}), {1: "拿取"}, 2)
+
+
+@pytest.mark.parametrize(
+    ("path", "request_path"),
+    [
+        ("", "/v1/chat/completions"),
+        ("/", "/v1/chat/completions"),
+        ("/v1", "/v1/chat/completions"),
+        ("/v1/", "/v1/chat/completions"),
+        ("/v1/chat/completions", "/v1/chat/completions"),
+        ("/custom/inference/", "/custom/inference/"),
+        ("//another.test/inference", "//another.test/inference"),
+    ],
+)
+def test_completion_sends_to_project_provider(monkeypatch, path, request_path):
+    origin = "https://provider.test:8443"
+    config = model_inference.ModelConnection(endpoint=origin + path, model="vision")
+
+    def provider(request):
+        assert request.method == "POST"
+        assert str(request.url) == origin + request_path
+        assert request.headers["Authorization"] == "Bearer test-key"
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    client_class = httpx.Client
+    monkeypatch.setattr(
+        model_inference.httpx,
+        "Client",
+        lambda **kw: client_class(transport=httpx.MockTransport(provider), **kw),
+    )
+    assert (
+        model_inference.completion(config, "test-key", [{"role": "user", "content": "ping"}])
+        == "OK"
+    )
+    assert config.model_dump()["endpoint"] == origin + path
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"method": "sampled_frames"},
+        {"method": "codex_rgb_video", "guide": "half"},
+        {"method": "codex_rgb_video", "guide_revision": 1},
+    ],
+)
+def test_run_requires_consistent_guide(fields):
+    with pytest.raises(ValidationError):
+        InferenceCommand(expected_revision=1, mutation_id=uuid4(), **fields)
+
+
+def test_codex_maps_sparse_media_boundaries_to_annotation_steps(tmp_path, monkeypatch):
+    parquet = tmp_path / "steps.parquet"
+    pq.write_table(pa.table({"hc.video_frame_index": [1, 3, 6, 8]}), parquet)
+    meta = {"hc.media_frame_count": 9, "fps": 30, "features": {"rgb": {"dtype": "video"}}}
+    package = SimpleNamespace(
+        receipt=SimpleNamespace(data=SimpleNamespace(frame_count=4)),
+        document=lambda _: meta,
+        file=lambda path: nullcontext(parquet if path == DATA_PATH else tmp_path / "rgb.mp4"),
+    )
+
+    def run(**kw):
+        assert kw["frame_count"] == 9 and kw["fps"] == 30
+        assert kw["video_path"] == tmp_path / "rgb.mp4"
+        return json.dumps(
+            {
+                "segments": [
+                    {"label_id": 1, "start_step": 3, "end_step": 8},
+                    {"label_id": 1, "start_step": 4, "end_step": 6},
+                ]
+            }
+        )
+
+    monkeypatch.setattr(codex_video, "run_video_annotation", run)
+    tags = model_inference.predict(
+        model_inference.ModelConnection(endpoint="https://provider.test", model="vision"),
+        "test-key",
+        package,
+        ["Pick"],
+        None,
+        SimpleNamespace(document=TagSchemaDocument(nodes=())),
+        method="codex_rgb_video",
+    )
+    assert [(tag.label, tag.start_step, tag.end_step) for tag in tags] == [("Pick", 1, 3)]
 
 
 @pytest.mark.integration
@@ -196,6 +284,8 @@ def test_reuse_project_settings_and_read_generated_episode_draft(tmp_path, monke
             headers={"If-Match": etag},
         )
         assert response.status_code == 201, response.text
+        queue = f"/api/v1/projects/{project}/annotation-tasks"
+        assert client.get(queue).json()[0]["current_tag_labels"] == ["放置"]
         command = {
             "guide": "流程",
             "guide_revision": 1,
@@ -232,3 +322,18 @@ def test_reuse_project_settings_and_read_generated_episode_draft(tmp_path, monke
             == 422
         )
         assert client.get(task_path + "/draft").json()["revision"] == 2
+        assert set(client.get(queue).json()[0]["current_tag_labels"]) == {"拿取", "放置"}
+        tags = draft.json()["tags"]
+        tags[1]["label"] = "放置"
+        response = client.post(
+            task_path + "/revisions",
+            json={
+                "expected_revision": 2,
+                "client_mutation_id": "correction",
+                "operations": [],
+                "tags": tags,
+            },
+            headers={"If-Match": draft.headers["etag"]},
+        )
+        assert response.status_code == 201, response.text
+        assert client.get(queue).json()[0]["current_tag_labels"] == ["放置"]

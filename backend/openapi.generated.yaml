@@ -2707,6 +2707,11 @@ components:
           - type: string
           - type: 'null'
           title: Current Submission Id
+        current_tag_labels:
+          items:
+            type: string
+          title: Current Tag Labels
+          type: array
         data_ref:
           anyOf:
           - $ref: '#/components/schemas/DataVersionRef'
@@ -20997,21 +21002,30 @@ components:
           title: Expected Revision
           type: integer
         guide:
-          maxLength: 128
-          minLength: 1
+          anyOf:
+          - maxLength: 128
+            minLength: 1
+            type: string
+          - type: 'null'
           title: Guide
-          type: string
         guide_revision:
-          minimum: 1.0
+          anyOf:
+          - minimum: 1.0
+            type: integer
+          - type: 'null'
           title: Guide Revision
-          type: integer
+        method:
+          default: sampled_frames
+          enum:
+          - sampled_frames
+          - codex_rgb_video
+          title: Method
+          type: string
         mutation_id:
           format: uuid
           title: Mutation Id
           type: string
       required:
-      - guide
-      - guide_revision
       - expected_revision
       - mutation_id
       title: InferenceCommand

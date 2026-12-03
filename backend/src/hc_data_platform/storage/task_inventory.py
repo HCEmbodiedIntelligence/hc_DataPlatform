@@ -291,7 +291,7 @@ def load_task_inventory(connection_factory, project_id: str) -> TaskInventoryLab
         "collections": "SELECT dataset_id, collection_version_id, version FROM episode_store.collections t WHERE project_id=%s",
         "annotations": "SELECT task_id, dataset_id, data_ref, status, task_kind FROM annotation.annotation_tasks t WHERE project_id=%s",
         "annotation_files": "SELECT task_id, revision, format_version FROM annotation.revision_files t "
-        "WHERE project_id=%s AND status='READY'",
+        "WHERE project_id=%s AND (object_key IS NOT NULL OR current_object_key IS NOT NULL)",
         "exports": "SELECT job_id, plan, created_at FROM episode_store.delivery_jobs t "
         "WHERE project_id=%s AND status='READY'",
         "annotation_exports": "SELECT job_id, plan, created_at FROM annotation.delivery_jobs t "

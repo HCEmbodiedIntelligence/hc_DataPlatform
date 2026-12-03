@@ -102,7 +102,7 @@ describe("versioned annotation file actions", () => {
   it("requires an explicit unreviewed choice and downloads the selected saved revision", async () => {
     const { revision, file } = setup("READY");
     await screen.findByText("文件已就绪");
-    const button = screen.getByRole("button", { name: /下载未审核/ });
+    const button = screen.getByRole("button", { name: /下载当前标注/ });
     expect(button).toBeDisabled();
     await userEvent.click(
       screen.getByRole("checkbox", { name: /明确下载未审核/ }),
@@ -114,6 +114,7 @@ describe("versioned annotation file actions", () => {
       file,
       true,
       expect.any(AbortSignal),
+      "current",
     );
     expect(retry).not.toHaveBeenCalled();
     expect(screen.getByText("当前未保存的修改不包含在文件中。")).toBeVisible();
@@ -127,13 +128,14 @@ describe("versioned annotation file actions", () => {
     });
     await screen.findByText("文件已就绪");
     expect(screen.queryByRole("checkbox")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /下载已审核/ }));
+    await userEvent.click(screen.getByRole("button", { name: /下载当前标注/ }));
     expect(download).toHaveBeenCalledWith(
       visualAnnotationScope,
       revision,
       file,
       false,
       expect.any(AbortSignal),
+      "current",
     );
   });
 
@@ -142,7 +144,7 @@ describe("versioned annotation file actions", () => {
     await screen.findByText(/ANNOTATION_FILE_GENERATION_FAILED/);
     expect(screen.getByRole("button", { name: "重试生成" })).toBeDisabled();
     await userEvent.click(screen.getByRole("checkbox"));
-    expect(screen.getByRole("button", { name: /下载未审核/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /下载当前标注/ })).toBeDisabled();
     expect(retry).not.toHaveBeenCalled();
   });
 
@@ -154,7 +156,7 @@ describe("versioned annotation file actions", () => {
     });
     download.mockReturnValue(new Promise(() => {}));
     await screen.findByText("文件已就绪");
-    await userEvent.click(screen.getByRole("button", { name: /下载已审核/ }));
+    await userEvent.click(screen.getByRole("button", { name: /下载当前标注/ }));
     const signal = download.mock.calls[0]![4]!;
     expect(signal.aborted).toBe(false);
     unmount();

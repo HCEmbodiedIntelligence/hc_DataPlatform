@@ -32,7 +32,11 @@ class AnnotationSelections:
     def freeze_selection(self, task_id, body, auth):
         self.authorize(task_id, auth)
         download = self.files.download(
-            task_id, auth, revision=body.revision, allow_unreviewed=body.allow_unreviewed
+            task_id,
+            auth,
+            revision=body.revision,
+            allow_unreviewed=body.allow_unreviewed,
+            freeze=True,
         )
         history = self.files.annotation.get_history(task_id, auth)
         data = history.task.data_ref

@@ -175,6 +175,7 @@ IDENTITIES = (
 )
 KEY_FIELDS = {
     "object_key",
+    "current_object_key",
     "manifest_key",
     "media_object_key",
     "playlist_key",
@@ -253,7 +254,7 @@ def registered_locators(table, row, bucket, *, ignore_external=False, local_arti
         "preview.artifacts": ("object_prefix",),
         "aligned_media.artifacts": ("object_prefix",),
         "annotation.frame_selection_manifests": ("object_key",),
-        "annotation.revision_files": ("object_key",),
+        "annotation.revision_files": ("object_key", "current_object_key"),
         "annotation.delivery_jobs": ("artifact_key",),
         "episode_store.delivery_jobs": ("artifact_key",),
         "episode_store.annotation_migrations": ("document_key",),

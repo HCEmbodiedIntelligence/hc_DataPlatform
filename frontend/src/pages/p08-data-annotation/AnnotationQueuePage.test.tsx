@@ -558,14 +558,29 @@ describe("AnnotationQueuePage search and authorization semantics", () => {
     renderQueue("annotation");
 
     const search = await screen.findByLabelText(
-      "搜索任务、Rollout、Dataset 或数据结构",
+      "搜索任务、Rollout、Dataset、数据结构或动作标签",
     );
     expect(search).toHaveAttribute("name", "annotation-task-search");
     expect(search).toHaveAttribute("autocomplete", "off");
     expect(search).toHaveAttribute(
       "placeholder",
-      "搜索任务 / Rollout / Dataset…",
+      "搜索任务 / Rollout / Dataset / 动作标签…",
     );
+  });
+
+  it("finds a task by a saved action label within the current stage", async () => {
+    listTasksMock.mockResolvedValue([
+      task("DRAFT", { display_label: "Episode 1", current_tag_labels: ["左手抓取"] }),
+      task("DRAFT", { task_id: "draft-2", display_label: "Episode 2", allowed_tags: ["左手抓取"] }),
+      task("APPROVED", { display_label: "Episode 3", current_tag_labels: ["抓取"] }),
+    ]);
+    renderQueue("annotation");
+    await screen.findByText("Episode 2");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "抓取" } });
+    expect(await screen.findByText("第 1–1 条，共 1 条")).toBeVisible();
+    expect(screen.getByText("Episode 1")).toBeVisible();
+    expect(screen.queryByText("Episode 2")).toBeNull();
+    expect(screen.queryByText("Episode 3")).toBeNull();
   });
 
   it("keeps the queue unavailable without annotation_task.read", async () => {

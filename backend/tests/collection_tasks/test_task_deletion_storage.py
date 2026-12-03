@@ -13,6 +13,25 @@ from hc_data_platform.collection_tasks.deletion_plan import (
 from hc_data_platform.core.errors import ProblemException
 
 
+@pytest.mark.parametrize(
+    ("frozen", "current", "expected"),
+    [
+        ("scope/r1.json", None, {"scope/r1.json"}),
+        (None, "scope/current.json", {"scope/current.json"}),
+        ("scope/r1.json", "scope/current.json", {"scope/r1.json", "scope/current.json"}),
+        ("scope/current.json", "scope/current.json", {"scope/current.json"}),
+        (None, None, set()),
+    ],
+)
+def test_revision_file_cleanup_tracks_each_registered_object(frozen, current, expected):
+    from hc_data_platform.storage.directory_files import ASSETS
+
+    table = "annotation.revision_files"
+    row = {"object_key": frozen, "current_object_key": current}
+    assert set(ASSETS[table]) == set(row)
+    assert registered_locators(table, row, "bucket") == (expected, set())
+
+
 def alignment_row(root, rollout="rollout", attempt="attempt", payload=b"arrow"):
     def sha(value):
         return hashlib.sha256(value.encode()).hexdigest()

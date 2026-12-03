@@ -26,6 +26,11 @@ export type Sample = {
 };
 export type LocalState = {
   pico_video?: boolean;
+  pico_lease_end?: {
+    id: number;
+    reason: "release" | "timeout" | "network_error" | "closed";
+    age_ms: number;
+  } | null;
   version: number;
   workstation: string;
   peer: string;

@@ -472,8 +472,9 @@ function RuntimeAnnotationQueuePage({
           task.dataset_id,
           task.tag_schema_id,
           task.assignee_id ?? "",
+          ...(task.current_tag_labels ?? []),
         ].some((value) =>
-          value.toLocaleLowerCase("zh-CN").includes(normalized),
+          value.normalize("NFC").toLocaleLowerCase("zh-CN").includes(normalized),
         );
       })
       .toSorted((left, right) =>
@@ -612,8 +613,8 @@ function RuntimeAnnotationQueuePage({
       search={{
         id: "p08-task-search",
         name: "annotation-task-search",
-        label: "搜索任务、Rollout、Dataset 或数据结构",
-        placeholder: "搜索任务 / Rollout / Dataset…",
+        label: "搜索任务、Rollout、Dataset、数据结构或动作标签",
+        placeholder: "搜索任务 / Rollout / Dataset / 动作标签…",
         value: queryText,
         meta: `按任务编号、Episode 编号升序展示 · ${counts[queueSearch.stage]} 项处于此状态`,
         onChange: updateQuery,

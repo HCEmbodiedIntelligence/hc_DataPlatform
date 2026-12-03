@@ -75,13 +75,17 @@ def package_inventory_rows(cursor: Any, project_id: str) -> None:
         WHERE m.status = 'READY'
         UNION ALL
         SELECT 'annotation-file:' || f.task_id || ':' || f.revision || ':' || f.format_version,
-               f.object_key, f.size_bytes,
+               physical.key,
+               CASE WHEN physical.key = f.object_key AND f.status = 'READY' THEN f.size_bytes END,
                CASE WHEN t.status = 'APPROVED' AND t.approved_revision = f.revision
                     THEN 'ANNOTATION_COMPLETE' ELSE 'PENDING_ANNOTATION' END,
-               'REBUILDABLE_DERIVATIVE', f.updated_at, false, 80, true
+               'REBUILDABLE_DERIVATIVE', f.updated_at, false, 80, f.status = 'READY'
         FROM annotation.revision_files f JOIN selected_project USING (project_id)
         JOIN annotation.annotation_tasks t USING (organization_id, project_id, region_code, task_id)
-        WHERE f.status = 'READY' AND NOT EXISTS (SELECT FROM retired r WHERE
+        -- The current key may be overwritten between this query and provider HEAD.
+        -- Only immutable objects have a stable expected byte size across that gap.
+        CROSS JOIN LATERAL (SELECT f.object_key UNION SELECT f.current_object_key) physical(key)
+        WHERE physical.key IS NOT NULL AND NOT EXISTS (SELECT FROM retired r WHERE
             (r.organization_id,r.project_id,r.region_code,r.annotation_task_id)
             = (f.organization_id,f.project_id,f.region_code,f.task_id))
         UNION ALL

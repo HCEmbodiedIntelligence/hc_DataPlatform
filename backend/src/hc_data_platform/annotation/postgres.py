@@ -42,9 +42,9 @@ from .models import (
     TagSchemaVersion,
 )
 from .ports import AnnotationAggregate
-from .queue_sql import QUEUE_TASKS
-from .task_labels import scheme_tag_names
+from .queue_sql import CURRENT_TAG_LABELS, QUEUE_TASKS
 from .repository import validate_aggregate
+from .task_labels import scheme_tag_names
 
 
 class DbApiCursor(Protocol):
@@ -239,8 +239,8 @@ class PostgresAnnotationRepository:
     def get(self, task_id: str) -> AnnotationAggregate | None:
         return self._load_one(
             f"""
-            SELECT {_TASK_COLUMNS}
-            FROM annotation.annotation_tasks
+            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+            FROM annotation.annotation_tasks a
             WHERE task_id = %s
               AND project_id = NULLIF(current_setting('app.project_id', true), '')
               AND organization_id = NULLIF(
@@ -254,8 +254,8 @@ class PostgresAnnotationRepository:
     def find_by_rollout(self, *, project_id: str, rollout_id: str) -> AnnotationAggregate | None:
         return self._load_one(
             f"""
-            SELECT {_TASK_COLUMNS}
-            FROM annotation.annotation_tasks
+            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+            FROM annotation.annotation_tasks a
             WHERE project_id = %s AND rollout_id = %s
               AND project_id = NULLIF(current_setting('app.project_id', true), '')
               AND organization_id = NULLIF(
@@ -269,8 +269,8 @@ class PostgresAnnotationRepository:
     def list_for_project(self, project_id: str) -> tuple[AnnotationAggregate, ...]:
         tasks = self._read_task_rows(
             f"""
-                SELECT {_TASK_COLUMNS}
-                FROM annotation.annotation_tasks
+                SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+                FROM annotation.annotation_tasks a
                 WHERE project_id = %s
                   AND project_id = NULLIF(current_setting('app.project_id', true), '')
                   AND organization_id = NULLIF(
@@ -289,7 +289,8 @@ class PostgresAnnotationRepository:
         columns = ", ".join(f"a.{name.strip()}" for name in _TASK_COLUMNS.split(","))
         state = status.value if status else None
         query = QUEUE_TASKS.format(
-            columns=columns, predicate="a.project_id = %s AND (%s::text IS NULL OR a.status = %s)"
+            columns=columns + ", " + CURRENT_TAG_LABELS,
+            predicate="a.project_id = %s AND (%s::text IS NULL OR a.status = %s)",
         )
         return self._read_task_rows(query, (project_id, state, state))
 
@@ -1029,6 +1030,7 @@ class PostgresAnnotationRepository:
     @staticmethod
     def _task_from_row(row: Mapping[str, object]) -> AnnotationTask:
         return AnnotationTask(
+            current_tag_labels=tuple(cast(Sequence[str], row.get("current_tag_labels") or ())),
             collection_task_id=cast(str | None, row.get("collection_task_id")),
             collection_task_code=cast(str | None, row.get("queue_task_code")),
             display_label=(

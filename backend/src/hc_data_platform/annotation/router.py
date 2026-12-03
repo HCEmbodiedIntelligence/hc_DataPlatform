@@ -355,6 +355,22 @@ def request_revision_file(
 
 
 @router.get(
+    "/annotation-tasks/{task_id}/annotation-file/current",
+    response_class=Response,
+    responses={
+        **_FILE_ERRORS,
+        200: {"content": {"application/json": {"schema": {"type": "object"}}}},
+    },
+)
+def download_current_annotation_file(
+    task_id: str, auth: AuthDependency, service: RevisionFileDependency
+):
+    """Read the latest saved annotation.json, including unreviewed drafts."""
+    download = service.download(task_id, auth, current=True, allow_unreviewed=True)
+    return _annotation_file_response(download, current=True)
+
+
+@router.get(
     "/annotation-tasks/{task_id}/annotation-file",
     response_class=Response,
     responses={
@@ -378,13 +394,18 @@ def download_revision_file(
     current approval/submission (when applicable), and the verified content SHA-256.
     """
     download = service.download(task_id, auth, revision=revision, allow_unreviewed=allow_unreviewed)
+    return _annotation_file_response(download, current=False)
+
+
+def _annotation_file_response(download, *, current):
     label = "approved" if download.approved else "unreviewed"
+    filename = (
+        "annotation.json" if current else f"annotation-r{download.file.revision}-{label}.json"
+    )
     headers = {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": (
-            f'attachment; filename="annotation-r{download.file.revision}-{label}.json"'
-        ),
+        "Content-Disposition": f'attachment; filename="{filename}"',
         "X-Annotation-Revision": str(download.file.revision),
         "X-Annotation-Review-Status": label,
         "X-Content-SHA256": download.file.content_sha256,

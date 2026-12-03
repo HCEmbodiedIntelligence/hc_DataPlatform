@@ -125,7 +125,7 @@ function ConnectionForm({
             )}
             {query.data.config && (
               <Button loading={test.isPending} onClick={() => test.mutate()}>
-                测试模型调用
+                测试 Chat Completions 连接
               </Button>
             )}
           </Space>
@@ -185,7 +185,7 @@ function ConnectionForm({
           <Form.Item
             label="模型配置（JSON）"
             htmlFor="model-config-json"
-            extra="endpoint 填写支持图片输入的 Chat Completions 完整 HTTPS 地址。camera 留空时自动选择 RGB 相机。"
+            extra="两种标注方式共用 endpoint、model、API Key 和 camera。兼容地址可填 HTTPS 服务根地址或 /v1。抽帧标注使用 Chat Completions 和 sample_frames，Codex 整段视频标注使用 Responses。camera 留空时自动选择 RGB 相机。"
           >
             <Input.TextArea
               id="model-config-json"

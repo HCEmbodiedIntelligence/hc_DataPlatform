@@ -89,6 +89,7 @@ it("keeps selections across filters, identifies missing labels and retains only 
     assignee_id: "alice",
   };
   const requests: string[] = [];
+  const commands: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const path = new URL(input).pathname;
     if (path.endsWith("/model-annotation/episodes")) {
@@ -134,7 +135,9 @@ it("keeps selections across filters, identifies missing labels and retains only 
       });
     if (path.endsWith("/model-annotation/tasks/second/run")) {
       expect(new Headers(init.headers).get("If-Match")).toBe("rev2");
-      expect(JSON.parse(String(init.body)).expected_revision).toBe(2);
+      const command = JSON.parse(String(init.body));
+      expect(command.expected_revision).toBe(2);
+      commands.push(command);
       requests.push(path);
       return Response.json(
         { title: "草稿已更新", status: 409 },
@@ -156,6 +159,7 @@ it("keeps selections across filters, identifies missing labels and retains only 
         guide: "拿取规范",
         guide_revision: 4,
         expected_revision: 0,
+        method: "sampled_frames",
       });
       requests.push(path);
       return Response.json({ task_id: "anno", revision: 1, added: 1 });
@@ -213,8 +217,22 @@ it("keeps selections across filters, identifies missing labels and retains only 
     await screen.findByRole("link", { name: "在数据标注中查看" }),
   ).toHaveAttribute("href", "/annotations/tasks/anno");
   expect(await screen.findByText("执行结果 · 成功 1，失败 1")).toBeVisible();
+  expect(screen.getByText("新增 1 个标签区间 · 草稿 r1")).toBeVisible();
   expect(requests).toHaveLength(2);
   await user.click(screen.getByRole("button", { name: "重置筛选" }));
   expect(check(1)).not.toBeChecked();
   expect(check(2)).toBeChecked();
+
+  await choose("标注方式", "Codex 整段 RGB 视频标注");
+  await user.click(screen.getByRole("button", { name: "开始模型预标注" }));
+  expect(await screen.findByText("执行结果 · 成功 0，失败 1")).toBeVisible();
+  expect(commands.map((command) => command.method)).toEqual(["sampled_frames", "codex_rgb_video"]);
+  expect(commands[1]).not.toHaveProperty("guide");
+  expect(commands[1]).not.toHaveProperty("guide_revision");
+  await choose("项目标注规范", "拿取规范");
+  await user.click(screen.getByRole("button", { name: "开始模型预标注" }));
+  expect(await screen.findByText("执行结果 · 成功 0，失败 1")).toBeVisible();
+  expect(commands[2]).toMatchObject({
+    method: "codex_rgb_video", guide: "拿取规范", guide_revision: 4,
+  });
 });

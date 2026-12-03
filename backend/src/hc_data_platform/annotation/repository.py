@@ -249,7 +249,17 @@ class InMemoryAnnotationRepository:
                 raise AnnotationRepositoryInvariantError(
                     "a successful transition must increment state_version exactly once"
                 )
-            self._aggregates[task_id] = aggregate
+            task = aggregate.task
+            schema = self._schemas.get((task.tag_schema_id, task.tag_schema_version))
+            names = {
+                node.tag_id: node.display_name for node in schema.document.nodes
+            } if schema else {}
+            labels = {
+                label for tag in aggregate.revisions[-1].tags
+                if (label := tag.label or names.get(tag.tag_id))
+            }
+            task = task.model_copy(update={"current_tag_labels": tuple(sorted(labels))})
+            self._aggregates[task_id] = replace(aggregate, task=task)
             return True
 
     def create_tag_schema_version(self, schema: TagSchemaVersion) -> TagSchemaVersion:

@@ -93,7 +93,7 @@ export function AnnotationNavigator({
     return (
       (stage === "all" || isPending(item)) &&
       (!query ||
-        [label?.label, label?.description].some((value) =>
+        [label?.label, label?.description, ...(item.current_tag_labels ?? [])].some((value) =>
           value?.toLocaleLowerCase("zh-CN").includes(query),
         ))
     );
@@ -150,7 +150,7 @@ export function AnnotationNavigator({
           size="small"
           allowClear
           aria-label="搜索标注数据"
-          placeholder="搜索数据、Episode"
+          placeholder="搜索数据、Episode 或动作标签"
           value={search}
           onChange={(event) =>
             onChange({ ...preferences, search: event.target.value })

@@ -2,9 +2,13 @@
 
 import asyncio
 import hashlib
+import io
 import json
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -12,6 +16,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from hc_data_platform.annotation import codex_video, postgres
+from hc_data_platform.annotation.delivery import AnnotationDeliveryService
+from hc_data_platform.annotation.delivery_models import RequestAnnotationDelivery
+from hc_data_platform.annotation.delivery_repository import PostgresAnnotationDeliveries
+from hc_data_platform.annotation.model_inference import ModelConnection
+from hc_data_platform.annotation.model_router import InferenceCommand, run_model_annotation
 from hc_data_platform.annotation.models import (
     AnnotationObjectRelation,
     AnnotationOperation,
@@ -31,6 +41,7 @@ from hc_data_platform.annotation.router import (
     get_revision_file_service,
     router,
 )
+from hc_data_platform.annotation.subtasks import SubtaskTrack
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.security import AuthContext
@@ -43,7 +54,8 @@ from tests.episode_store.test_commit_services import scoped
 
 
 @pytest.fixture
-def files(target):
+def files(target, monkeypatch):
+    monkeypatch.setattr(postgres, "scheme_tag_names", lambda *a, **kw: ("父", "交叉子区间"))
     packages, source, annotation, automatic, request = target
     ident = source.identity
     auth = AuthContext(
@@ -144,6 +156,162 @@ def drain(source, service):
         ):
             return
     raise AssertionError("outbox did not drain")
+
+
+@pytest.mark.integration
+def test_video_model_and_manual_edits_share_revision_file_and_queue(target, monkeypatch):
+    packages, source, annotation, automatic, request = target
+    ident = source.identity
+    org, project, region = ident.scope
+    auth = AuthContext(
+        subject_id="editor",
+        project_ids=frozenset({project}),
+        region_codes=frozenset({region}),
+        organization_ids=frozenset({org}),
+        organization_scope_triples=frozenset({ident.scope}),
+        capabilities=frozenset({"platform.admin"}),
+    )
+    config = ModelConnection(endpoint="https://test.example/v1", model="vision")
+    store = SimpleNamespace(credentials=lambda: (config, "test-key"))
+    monkeypatch.setattr(postgres, "scheme_tag_names", lambda *a, **kw: ("Hold", "Pick", "Place"))
+
+    def predict_video(**kwargs):
+        assert kwargs["video_path"].is_file()
+        assert kwargs["frame_count"] == 4 and kwargs["fps"] == 30
+        assert "Pick" in kwargs["prompt"] and "verb-object" in kwargs["prompt"]
+        assert kwargs["output_schema"]["additionalProperties"] is False
+        return json.dumps({"segments": [{"label_id": 2, "start_step": 1, "end_step": 4}]})
+
+    monkeypatch.setattr(codex_video, "run_video_annotation", predict_video)
+    files = AnnotationRevisionFileService(
+        annotation,
+        PostgresRevisionFiles(packages.repository.connections),
+        packages.committer.storage,
+    )
+    with scoped(source):
+        publish_schema(source, annotation)
+        task = automatic.ensure_task(request)
+        claimed = annotation.claim(task.task_id, auth)
+        human = AnnotationTag(
+            annotation_id="human",
+            tag_id="manual",
+            path=("manual",),
+            label="Hold",
+            start_step=0,
+            end_step=1,
+        )
+        annotation.save_draft(
+            task.task_id,
+            auth,
+            (),
+            tags=[human],
+            episode_outcome="fail",
+            expected_revision=0,
+            if_match=claimed.etag,
+            client_mutation_id="manual",
+        )
+        result = run_model_annotation(
+            project,
+            region,
+            org,
+            task.task_id,
+            InferenceCommand(method="codex_rgb_video", expected_revision=1, mutation_id=uuid4()),
+            store,
+            auth,
+            packages,
+            annotation,
+            annotation.read_task(task.task_id, auth).etag,
+        )
+        assert result.added == 1 and result.revision == 2
+        assert files.status(task.task_id, 2, auth).status == "PENDING"
+        drain(source, files)
+        imported = files.download(task.task_id, auth, current=True, allow_unreviewed=True)
+        assert imported.object_key.endswith("/current/annotation.json")
+        assert files.repository.get(task.task_id, 2)["object_key"] is None
+        frozen = files.download(task.task_id, auth, revision=2, allow_unreviewed=True, freeze=True)
+        assert frozen.object_key != imported.object_key and frozen.content == imported.content
+        doc = json.loads(imported.content)
+        draft = annotation.get_draft(task.task_id, auth)
+        assert doc["format_version"] == "hc-annotation/1"
+        assert doc["data_binding"]["data_ref"] == request.data_ref.model_dump(mode="json")
+        assert doc["revision"]["episode_outcome"] == "fail"
+        assert doc["revision"]["tags"] == [tag.model_dump(mode="json") for tag in draft.tags]
+        assert [tag.label for tag in draft.tags] == ["Hold", "Pick"]
+        assert annotation.list_tasks(project_id=project, actor=auth)[0].current_tag_labels == (
+            "Hold",
+            "Pick",
+        )
+        edited = draft.tags[1].model_copy(update={"label": "Place", "start_step": 2})
+        annotation.save_draft(
+            task.task_id,
+            auth,
+            (),
+            tags=(human, edited),
+            expected_revision=2,
+            if_match=draft.etag,
+            client_mutation_id="manual-correction",
+        )
+        assert annotation.list_tasks(project_id=project, actor=auth)[0].current_tag_labels == (
+            "Hold",
+            "Place",
+        )
+        assert annotation.get_history(task.task_id, auth).task.current_tag_labels == (
+            "Hold",
+            "Place",
+        )
+        with pytest.raises(ProblemException, match="ANNOTATION_FILE_NOT_READY"):
+            files.download(task.task_id, auth, current=True, allow_unreviewed=True)
+        drain(source, files)
+        corrected = files.download(task.task_id, auth, current=True, allow_unreviewed=True)
+        assert json.loads(corrected.content)["revision"]["tags"] == [
+            tag.model_dump(mode="json") for tag in (human, edited)
+        ]
+        assert imported.object_key == corrected.object_key
+        assert imported.file.content_sha256 != corrected.file.content_sha256
+        assert b"".join(files.storage.read_chunks(corrected.object_key)) == corrected.content
+        old_row = files.repository.get(task.task_id, 2)
+        assert old_row["current_object_key"] is None and old_row["object_key"] == frozen.object_key
+        assert files.repository.get(task.task_id, 3)["object_key"] is None
+        assert (
+            files.read_frozen(
+                task.task_id,
+                2,
+                auth,
+                revision_content_hash=frozen.file.revision_content_hash,
+                content_sha256=frozen.file.content_sha256,
+                size_bytes=frozen.file.size_bytes,
+            ).content
+            == frozen.content
+        )
+        files.request(task.task_id, 1, 1, auth)
+        drain(source, files)
+        assert b"".join(files.storage.read_chunks(corrected.object_key)) == corrected.content
+        assert files.repository.get(task.task_id, 1)["current_object_key"] is None
+        historical = files.download(task.task_id, auth, revision=1, allow_unreviewed=True)
+        assert json.loads(historical.content)["revision"]["tags"] == [human.model_dump(mode="json")]
+
+        delivery = AnnotationDeliveryService(
+            files, packages, PostgresAnnotationDeliveries(packages.repository.connections)
+        )
+        track = SubtaskTrack(
+            track_id="actions",
+            label="Actions",
+            annotation_ids=(human.annotation_id, edited.annotation_id),
+        )
+        job = delivery.request(
+            task.task_id,
+            RequestAnnotationDelivery(revision=3, allow_unreviewed=True, track=track),
+            "corrected-delivery",
+            auth,
+        )
+        delivery.generate(task.task_id, job.job_id, job.generation, auth)
+        row = delivery.repository.get_job(task.task_id, job.job_id)
+        assert row["status"] == "READY"
+        archive = b"".join(files.storage.read_chunks(row["artifact_key"]))
+        with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+            exported = zipped.read("episode/hc/annotation.json")
+        assert exported == corrected.content
+        assert hashlib.sha256(exported).hexdigest() == corrected.file.content_sha256
 
 
 @pytest.mark.integration
@@ -328,6 +496,13 @@ def test_scope_permissions_http_and_integrity_repair(files):
         drain(source, service)
         response = client.get(path + "/annotation-file?revision=1&allow_unreviewed=true")
         assert response.status_code == 200
+        current_download = client.get(path + "/annotation-file/current")
+        assert current_download.status_code == 200 and current_download.content == response.content
+        assert (
+            current_download.headers["content-disposition"]
+            == 'attachment; filename="annotation.json"'
+        )
+        assert current_download.headers["x-content-sha256"] == response.headers["x-content-sha256"]
         assert response.headers["x-annotation-review-status"] == "unreviewed"
         assert response.headers["cache-control"] == "no-store"
         assert hashlib.sha256(response.content).hexdigest() == response.headers["x-content-sha256"]
@@ -362,7 +537,7 @@ def test_scope_permissions_http_and_integrity_repair(files):
         row = service.repository.get(task.task_id, 1)
         # This is a uniquely scoped fixture object, never a business recording.
         service.storage._client.put_object(
-            Bucket=service.storage._bucket, Key=row["object_key"], Body=b"corrupt"
+            Bucket=service.storage._bucket, Key=row["current_object_key"], Body=b"corrupt"
         )
         before = service.status(task.task_id, 1, auth)
         bad = client.get(path + "/annotation-file?revision=1&allow_unreviewed=true")
@@ -375,7 +550,10 @@ def test_scope_permissions_http_and_integrity_repair(files):
         drain(source, service)
         repaired = client.get(path + "/annotation-file?revision=1&allow_unreviewed=true")
         assert repaired.content == response.content
-        assert service.repository.get(task.task_id, 1)["object_key"] != row["object_key"]
+        assert (
+            service.repository.get(task.task_id, 1)["current_object_key"]
+            == row["current_object_key"]
+        )
 
 
 @pytest.mark.integration

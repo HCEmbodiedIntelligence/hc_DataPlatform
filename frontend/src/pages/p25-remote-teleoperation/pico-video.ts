@@ -91,9 +91,10 @@ export function picoVideo(
       if (peers.get(camera) !== pc) throw new Error("offer superseded");
       await reply(id, pc.localDescription!);
     } catch {
-      if (peers.get(camera) === pc) peers.delete(camera);
+      const current = peers.get(camera) === pc;
+      if (current) peers.delete(camera);
       pc.close();
-      if (!life.aborted) await reply(id).catch(() => {});
+      if (current && !life.aborted) await reply(id).catch(() => {});
     }
   };
 
@@ -140,22 +141,24 @@ export function picoVideo(
     }
   };
 
+  const clearHeadset = () => {
+    peers.forEach((pc) => pc.close());
+    peers.clear();
+    freshUntil.clear();
+    frames.clear();
+  };
   const reply = openPicoBridge(
     session,
     grant,
     life,
     (job) => void answer(job),
     fail,
-    () => void inspect().catch(() => freshUntil.clear()),
-  );
-  life.addEventListener(
-    "abort",
-    () => {
-      peers.forEach((pc) => pc.close());
-      peers.clear();
+    {
+      afterPoll: () => void inspect().catch(() => freshUntil.clear()),
+      headsetChanged: clearHeadset,
     },
-    { once: true },
   );
+  life.addEventListener("abort", clearHeadset, { once: true });
   return () =>
     cameras.every(
       (camera) =>

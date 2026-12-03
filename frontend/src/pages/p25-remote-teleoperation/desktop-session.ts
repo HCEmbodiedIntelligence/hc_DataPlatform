@@ -1,5 +1,6 @@
 import type { VideoDiagnostics } from "./pico-video";
 import { createOperatorGate } from "./operator-gate";
+import { picoButtonEdges } from "./pico-buttons";
 import type { DeviceStatus } from "./vr-view";
 import {
   freshSample,
@@ -35,6 +36,7 @@ export function asControlSample(
   seq: number,
   timeMs: number,
   enableId?: string,
+  separateRightButtons = false,
 ) {
   const pose = (key: keyof Sample["poses"]) => ({
     position: frame.poses[key].position,
@@ -58,8 +60,10 @@ export function asControlSample(
           input.grip,
           0,
           (input.held_mask >> 5) & 1,
-          input.held_mask & 1,
-          (input.held_mask >> 1) & 1,
+          hand === "right" && separateRightButtons ? 0 : input.held_mask & 1,
+          hand === "right" && separateRightButtons
+            ? 0
+            : (input.held_mask >> 1) & 1,
         ],
         axes: [...input.secondary_axis, ...input.primary_axis],
       };
@@ -116,7 +120,14 @@ export function startDesktop(
     if (capturedAt === null || capturedAt < acceptedAfter) return;
     motion.send(
       JSON.stringify(
-        asControlSample(frame, session, ++seq, capturedAt, enableId),
+        asControlSample(
+          frame,
+          session,
+          ++seq,
+          capturedAt,
+          enableId,
+          gate.usesButtonProtocol(),
+        ),
       ),
     );
     lastInput = frame.sequence;
@@ -145,14 +156,80 @@ export function startDesktop(
         sendLatest();
       }
     },
+    !!input.pico?.grant,
   );
+  const edge = picoButtonEdges((button, kind, value) =>
+    gate.sendButton(button, kind, value.seq, value.timeMs),
+  );
+  let buttonEpoch = gate.buttonEpoch();
+  const sessionStartedAt = performance.now();
+  const initial = input.latest();
+  let lastLeaseEnd = initial?.pico_lease_end?.id ?? 0;
+  let lastHeadset = initial?.peer ?? "";
+  const buttons = () => {
+    const view = input.latest();
+    const ended = view?.pico_lease_end;
+    if (
+      input.pico?.grant &&
+      view &&
+      ended &&
+      Number.isSafeInteger(ended.id) &&
+      ended.id > lastLeaseEnd
+    ) {
+      lastLeaseEnd = ended.id;
+      edge(null);
+      const delivery = Date.now() - view.sent_ms;
+      if (
+        Number.isFinite(ended.age_ms) &&
+        ended.age_ms >= 0 &&
+        delivery >= -25 &&
+        ended.age_ms + Math.max(0, delivery) < 350 &&
+        performance.now() - Math.max(0, delivery) - ended.age_ms - 2 >=
+          sessionStartedAt &&
+        ["release", "timeout", "network_error", "closed"].includes(ended.reason)
+      )
+        gate.pause();
+    }
+    if (view?.frame && view.peer) {
+      if (lastHeadset && lastHeadset !== view.peer) {
+        edge(null);
+        if (input.pico?.grant) gate.pause();
+      }
+      lastHeadset = view.peer;
+    }
+    if (buttonEpoch !== gate.buttonEpoch()) {
+      edge(null);
+      buttonEpoch = gate.buttonEpoch();
+    }
+    const frame = sample(view);
+    const capturedAt = sampleCaptureTime(view);
+    if (
+      !frame ||
+      !view ||
+      capturedAt === null ||
+      !gate.buttonsReady(capturedAt)
+    )
+      return edge(null);
+    edge({
+      peer: view.peer,
+      seq: frame.sequence,
+      timeMs: capturedAt,
+      held: frame.inputs.right.held_mask,
+      gripsReleased:
+        frame.inputs.left.grip <= 0.1 && frame.inputs.right.grip <= 0.1,
+    });
+  };
   const visibility = () => {
-    if (document.hidden) gate.pause();
+    if (document.hidden) {
+      edge(null);
+      gate.pause();
+    }
   };
   document.addEventListener("visibilitychange", visibility);
   const tick = () => {
     const fresh = videoReady(),
       open = motion.readyState === "open";
+    buttons();
     if (gate.tick() && !input.sampleUpdates) sendLatest();
     const flags = JSON.stringify([fresh, open]);
     if (flags !== lastReport) {
@@ -161,6 +238,7 @@ export function startDesktop(
     }
   };
   const onSample = () => {
+    buttons();
     if (gate.tick()) sendLatest();
   };
   input.sampleUpdates?.addEventListener("sample", onSample);

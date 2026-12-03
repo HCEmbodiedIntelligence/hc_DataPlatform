@@ -1085,6 +1085,11 @@ components:
           - type: string
           - type: 'null'
           title: Current Submission Id
+        current_tag_labels:
+          items:
+            type: string
+          title: Current Tag Labels
+          type: array
         data_ref:
           anyOf:
           - $ref: '#/components/schemas/DataVersionRef'
@@ -1673,21 +1678,30 @@ components:
           title: Expected Revision
           type: integer
         guide:
-          maxLength: 128
-          minLength: 1
+          anyOf:
+          - maxLength: 128
+            minLength: 1
+            type: string
+          - type: 'null'
           title: Guide
-          type: string
         guide_revision:
-          minimum: 1.0
+          anyOf:
+          - minimum: 1.0
+            type: integer
+          - type: 'null'
           title: Guide Revision
-          type: integer
+        method:
+          default: sampled_frames
+          enum:
+          - sampled_frames
+          - codex_rgb_video
+          title: Method
+          type: string
         mutation_id:
           format: uuid
           title: Mutation Id
           type: string
       required:
-      - guide
-      - guide_revision
       - expected_revision
       - mutation_id
       title: InferenceCommand
@@ -2479,6 +2493,64 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
           description: File service or object store unavailable
       summary: Download Revision File
+      tags:
+      - annotation
+  /api/v1/annotation-tasks/{task_id}/annotation-file/current:
+    get:
+      description: Read the latest saved annotation.json, including unreviewed drafts.
+      operationId: download_current_annotation_file_api_v1_annotation_tasks__task_id__annotation_file_current_get
+      parameters:
+      - in: path
+        name: task_id
+        required: true
+        schema:
+          title: Task Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: Successful Response
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Verified authentication required
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Organization/project/region or action capability denied
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Task or immutable revision unavailable in the selected scope
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: File not ready, integrity mismatch, generation conflict or explicit review selection
+            required
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: File service or object store unavailable
+      summary: Download Current Annotation File
       tags:
       - annotation
   /api/v1/annotation-tasks/{task_id}/auto-annotation:

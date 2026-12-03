@@ -12,7 +12,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from hc_data_platform.core.context import current_request_context
-from hc_data_platform.core.errors import problem
+from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.episode_store.models import canonical
 from hc_data_platform.object_storage.ports import JsonObjectStore
@@ -78,8 +78,11 @@ class PostgresRevisionFiles:
 
     @staticmethod
     def _get(cursor, task_id, revision, *, lock=False):
-        cursor.execute(f"SELECT 1 FROM episode_store.qc_retired_versions WHERE annotation_task_id=%s AND {_SCOPE}",
-                       (task_id,))
+        cursor.execute(
+            "SELECT 1 FROM episode_store.qc_retired_versions "
+            f"WHERE annotation_task_id=%s AND {_SCOPE}",
+            (task_id,),
+        )
         if cursor.fetchone() is not None:
             raise _failure("EPISODE_QC_RETIRED", "复检失败，训练数据和派生标注文件已移除。", 410)
         cursor.execute(
@@ -177,27 +180,41 @@ class PostgresRevisionFiles:
             if cursor.fetchone() is None:
                 raise SnapshotIntegrityError("file content changed or worker lease was replaced")
 
+    @staticmethod
+    def lock_task(cursor, task_id):
+        cursor.execute(
+            f"SELECT current_revision,state_version FROM annotation.annotation_tasks "
+            f"WHERE task_id=%s AND {_SCOPE} FOR UPDATE",
+            (task_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise _failure("ANNOTATION_NOT_FOUND", "Task unavailable in this scope.", 404)
+        return row
+
+    @staticmethod
+    def _finish(cursor, row, *, object_key=None, error_code=None):
+        cursor.execute(
+            f"""UPDATE annotation.revision_files SET status = %s,
+                object_key = COALESCE(%s, object_key), error_code = %s,
+                lease_token = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+                WHERE {_IDENTITY} AND generation = %s AND lease_token = %s RETURNING task_id""",
+            (
+                "READY" if error_code is None else "FAILED",
+                object_key,
+                error_code,
+                row["task_id"],
+                row["revision"],
+                FORMAT,
+                row["generation"],
+                row["lease_token"],
+            ),
+        )
+        return cursor.fetchone() is not None
+
     def finish(self, row, *, object_key=None, error_code=None):
         with self.transaction() as cursor:
-            cursor.execute(
-                f"""UPDATE annotation.revision_files SET status = %s, object_key = %s,
-                    error_code = %s, lease_token = NULL, lease_expires_at = NULL,
-                    updated_at = clock_timestamp()
-                    WHERE {_IDENTITY} AND generation = %s AND lease_token = %s
-                    RETURNING task_id""",
-                (
-                    "READY" if error_code is None else "FAILED",
-                    object_key,
-                    error_code,
-                    row["task_id"],
-                    row["revision"],
-                    FORMAT,
-                    row["generation"],
-                    row["lease_token"],
-                ),
-            )
-            # An expired worker cannot finalize a newer attempt or generation.
-            return cursor.fetchone() is not None
+            return self._finish(cursor, row, object_key=object_key, error_code=error_code)
 
     @staticmethod
     def _audit(cursor, row, actor_id, action, details):
@@ -361,38 +378,62 @@ class AnnotationRevisionFileService:
                 raise SnapshotIntegrityError("annotation snapshot exceeds maximum size")
             sha256 = hashlib.sha256(body).hexdigest()
             self.repository.pin(row, sha256, len(body))
-            key = (
-                "annotation-files/"
-                + "/".join(
-                    "id-" + quote(str(value), safe="-_")
-                    for value in (
-                        row["organization_id"],
-                        row["project_id"],
-                        row["region_code"],
-                        task_id,
-                        revision,
-                        FORMAT,
-                        generation,
-                    )
-                )
-                + "/annotation.json"
-            )
-            if self.storage.head(key) is None:
-                try:
-                    self.storage.put_json(key, document, if_none_match=True)
-                except Exception:
-                    # A previous lease can finish its conditional PUT concurrently.
-                    # Reuse only after the same size/hash verification below.
-                    if self.storage.head(key) is None:
-                        raise
-            self._read_verified(key, sha256, len(body))
-            self.repository.finish(row, object_key=key)
+            with self.repository.transaction() as cursor:
+                current, _ = self.repository.lock_task(cursor, task_id)
+                locked = self.repository._get(cursor, task_id, revision, lock=True)
+                if locked["lease_token"] != row["lease_token"]:
+                    return
+                if current == revision:
+                    self._write_current(cursor, locked, document)
+                # Preserve the locator and bytes of previously frozen deliveries.
+                frozen_key = None
+                if locked["object_key"]:
+                    frozen_key = self._write_frozen(locked, document)
+                self.repository._finish(cursor, locked, object_key=frozen_key)
         except SnapshotIntegrityError:
             self.repository.finish(row, error_code="ANNOTATION_FILE_INTEGRITY_FAILED")
         except Exception as exc:
             # Never persist raw adapter errors (which can contain credentials or object paths).
             logger.warning("Annotation revision file generation failed (%s)", type(exc).__name__)
             self.repository.finish(row, error_code="ANNOTATION_FILE_GENERATION_FAILED")
+
+    @staticmethod
+    def _object_key(row, *, current):
+        parts = [row[k] for k in ("organization_id", "project_id", "region_code", "task_id")]
+        if not current:
+            parts.extend((row["revision"], FORMAT, row["generation"]))
+        prefix = "/".join("id-" + quote(str(p), safe="-_") for p in parts)
+        suffix = "current/annotation.json" if current else "annotation.json"
+        return f"annotation-files/{prefix}/{suffix}"
+
+    def _write_current(self, cursor, row, document):
+        key = self._object_key(row, current=True)
+        cursor.execute(
+            f"""UPDATE annotation.revision_files SET current_object_key=NULL
+                WHERE task_id=%s AND revision<>%s
+                AND current_object_key IS NOT NULL AND {_SCOPE}""",
+            (row["task_id"], row["revision"]),
+        )
+        try:
+            body = self._read_verified(key, row["content_sha256"], row["size_bytes"])
+        except SnapshotIntegrityError:
+            self.storage.put_json(key, document, if_none_match=False)
+            body = self._read_verified(key, row["content_sha256"], row["size_bytes"])
+        cursor.execute(
+            f"UPDATE annotation.revision_files SET current_object_key=%s WHERE {_IDENTITY}",
+            (key, row["task_id"], row["revision"], FORMAT),
+        )
+        return body
+
+    def _write_frozen(self, row, document):
+        if row["object_key"]:
+            self._read_verified(row["object_key"], row["content_sha256"], row["size_bytes"])
+            return row["object_key"]
+        key = self._object_key(row, current=False)
+        if self.storage.head(key) is None:
+            self.storage.put_json(key, document, if_none_match=True)
+        self._read_verified(key, row["content_sha256"], row["size_bytes"])
+        return key
 
     def _read_verified(self, key, sha256, size):
         metadata = self.storage.head(key)
@@ -422,6 +463,7 @@ class AnnotationRevisionFileService:
             saved.content_hash != revision_content_hash
             or row is None
             or row["status"] != "READY"
+            or not row["object_key"]
             or row["revision_content_hash"] != revision_content_hash
             or row["content_sha256"] != content_sha256
             or row["size_bytes"] != size_bytes
@@ -432,11 +474,17 @@ class AnnotationRevisionFileService:
             body, _public(row), False, None, None, object_key=row["object_key"]
         )
 
-    def download(self, task_id, auth, *, revision=None, allow_unreviewed=False):
+    def download(
+        self, task_id, auth, *, revision=None, allow_unreviewed=False, current=False, freeze=False
+    ):
         self.authorize(task_id, auth, capability="export.download")
         history = self.annotation.get_history(task_id, auth)
         task = history.task
-        selected = task.approved_revision if revision is None else revision
+        selected = (
+            task.current_revision
+            if current
+            else (task.approved_revision if revision is None else revision)
+        )
         if selected is None:
             raise _failure(
                 "ANNOTATION_APPROVED_REVISION_REQUIRED",
@@ -466,11 +514,50 @@ class AnnotationRevisionFileService:
                 "ANNOTATION_UNREVIEWED_DOWNLOAD_REQUIRED",
                 "Explicitly allow this unreviewed revision.",
             )
-        row = self.repository.get(task_id, selected)
-        if row is None or row["status"] != "READY":
-            raise _failure("ANNOTATION_FILE_NOT_READY", "Wait for generation or request a retry.")
         try:
-            body = self._read_verified(row["object_key"], row["content_sha256"], row["size_bytes"])
+            with self.repository.transaction() as cursor:
+                if current:
+                    _, state = self.repository.lock_task(cursor, task_id)
+                    if state != task.state_version:
+                        raise _failure(
+                            "ANNOTATION_DRAFT_CHANGED", "Refresh the current annotation."
+                        )
+                row = self.repository._get(cursor, task_id, selected, lock=True)
+                if row is None or row["status"] != "READY":
+                    raise _failure(
+                        "ANNOTATION_FILE_NOT_READY", "Wait for generation or request a retry."
+                    )
+                key = (
+                    row["current_object_key"]
+                    if current
+                    else row["object_key"] or row["current_object_key"]
+                )
+                if key:
+                    body = self._read_verified(key, row["content_sha256"], row["size_bytes"])
+                else:
+                    # READY older drafts are reproducible from immutable revision and schema rows.
+                    schema = self.annotation.get_bound_tag_schema(task_id, auth)
+                    document = revision_document(history, selected, schema, row["organization_id"])
+                    body = canonical(document)
+                    if (
+                        len(body) != row["size_bytes"]
+                        or hashlib.sha256(body).hexdigest() != row["content_sha256"]
+                    ):
+                        raise SnapshotIntegrityError(
+                            "reconstructed annotation differs from its pinned bytes"
+                        )
+                    if current:
+                        # Before current files existed, READY revisions had only a frozen locator.
+                        body = self._write_current(cursor, row, document)
+                        key = self._object_key(row, current=True)
+                if freeze and not row["object_key"]:
+                    key = self._write_frozen(row, json.loads(body))
+                    cursor.execute(
+                        f"UPDATE annotation.revision_files SET object_key=%s WHERE {_IDENTITY}",
+                        (key, task_id, selected, FORMAT),
+                    )
+        except ProblemException:
+            raise
         except SnapshotIntegrityError as exc:
             raise _failure(
                 "ANNOTATION_FILE_INTEGRITY_FAILED",
@@ -486,7 +573,7 @@ class AnnotationRevisionFileService:
             "submission_id": submission.submission_id if approved else None,
         }
         self.repository.audit_download(row, auth.subject_id, details)
-        return RevisionFileDownload(body, _public(row), **details, object_key=row["object_key"])
+        return RevisionFileDownload(body, _public(row), **details, object_key=key)
 
 
 class AnnotationRevisionFileOutboxHandler:

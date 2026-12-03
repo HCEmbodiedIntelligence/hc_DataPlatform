@@ -90,14 +90,18 @@ export async function downloadRevisionFile(
   file: RevisionFile,
   allowUnreviewed: boolean,
   signal?: AbortSignal,
+  target: "revision" | "current" = "revision",
 ): Promise<Blob> {
   checked(file, revision);
   if (file.status !== "READY") throw new Error("标注文件尚未就绪。");
+  const path = `/annotation-tasks/${encodeURIComponent(revision.task_id)}/annotation-file`;
   const blob = await request<Blob>({
     method: "GET",
-    path: `/annotation-tasks/${encodeURIComponent(revision.task_id)}/annotation-file`,
+    path: target === "current" ? `${path}/current` : path,
     scope,
-    query: { revision: revision.revision, allow_unreviewed: allowUnreviewed },
+    ...(target === "revision" && {
+      query: { revision: revision.revision, allow_unreviewed: allowUnreviewed },
+    }),
     responseType: "blob",
     cache: "no-store",
     signal,

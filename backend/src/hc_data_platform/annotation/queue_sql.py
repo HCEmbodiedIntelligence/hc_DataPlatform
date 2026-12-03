@@ -49,3 +49,22 @@ WHERE {predicate}
   AND NOT EXISTS (SELECT FROM hidden_tasks h WHERE h.annotation_task_id = a.task_id)
 ORDER BY a.updated_at DESC, a.task_id DESC
 """
+
+
+# Resolve names from the current revision only. Schema names cover older ID-only tags.
+CURRENT_TAG_LABELS = """
+ARRAY(
+    SELECT DISTINCT label COLLATE "C" AS label FROM (
+        SELECT COALESCE(tag->>'label', (
+            SELECT node->>'display_name' FROM jsonb_array_elements(schema.document->'nodes') node
+            WHERE node->>'tag_id' = tag->>'tag_id'
+        )) AS label
+        FROM annotation.annotation_revisions rev
+        CROSS JOIN LATERAL jsonb_array_elements(rev.tags) tag
+        LEFT JOIN annotation.tag_schema_versions schema
+          ON (schema.organization_id,schema.project_id,schema.schema_id,schema.version)
+           = (a.organization_id,a.project_id,rev.tag_schema_id,rev.tag_schema_version)
+        WHERE (rev.task_id,rev.revision) = (a.task_id,a.current_revision)
+    ) names WHERE label IS NOT NULL ORDER BY 1
+) AS current_tag_labels
+"""
