@@ -63,22 +63,6 @@ class CatalogRolloutStatePort(Protocol):
     ) -> Sequence[CatalogRolloutStateV1]: ...
 
 
-class InMemoryCatalogRolloutState:
-    def __init__(self, states: Sequence[CatalogRolloutStateV1] = ()) -> None:
-        self._states = tuple(states)
-
-    def list_states(
-        self, *, project_id: str, dataset_id: str, dataset_version: int
-    ) -> Sequence[CatalogRolloutStateV1]:
-        return tuple(
-            state
-            for state in self._states
-            if state.project_id == project_id
-            and state.dataset_id == dataset_id
-            and state.dataset_version == dataset_version
-        )
-
-
 class CatalogSnapshotAdapter:
     """Combines BE-08 lineage with frozen QC/alignment readiness facts."""
 

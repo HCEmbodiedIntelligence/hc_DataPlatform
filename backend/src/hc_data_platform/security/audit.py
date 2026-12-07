@@ -5,7 +5,6 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from threading import RLock
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -48,25 +47,6 @@ class AuditSink(Protocol):
 class OutboxPublisher(Protocol):
     def stage(self, event: DomainEventEnvelope) -> None: ...
 
-
-class InMemoryAuditSink:
-    def __init__(self) -> None:
-        self.records: list[AuditRecord] = []
-        self._lock = RLock()
-
-    def append(self, record: AuditRecord) -> None:
-        with self._lock:
-            self.records.append(record)
-
-
-class InMemoryOutboxPublisher:
-    def __init__(self) -> None:
-        self.events: list[DomainEventEnvelope] = []
-        self._lock = RLock()
-
-    def stage(self, event: DomainEventEnvelope) -> None:
-        with self._lock:
-            self.events.append(event)
 
 
 class BufferedAuditSink:

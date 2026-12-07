@@ -29,7 +29,7 @@ from hc_data_platform.registry.models import (
     RobotModelSummary,
     RobotModelVersion,
 )
-from hc_data_platform.registry.repository import InMemoryRegistryRepository
+from tests.registry._inmemory_repository import InMemoryRegistryRepository
 from hc_data_platform.registry.router import configure_registry, router
 from hc_data_platform.registry.service import RegistryService
 from hc_data_platform.security.auth import AuthContext

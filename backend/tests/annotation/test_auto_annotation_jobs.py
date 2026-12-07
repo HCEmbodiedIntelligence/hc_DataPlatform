@@ -22,8 +22,6 @@ from hc_data_platform.annotation.auto_jobs import (
     AutoAnnotationUsage,
     DeterministicAutoAnnotationProvider,
     HttpAutoAnnotationProvider,
-    InMemoryAutoAnnotationJobRepository,
-    InMemoryAutoAnnotationSamplingRepository,
 )
 from hc_data_platform.annotation.models import (
     AnnotationOperation,
@@ -37,6 +35,10 @@ from hc_data_platform.annotation.router import (
     router,
 )
 from hc_data_platform.annotation.service import InMemoryAnnotationService
+from tests.annotation._inmemory_auto_jobs import (
+    InMemoryAutoAnnotationJobRepository,
+    InMemoryAutoAnnotationSamplingRepository,
+)
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.security.auth import AuthContext
 

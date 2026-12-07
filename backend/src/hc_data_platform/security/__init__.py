@@ -7,8 +7,6 @@ from typing import Any
 from .audit import (
     AuditRecord,
     AuditSink,
-    InMemoryAuditSink,
-    InMemoryOutboxPublisher,
     OutboxPublisher,
     canonical_hash,
 )
@@ -30,9 +28,7 @@ __all__ = [
     "IdempotencyResult",
     "IdempotencyStore",
     "InMemoryAtomicDatabase",
-    "InMemoryAuditSink",
     "InMemoryIdempotencyStore",
-    "InMemoryOutboxPublisher",
     "InMemoryScopedRepository",
     "InMemoryScopedUnitOfWork",
     "JwtVerifier",

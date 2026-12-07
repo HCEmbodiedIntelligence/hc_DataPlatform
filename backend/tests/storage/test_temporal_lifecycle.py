@@ -13,10 +13,13 @@ from hc_data_platform.storage.models import (
     LifecyclePolicyAction,
     ObjectRole,
 )
+from threading import RLock
+
+from temporalio.exceptions import ApplicationError
+
 from hc_data_platform.storage.temporal import (
     ALL_STORAGE_ACTIVITIES,
     ALL_STORAGE_WORKFLOWS,
-    InMemoryLifecycleBatchExecutor,
     StorageLifecycleExecutionWorkflow,
     configure_lifecycle_batch_executor,
 )
@@ -51,6 +54,38 @@ def sandbox_request(
             ),
         ),
     )
+
+
+class InMemoryLifecycleBatchExecutor:
+    """Idempotent sandbox executor used by recovery and replay tests."""
+
+    def __init__(self) -> None:
+        self._results: dict[
+            tuple[str, int], tuple[LifecycleBatchCommand, LifecycleBatchResult]
+        ] = {}
+        self._lock = RLock()
+
+    def apply_batch(self, command: LifecycleBatchCommand) -> LifecycleBatchResult:
+        key = (command.execution_id, command.batch_index)
+        with self._lock:
+            existing = self._results.get(key)
+            if existing is not None:
+                if existing[0] != command:
+                    raise ApplicationError(
+                        "lifecycle batch identity was reused with different candidates",
+                        type="LIFECYCLE_BATCH_CONFLICT",
+                        non_retryable=True,
+                    )
+                return existing[1].model_copy(update={"replayed": True})
+            result = LifecycleBatchResult(
+                execution_id=command.execution_id,
+                batch_index=command.batch_index,
+                processed_instance_ids=tuple(
+                    candidate.physical_instance_id for candidate in command.candidates
+                ),
+            )
+            self._results[key] = (command, result)
+            return result
 
 
 class CrashAfterFirstDurableBatch(InMemoryLifecycleBatchExecutor):

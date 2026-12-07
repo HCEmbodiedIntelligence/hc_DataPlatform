@@ -235,6 +235,10 @@ describe("P09 ManualIssue command ownership", () => {
       },
       {
         method: "POST",
+        path: "/projects/{project_id}/regions/{region_code}/manual-issues/{issue_id}:discard-package",
+      },
+      {
+        method: "POST",
         path: "/projects/{project_id}/regions/{region_code}/manual-issues/{issue_id}:resolve",
       },
       {

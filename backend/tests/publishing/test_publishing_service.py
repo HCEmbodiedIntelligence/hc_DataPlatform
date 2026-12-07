@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import hashlib
 import io
 import json
@@ -32,7 +34,6 @@ from hc_data_platform.publishing.adapters import (
     ApprovedAnnotationSnapshotAdapter,
     CatalogRolloutStateV1,
     CatalogSnapshotAdapter,
-    InMemoryCatalogRolloutState,
     StepReaderAdapter,
 )
 from hc_data_platform.publishing.exporters import (
@@ -61,6 +62,23 @@ from hc_data_platform.publishing.models import (
 )
 from hc_data_platform.publishing.s3 import S3ArtifactSink
 from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
+
+
+class InMemoryCatalogRolloutState:
+    def __init__(self, states: Sequence[CatalogRolloutStateV1] = ()) -> None:
+        self._states = tuple(states)
+
+    def list_states(
+        self, *, project_id: str, dataset_id: str, dataset_version: int
+    ) -> Sequence[CatalogRolloutStateV1]:
+        return tuple(
+            state
+            for state in self._states
+            if state.project_id == project_id
+            and state.dataset_id == dataset_id
+            and state.dataset_version == dataset_version
+        )
+
 
 NOW = datetime(2026, 8, 14, 8, 0, tzinfo=timezone.utc)
 

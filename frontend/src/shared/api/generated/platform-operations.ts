@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: 4988297a15140706166a07ab1ef973216512e425d24be2ecb1440d85ca35e0f2
+// Runtime-OpenAPI-SHA256: 3b88f1cbc68da457b6599124b278974775dd950517a3d83c2464cfc51e6b3956
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -298,15 +298,6 @@ export const runtimeOperations = [
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/dataset-associations" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/document" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-validation-reports/{report_id}" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts:summary" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/bootstrap" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/commits" },
-  { method: "PUT", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/edl" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/events" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/previews" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/review-findings" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/summary" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}" },
