@@ -1,6 +1,7 @@
 """Read a frozen HC Motion capture as task vectors while retaining its original MCAP."""
 
 import json
+from math import isfinite
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,8 +17,91 @@ from hc_data_platform.hc_lerobot.motion_capture_projection import (
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
 
+def replay_motion_view(raw, view, cfg, projection, progress):
+    """Produce independent cached state and command vectors only when a physical input arrives."""
+    from .mcap_native import decoded, replay_source_stamp
+    from hc_data_platform.episode_store.committed_mcap import _ROS_DEFINITIONS
+    from mcap_ros2._dynamic import serialize_dynamic
+
+    decoder = McapRos2DecoderProbe()
+    hardware = (projection.state_topic, projection.action_topic, projection.grip_topic)
+    tracks = {"state": {}, "action": {}}
+    inputs = {"state": projection.state_names, "action": projection.action_names}
+    required = {role: set(cfg.required_axes(role) or names) for role, names in inputs.items()}
+    kind = "sensor_msgs/msg/JointState"
+    spec = _ROS_DEFINITIONS[kind]
+    encode = serialize_dynamic(kind, spec)[kind]
+    with raw.open("rb") as src, view.open("wb") as out:
+        writer = Writer(out, enable_crcs=True, enable_data_crcs=True)
+        writer.start(profile="ros2", library="lerobot-motion-arrivals/1")
+        sid = writer.register_schema(kind, "ros2msg", spec.encode())
+        projected = {role: writer.register_channel(getattr(cfg, role + "_topic"), "cdr", sid) for role in inputs}
+        channels, schemas = {}, {}
+        for schema, channel, msg in make_reader(src, validate_crcs=True).iter_messages():
+            progress()
+            if channel.topic in hardware:
+                if schema is None or schema.name not in {kind, "sensor_msgs/JointState"}:
+                    raise ValueError(f"MCAP_MOTION_SOURCE_TYPE: {channel.topic}")
+                raw_value = decoded(schema, channel, msg, decoder)
+                names, positions = get_field(raw_value, "name"), get_field(raw_value, "position")
+                if len(names) != len(positions) or len(set(names)) != len(names):
+                    raise ValueError(f"Malformed JointState on {channel.topic}")
+                values = dict(zip(names, positions))
+                measured, _ = replay_source_stamp(raw_value, msg)
+                roles = ("state", "action") if channel.topic == projection.grip_topic else (
+                    "state" if channel.topic == projection.state_topic else "action",)
+                for role in roles:
+                    track = tracks[role]
+                    touched = False
+                    for axis in inputs[role]:
+                        public = projection.body.get(axis)
+                        if channel.topic == projection.grip_topic:
+                            if public is not None:
+                                continue
+                            touched = True
+                            value = values.get(axis + "." + role)
+                            if value is None:
+                                track.pop(axis, None)
+                                continue
+                            if value not in (0.0, 1.0):
+                                raise ValueError(f"Invalid logical Motion {role}.{axis}")
+                        else:
+                            if public is None:
+                                continue
+                            model, scale, offset = projection.public[public]
+                            native = role == "state" and projection.native_state
+                            physical = model if native else public
+                            if physical not in values:
+                                continue
+                            touched = True
+                            value = values[physical]
+                            if native and axis != model:
+                                value = (value - offset) / scale
+                            elif not native and axis == model:
+                                value = value * scale + offset
+                        if not isfinite(value):
+                            raise ValueError(f"Nonfinite Motion {role}.{axis}")
+                        track[axis] = value
+                    if touched and required[role] <= track.keys():
+                        axes = [axis for axis in inputs[role] if axis in track]
+                        header = {"stamp": {"sec": measured // 10**9, "nanosec": measured % 10**9}, "frame_id": ""}
+                        body = dict(header=header, name=axes, position=[track[axis] for axis in axes], velocity=[], effort=[])
+                        writer.add_message(projected[role], msg.log_time, encode(body), msg.publish_time, msg.sequence)
+            if channel.topic in {cfg.state_topic, cfg.action_topic}:
+                continue
+            if channel.id not in channels:
+                native_sid = 0
+                if schema is not None:
+                    if schema.id not in schemas:
+                        schemas[schema.id] = writer.register_schema(schema.name, schema.encoding, schema.data)
+                    native_sid = schemas[schema.id]
+                channels[channel.id] = writer.register_channel(channel.topic, channel.message_encoding, native_sid, channel.metadata)
+            writer.add_message(channels[channel.id], msg.log_time, msg.data, msg.publish_time, msg.sequence)
+        writer.finish()
+
+
 @contextmanager
-def motion_task_input(path, cfg, frozen, progress=lambda: None):
+def motion_task_input(path, cfg, frozen, progress=lambda: None, *, record_replay=False):
     """Only a server-owned matching task can opt the standard roles into Motion."""
     path = Path(path)
     if not frozen:
@@ -56,6 +140,12 @@ def motion_task_input(path, cfg, frozen, progress=lambda: None):
                 "MCAP_MOTION_SOURCE_CONFLICT: active postprocessing would change task evidence"
             )
         projection = projection_for_capture(meta, frozen)
+        if record_replay:
+            with TemporaryDirectory(prefix="lerobot-motion-replay-") as directory:
+                view = Path(directory) / "task.mcap"
+                replay_motion_view(path, view, cfg, projection, progress)
+                yield view
+            return
         decoder = McapRos2DecoderProbe()
         inputs = [projection.state_topic, projection.action_topic, projection.grip_topic]
         for schema, channel, msg in reader.iter_messages(topics=inputs):

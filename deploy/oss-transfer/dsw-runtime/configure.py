@@ -57,6 +57,8 @@ for role in ("api","worker"):
                HC_ALIGNED_MEDIA_STAGING_ROOT=roots["media"], HC_ROBOT_MODEL_ASSET_ROOT=str(cache/"robot-assets"),
                HC_ROBOT_MODEL_PREVIEW_ROOT=str(assets), HC_STORAGE_LOCAL_USAGE_ROOTS=json.dumps(roots),
                HC_STORAGE_DISK_USAGE_PATH=str(base))
+    if mode == "live":
+        env["HC_OBJECT_STORE_OSS_ONLY"] = "true"
     if role == "api" and mode == "live":
         env["HC_EPISODE_EXPORT_PROCESSES"] = "12"
     if role == "worker" and worker_count == 1:

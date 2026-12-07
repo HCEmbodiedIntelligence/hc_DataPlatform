@@ -13,7 +13,7 @@ import os
 import tempfile
 import threading
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -51,7 +51,7 @@ class VerifiedFileCache:
     def __init__(
         self, directory: Path, *, capacity_bytes=2 * 1024**3, max_object_bytes=32 * 1024**3
     ):
-        if capacity_bytes < 1 or max_object_bytes < capacity_bytes:
+        if capacity_bytes < 0 or max_object_bytes < max(1, capacity_bytes):
             raise ValueError("invalid package cache limits")
         directory.mkdir(parents=True, exist_ok=True)
         self._temporary = tempfile.TemporaryDirectory(prefix="episode-reader-", dir=directory)
@@ -75,7 +75,7 @@ class VerifiedFileCache:
 
     def adopt(self, path: Path, entry: FileEntry):
         """Hard-link a file this process just committed, so readers skip the download."""
-        if entry.size > self.capacity:
+        if not self.capacity or entry.size > self.capacity:
             return
         with self.lock:
             if entry.sha256 in self.entries:
@@ -99,7 +99,7 @@ class VerifiedFileCache:
     def file(self, storage, key: str, entry: FileEntry):
         if entry.size > self.max_object:
             raise ValueError("package object exceeds configured local reader disk limit")
-        with self.lock:
+        with self.lock, ExitStack() as stack:
             active = _export_reads.get()
             if active is not None and active[1] is not self and key.startswith(active[0]) and entry.sha256 not in self.entries:
                 shared = active[1]
@@ -120,7 +120,8 @@ class VerifiedFileCache:
                 self.entries.move_to_end(entry.sha256)
                 yield path
                 return
-            path = self.root / entry.sha256
+            directory = self.root if self.capacity else Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.root)))
+            path = directory / entry.sha256
             digest, total = hashlib.sha256(), 0
             try:
                 with span("CACHE_READBACK"), path.open("xb") as output:
@@ -132,7 +133,7 @@ class VerifiedFileCache:
                         output.write(chunk)
                 if total != entry.size or digest.hexdigest() != entry.sha256:
                     raise PackageConflict("package file hash differs from committed manifest")
-                if entry.size <= self.capacity:
+                if self.capacity and entry.size <= self.capacity:
                     while self.total + entry.size > self.capacity:
                         _, (old, size) = self.entries.popitem(last=False)
                         old.unlink()

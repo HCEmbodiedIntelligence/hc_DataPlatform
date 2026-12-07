@@ -32,7 +32,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { isDatasetId } from "../../entities/dataset";
 import { isDatasetVersionId } from "../../entities/dataset-version";
 import { isEpisodeId } from "../../entities/episode";
@@ -47,7 +47,6 @@ import {
   type AutoQualityProblem,
   progressNotice,
   useAutoQualityProblems,
-  useCreateDraftFromManualIssue,
   useManualIssue,
   useManualIssues,
   useManualIssuesPage,
@@ -497,20 +496,6 @@ function IssueDetail({
             {formatUpdatedAt(issue.updatedAt)}
           </time>
         </Descriptions.Item>
-        <Descriptions.Item label="关联清洗任务">
-          {issue.relatedDrafts.length
-            ? issue.relatedDrafts.map((draft) => (
-                <Link
-                  key={draft.draftId}
-                  to={cleaningRoutes.cleaningWorkbench.build({
-                    draftId: draft.draftId,
-                  })}
-                >
-                  {draft.status === "EDITING" ? "继续清洗" : "查看清洗结果"}
-                </Link>
-              ))
-            : "尚未创建清洗任务"}
-        </Descriptions.Item>
       </Descriptions>
 
       {issue.blockedReasons.map((reason) => (
@@ -658,10 +643,8 @@ export function ManualIssuesPage() {
   );
   const autoProblems = useAutoQualityProblems(canRead && autoSourceAllowed);
   const detail = useManualIssue(search.issueId, canRead);
-  const navigate = useNavigate();
   const triage = useTriageManualIssue();
   const resolve = useResolveManualIssue();
-  const createDraft = useCreateDraftFromManualIssue();
   const [dialog, setDialog] = useState<DialogState>(null);
   const rawScopeKey = scope
     ? `${scope.organizationId}:${scope.projectId}:${scope.regionCode}`
@@ -690,9 +673,6 @@ export function ManualIssuesPage() {
   const [severity, setSeverity] = useState<ManualIssueSeverity>("MEDIUM");
   const [resolutionVersionId, setResolutionVersionId] = useState("");
   const [resolutionNote, setResolutionNote] = useState("");
-  const [selection, setSelection] = useState<Awaited<
-    ReturnType<typeof createDraft.mutateAsync>
-  > | null>(null);
 
   const filtered = Boolean(
     search.timeRange || search.q ||
@@ -706,8 +686,7 @@ export function ManualIssuesPage() {
       search.assigneeId,
   );
   const currentReturn = cleaningRoutes.manualIssues.build(search);
-  const changing =
-    triage.isPending || resolve.isPending || createDraft.isPending;
+  const changing = triage.isPending || resolve.isPending;
   const visibleAutoProblems = useMemo(
     () => filteredAutoProblems(autoProblems.data?.items ?? [], search),
     [autoProblems.data?.items, search],
@@ -905,28 +884,6 @@ export function ManualIssuesPage() {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [desktopInspector, search.issueId, setParams]);
 
-  const performCreateDraft = (issue: ManualIssueListItem) => {
-    createDraft.mutate(
-      {
-        manualIssueId: issue.id,
-        expectedVersion: issue.etag,
-        idempotencyKey: mutationKey(),
-      },
-      {
-        onSuccess(result) {
-          if (result.disposition === "SELECTION_REQUIRED") {
-            setSelection(result);
-            return;
-          }
-          setSelection(null);
-          void navigate(
-            cleaningRoutes.cleaningWorkbench.build({ draftId: result.draftId }),
-          );
-        },
-      },
-    );
-  };
-
   const columns: ColumnDef<ProblemDataRow, unknown>[] = [
     {
       id: "episode",
@@ -1093,12 +1050,6 @@ export function ManualIssuesPage() {
           capabilities.has("manual_issue.resolve") &&
           issue.allowedActions.includes("RESOLVE") &&
           !list.isFetching;
-        const canDraft =
-          mutable &&
-          capabilities.has("cleaning.create") &&
-          (issue.allowedActions.includes("CREATE_DRAFT") ||
-            issue.allowedActions.includes("CONTINUE_DRAFT")) &&
-          !list.isFetching;
         const menuItems: MenuProps["items"] = [
           {
             key: "triage",
@@ -1108,13 +1059,6 @@ export function ManualIssuesPage() {
                 ? "调整分派"
                 : "分诊与分派",
             disabled: !canTriage || changing,
-          },
-          {
-            key: "draft",
-            label: issue.allowedActions.includes("CONTINUE_DRAFT")
-              ? "继续清洗任务"
-              : "创建清洗任务",
-            disabled: !canDraft || changing,
           },
           { type: "divider" },
           {
@@ -1131,8 +1075,6 @@ export function ManualIssuesPage() {
             setSeverity(issue.severity);
             setAssigneeId(issue.assignee?.id ?? "");
             setReason("");
-          } else if (key === "draft") {
-            performCreateDraft(issue);
           } else if (key === "resolve") {
             setDialog({ kind: "resolve", issue });
             setResolutionVersionId("");
@@ -1144,15 +1086,7 @@ export function ManualIssuesPage() {
           <Space size="small" className={styles.rowActions}>
             <Button onClick={() => update({issueId: issue.id})}>查看上报</Button>
             <DiscardReportedPackage key={issue.id} issue={issue} />
-            {issue.allowedActions.includes("CONTINUE_DRAFT") && canDraft ? (
-              <Button
-                type="primary"
-                onClick={() => performCreateDraft(issue)}
-                icon={<Wrench aria-hidden="true" size={16} />}
-              >
-                继续处理
-              </Button>
-            ) : href ? (
+            {href ? (
               <Button
                 type="primary"
                 href={href}
@@ -1312,15 +1246,6 @@ export function ManualIssuesPage() {
             { key: "production", label: "数据生产" },
             { key: "issues", label: "问题数据" },
           ],
-          actions: (
-            <Link
-              className={styles.headerAction}
-              to={cleaningRoutes.cleaningDrafts.build({})}
-            >
-              <Wrench aria-hidden="true" size={16} />
-              清洗任务
-            </Link>
-          ),
         }}
         summary={
           summaryError ? (
@@ -1981,33 +1906,6 @@ export function ManualIssuesPage() {
         ) : null}
       </Modal>
 
-      <Modal
-        open={selection?.disposition === "SELECTION_REQUIRED"}
-        title="选择要继续的清洗任务"
-        footer={<Button onClick={() => setSelection(null)}>取消</Button>}
-        onCancel={() => setSelection(null)}
-      >
-        {selection?.disposition === "SELECTION_REQUIRED"
-          ? selection.candidates.map((candidate) => (
-              <Typography.Paragraph key={candidate.draftId}>
-                <Typography.Text code>{candidate.draftId}</Typography.Text> ·{" "}
-                {candidate.updatedAt}
-              </Typography.Paragraph>
-            ))
-          : null}
-      </Modal>
-      {createDraft.error ? (
-        <Alert
-          className={styles.operationAlert}
-          type="error"
-          showIcon
-          title={
-            isDomainError(createDraft.error)
-              ? createDraft.error.message
-              : "创建清洗任务失败。"
-          }
-        />
-      ) : null}
     </main>
   );
 }

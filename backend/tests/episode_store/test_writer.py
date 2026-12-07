@@ -438,3 +438,136 @@ def test_action_labels_stay_numeric_and_traceable_in_training_parquet(tmp_path):
     assert table["action"].to_pylist()==[[0.5,2.0],[1.5,2.0],[2.5,2.0]]
     assert [json.loads(v)["origin"] for v in table["hc.action_source_origins"].to_pylist()] == [
         "next_frame_state","recorded_command","terminal_state"]
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_recorded_joint_fields_keep_partial_measurements_without_dropping_training_rows(tmp_path, compact):
+    from hc_data_platform.capture_schemes.models import OutputContract
+    from hc_data_platform.capture_schemes.schema import native_topic
+    from hc_data_platform.episode_store.statistics import RECORDED_AXIS_STATS
+
+    ident = identity()
+    key = "recorded.action.position"
+    scalar = "recorded.action.velocity"
+    layout = {"dtype": "float64", "shape": [3], "names": ["always_missing", "partial", "actual_zero"]}
+    observed = [[None, None, 0.0], [None, 2.0, 0.0], [None, 4.0, 0.0]]
+    contract = OutputContract(
+        frequency_hz=10, time_source="FRAME_TIMESTAMP",
+        features={"observation.state": {"dtype": "float64", "shape": [1], "names": ["measured"],
+                                       "units": ["rad"], "role": "state"}},
+    ).model_dump(mode="json")
+    source = PackageInput(
+        identity=ident, source_sha256="1"*64, processor_version="test-replay/2",
+        configuration_sha256="2"*64, schema_snapshot_id="physical-v2",
+        required_features=("observation.state", key),
+    )
+    provenance = {"training_alignment": "lerobot-record-replay/2", "training_joint_values": "recorded_positions_by_name/v1",
+                  "output_features": {key: layout, scalar: {"dtype": "float64", "shape": [1], "names": ["measured"]}}}
+    rows = [
+        StepRecord(
+            rollout_id=ident.rollout_id, step_index=i, timestamp_ns=i*100_000_000,
+            modalities={native_topic("observation.state"): [0.25], native_topic(key): values,
+                        native_topic(scalar): [None if not i else 3.0]},
+            valid={native_topic("observation.state"): True, native_topic(key): True, native_topic(scalar): True},
+            sample_valid=(i != 3),
+        )
+        for i, values in enumerate(observed + ([observed[0]] if compact else []))
+    ]
+    token = bind_request_context(RequestContext(
+        organization_id=ident.organization_id, project_id=ident.project_id, region_code=ident.region_code,
+    ))
+    root = tmp_path/"episode"
+    try:
+        manifest = write_episode(root, source, rows, PreparedAssets(ident, "attempt", {}), fps=10,
+                                metadata={"capture": {"output": contract}, "source": {"mcap": provenance}})
+    finally:
+        reset_request_context(token)
+    assert manifest.frame_count == 3
+    table = pq.read_table(root/DATA_PATH)
+    from hc_data_platform.episode_store.reader import restore_value
+
+    info = json.loads((root/"meta/info.json").read_bytes())
+    actual = table[key].to_pylist()
+    assert np.array_equal(actual, np.asarray(observed, dtype=np.float64), equal_nan=True)
+    assert all(axis is not None for row in actual for axis in row)
+    assert [restore_value(row, key, info) for row in actual] == observed
+    assert np.array_equal(table[scalar].to_pylist(), [np.nan, 3.0, 3.0], equal_nan=True)
+    assert restore_value(table[scalar][0].as_py(), scalar, info) == [None]
+    assert info["features"][key]["hc.missing_value"] == "ieee_nan"
+    assert table["hc.sample_valid"].to_pylist() == [True, True, True]
+    assert [json.loads(value) for value in table["hc.axis_validity."+key].to_pylist()] == [
+        [False, False, True], [False, True, True], [False, True, True],
+    ]
+    stats = json.loads((root/RECORDED_AXIS_STATS).read_bytes())["features"][key]
+    assert stats["always_missing"] == {"count": 0, "min": None, "max": None, "mean": None, "std": None}
+    assert stats["partial"] == {"count": 2, "min": 2.0, "max": 4.0, "mean": 3.0, "std": 1.0}
+    assert stats["actual_zero"] == {"count": 3, "min": 0.0, "max": 0.0, "mean": 0.0, "std": 0.0}
+    assert json.loads((root/"meta/stats.json").read_bytes())["observation.state"]["mean"] == [0.25]
+
+
+def test_moments_emit_standard_quantiles_and_write_episode_stats(tmp_path):
+    from hc_data_platform.episode_store.statistics import Moments
+
+    moments = Moments()
+    values = [[float(i), float(i * 10)] for i in range(101)]
+    moments.add(values)
+    doc = moments.document()
+    for key in ("q01", "q10", "q50", "q90", "q99"):
+        assert key in doc
+    assert doc["q01"] == pytest.approx([1.0, 10.0])
+    assert doc["q10"] == pytest.approx([10.0, 100.0])
+    assert doc["q50"] == pytest.approx([50.0, 500.0])
+    assert doc["q90"] == pytest.approx([90.0, 900.0])
+    assert doc["q99"] == pytest.approx([99.0, 990.0])
+
+    ident = identity()
+    source = PackageInput(
+        identity=ident,
+        source_sha256="1" * 64,
+        processor_version="test-quantiles/1",
+        configuration_sha256="2" * 64,
+        schema_snapshot_id="quantiles-v1",
+        required_features=("observation.state",),
+    )
+    rows = [
+        StepRecord(
+            rollout_id=ident.rollout_id,
+            step_index=i,
+            timestamp_ns=i * 100_000_000,
+            modalities={"observation.state": [float(i), float(i + 10)]},
+            valid={"observation.state": True},
+        )
+        for i in range(11)
+    ]
+    token = bind_request_context(
+        RequestContext(
+            organization_id=ident.organization_id,
+            project_id=ident.project_id,
+            region_code=ident.region_code,
+        )
+    )
+    root = tmp_path / "ep_q"
+    try:
+        write_episode(root, source, rows, PreparedAssets(ident, "attempt", {}), fps=10, metadata={})
+    finally:
+        reset_request_context(token)
+    stats = json.loads((root / "meta/stats.json").read_bytes())["observation.state"]
+    assert stats["q50"] == pytest.approx([5.0, 15.0])
+    assert stats["q01"] == pytest.approx([0.1, 10.1])
+    assert stats["q99"] == pytest.approx([9.9, 19.9])
+
+
+def test_infer_robot_type_detects_x1_and_openarm():
+    from hc_data_platform.continuous_recordings.package import _infer_robot_type
+
+    assert _infer_robot_type({"robot_type": "custom_x1"}, None, "r1") == "custom_x1"
+    assert _infer_robot_type({}, {"training_timeline": "x1-lerobot-record-replay/v3"}, "r1") == "hc_x1"
+    assert (
+        _infer_robot_type(
+            {"output": {"features": {"observation.state": {"names": ["Joint1_R", "leg_1", "zhi"]}}}},
+            {},
+            "r1",
+        )
+        == "hc_x1"
+    )
+    assert _infer_robot_type({}, {"training_timeline": "lerobot-record-replay/3"}, "openarm-01") == "openarm"

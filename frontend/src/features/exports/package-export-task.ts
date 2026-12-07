@@ -27,7 +27,7 @@ export function startPackageExport(options: Options) {
   const { scope, mode, selections, destination, filter, action, onJob } = options;
   const data = options.job ? options.job.plan.members.map(member => member.data) : selections.map(item => item.data);
   const format = options.job
-    ? options.job.plan.archive_format.startsWith("lerobot_collection") ? options.job.plan.modalities : options.job.plan.archive_format.split("_")[0]!
+    ? options.job.plan.archive_format === "lerobot_collection_zip/1" ? options.job.plan.modalities : options.job.plan.archive_format.split("_")[0]!
     : mode;
   const name = exportArchiveName(format, data.map(({ identity }) => options.datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id));
   return runExportTask(scope, transferLabel(options.label, data.length), destination, async control => {

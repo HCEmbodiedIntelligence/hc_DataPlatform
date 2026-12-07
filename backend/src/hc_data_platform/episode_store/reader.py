@@ -82,6 +82,14 @@ def window_rows(path, start: int, end: int, columns=None):
 def restore_value(value, target, info):
     if info["hc.source_shapes"].get(target) == [1]:
         value = [value]
+    if info.get("features", {}).get(target, {}).get("hc.missing_value") == "ieee_nan":
+        import math
+
+        # Public step values are JSON; Parquet retains the tensor-compatible sentinel.
+        if isinstance(value, list):
+            value = [None if isinstance(v, float) and math.isnan(v) else v for v in value]
+        elif isinstance(value, float) and math.isnan(value):
+            value = None
     encoding = info.get("hc.structured_features", {}).get(target)
     if not encoding:
         return value

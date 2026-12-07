@@ -21,3 +21,29 @@ def test_adopted_commit_file_is_read_without_download(tmp_path):
     with cache.file(NoDownload(), "prefix/videos/head.mp4", entry) as path:
         assert path.read_bytes() == b"video bytes"
     cache.close()
+
+
+def test_no_retention_releases_verified_reads_even_on_error(tmp_path):
+    from types import SimpleNamespace
+    import pytest
+    from hc_data_platform.episode_store.errors import PackageConflict
+    body = b"verified"
+    entry = FileEntry(path="data.parquet", media_type="application/parquet", size=len(body), sha256=hashlib.sha256(body).hexdigest())
+    storage = SimpleNamespace(read_chunks=lambda key: [body])
+    cache = VerifiedFileCache(tmp_path, capacity_bytes=0)
+    with cache.file(storage, "key", entry) as outer:
+        assert outer.read_bytes() == body
+        with cache.file(storage, "key", entry) as inner:
+            assert inner != outer and inner.read_bytes() == body
+        assert outer.exists() and not inner.exists()
+    assert not outer.exists() and not cache.entries
+    source = tmp_path / "new"
+    source.write_bytes(body)
+    cache.adopt(source, entry)
+    assert not cache.entries
+    storage.read_chunks = lambda key: [b"corrupt!"]
+    with pytest.raises(PackageConflict):
+        with cache.file(storage, "key", entry):
+            pass
+    assert not list(cache.root.glob("*/" + entry.sha256))
+    cache.close()

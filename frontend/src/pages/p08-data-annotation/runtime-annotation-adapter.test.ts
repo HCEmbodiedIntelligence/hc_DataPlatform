@@ -329,6 +329,25 @@ describe("P08 formal runtime annotation adapter", () => {
     );
   });
 
+  it("retains collection and upload metadata on the current task after loading and refreshing its details", async () => {
+    const fixture = installBundleResponses();
+    const metadata = {
+      collection_task_id: "capture-31", collection_task_code: "00000031",
+      display_label: "任务 31 · Episode 12", uploaded_at: "2026-09-02T08:00:00Z",
+    };
+    const listed = { ...fixture.task, ...metadata, assignee_id: null, state_version: 0 };
+    const bundle = await loadRuntimeAnnotationBundle(
+      visualAnnotationScope, fixture.task.task_id, "annotation", undefined, [listed],
+    );
+    const refreshed = await refreshRuntimeAnnotationBundle(visualAnnotationScope, bundle);
+    for (const result of [bundle, refreshed]) {
+      expect(result.task).toMatchObject({
+        ...metadata, assignee_id: fixture.task.assignee_id, state_version: fixture.task.state_version,
+      });
+      expect(result.tasks.find(row => row.task_id === fixture.task.task_id)).toEqual(result.task);
+    }
+  });
+
   it("creates an annotation draft through the real task-claim operation", async () => {
     const fixture = createVisualAnnotationBundle({ mode: "annotation" });
     const unassignedTask = { ...fixture.task, assignee_id: null };

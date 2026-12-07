@@ -11,7 +11,9 @@ import type {
   RuntimeAnnotationTask,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
 import { annotationTaskStatusLabel } from "../../features/annotation/runtime/runtime-annotation-adapter";
-import { compareAnnotationTasks } from "../../features/annotation/runtime/task-order";
+import type { AnnotationQueueSearch } from "../../features/annotation/query-codec";
+import { withinTimeRange } from "../../shared/lib/time-range";
+import { collectionIdForTaskNumber, compareAnnotationTasks, matchesQueueUploadBatch } from "../../features/annotation/runtime/task-order";
 import type { WorkbenchCollectionItem } from "../../features/viewer/workbench-contract";
 import styles from "./AnnotationNavigator.module.css";
 
@@ -36,6 +38,7 @@ export function AnnotationNavigator({
   items,
   mode,
   principalId,
+  queueContext,
   preferences,
   onChange,
   onSelect,
@@ -49,6 +52,7 @@ export function AnnotationNavigator({
   readonly items: readonly WorkbenchCollectionItem[];
   readonly mode: AnnotationWorkbenchMode;
   readonly principalId?: string;
+  readonly queueContext?: AnnotationQueueSearch;
   readonly preferences: AnnotationNavigatorPreferences;
   readonly onChange: (next: AnnotationNavigatorPreferences) => void;
   readonly onSelect: (id: string) => void;
@@ -71,20 +75,27 @@ export function AnnotationNavigator({
       ? item.status === "SUBMITTED"
       : (item.status === "DRAFT" || item.status === "NEEDS_REVISION") &&
         (!item.assignee_id || !principalId || item.assignee_id === principalId);
+  const selectedCollection = queueContext?.collectionTaskId ?? collectionIdForTaskNumber(tasks, queueContext?.q);
   const labels = new Map(items.map((item) => [item.id, item]));
   // Use the fresh task detail after saving/submitting; keep ordering stable across edits.
   const scoped = [
     task,
     ...tasks.filter((item) => item.task_id !== task.task_id),
   ]
-    .filter((item) => !sameDataset || item.dataset_id === task.dataset_id)
+    .filter((item) =>
+      (!sameDataset || item.dataset_id === task.dataset_id) &&
+      (!selectedCollection || item.collection_task_id === selectedCollection) &&
+      matchesQueueUploadBatch(item, queueContext?.batchNumbers, queueContext?.uploadDays, queueContext?.uploadRange) &&
+      withinTimeRange(item.updated_at, queueContext?.timeRange),
+    )
     .sort(
       (a, b) =>
         compareAnnotationTasks(
           a,
           b,
-          labels.get(a.task_id)?.label,
-          labels.get(b.task_id)?.label,
+          a.display_label ?? labels.get(a.task_id)?.label,
+          b.display_label ?? labels.get(b.task_id)?.label,
+          queueContext?.sort,
         ),
     );
   const query = search.trim().toLocaleLowerCase("zh-CN");

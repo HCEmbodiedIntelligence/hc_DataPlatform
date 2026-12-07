@@ -28,6 +28,7 @@ import { Differences, EvidenceView } from "./EvidenceView";
 import {
   emptyDocument,
   normalizeAdapters,
+  restoreBundleDraft,
   validateEditor,
 } from "./editor-model";
 import { captureError, dataSummary, structureDiff } from "./presentation";
@@ -81,8 +82,8 @@ export function SchemeEditor({
     step: number;
   }>(key);
   const [edited, setEdited] = useState<SchemeDocument | undefined>(() => {
-    const restored = saved?.document;
-    if (!restored) return detail ? undefined : (initial ?? emptyDocument());
+    if (!saved?.document) return detail ? undefined : (initial ?? emptyDocument());
+    const restored = restoreBundleDraft(saved.document);
     // Older local forms used zero to represent an empty input.
     return restored.output.frequency_hz === 0
       ? { ...restored, output: { ...restored.output, frequency_hz: null } }

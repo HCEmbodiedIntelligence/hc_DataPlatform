@@ -16,7 +16,7 @@ from hc_data_platform.episode_store.holobrain_export import write_dataset
 from hc_data_platform.episode_store.holobrain_validation import validate
 
 
-def source(tmp_path, *, old=False, missing_actions=()):
+def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=False, rgb_arrival_offsets=None):
     cfg, _ = configuration(clock_evidence="synthetic shared ROS time")
     raw = tmp_path / "raw.mcap"
     rgb, depth = io.BytesIO(), io.BytesIO()
@@ -30,13 +30,23 @@ def source(tmp_path, *, old=False, missing_actions=()):
     with raw.open("wb") as stream:
         w = Writer(stream)
         w.start(profile="ros2")
-        channel_ids = {}
+        channel_ids, encoders = {}, {}
+        if cdr:
+            from mcap_ros2._dynamic import serialize_dynamic
+            from hc_data_platform.episode_store.committed_mcap import _ROS_DEFINITIONS
         for topic in (cfg.state_topic, cfg.action_topic, *HANDS, *(c.topic for c in cfg.cameras), *cfg.metadata_sources.values()):
             kind = "sensor_msgs/msg/JointState" if topic in {cfg.state_topic, cfg.action_topic, *HANDS} else "sensor_msgs/msg/CompressedImage" if topic.endswith("compressed") else "std_msgs/msg/String"
             alias = ALIASES[topic][0] if old else topic
-            channel_ids[topic] = w.register_channel(alias, "json", w.register_schema(kind, "jsonschema", b"{}"))
-        for i in range(5):
-            stamp = 10**12 + i * 33_000_000
+            if cdr:
+                definition = _ROS_DEFINITIONS[kind]
+                schema = w.register_schema(kind, "ros2msg", definition.encode())
+                channel_ids[topic] = w.register_channel(alias, "cdr", schema)
+                encoders[topic] = serialize_dynamic(kind, definition)[kind]
+            else:
+                channel_ids[topic] = w.register_channel(alias, "json", w.register_schema(kind, "jsonschema", b"{}"))
+        if timestamps is None:
+            timestamps = [10**12 + i * 33_000_000 for i in range(5)]
+        for i, stamp in enumerate(timestamps):
             header = {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": "eye"}
             for topic, channel in channel_ids.items():
                 if topic == cfg.action_topic and i in missing_actions:
@@ -52,7 +62,11 @@ def source(tmp_path, *, old=False, missing_actions=()):
                              "data": list(depth.getvalue() if "depth" in topic else rgb.getvalue())}
                 else:
                     value = {"data": json.dumps(calibration if topic.endswith("calibration") else extrinsics)}
-                w.add_message(channel, stamp, json.dumps(value).encode(), stamp, i)
+                payload = encoders[topic](value) if cdr else json.dumps(value).encode()
+                arrival = stamp
+                if rgb_arrival_offsets and "color/compressed" in topic:
+                    arrival += rgb_arrival_offsets.get(i, 0)
+                w.add_message(channel, arrival, payload, stamp, i)
         w.finish()
     selected = tmp_path / "selected.mcap"
     evidence = select_mcap(raw, selected, cfg)

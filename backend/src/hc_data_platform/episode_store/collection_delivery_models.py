@@ -28,14 +28,22 @@ class CollectionEpisodeSelection(FrozenModel):
 class RequestCollectionDelivery(FrozenModel):
     export_filter: UploadExportFilter | None = None
     members: tuple[CollectionEpisodeSelection, ...] = Field(min_length=1)
-    modalities: Literal["rgb", "rgbd"]
+    modalities: Literal["auto", "rgb", "rgbd"] = "auto"
     output_format: str = Field(default="lerobot", min_length=1, max_length=64)
+
+    @property
+    def adapter(self):
+        from .export_formats import from_archive, get_format
+
+        if self.output_format == "lerobot" and self.modalities != "auto":
+            return from_archive("lerobot_collection_zip/1")
+        return get_format(self.output_format)
 
     @model_validator(mode="after")
     def selection(self):
-        from .export_formats import get_format
-
-        adapter = get_format(self.output_format)
+        adapter = self.adapter
+        if self.modalities == "auto" and adapter.name != "lerobot":
+            raise ValueError("automatic modalities apply to LeRobot Episodes")
         if len(self.members) > 10000 and adapter.name != "holobrain":
             raise ValueError("this collection format supports at most 10000 Episodes")
         if not adapter.supports_annotations and any(member.annotation for member in self.members):
@@ -43,7 +51,7 @@ class RequestCollectionDelivery(FrozenModel):
         if adapter.name == "hc_lerobot":
             if self.modalities != "rgb":
                 raise ValueError("HC raw LeRobot requires RGB")
-        elif not adapter.homogeneous and self.modalities != "rgbd":
+        elif not adapter.homogeneous and self.modalities not in {"auto", "rgbd"}:
             raise ValueError("this export format retains all collected modalities")
         data = [m.data for m in self.members]
         if len({d.identity.scope for d in data}) != 1:
@@ -103,6 +111,8 @@ class CollectionDeliveryPlan(FrozenModel):
         from .export_formats import from_archive
 
         adapter = from_archive(self.archive_format)
+        if self.archive_format == "lerobot_collection_zip/2" and self.modalities != "rgbd":
+            raise ValueError("committed LeRobot exports retain all collected modalities")
         RequestCollectionDelivery(
             members=tuple(CollectionEpisodeSelection(data=m.data) for m in self.members),
             modalities=self.modalities,

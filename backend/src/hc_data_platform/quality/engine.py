@@ -13,7 +13,13 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from .boundaries import BOUNDARY_QUALITY_ENGINE_VERSION, active_topic_timing, common_window
+from .boundaries import (
+    BOUNDARY_ENGINE_VERSIONS,
+    BOUNDARY_QUALITY_ENGINE_VERSION,
+    ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+    active_topic_timing,
+    common_window,
+)
 from .evidence import QcEvaluation
 from .models import (
     NANOSECONDS_PER_SECOND,
@@ -136,7 +142,8 @@ class QualityEngine:
                 profile.timing_for(topic),
                 expected_frames.get(topic),
             )
-            if (self._engine_version or profile.engine_version) in {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+            engine_ver = self._engine_version or profile.engine_version
+            if engine_ver in BOUNDARY_ENGINE_VERSIONS:
                 topic_metrics, topic_findings = active_topic_timing(
                     topic=topic,
                     timestamps=sorted(set(data.topic_timestamps_ns.get(topic, ()))),
@@ -145,6 +152,7 @@ class QualityEngine:
                     metrics=topic_metrics,
                     findings=topic_findings,
                     required=topic in profile.required_topics,
+                    strict_thresholds=engine_ver == ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
                 )
             metrics.append(topic_metrics)
             findings.extend(topic_findings)
@@ -300,9 +308,8 @@ class QualityEngine:
                         profile.timing_for(topic),
                         expected_frames.get(topic),
                     )
-                    if (
-                        self._engine_version or profile.engine_version
-                    ) in {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+                    engine_ver = self._engine_version or profile.engine_version
+                    if engine_ver in BOUNDARY_ENGINE_VERSIONS:
                         topic_metrics, topic_findings = active_topic_timing(
                             topic=topic,
                             timestamps=(
@@ -316,6 +323,7 @@ class QualityEngine:
                             metrics=topic_metrics,
                             findings=topic_findings,
                             required=topic in profile.required_topics,
+                            strict_thresholds=engine_ver == ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
                         )
                     metrics.append(topic_metrics)
                     findings.extend(topic_findings)
@@ -357,7 +365,7 @@ class QualityEngine:
         data: QualityInputV1,
         profile: QualityProfileV1,
     ) -> None:
-        if (self._engine_version or profile.engine_version) not in {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+        if (self._engine_version or profile.engine_version) not in BOUNDARY_ENGINE_VERSIONS:
             return
         start, end = common_window(data.start_ns, data.end_ns, findings)
         hz = profile.default_timing.target_frequency_hz
@@ -385,7 +393,11 @@ class QualityEngine:
             enabled = set(profile.enabled_codes)
             findings = [finding for finding in findings if finding.code in enabled]
         # Archived v1 profiles remain reproducible for historical workflow replay.
-        if (self._engine_version or profile.engine_version) in {LEGACY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+        if (self._engine_version or profile.engine_version) in {
+            LEGACY_QUALITY_ENGINE_VERSION,
+            "be06-qc/4",
+            ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+        }:
             return findings
         return approved_risk_findings(findings, profile)
 
@@ -1134,8 +1146,8 @@ class QualityEngine:
 
     def _offsets(self, data: QualityInputV1, profile: QualityProfileV1) -> list[QcFinding]:
         result: list[QcFinding] = []
-        thresholds = profile.modality_offset
         for topic, values in sorted(data.modality_offsets_ns.items()):
+            thresholds = profile.modality_offset_for(topic)
             p95 = (
                 values.absolute_percentile(0.95)
                 if isinstance(values, SpilledOffsets)

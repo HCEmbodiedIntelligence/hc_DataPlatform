@@ -345,3 +345,42 @@ def test_final_left_action_uses_same_aligned_state_by_joint_name():
     assert row.modalities[action_key].value["values"] == [4., 5., 6.]
     selected["enabled"] = False
     assert left_action_axes(snapshot) == ()
+
+
+def test_replay_v2_reads_physical_actions_and_v1_retains_future_state_dependency(tmp_path):
+    from hc_data_platform.continuous_recordings.mcap_native import prepare
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V1
+    from .test_mcap_v4 import fixture
+
+    cfg = rules().model_copy(update={"fps": 100})
+    names = [*JOINTS, "head_1", "head_2"]
+    raw = fixture(tmp_path / "raw.mcap", [(131, names), (100, names), (111, names)],
+                  state_stamps=(100, 115, 140))
+    outputs = {}
+    for version in (LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V1):
+        folder = tmp_path / version.rsplit("/", 1)[1]
+        _, provenance = prepare(raw, folder, cfg, training_alignment=version)
+        with (folder / "sensors/robot.mcap").open("rb") as stream:
+            actions = [json.loads(m.data)["values"] for _, _, m in make_reader(stream).iter_messages(topics=["/action"])]
+        with (folder / "sensors/robot.mcap").open("rb") as stream:
+            sources = [json.loads(m.data) for _, _, m in make_reader(stream).iter_messages(topics=["/metadata/source"])]
+        outputs[version] = actions, provenance, sources
+
+    direct, physical, direct_sources = outputs[LEROBOT_RECORD_REPLAY]
+    edited, historical, historical_sources = outputs[LEROBOT_RECORD_REPLAY_V1]
+    assert all("physical_numeric_sources" not in source for source in historical_sources)
+    traces = [source["physical_numeric_sources"] for source in direct_sources]
+    assert [r["action"]["message_index"] for r in traces] == [4, 4, 5, 5, 3]
+    assert [r["action"]["topic_index"] for r in traces] == [1, 1, 2, 2, 0]
+    assert [r["action"]["sequence"] for r in traces] == [1, 1, 2, 2, 0]
+    assert [r["observation.state"]["message_index"] for r in traces] == [0, 0, 1, 1, 2]
+    assert [r["action"]["header_ns"] for r in traces] == [
+        10**12 + t * 10**6 for t in (100, 100, 111, 111, 131)
+    ]
+    assert all(r["action"]["arrival_ns"] == r["action"]["header_ns"] + 5_000_000 for r in traces)
+    assert [a[7] for a in direct] == [7.1, 7.1, 7.111, 7.111, 7.131]
+    assert [a[7] for a in edited] == [7.1, 7.1, 7.115, 7.115, 7.14]
+    assert physical["output_features"]["recorded.action.position"]["names"] == ["head_1", "head_2"]
+    assert "training_joint_values" not in historical
+    assert physical["training_joint_values"] == "recorded_positions_by_name/v1"
+    assert physical["selected_mcap"]["sha256"] == historical["selected_mcap"]["sha256"]

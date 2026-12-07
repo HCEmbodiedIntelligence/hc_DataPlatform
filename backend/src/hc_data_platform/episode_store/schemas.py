@@ -57,7 +57,7 @@ class EpisodeSchemas:
         scope = collection_scope(snapshot.dataset_id, snapshot.project_id)
         self.validate(snapshot)
         document = snapshot.model_dump(mode="json")
-        versioned = (snapshot.semantic_contract or {}).get("algorithm") in {"capture-structure/v2", "capture-structure/v3"}
+        versioned = snapshot.schema_snapshot_id.startswith("hc-aligned-") or (snapshot.semantic_contract or {}).get("algorithm") in {"capture-structure/v2", "capture-structure/v3"}
         table = "episode_store.dataset_schema_versions" if versioned else "episode_store.dataset_schemas"
         with self.repository.transaction() as cursor:
             cursor.execute(
@@ -88,7 +88,7 @@ class EpisodeSchemas:
 
         scope = collection_scope(snapshot.dataset_id, snapshot.project_id)
         self.validate(snapshot)
-        if (snapshot.semantic_contract or {}).get("algorithm") in {"capture-structure/v2", "capture-structure/v3"}:
+        if snapshot.schema_snapshot_id.startswith("hc-aligned-") or (snapshot.semantic_contract or {}).get("algorithm") in {"capture-structure/v2", "capture-structure/v3"}:
             return snapshot
         with self.repository.transaction() as cursor:
             return self.validate(physical_schema(cursor.connection, scope[:3], snapshot))

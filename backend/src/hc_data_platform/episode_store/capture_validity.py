@@ -72,6 +72,16 @@ def apply_validity(steps: Iterable[StepRecord], metadata: dict[str, Any]) -> Ite
     if not contract:
         yield from steps
         return
+    provenance = metadata.get("source", {}).get("mcap", {})
+    if provenance.get("training_joint_values") == "recorded_positions_by_name/v1":
+        # Extra measured JointState arrays can have individually missing axes. Their
+        # masks belong to the physical input and never invalidate a training frame.
+        auxiliary = {
+            name: {**feature, "role": "numeric", "required": False}
+            for name, feature in provenance["output_features"].items()
+            if name.startswith("recorded.")
+        }
+        contract = {**contract, "features": {**auxiliary, **contract["features"]}}
     for step in steps:
         masks = axis_masks(step, contract, feature_names(sorted(step.modalities)))
         valid = {**step.valid, **{name: all(mask) for name, mask in masks.items()}}

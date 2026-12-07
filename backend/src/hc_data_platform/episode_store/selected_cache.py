@@ -80,17 +80,23 @@ def materialize_selected(
         copy_original(storage, original, raw, checkpoint)
         cfg = McapProcessingConfig.model_validate(provenance["config"])
         from hc_data_platform.continuous_recordings.motion_task_input import motion_task_input
-        frozen = provenance["capture_snapshot"] if provenance.get("motion_capture") else None
-        with motion_task_input(raw, cfg, frozen, checkpoint) as view:
-            select_mcap(
-                view,
-                destination,
-                cfg,
-                checkpoint,
-                metadata_output=selected.get("format_metadata_output"),
-                # Reproduce previously accepted tails under their frozen selection hash.
-                legacy_tail=not (selected.get("normalization") or {}).get("action_tail"),
-            )
+        if provenance.get("training_timeline") in {"x1-lerobot-record-replay/v1", "x1-lerobot-record-replay/v2", "x1-lerobot-record-replay/v3"}:
+            from hc_data_platform.continuous_recordings.x1_replay import rebuild
+            rebuild(raw, destination, provenance, checkpoint)
+        else:
+            frozen = provenance["capture_snapshot"] if provenance.get("motion_capture") else None
+            with motion_task_input(raw, cfg, frozen, checkpoint, record_replay=selected.get("record_replay", False)) as view:
+                select_mcap(
+                    view,
+                    destination,
+                    cfg,
+                    checkpoint,
+                    metadata_output=selected.get("format_metadata_output"),
+                    preserve_depth_profiles=selected.get("preserve_depth_profiles", False),
+                    record_replay=selected.get("record_replay", False),
+                    # Reproduce previously accepted tails under their frozen selection hash.
+                    legacy_tail=not (selected.get("normalization") or {}).get("action_tail"),
+                )
     h = hashlib.sha256()
     with destination.open("rb") as stream:
         for block in iter(lambda: stream.read(1024**2), b""):

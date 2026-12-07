@@ -32,10 +32,10 @@ SCHEMA = Schema(id=1, name=MESSAGE_TYPE, encoding="ros2msg", data=DEFINITION.enc
 CHANNEL = Channel(id=1, schema_id=1, topic="/camera/color", message_encoding="cdr", metadata={})
 
 
-def message(payload: bytes, fmt: str, stamp: int = 123) -> Message:
+def message(payload: bytes, fmt: str, stamp: int = 123, *, frame_id: str = "camera") -> Message:
     encode = serialize_dynamic(MESSAGE_TYPE, DEFINITION)[MESSAGE_TYPE]
     value = {
-        "header": {"stamp": {"sec": 0, "nanosec": stamp}, "frame_id": "camera"},
+        "header": {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": frame_id},
         "format": fmt,
         "data": payload,
     }

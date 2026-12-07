@@ -1072,9 +1072,9 @@ class PostgresRobotIngestRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def bootstrap() -> DbApiConnection:
-            import psycopg
+            from hc_data_platform.core.dbapi import pooled_psycopg_connect
 
-            connection = psycopg.connect(normalized)
+            connection = pooled_psycopg_connect(normalized)
             connection.execute(
                 """SELECT set_config('app.platform_admin', 'true', false),
                           set_config('app.organization_id', '', false),

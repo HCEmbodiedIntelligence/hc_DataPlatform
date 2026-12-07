@@ -40,11 +40,10 @@ class CollectionDelivery:
                     raise PackageConflict("selected annotation task differs from collection data")
 
     def freeze(self, body, auth):
-        from .export_formats import get_format
-
         if body.export_filter is not None:
             self.owner.verify_export_filter(body.export_filter, [m.data for m in body.members], auth)
-        adapter = get_format(body.output_format)
+        adapter = body.adapter
+        modalities = "rgbd" if body.modalities == "auto" else body.modalities
         members, sources = [], []
         records = episode_records(self.owner.repository, scope_key(), [m.data for m in body.members], body.export_filter)
         for selected in sorted(body.members, key=lambda m: m.data.data_version_id):
@@ -71,7 +70,7 @@ class CollectionDelivery:
                 from .camera_calibration import freeze_camera_calibration
 
                 calibration = freeze_camera_calibration(
-                    package, self.owner.repository.connections, body.modalities
+                    package, self.owner.repository.connections, modalities
                 )
             annotation = None
             if selected.annotation is not None:
@@ -94,14 +93,14 @@ class CollectionDelivery:
                     auth,
                 )
                 annotation = selection.plan
-            _, depth, _ = selected_info(package, body.modalities)
+            _, depth, _ = selected_info(package, modalities)
             evidence = package.document("hc/modalities.json")["depth"]
             profiles = {
                 feature: package.document(evidence[feature]["evidence_path"] + "/profile.json")[
                     "profile_sha256"
                 ]
                 for feature in depth
-                if body.modalities == "rgbd"
+                if modalities == "rgbd"
             }
             members.append(
                 CollectionDeliveryMember(
@@ -112,17 +111,24 @@ class CollectionDelivery:
                     collection_record=records.get(data.data_version_id),
                     selected_depth_profiles=profiles,
                     excluded_depth_features=tuple(sorted(depth))
-                    if body.modalities == "rgb"
+                    if modalities == "rgb"
                     else (),
                 )
             )
             sources.append(CollectionSource(package))
         if adapter.homogeneous:
-            _, _, metadata = preflight(sources, body.modalities)
+            # freeze() has resolved the annotation plan but has no worker snapshot yet.
+            # Explicit intervals must use the same selection processor on replay.
+            from .normalized_lerobot import PROCESSOR as selected_processor
+
+            has_intervals = any(m.annotation and m.annotation.binding.track.annotation_ids for m in members)
+            _, _, metadata = preflight(
+                sources, modalities, processor_version=selected_processor if has_intervals else None
+            )
         return (
             CollectionDeliveryPlan(
                 members=tuple(members),
-                modalities=body.modalities,
+                modalities=modalities,
                 contract_sha256=digest(contract(metadata.info))
                 if adapter.homogeneous
                 else digest(

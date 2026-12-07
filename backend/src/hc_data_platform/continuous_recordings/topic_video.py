@@ -15,7 +15,7 @@ from PIL import Image
 VERSION = "hc-topic-video/v1"
 
 
-def restore(root, destination, progress=lambda: None):
+def restore(root, destination, progress=lambda: None, *, normalized=False):
     """Temporary decoding projection only; immutable uploaded files are never changed."""
     root, destination = Path(root), Path(destination)
     session = json.loads((root / "session.json").read_text())
@@ -31,6 +31,11 @@ def restore(root, destination, progress=lambda: None):
         reader, writer = make_reader(source, validate_crcs=True), Writer(output)
         writer.start(profile="ros2")
         for metadata in reader.iter_metadata():
+            if normalized and metadata.name == "hc_teleop.session":
+                from hc_data_platform.hc_lerobot.motion_capture_projection import MOTION_CAPTURE_KEY
+
+                if MOTION_CAPTURE_KEY in metadata.metadata:
+                    raise ValueError("MCAP_MOTION_SOURCE_CONFLICT: motion projection conflicts with HC TJ normalization")
             writer.add_metadata(metadata.name, metadata.metadata)
         for schema, channel, message in reader.iter_messages(log_time_order=False):
             progress()
@@ -146,7 +151,7 @@ def prepare(root, destination, command, snapshot, progress=lambda: None):
         raise ValueError("CAPTURE_SNAPSHOT_MISMATCH: original bundle has a different frozen plan")
     cfg = McapProcessingConfig.model_validate(snapshot["effective_adapter"]["configuration"])
     with TemporaryDirectory(dir=root.parent, prefix="decoded-topic-video-") as temporary:
-        source = restore(root, Path(temporary) / "decoded.mcap", progress)
+        source = restore(root, Path(temporary) / "decoded.mcap", progress, normalized=bool(cfg.normalization))
         config, evidence = prepare_mcap(source, destination, cfg, progress, preserve_source=True)
     add_bundle_takeovers(root, cfg.postprocessing_rules, evidence)
     validation = validate_mcap_output(

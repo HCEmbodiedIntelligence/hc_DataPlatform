@@ -24,7 +24,7 @@ from tests.annotation.test_subtasks import snapshot  # noqa: F401
 
 @pytest.mark.parametrize("outcome", [EpisodeOutcome.SUCCESS, EpisodeOutcome.FAILURE])
 @pytest.mark.parametrize("segment_ids", [None, (), ("segment-0",), ("segment-0", "segment-1", "segment-2")])
-@pytest.mark.parametrize("processor", [None, "hc-lerobot-collection/4"])
+@pytest.mark.parametrize("processor", [None, "hc-lerobot-collection/4", "committed"])
 @pytest.mark.parametrize("invalid_index", [None, 1])
 def test_collection_writer_preserves_all_tags_with_optional_segments(
     snapshot,  # noqa: F811
@@ -130,14 +130,18 @@ def test_collection_writer_preserves_all_tags_with_optional_segments(
     )
     track = SubtaskTrack(track_id="task-segments", label="任务分段", annotation_ids=segment_ids)
     output = tmp_path / "collection"
-    result, _ = write_collection(
-        output, [CollectionSource(package, annotation, track)], modalities="rgbd", processor_version=processor
-    )
+    selections = [CollectionSource(package, annotation, track)]
+    if processor == "committed":
+        from hc_data_platform.episode_store.committed_lerobot_export import write_committed_collection
+
+        result, _ = write_committed_collection(output, selections, checkpoint=lambda: None)
+    else:
+        result, _ = write_collection(output, selections, modalities="rgbd", processor_version=processor)
     selected_tags = sorted(
         (t for t in document["revision"]["tags"] if t["annotation_id"] in segment_ids),
         key=lambda t: t["start_step"],
     )
-    split = bool(segment_ids) and processor is None
+    split = bool(segment_ids) and processor in (None, "committed")
     parent_groups = [
         [i for i in range(t["start_step"], t["end_step"]) if i != invalid_index]
         for t in selected_tags

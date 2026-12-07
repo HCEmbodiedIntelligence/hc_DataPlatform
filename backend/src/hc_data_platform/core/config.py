@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     oss_import_archives: dict[str, list[str]] = Field(default_factory=dict)
     oss_import_relocations: dict[str, dict[str, str]] = Field(default_factory=dict)
     object_store_local_processing_cache: bool = False
+    object_store_oss_only: bool = False
     object_store_cache_root: str | None = None
     object_store_cache_ttl_days: int = Field(default=30, ge=1, le=365)
     object_store_compact_paths: bool = False

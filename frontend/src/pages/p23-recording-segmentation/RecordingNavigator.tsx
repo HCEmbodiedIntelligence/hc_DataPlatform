@@ -70,7 +70,7 @@ export function RecordingNavigator({
     queryKey: ["continuous-recordings", scopeKey],
     queryFn: ({ signal }) => gateway.list(scope, signal),
     retry: false,
-    refetchInterval: 5_000,
+    refetchInterval: collapsed ? false : 15_000,
   });
   const search = filter.search.trim().toLocaleLowerCase("zh-CN");
   // Detail reflects a just-saved draft/finalization before the list poll catches up.

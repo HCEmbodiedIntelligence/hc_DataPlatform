@@ -429,6 +429,13 @@ class QualityProfileV1(BaseModel):
     )
     point_cloud_profiles: dict[str, PointCloudQualityProfileV1] = Field(default_factory=dict)
     modality_offset: ModalityOffsetProfileV1 = Field(default_factory=ModalityOffsetProfileV1)
+    modality_offset_profiles: dict[str, ModalityOffsetProfileV1] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+
+    def modality_offset_for(self, topic: str | None) -> ModalityOffsetProfileV1:
+        return self.modality_offset_profiles.get(topic, self.modality_offset) if topic is not None else self.modality_offset
+
     complete_step: CompleteStepProfileV1 = Field(default_factory=CompleteStepProfileV1)
 
     @model_validator(mode="after")
@@ -438,6 +445,7 @@ class QualityProfileV1(BaseModel):
             + tuple(self.topic_timing)
             + tuple(self.image_profiles)
             + tuple(self.point_cloud_profiles)
+            + tuple(self.modality_offset_profiles)
             + (self.joint_topic, self.action.topic, self.complete_step.topic)
         )
         if any(not name.strip() for name in names):

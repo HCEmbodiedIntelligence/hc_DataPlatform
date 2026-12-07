@@ -22,6 +22,7 @@ def semantic_schema(
     fields: dict[str, str],
     *,
     frequency_hz: float | None = None,
+    training_alignment: str | None = None,
 ) -> DatasetSchemaSnapshot:
     from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
 
@@ -52,11 +53,16 @@ def semantic_schema(
                 else native_topic(name)
             )
             fields.setdefault(topic, "json")
+    schema_id = format_version(contract) if versioned else "capture-" + digest(contract)
+    rate = 30 if versioned else frequency_hz or contract["frequency_hz"] or 30
+    if training_alignment is not None:
+        # Preserve older registrations and distinguish optional physical camera layouts.
+        schema_id = "hc-aligned-" + digest([training_alignment, schema_id, sorted(fields), rate])
     return DatasetSchemaSnapshot.create(
         project_id=project_id,
         dataset_id=dataset_id,
-        schema_snapshot_id=format_version(contract) if versioned else "capture-" + digest(contract),
-        frequency_hz=30 if versioned else frequency_hz or contract["frequency_hz"] or 30,
+        schema_snapshot_id=schema_id,
+        frequency_hz=rate,
         fields=fields,
         semantic_contract=contract,
     )
@@ -72,6 +78,22 @@ def native_topic(name: str) -> str:
     if name.startswith("observation.images."):
         return "/camera/" + name.removeprefix("observation.images.") + "/image"
     return native_feature_topic(name)
+
+
+def recording_modalities(configuration, snapshot, training_alignment=None):
+    camera_keys = {camera.modality_key for camera in configuration.cameras}
+    observed = camera_keys | {sensor.topic for sensor in configuration.sensors}
+    if snapshot and snapshot["effective_adapter"].get("configuration", {}).get("semantic_output"):
+        from hc_data_platform.hc_lerobot.recording_time import REPLAY_VERSIONS, SOURCE_TIMING_FEATURES
+
+        allowed = {native_topic(name) for name in snapshot["output"]["features"]}
+        if training_alignment in REPLAY_VERSIONS:
+            from hc_data_platform.data_formats.feature_names import NATIVE_FEATURE_PREFIX
+            allowed.update(native_topic(name) for name in SOURCE_TIMING_FEATURES)
+            allowed.update(sensor.topic for sensor in configuration.sensors if sensor.topic.startswith(NATIVE_FEATURE_PREFIX))
+            allowed.update(camera_keys)
+        observed &= allowed | {"/metadata/source"}
+    return frozenset(observed)
 
 
 def present_fields(
@@ -140,6 +162,10 @@ def project_info(info: Document, snapshot: Document | None) -> Document:
         for k, v in info["features"].items()
         if k in {"index", "frame_index", "episode_index", "task_index", "timestamp"}
     }
+    if output.get("algorithm") == "capture-structure/v3" and "hc.timestamp_ns" in info["features"]:
+        # HC training exports have a fixed presentation grid and a separate,
+        # exact acquisition clock. Preserve the latter in native Episode data.
+        features["source.timestamp_ns"] = info["features"]["hc.timestamp_ns"]
     for name, declaration in output["features"].items():
         original = info["features"].get(sources.get(name, name))
         if original is not None:

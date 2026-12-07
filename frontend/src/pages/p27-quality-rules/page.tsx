@@ -147,7 +147,9 @@ function Library({ org }: { org: string }) {
             allowClear
             value={category}
             style={{ minWidth: 170 }}
-            options={categories.map((value) => ({ value, label: value }))}
+            options={categories
+              .filter((value) => value !== categories[3] || Object.keys(data?.verification_checks ?? {}).length > 0)
+              .map((value) => ({ value, label: value }))}
             onChange={setCategory}
           />
         </Space>

@@ -55,9 +55,14 @@ class UploadCandidatePage(FrozenModel):
     total: int
 
 
+_SCOPE_PARAMS = ("%(org)s", "%(project)s", "%(region)s")
+
+
 # recording_episode_processing and raw_source_episodes bind admission to a fixed data_ref.
 # Formal single-rollout uploads can instead have their exact package receipt on the workflow.
-ADMITTED_UPLOADS = f"""
+
+def _admitted_uploads(scope: tuple[str, str, str]) -> str:
+    return f"""
 WITH admitted AS (
     SELECT p.data_ref, coalesce(src.upload_id, r.upload_session_id::text,
            r.recording_upload_id::text) AS upload_id, q.status AS qc
@@ -67,7 +72,7 @@ WITH admitted AS (
     LEFT JOIN ingest.raw_sources src ON (src.organization_id,src.project_id,src.region_code,src.raw_source_id)
         = (m.organization_id,m.project_id,m.region_code,m.raw_source_id)
     LEFT JOIN {CURRENT_EPISODE_QC} q ON true
-    WHERE (p.organization_id,p.project_id,p.region_code)=(%(org)s,%(project)s,%(region)s)
+    WHERE (p.organization_id,p.project_id,p.region_code)=({','.join(scope)})
       AND p.status='READY' AND p.data_ref IS NOT NULL
     UNION ALL
     SELECT coalesce(e.data_ref, w.result#>'{{derived,data}}'), src.upload_id,
@@ -84,12 +89,32 @@ WITH admitted AS (
           coalesce(e.data_ref,w.result#>'{{derived,data}}')->>'data_version_id')
     LEFT JOIN quality_rollout_summaries qc ON (qc.organization_id,qc.project_id,qc.region_code,qc.rollout_id)
         =(e.organization_id,e.project_id,e.region_code,e.episode_id)
-    WHERE (e.organization_id,e.project_id,e.region_code)=(%(org)s,%(project)s,%(region)s)
+    WHERE (e.organization_id,e.project_id,e.region_code)=({','.join(scope)})
       AND src.raw_status='COMMITTED' AND (e.status='READY' OR
           (e.status<>'DISCARDED' AND e.data_ref IS NULL AND w.result#>'{{derived,data}}'=v.receipt_document->'data'))
 )
 """
 
+
+def admitted_upload_batches(scope: tuple[str, str, str] = _SCOPE_PARAMS) -> str:
+    """Exact admitted Episode versions and their distinct upload submissions."""
+    return _admitted_uploads(scope) + f"""
+, batch_rows AS (
+    SELECT DISTINCT a.data_ref, b.batch_number, b.created_at
+    FROM admitted a JOIN ingest.upload_batch_members m
+        ON (m.organization_id,m.project_id,m.region_code,m.upload_id)
+         = ({','.join(scope)},a.upload_id)
+    JOIN ingest.upload_batches b USING (organization_id,project_id,region_code,batch_key)
+), uploads AS (
+    SELECT data_ref, max(created_at) AS uploaded_at,
+           jsonb_agg(jsonb_build_object('batch_number',batch_number,'uploaded_at',created_at)
+                     ORDER BY created_at DESC,batch_number DESC) AS upload_batches
+    FROM batch_rows GROUP BY data_ref
+)
+"""
+
+
+ADMITTED_UPLOADS = _admitted_uploads(_SCOPE_PARAMS)
 ADMISSIONS = ADMITTED_UPLOADS + """
 , eligible AS (
     SELECT v.data_version_id, a.data_ref,

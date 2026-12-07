@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import atexit
+import os
+import time
 from collections.abc import Callable
+from contextlib import suppress
+from queue import Empty, Full, LifoQueue
+from threading import Lock
 from typing import Any
 from uuid import UUID
 
@@ -14,32 +20,222 @@ from .context import (
     current_writer_permit,
 )
 
+_POOL_LOCK = Lock()
+_POOLS: dict[tuple[str, Any], _PsycopgConnectionPool] = {}
+
 
 def normalize_postgres_dsn(dsn: str) -> str:
     return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+
+
+def _row_factory_key(row_factory: Any) -> Any:
+    if row_factory is None:
+        return None
+    try:
+        hash(row_factory)
+        return row_factory
+    except TypeError:
+        return id(row_factory)
+
+
+class _PooledConnection:
+    """Pooled psycopg connection wrapper returning clean connections on close/exit."""
+
+    def __init__(self, connection: Any, pool: _PsycopgConnectionPool) -> None:
+        self._connection = connection
+        self._pool = pool
+        self._returned = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+    def __enter__(self) -> _PooledConnection:
+        if self._returned:
+            raise RuntimeError("pooled connection has already been returned")
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        if self._returned:
+            return
+        try:
+            if not self._connection.closed and not self._connection.autocommit:
+                if exc_type is None:
+                    self._connection.commit()
+                else:
+                    self._connection.rollback()
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self._returned:
+            return
+        self._returned = True
+        self._pool.release(self._connection)
+
+
+class _PsycopgConnectionPool:
+    """Lightweight fork-safe LIFO pool for synchronous psycopg3 connections."""
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        row_factory: Any = None,
+        max_size: int = 16,
+        max_idle_seconds: float = 300.0,
+    ) -> None:
+        self._dsn = dsn
+        self._row_factory = row_factory
+        self._max_size = max_size
+        self._max_idle_seconds = max_idle_seconds
+        self._pid = os.getpid()
+        self._pid_lock = Lock()
+        self._idle: LifoQueue[tuple[float, Any]] = LifoQueue(maxsize=max_size)
+
+    def _reset_on_fork(self) -> None:
+        current_pid = os.getpid()
+        if current_pid != self._pid:
+            with self._pid_lock:
+                if current_pid != self._pid:
+                    self._idle = LifoQueue(maxsize=self._max_size)
+                    self._pid = current_pid
+
+    def _connect_raw(self, psycopg_mod: Any) -> Any:
+        if self._row_factory is not None:
+            return psycopg_mod.connect(self._dsn, row_factory=self._row_factory)
+        return psycopg_mod.connect(self._dsn)
+
+    def acquire(self) -> Any:
+        import psycopg
+
+        conn_cls = getattr(psycopg, "Connection", None)
+        if not isinstance(conn_cls, type):
+            # Test monkeypatched psycopg module: bypass pool completely.
+            return self._connect_raw(psycopg)
+
+        self._reset_on_fork()
+        now = time.monotonic()
+        while True:
+            try:
+                idle_since, conn = self._idle.get_nowait()
+            except Empty:
+                break
+            if (
+                getattr(conn, "closed", True)
+                or getattr(conn, "broken", False)
+                or (now - idle_since) > self._max_idle_seconds
+            ):
+                with suppress(Exception):
+                    conn.close()
+                continue
+            return _PooledConnection(conn, self)
+
+        raw = self._connect_raw(psycopg)
+        if isinstance(raw, conn_cls):
+            return _PooledConnection(raw, self)
+        return raw
+
+    def release(self, conn: Any) -> None:
+        import psycopg
+
+        self._reset_on_fork()
+        if getattr(conn, "closed", True) or getattr(conn, "broken", False):
+            with suppress(Exception):
+                conn.close()
+            return
+
+        try:
+            idle_status = psycopg.pq.TransactionStatus.IDLE
+            if conn.info.transaction_status != idle_status:
+                conn.rollback()
+            conn.autocommit = True
+            conn.execute("DISCARD ALL")
+            conn.autocommit = False
+        except Exception:
+            with suppress(Exception):
+                conn.close()
+            return
+
+        try:
+            self._idle.put_nowait((time.monotonic(), conn))
+        except Full:
+            with suppress(Exception):
+                conn.close()
+
+    def close_all(self) -> None:
+        while True:
+            try:
+                _idle_since, conn = self._idle.get_nowait()
+            except Empty:
+                break
+            with suppress(Exception):
+                conn.close()
+
+
+def pooled_psycopg_connect(
+    dsn: str,
+    *,
+    row_factory: Any = None,
+    max_size: int = 16,
+    max_idle_seconds: float = 300.0,
+) -> Any:
+    """Acquire a pooled psycopg3 connection for the normalized PostgreSQL DSN."""
+
+    normalized = normalize_postgres_dsn(dsn)
+    key = (normalized, _row_factory_key(row_factory))
+    pool = _POOLS.get(key)
+    if pool is None:
+        with _POOL_LOCK:
+            pool = _POOLS.get(key)
+            if pool is None:
+                pool = _PsycopgConnectionPool(
+                    normalized,
+                    row_factory=row_factory,
+                    max_size=max_size,
+                    max_idle_seconds=max_idle_seconds,
+                )
+                _POOLS[key] = pool
+    return pool.acquire()
+
+
+def close_all_connection_pools() -> None:
+    """Close all idle pooled psycopg3 connections at process shutdown."""
+
+    with _POOL_LOCK:
+        pools = list(_POOLS.values())
+        _POOLS.clear()
+    for pool in pools:
+        pool.close_all()
+
+
+atexit.register(close_all_connection_pools)
 
 
 def psycopg_connection_factory(dsn: str) -> Callable[[], Any]:
     normalized = normalize_postgres_dsn(dsn)
 
     def connect() -> Any:
-        import psycopg
-
         context = current_request_context()
         if context.project_id is None and context.organization_id is None:
             raise RuntimeError(
                 "a verified organization or project scope is required before opening PostgreSQL"
             )
-        raw_connection = psycopg.connect(normalized)
+        raw_connection = pooled_psycopg_connect(normalized)
         try:
             # Serialize a scoped transaction with retirement, including work
             # submitted by a worker before the administrator closed the scope.
             if context.organization_id:
-                raw_connection.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
-                                       ("directory/"+context.organization_id,))
-                retired = raw_connection.execute("""SELECT 1 WHERE access_control.directory_retired(%s,%s)""",
-                    (context.organization_id,context.project_id or "")).fetchone()
-                if retired:
+                retired_cursor = raw_connection.execute(
+                    """SELECT access_control.directory_retired(%s, %s)
+                    FROM (SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))) AS _lock""",
+                    (
+                        context.organization_id,
+                        context.project_id or "",
+                        "directory/" + context.organization_id,
+                    ),
+                )
+                retired = retired_cursor.fetchone() if retired_cursor is not None else None
+                if retired and retired[0]:
                     from hc_data_platform.security.directory_changes import unknown_scope
                     raise unknown_scope()
             raw_connection.execute(

@@ -55,13 +55,14 @@ def validate(root, checkpoint=lambda: None):
                                 raise ValueError("HOLOBRAIN_INDEX_MISMATCH")
                             previous = source_positions.get(trace["source_index"])
                             parent_index, rgb_stamp = trace["parent_frame_index"], trace["rgb_time_ns"]
-                            if (type(parent_index) is not int or parent_index < 0
+                            selection_time = trace.get("training_tick_ns", rgb_stamp)
+                            if (type(parent_index) is not int or parent_index < 0 or type(selection_time) is not int
                                     or (previous is not None
-                                        and (parent_index <= previous[0] or rgb_stamp <= previous[1]))):
+                                        and (parent_index <= previous[0] or selection_time <= previous[1]))):
                                 raise ValueError("HOLOBRAIN_SOURCE_FRAME_MAP_INVALID")
                             if row["head"]["timestamps"] != [rgb_stamp]:
                                 raise ValueError("HOLOBRAIN_SOURCE_TIMESTAMP_MISMATCH")
-                            source_positions[trace["source_index"]] = (parent_index, rgb_stamp)
+                            source_positions[trace["source_index"]] = (parent_index, selection_time)
                             if row["task_index"] not in tasks or row["instruction_index"] not in instructions or row["robot_index"] != 0:
                                 raise ValueError("HOLOBRAIN_METADATA_REFERENCE_INVALID")
                             for key in ("joints", "actions"):

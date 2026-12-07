@@ -44,7 +44,7 @@ def test_scheme_rules_change_qc_result_and_preserve_prior_snapshot():
     assert not any(f.code == "QC_JOINT_OUT_OF_RANGE" for f in second.findings)
     evaluation = QualityEngine().evaluate_with_evidence(data, a)
     assert evaluation.report == first
-    assert evaluation.evidence.engine_version == 'be06-qc/4'
+    assert evaluation.evidence.engine_version == 'be06-qc/5'
     assert 'UNSUPPORTED_ENGINE_EVIDENCE' not in evaluation.evidence.model_dump_json()
 
 
@@ -88,11 +88,44 @@ def test_historical_empty_policy_serialization_and_invalid_rules():
 def test_capture_time_limits_are_compiled_into_the_existing_engine():
     _, output = configuration(holobrain=False, clock_evidence="synthetic clock")
     profile = from_snapshot({"output": output.model_dump(mode="json")}, {"/action"}, 40)
-    assert profile.engine_version == "be06-qc/4"
-    assert profile.default_timing.maximum_gap_ns_risk == 25_000_000
-    assert profile.default_timing.maximum_gap_ns_reject == 25_000_000
+    assert profile.engine_version == "be06-qc/5"
+    assert profile.default_timing.maximum_gap_ns_risk == 100_000_000
+    assert profile.default_timing.maximum_gap_ns_reject == 1_000_000_000
     assert profile.modality_offset.maximum_p95_offset_ns_risk == 25_000_000
     assert profile.modality_offset.maximum_p95_offset_ns_reject == 25_000_000
+    replay_v3 = from_snapshot(
+        {"output": output.model_dump(mode="json")},
+        {"/action", "/observation/state"},
+        30,
+        training_alignment="lerobot-record-replay/3",
+    )
+    assert replay_v3.modality_offset.maximum_p95_offset_ns_risk == 25_000_000
+    assert replay_v3.modality_offset.maximum_p95_offset_ns_reject == 25_000_000
+    replay = from_snapshot(
+        {"output": output.model_dump(mode="json")},
+        {"/action", "/observation/state"},
+        30,
+        training_alignment="lerobot-record-replay/2",
+    )
+    period_ns = round(1_000_000_000 / 30)
+    assert replay.modality_offset.maximum_p95_offset_ns_risk == round(period_ns * 1.1)
+    assert replay.modality_offset.maximum_p95_offset_ns_reject == period_ns * 2
+    explicit = from_snapshot(
+        {
+            "output": output.model_dump(mode="json"),
+            "quality_policy": {
+                "synchronization": {"maximum_p95_offset_ns_reject": 45_000_000},
+                "feature_synchronization": {
+                    "observation.images.head": {"maximum_p95_offset_ns_risk": 10_000_000, "maximum_p95_offset_ns_reject": 15_000_000}
+                },
+            },
+        },
+        {"/action", native_topic("observation.images.head")},
+        30,
+        training_alignment="lerobot-record-replay/2",
+    )
+    assert explicit.modality_offset.maximum_p95_offset_ns_reject == 45_000_000
+    assert explicit.modality_offset_for(native_topic("observation.images.head")).maximum_p95_offset_ns_reject == 15_000_000
 
 
 def test_selected_checks_control_both_verdict_and_evidence():

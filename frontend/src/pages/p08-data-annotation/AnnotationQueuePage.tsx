@@ -3,6 +3,7 @@ import { withinTimeRange } from "../../shared/lib/time-range";
 import {
   ResourceLabel,
   readableFallback,
+  taskNumber,
   useResourceNames,
 } from "../../shared/lib/resource-labels";
 import { annotationDataLabel } from "../../features/annotation/runtime/annotation-package";
@@ -49,7 +50,8 @@ import {
 } from "../../features/annotation/query-codec";
 import { annotationRoutes } from "../../features/annotation/routing";
 import { annotationTaskListKey } from "../../features/annotation/runtime/task-preload";
-import { compareAnnotationTasks } from "../../features/annotation/runtime/task-order";
+import { QueueUploadFilters } from "./QueueUploadFilters";
+import { collectionIdForTaskNumber, compareAnnotationTasks, matchesQueueUploadBatch } from "../../features/annotation/runtime/task-order";
 import { useScopeQueryRevision } from "../../shared/api/use-scoped-query";
 import "./p08.css";
 
@@ -151,7 +153,7 @@ function displayTime(value: string | undefined): string {
 
 function taskTarget(task: RuntimeAnnotationTask, returnTo: string): string {
   if (task.status === "SUBMITTED")
-    return annotationRoutes.tagReviewTask.build({ taskId: task.task_id });
+    return annotationRoutes.tagReviewTask.build({ taskId: task.task_id }, returnTo.includes("?") ? { returnTo } : undefined);
   return annotationRoutes.task.build({ taskId: task.task_id }, { returnTo });
 }
 
@@ -322,6 +324,13 @@ function QueueRow(props: {
           {props.task.assignee_id ?? "未领取"}
         </span>
       </td>
+      <td>{props.task.uploaded_at
+        ? <time dateTime={props.task.uploaded_at}>{displayTime(props.task.uploaded_at)}</time>
+        : "—"}
+        {Boolean(props.task.upload_batches?.length) && <small>
+          批次 {props.task.upload_batches!.map(batch => batch.batch_number).join("、")}
+        </small>}
+      </td>
       <td>
         <time dateTime={props.task.updated_at} title={props.task.updated_at}>
           {displayTime(props.task.updated_at)}
@@ -410,6 +419,8 @@ function RuntimeAnnotationQueuePage({
     false,
     defaultStage,
   );
+  const [rangeField, setRangeField] = useState<"upload" | "update">("upload");
+  const activeRangeField = queueSearch.timeRange ? "update" : queueSearch.uploadRange ? "upload" : rangeField;
   const queryText = queueSearch.q ?? "";
   const deferredQueryText = useDeferredValue(queryText);
   const scope = useMemo<RuntimeAnnotationScope | null>(() => {
@@ -430,12 +441,34 @@ function RuntimeAnnotationQueuePage({
     retry: false,
     staleTime: 15_000,
   });
+  const numericCollectionId = collectionIdForTaskNumber(tasks.data ?? [], queryText);
+  const effectiveCollectionId = queueSearch.collectionTaskId ?? numericCollectionId;
+  const collectionOptions = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const task of tasks.data ?? []) {
+      if (!task.collection_task_id) continue;
+      const code = task.collection_task_code;
+      const label = code && /^\d+$/u.test(code) ? taskNumber(code) : code || task.collection_task_id;
+      names.set(task.collection_task_id, `任务 ${label}`);
+    }
+    return [...names].sort((a, b) => a[1].localeCompare(b[1], "zh-CN", { numeric: true }));
+  }, [tasks.data]);
+  const collectionRows = useMemo(() => (tasks.data ?? []).filter(task =>
+    !effectiveCollectionId || task.collection_task_id === effectiveCollectionId,
+  ), [tasks.data, effectiveCollectionId]);
+  const { batchNumbers = [], uploadDays = [] } = queueSearch;
   const rangeFrom = queueSearch.timeRange?.from;
   const rangeTo = queueSearch.timeRange?.to;
+  const uploadedFrom = queueSearch.uploadRange?.from;
+  const uploadedTo = queueSearch.uploadRange?.to;
   const rangedTasks = useMemo(() => {
     const range = rangeFrom && rangeTo ? { from: rangeFrom, to: rangeTo } : undefined;
-    return (tasks.data ?? []).filter(task => withinTimeRange(task.updated_at, range));
-  }, [tasks.data, rangeFrom, rangeTo]);
+    const uploadRange = uploadedFrom && uploadedTo ? { from: uploadedFrom, to: uploadedTo } : undefined;
+    return collectionRows.filter(task =>
+      matchesQueueUploadBatch(task, batchNumbers, uploadDays, uploadRange) &&
+      withinTimeRange(task.updated_at, range),
+    );
+  }, [collectionRows, rangeFrom, rangeTo, uploadedFrom, uploadedTo, batchNumbers, uploadDays]);
 
   const taskReferences = useMemo(
     () =>
@@ -465,10 +498,13 @@ function RuntimeAnnotationQueuePage({
     return rangedTasks
       .filter((task) => {
         if (task.status !== queueSearch.stage) return false;
+        if (numericCollectionId) return task.collection_task_id === numericCollectionId;
         if (!normalized) return true;
         return [
           task.task_id,
           task.rollout_id,
+          task.display_label ?? taskNames.data?.[task.task_id] ?? "",
+          task.collection_task_code ?? "",
           task.dataset_id,
           task.tag_schema_id,
           task.assignee_id ?? "",
@@ -483,9 +519,10 @@ function RuntimeAnnotationQueuePage({
           right,
           left.display_label ?? taskNames.data?.[left.task_id],
           right.display_label ?? taskNames.data?.[right.task_id],
+          queueSearch.sort,
         ),
       );
-  }, [deferredQueryText, queueSearch.stage, rangedTasks, taskNames.data]);
+  }, [numericCollectionId, deferredQueryText, queueSearch.stage, queueSearch.sort, rangedTasks, taskNames.data]);
   const page = Math.min(
     queueSearch.page,
     Math.max(1, Math.ceil(visible.length / queueSearch.limit)),
@@ -494,6 +531,7 @@ function RuntimeAnnotationQueuePage({
     (page - 1) * queueSearch.limit,
     page * queueSearch.limit,
   );
+  const hasFilters = Boolean(effectiveCollectionId || queueSearch.timeRange || queueSearch.uploadRange || uploadDays.length || batchNumbers.length);
   const currentStage = stageDefinitions[queueSearch.stage];
   const returnTo = `${location.pathname}${location.search}`;
 
@@ -506,9 +544,17 @@ function RuntimeAnnotationQueuePage({
       before: undefined,
     });
 
+  const updateFilters = (changes: Partial<typeof queueSearch>) =>
+    setSearchParams(annotationQueueQueryCodec.build({
+      ...queueSearch, ...changes, page: 1, after: undefined, before: undefined,
+    }));
   const updateQuery = (value: string) => {
     const next = new URLSearchParams(searchParams);
     const normalized = value.normalize("NFC").trim().slice(0, 100);
+    if (!queueSearch.collectionTaskId && numericCollectionId !== collectionIdForTaskNumber(tasks.data ?? [], normalized)) {
+      next.delete("batch");
+      next.delete("uploadDay");
+    }
     if (normalized) next.set("q", normalized);
     else next.delete("q");
     next.delete("after");
@@ -573,10 +619,19 @@ function RuntimeAnnotationQueuePage({
       density="compact"
       headerActions={
         <>
-          <TimeRangeFilter label="标注任务更新时间" range={queueSearch.timeRange}
-            onChange={timeRange => setSearchParams(annotationQueueQueryCodec.build({
-              ...queueSearch, timeRange, page: 1, after: undefined, before: undefined,
-            }))} />
+          <select className="p08-range-field" aria-label="时间筛选依据" value={activeRangeField}
+            onChange={event => {
+              setRangeField(event.target.value === "update" ? "update" : "upload");
+              updateFilters({ timeRange: undefined, uploadRange: undefined });
+            }}>
+            <option value="upload">上传时间</option>
+            <option value="update">最近更新</option>
+          </select>
+          <TimeRangeFilter key={activeRangeField}
+            label={activeRangeField === "upload" ? "数据上传时间" : "标注任务更新时间"}
+            range={activeRangeField === "upload" ? queueSearch.uploadRange : queueSearch.timeRange}
+            onChange={range => updateFilters(activeRangeField === "upload"
+              ? { uploadRange: range, timeRange: undefined } : { timeRange: range, uploadRange: undefined })} />
           <Link
             className="p08-secondary-action"
             to={annotationRoutes.revisions.pattern}
@@ -616,9 +671,32 @@ function RuntimeAnnotationQueuePage({
         label: "搜索任务、Rollout、Dataset、数据结构或动作标签",
         placeholder: "搜索任务 / Rollout / Dataset / 动作标签…",
         value: queryText,
-        meta: `按任务编号、Episode 编号升序展示 · ${counts[queueSearch.stage]} 项处于此状态`,
+        meta: "",
         onChange: updateQuery,
       }}
+      searchControls={
+        <div className="p08-queue-filters">
+          <select aria-label="采集任务" value={effectiveCollectionId ?? ""}
+            onChange={event => updateFilters({
+              collectionTaskId: event.target.value || undefined, uploadDays: [], batchNumbers: [],
+              ...(numericCollectionId ? { q: undefined } : {}),
+            })}>
+            <option value="">全部采集任务</option>
+            {collectionOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <QueueUploadFilters tasks={collectionRows} uploadDays={uploadDays}
+            batchNumbers={batchNumbers} onChange={updateFilters} />
+          <select aria-label="排序方式"
+            value={["priority_desc", "due_at_asc"].includes(queueSearch.sort) ? "task_episode" : queueSearch.sort}
+            onChange={event => updateFilters({ sort: event.target.value as typeof queueSearch.sort })}>
+            <option value="uploaded_at_desc">上传时间：最新在前</option>
+            <option value="uploaded_at_asc">上传时间：最早在前</option>
+            <option value="task_episode">任务编号 / Episode 编号</option>
+            <option value="updated_at_desc">更新时间：最新在前</option>
+            <option value="updated_at_asc">更新时间：最早在前</option>
+          </select>
+        </div>
+      }
       tableLabel="任务表"
       table={
         <table>
@@ -630,6 +708,7 @@ function RuntimeAnnotationQueuePage({
               <th>数据基线</th>
               <th>对齐范围</th>
               <th>处理人</th>
+              <th>上传时间</th>
               <th>最近更新</th>
               <th>操作</th>
             </tr>
@@ -670,10 +749,14 @@ function RuntimeAnnotationQueuePage({
           onChange={updatePage}
         />
       }
-      emptyActionLabel={queryText ? "清除搜索" : "重新检查队列"}
+      emptyTitle={hasFilters ? "没有匹配的任务" : undefined}
+      emptyDescription={hasFilters ? "可调整采集任务、上传日期、上传批次或时间范围。" : undefined}
+      emptyActionLabel={hasFilters ? "清除筛选" : queryText ? "清除搜索" : "重新检查队列"}
       emptyActionDisabled={!queryText && !scope}
       onEmptyAction={() => {
-        if (queryText) updateQuery("");
+        if (hasFilters) {
+          updateFilters({ collectionTaskId: undefined, timeRange: undefined, uploadRange: undefined, uploadDays: [], batchNumbers: [], q: undefined });
+        } else if (queryText) updateQuery("");
         else if (scope) void tasks.refetch();
       }}
     />

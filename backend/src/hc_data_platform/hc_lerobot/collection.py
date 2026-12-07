@@ -15,9 +15,10 @@ from hc_data_platform.episode_store.original_export import (
 
 from .dataset import prepared, write_dataset
 from .inputs import read_recording_metadata
+from .recording_time import CAMERA_MAX_AGE_NS
 
 
-def write_collection(root, selections, *, storage, modalities, checkpoint, logical_grip_targets=True):
+def write_collection(root, selections, *, storage, modalities, checkpoint, archive_version=3):
     if modalities != "rgb":
         raise ValueError("HC raw LeRobot exports RGB observations")
     members = []
@@ -45,7 +46,8 @@ def write_collection(root, selections, *, storage, modalities, checkpoint, logic
                 )
                 manifest = prepared(
                     raw, staging, info["fps"], instructions[0], robot, checkpoint,
-                    logical_grip_targets=logical_grip_targets,
+                    logical_grip_targets=archive_version >= 2,
+                    camera_max_age_ns=CAMERA_MAX_AGE_NS if archive_version >= 3 else 250_000_000,
                 )
                 whole = (
                     source.get("slice_id") == WHOLE_EPISODE_ID
@@ -63,5 +65,4 @@ def write_collection(root, selections, *, storage, modalities, checkpoint, logic
                 )
 
     write_dataset(root, manifests(), checkpoint)
-    version = "hc-original-lerobot/2" if logical_grip_targets else "hc-original-lerobot/1"
-    return inventory(Path(root), members, version)
+    return inventory(Path(root), members, f"hc-original-lerobot/{archive_version}")

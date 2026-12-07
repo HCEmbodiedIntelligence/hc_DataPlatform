@@ -8,7 +8,7 @@ export const qualityCode = z.custom<components["schemas"]["QualityCode"]>(isQual
 export const qualityDefaults = {
   timing: {minimum_frequency_ratio_risk: .9, minimum_frequency_ratio_reject: .75,
     minimum_coverage_ratio_risk: .98, minimum_coverage_ratio_reject: .8,
-    maximum_gap_ns_risk: 25000000, maximum_gap_ns_reject: 25000000,
+    maximum_gap_ns_risk: 100000000, maximum_gap_ns_reject: 1000000000,
     maximum_consecutive_missing_risk: 2, maximum_consecutive_missing_reject: 29,
     maximum_duplicate_timestamps_risk: 0, maximum_duplicate_timestamps_reject: null,
     maximum_backward_timestamps_reject: 0},
@@ -45,6 +45,9 @@ const pointRules = z.object({
   maximum_empty_ratio_risk: ratio, maximum_empty_ratio_reject: ratio,
   maximum_abnormal_count_ratio_risk: ratio, maximum_abnormal_count_ratio_reject: ratio,
 }).partial().transform(value => ({...qualityDefaults.point_cloud, ...value}));
+const syncRules = z.object({
+  maximum_p95_offset_ns_risk: count, maximum_p95_offset_ns_reject: count,
+}).partial().transform(value => ({...qualityDefaults.synchronization, ...value}));
 export const qualityPolicySchema = z.object({
   enabled_codes: z.array(qualityCode).nullable().optional(),
   missing_required: z.literal("reject").default("reject"), timing: timingRules.optional(),
@@ -56,7 +59,8 @@ export const qualityPolicySchema = z.object({
     minimum_observation_count_reject: count, maximum_jump_risk: z.number().positive().nullable(),
     maximum_jump_reject: z.number().positive().nullable(), dimension_mismatch_is_reject: z.boolean()}).partial().transform(value => ({...qualityDefaults.action, topic: "/action" as const, ...value})).optional(),
   point_cloud: pointRules.optional(), feature_point_clouds: z.record(z.string(), pointRules).optional(),
-  synchronization: z.object({maximum_p95_offset_ns_risk: count, maximum_p95_offset_ns_reject: count}).partial().transform(value => ({...qualityDefaults.synchronization, ...value})).optional(),
+  synchronization: syncRules.optional(),
+  feature_synchronization: z.record(z.string(), syncRules).optional(),
   completeness: z.object({topic: z.literal("__multimodal_step__"), minimum_ratio_risk: ratio,
     minimum_ratio_reject: ratio}).partial().transform(value => ({...qualityDefaults.completeness, topic: "__multimodal_step__" as const, ...value})).optional(),
 });

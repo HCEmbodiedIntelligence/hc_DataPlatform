@@ -501,6 +501,23 @@ async function getRuntimeDatasetVersion(
   });
 }
 
+function withQueueMetadata(task: RuntimeAnnotationTask, listed?: RuntimeAnnotationTask): RuntimeAnnotationTask {
+  if (!listed || !sameAnnotationBinding(task, listed)) return task;
+  const projection = {
+    collection_task_id: listed.collection_task_id ?? task.collection_task_id,
+    collection_task_code: listed.collection_task_code ?? task.collection_task_code,
+    display_label: listed.display_label ?? task.display_label,
+    uploaded_at: listed.uploaded_at ?? task.uploaded_at,
+    upload_batches: listed.upload_batches ?? task.upload_batches,
+  };
+  if (projection.collection_task_id === task.collection_task_id &&
+      projection.collection_task_code === task.collection_task_code &&
+      projection.display_label === task.display_label &&
+      projection.uploaded_at === task.uploaded_at &&
+      projection.upload_batches === task.upload_batches) return task;
+  return { ...task, ...projection };
+}
+
 export async function loadRuntimeAnnotationBundle(
   scope: RuntimeAnnotationScope,
   taskId: string,
@@ -537,7 +554,7 @@ export async function loadRuntimeAnnotationBundle(
       return { schema, manifestResult, datasetVersion, logical };
     }),
   ]);
-  const task = history.task;
+  const task = withQueueMetadata(history.task, tasks.find(item => item.task_id === taskId));
   assertTaskIdentity(task, scope, taskId);
   const { schema, manifestResult, datasetVersion, logical } = details;
   if (
@@ -635,7 +652,7 @@ export async function refreshRuntimeAnnotationBundle(
     getRuntimeAnnotationHistory(scope, bundle.task.task_id),
     mode === "annotation" ? getRuntimeAnnotationDraftOrNull(scope, bundle.task.task_id) : Promise.resolve(null),
   ]);
-  const task = history.task;
+  const task = withQueueMetadata(history.task, bundle.task);
   assertTaskIdentity(task, scope, bundle.task.task_id);
   if (
     !sameAnnotationBinding(bundle.task, task) ||

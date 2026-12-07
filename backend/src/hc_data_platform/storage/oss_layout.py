@@ -18,6 +18,9 @@ def compact_alias(key: str) -> tuple[str, str] | None:
                 return "/".join(parts[: index + 1]), kind + "/" + part[3:]
     if kind == "raw" and len(parts) >= 5 and re.fullmatch("[a-f0-9]{32}", parts[3]):
         return "/".join(parts[:4]), "raw/" + parts[3]
+    if kind == "derived" and len(parts) >= 6 and parts[1] == "lerobot-imports":
+        group = "/".join(parts[:5])
+        return group, "derived/" + hashlib.sha256(group.encode()).hexdigest()[:32]
     if (
         kind in {"derived-mcap", "recording-previews"}
         and len(parts) >= 6

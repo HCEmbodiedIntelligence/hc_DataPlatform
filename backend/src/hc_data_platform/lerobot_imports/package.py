@@ -11,7 +11,7 @@ from hc_data_platform.episode_store.native_plan import NativeEpisodePlan, Native
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
 
-from .local_files import local_file, safe_relative
+from .local_files import episode_evidence_prefix, local_file, safe_relative
 
 
 def raw_files(raw, manifest):
@@ -61,8 +61,9 @@ def freeze_native_plan(
         **({"quality_rules": quality_evidence.model_dump(mode="json")} if quality_evidence else {}),
         "task": stream.layout.episode_metadata["tasks"][0],
     }
+    attachment = episode_evidence_prefix(root, session.source.lerobot.episode_index)
     for key in ("calibration", "modalities"):
-        relative = f"hc/{key}.json"
+        relative = f"{attachment}hc/{key}.json"
         if relative in files:
             metadata[key] = json.loads(local_file(root, relative).read_bytes())
     videos = {}
@@ -75,7 +76,7 @@ def freeze_native_plan(
         if feature.get("info", {}).get("is_depth_map"):
             # A root HC contract describes an independent Episode. Multi-Episode
             # containers require explicit per-Episode evidence and window mapping.
-            if info["total_episodes"] != 1:
+            if info["total_episodes"] != 1 and not attachment:
                 raise problem(
                     status=422,
                     code="LEROBOT_DEPTH_EPISODE_MAPPING_REQUIRED",
@@ -83,10 +84,12 @@ def freeze_native_plan(
                     detail="多 Episode 源需要明确的深度 profile、掩码和帧映射；原始上传已保留。",
                     retryable=False,
                 )
+            sources = (session.source.lerobot.capture_snapshot or {}).get("effective_adapter", {}).get("feature_sources", {})
+            source_feature = sources.get(camera.feature_key, camera.feature_key)
             relative = (
                 metadata.get("modalities", {})
                 .get("depth", {})
-                .get(camera.feature_key, {})
+                .get(source_feature, {})
                 .get("evidence_path")
             )
             if relative is None:
@@ -97,7 +100,7 @@ def freeze_native_plan(
                     detail="源深度缺少 HC profile、掩码或源帧映射；原始上传已保留。",
                     retryable=False,
                 )
-            prefix = safe_relative(relative) + "/"
+            prefix = attachment + safe_relative(relative) + "/"
             evidence = {
                 name[len(prefix) :]: file for name, file in files.items() if name.startswith(prefix)
             }

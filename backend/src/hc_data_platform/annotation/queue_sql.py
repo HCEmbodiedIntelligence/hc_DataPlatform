@@ -34,10 +34,13 @@ LEFT JOIN LATERAL (
         = (a.organization_id,a.project_id,a.region_code,a.dataset_id)
     ORDER BY v.created_at DESC, v.version_id DESC LIMIT 1
 ) latest ON true
-LEFT JOIN dataset_registry.dataset_version_episodes e
-    ON (e.organization_id,e.project_id,e.region_code,e.dataset_id,e.version_id,e.episode_id)
-     = (a.organization_id,a.project_id,a.region_code,a.dataset_id,latest.version_id,
-        a.data_ref #>> '{{identity,episode_id}}')
+LEFT JOIN LATERAL (
+    SELECT e.ordinal,e.task FROM dataset_registry.dataset_version_episodes e
+    WHERE (e.organization_id,e.project_id,e.region_code,e.dataset_id,e.version_id,e.episode_id)
+        = (a.organization_id,a.project_id,a.region_code,a.dataset_id,latest.version_id,
+           a.data_ref #>> '{{identity,episode_id}}')
+    LIMIT 1
+) e ON true
 LEFT JOIN dataset_registry.datasets d
     ON (d.organization_id,d.project_id,d.region_code,d.dataset_id)
      = (a.organization_id,a.project_id,a.region_code,a.dataset_id)

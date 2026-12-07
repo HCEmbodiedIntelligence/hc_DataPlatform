@@ -153,12 +153,19 @@ class ProcessingCacheLifecycle:
         from hc_data_platform.lerobot_imports.mcap_retention import purge_failed
         from hc_data_platform.object_storage.immutable import verify_object
 
+        policy = enabled_policy(self.repository, scope[1])
+        if policy is None:
+            return
+        cutoff = self.clock() - timedelta(days=policy.minimum_age_days)
         with self.connections() as db:
             rows = db.execute(
                 """SELECT processing_id FROM ingest.mcap_processing_files
                 WHERE organization_id=%s AND project_id=%s AND region_code=%s
-                AND status='FAILED' AND recording_id IS NULL ORDER BY updated_at""",
-                scope,
+                AND status='FAILED' AND recording_id IS NULL
+                AND updated_at <= %s
+                ORDER BY updated_at
+                LIMIT 50""",
+                (*scope, cutoff),
             ).fetchall()
         for (ident,) in rows:
             with self.connections() as lock:
@@ -169,8 +176,10 @@ class ProcessingCacheLifecycle:
                     continue
                 try:
 
-                    def guard(ident=ident):
-                        policy = enabled_policy(self.repository, scope[1])
+                    def check_eligible(ident=ident):
+                        current_policy = enabled_policy(self.repository, scope[1])
+                        if current_policy is None:
+                            return None
                         with self.connections() as db:
                             row = db.execute(
                                 """SELECT updated_at, source_document
@@ -180,13 +189,22 @@ class ProcessingCacheLifecycle:
                                 AND recording_id IS NULL""",
                                 (*scope, ident),
                             ).fetchone()
-                        if row is None or not expired(policy, row[0], self.clock()):
+                        if row is None or not expired(current_policy, row[0], self.clock()):
+                            return None
+                        return current_policy, row[1]
+
+                    def checkpoint(ident=ident):
+                        result = check_eligible(ident)
+                        if result is None:
                             raise ValueError(
                                 "failed cache is inside retention or its lifecycle policy is paused"
                             )
-                        return policy, row[1]
+                        return result
 
-                    policy, original = guard()
+                    eligible = check_eligible()
+                    if eligible is None:
+                        continue
+                    current_policy, original = eligible
                     prefix = "/".join(("derived-mcap", *scope, ident)) + "/"
                     if not any(self.storage.list_object_keys(prefix)):
                         continue
@@ -197,7 +215,7 @@ class ProcessingCacheLifecycle:
                         SimpleNamespace(connections=self.connections, storage=self.storage),
                         scope,
                         ident,
-                        checkpoint=guard,
+                        checkpoint=checkpoint,
                     )
                     if reclaimed:
                         self.audit(
@@ -209,14 +227,18 @@ class ProcessingCacheLifecycle:
                                 "rebuild_verified": False,
                                 "audit_action": "storage.failed_processing_cache.expired",
                                 "lifecycle": {
-                                    "policy_id": policy.policy_id,
-                                    "policy_version": policy.version,
-                                    "minimum_age_days": policy.minimum_age_days,
+                                    "policy_id": current_policy.policy_id,
+                                    "policy_version": current_policy.version,
+                                    "minimum_age_days": current_policy.minimum_age_days,
                                 },
                             },
                         )
                         return
                 except Exception:
-                    logger.info("failed processing cache retained", extra={"processing_id": ident})
+                    logger.warning(
+                        "failed processing cache purge deferred",
+                        extra={"processing_id": ident},
+                        exc_info=True,
+                    )
                 finally:
                     lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (token,))

@@ -13,7 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_valid
 
 from hc_data_platform.capabilities.registry import ImplementationUnavailable
 
-from .boundaries import BOUNDARY_CODES, BOUNDARY_QUALITY_ENGINE_VERSION
+from .boundaries import (
+    BOUNDARY_CODES,
+    BOUNDARY_ENGINE_VERSIONS,
+    BOUNDARY_QUALITY_ENGINE_VERSION,
+    ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+)
 from .models import (
     CURRENT_QUALITY_ENGINE_VERSION,
     QcFinding,
@@ -217,15 +222,14 @@ class RuleEvidenceCollector:
             raw_by_target[(finding.code, finding.topic)].append(finding)
         for index, finding in enumerate(report.findings):
             report_by_target[(finding.code, finding.topic)].append(index)
-        known_engine = report.engine_version in {
-            LEGACY_QUALITY_ENGINE_VERSION,
-            CURRENT_QUALITY_ENGINE_VERSION,
-            BOUNDARY_QUALITY_ENGINE_VERSION,
-            "be06-qc/4",
-        }
+        known_engine = report.engine_version in (
+            {LEGACY_QUALITY_ENGINE_VERSION, CURRENT_QUALITY_ENGINE_VERSION}
+            | BOUNDARY_ENGINE_VERSIONS
+        )
         active = (
             evidence_rule_codes(report.engine_version)
-            if report.engine_version in {LEGACY_QUALITY_ENGINE_VERSION, "be06-qc/4"}
+            if report.engine_version
+            in {LEGACY_QUALITY_ENGINE_VERSION, "be06-qc/4", ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION}
             else APPROVED_RISK_CODES | {QualityCode.NO_COMMON_WINDOW}
             if report.engine_version == BOUNDARY_QUALITY_ENGINE_VERSION
             else APPROVED_RISK_CODES
@@ -435,7 +439,7 @@ class RuleEvidenceCollector:
                 len(values),
                 len(values),
                 {"offset_count": len(values)},
-                profile.modality_offset.model_dump(),
+                profile.modality_offset_for(topic).model_dump(),
             )
         measured_ratio = "complete_step_ratio" in data.model_fields_set
         add(
@@ -447,7 +451,7 @@ class RuleEvidenceCollector:
             profile.complete_step.model_dump(),
             None if measured_ratio else "COMPLETE_STEP_RATIO_NOT_MEASURED",
         )
-        if report.engine_version in {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+        if report.engine_version in BOUNDARY_ENGINE_VERSIONS:
             metrics = {metric.topic: metric for metric in report.topic_metrics}
             for code in sorted(BOUNDARY_CODES, key=lambda item: item.value):
                 for topic in sorted(profile.required_topics) or [None]:

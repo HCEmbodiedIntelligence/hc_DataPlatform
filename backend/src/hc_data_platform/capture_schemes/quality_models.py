@@ -16,8 +16,8 @@ class CaptureTimingRules(BaseModel):
     minimum_frequency_ratio_reject: float = Field(default=0.75, ge=0, le=1)
     minimum_coverage_ratio_risk: float = Field(default=0.98, ge=0, le=1)
     minimum_coverage_ratio_reject: float = Field(default=0.8, ge=0, le=1)
-    maximum_gap_ns_risk: int = Field(default=25_000_000, ge=0)
-    maximum_gap_ns_reject: int = Field(default=25_000_000, ge=0)
+    maximum_gap_ns_risk: int = Field(default=100_000_000, ge=0)
+    maximum_gap_ns_reject: int = Field(default=1_000_000_000, ge=0)
     maximum_consecutive_missing_risk: int = Field(default=2, ge=0)
     maximum_consecutive_missing_reject: int = Field(default=29, ge=0)
     maximum_duplicate_timestamps_risk: int = Field(default=0, ge=0)
@@ -56,6 +56,7 @@ class CaptureQualityPolicy(BaseModel):
     point_cloud: PointCloudQualityProfileV1 = Field(default_factory=PointCloudQualityProfileV1)
     feature_point_clouds: dict[str, PointCloudQualityProfileV1] = Field(default_factory=dict)
     synchronization: CaptureSynchronizationRules = Field(default_factory=CaptureSynchronizationRules)
+    feature_synchronization: dict[str, CaptureSynchronizationRules] = Field(default_factory=dict)
     completeness: CompleteStepProfileV1 = Field(default_factory=CompleteStepProfileV1)
 
     @model_serializer(mode="wrap")

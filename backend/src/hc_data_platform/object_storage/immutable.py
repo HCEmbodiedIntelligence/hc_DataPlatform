@@ -117,6 +117,11 @@ class MultipartImmutableWriter:
     ) -> VerifiedObject:
         if size < 0 or len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
             raise ValueError("immutable write requires a nonnegative size and SHA-256")
+        select = getattr(type(self.storage), "immutable_write_target", None)
+        if select is not None and (target := select(self.storage, key, size, sha256)) is not None:
+            return MultipartImmutableWriter(target).write_immutable(
+                key, source, size=size, sha256=sha256, checkpoint=checkpoint, progress=progress
+            )
         check = checkpoint or (lambda: None)
         report = progress or (lambda count: None)
         check()

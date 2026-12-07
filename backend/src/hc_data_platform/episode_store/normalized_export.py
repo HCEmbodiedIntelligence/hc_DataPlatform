@@ -155,7 +155,10 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
             from .selected_cache import RETENTION, SELECTED_PATH, materialize_selected
 
             cfg = McapProcessingConfig.model_validate(provenance["config"])
-            committed = committed_rows and matches(cfg)
+            # A physical LeRobot action and the frozen HC-TJ business action can have different values.
+            # The normalized MCAP contract consumes its audited source when the two views differ.
+            committed = (committed_rows and matches(cfg)
+                         and not provenance.get("training_joint_values"))
             receipt = provenance["selected_mcap"]
             aliases = receipt.get("source_topics")
             contract = None

@@ -88,16 +88,6 @@ from hc_data_platform.capture_schemes.postgres import PostgresRecordingPlans
 from hc_data_platform.capture_schemes.samples import StoredSampleValidator
 from hc_data_platform.capture_schemes.transactions import bind_raw_snapshot
 from hc_data_platform.capture_schemes.web_uploads import PostgresWebUploadPlans
-from hc_data_platform.cleaning_drafts.repository import PostgresCleaningDraftRepository
-from hc_data_platform.cleaning_drafts.router import configure_cleaning_drafts
-from hc_data_platform.cleaning_drafts.service import CleaningDraftService
-from hc_data_platform.cleaning_workbench.models import (
-    CommitAcceptedEnvelope,
-    PreviewAcceptedEnvelope,
-)
-from hc_data_platform.cleaning_workbench.repository import PostgresCleaningWorkbenchRepository
-from hc_data_platform.cleaning_workbench.router import configure_cleaning_workbench
-from hc_data_platform.cleaning_workbench.service import CleaningWorkbenchService
 from hc_data_platform.collection_tasks.deletion import PostgresTaskDeletion, TaskObjectPurger
 from hc_data_platform.collection_tasks.ingest_queries import task_dataset
 from hc_data_platform.collection_tasks.models import CollectionTaskRecord
@@ -339,10 +329,6 @@ _DATASET_PAGE_IDEMPOTENCY_RESPONSE: TypeAdapter[
 _MANUAL_ISSUE_IDEMPOTENCY_RESPONSE: TypeAdapter[
     ManualIssueMutationRecord | ManualIssueDraftMutationRecord
 ] = TypeAdapter(ManualIssueMutationRecord | ManualIssueDraftMutationRecord)
-
-_CLEANING_WORKBENCH_IDEMPOTENCY_RESPONSE: TypeAdapter[
-    PreviewAcceptedEnvelope | CommitAcceptedEnvelope
-] = TypeAdapter(PreviewAcceptedEnvelope | CommitAcceptedEnvelope)
 
 
 class ArrowFragmentWriterFactory:
@@ -596,8 +582,6 @@ class RuntimeComponents:
     robot_processing: ProcessingStore
     dataset_page: DatasetPageService
     manual_issues: ManualIssueService
-    cleaning_drafts: CleaningDraftService
-    cleaning_workbench: CleaningWorkbenchService
     annotation: AnnotationService
     auto_annotation_jobs: AutoAnnotationJobService
     catalog: LanceCatalogService
@@ -709,8 +693,14 @@ def _oss(settings: Settings) -> tuple[Any, Any, OssObjectStorage]:
             settings.data_source_credential_key.get_secret_value(),
             ttl_days=None,
         )
-        operation_bucket = CacheRoutingBucket(operation_bucket, cache, local_processing=settings.object_store_local_processing_cache)
-        presign_bucket = CacheRoutingBucket(presign_bucket, cache, local_processing=settings.object_store_local_processing_cache)
+        operation_bucket = CacheRoutingBucket(
+            operation_bucket, cache, local_processing=settings.object_store_local_processing_cache,
+            remote_only=settings.object_store_oss_only,
+        )
+        presign_bucket = CacheRoutingBucket(
+            presign_bucket, cache, local_processing=settings.object_store_local_processing_cache,
+            remote_only=settings.object_store_oss_only,
+        )
     from hc_data_platform.storage.oss_zip import OssZipSources
 
     def source_bucket(bucket_name, *, endpoint=None):
@@ -1063,17 +1053,6 @@ def build_runtime(
             response_decoder=_MANUAL_ISSUE_IDEMPOTENCY_RESPONSE.validate_python,
         ),
     )
-    cleaning_drafts = CleaningDraftService(
-        PostgresCleaningDraftRepository(connection_factory),
-        cursor_secret=resolved.cursor_secret,
-    )
-    cleaning_workbench = CleaningWorkbenchService(
-        PostgresCleaningWorkbenchRepository(connection_factory),
-        idempotency=PsycopgIdempotencyStore(
-            connection_factory,
-            response_decoder=_CLEANING_WORKBENCH_IDEMPOTENCY_RESPONSE.validate_python,
-        ),
-    )
     annotation = AnnotationService(
         PostgresAnnotationRepository(connection_factory),
         cursor_secret=resolved.cursor_secret,
@@ -1233,6 +1212,7 @@ def build_runtime(
         schema_builder=build_dataset_schema,
         sampler_factory=FrameSelectionSampler,
         metadata_builder=build_alignment_metadata,
+        retain_source_cache=not resolved.object_store_oss_only,
         cache_max_bytes=resolved.lerobot_cache_max_bytes,
         cache_ttl_hours=resolved.lerobot_cache_ttl_hours,
         cache_retention=SharedCachePolicy(resolved, "CLEAN_PROCESSING_STAGING"),
@@ -1415,8 +1395,6 @@ def build_runtime(
             annotation, episode_packages.collections, dataset_page, logical_data
         ),
         manual_issues=manual_issues,
-        cleaning_drafts=cleaning_drafts,
-        cleaning_workbench=cleaning_workbench,
         annotation=annotation,
         auto_annotation_jobs=auto_annotation_jobs,
         catalog=catalog,
@@ -1451,8 +1429,6 @@ def configure_api(runtime: RuntimeComponents) -> None:
     configure_processing(runtime.robot_processing)
     configure_dataset_page(runtime.dataset_page)
     configure_manual_issues(runtime.manual_issues)
-    configure_cleaning_drafts(runtime.cleaning_drafts)
-    configure_cleaning_workbench(runtime.cleaning_workbench)
     configure_annotation(
         runtime.annotation,
         auto_jobs=runtime.auto_annotation_jobs,
@@ -1491,7 +1467,7 @@ def _episode_packages(
         connection_factory,
         object_storage,
         Path(settings.alignment_staging_root) / "episode-packages",
-        cache_bytes=settings.episode_package_cache_bytes,
+        cache_bytes=0 if settings.object_store_oss_only else settings.episode_package_cache_bytes,
         max_object_bytes=settings.episode_package_max_object_bytes,
         legacy_catalog=legacy_catalog,
         media_repository=media_repository,

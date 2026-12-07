@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -610,7 +611,7 @@ describe("AnnotationQueuePage pagination", () => {
       ...row, display_label: `任务 30 · Episode ${23 - index}`,
     }));
     listTasksMock.mockResolvedValue(rows);
-    renderQueue("annotation");
+    renderQueue("annotation", "/annotations/annotate?sort=task_episode");
 
     const table = await screen.findByRole("table");
     const first = within(table).getAllByRole("row")[1]!;
@@ -618,6 +619,157 @@ describe("AnnotationQueuePage pagination", () => {
     expect(within(first).getByRole("link")).toHaveAttribute("href", expect.stringContaining("DRAFT-task-23?"));
     fireEvent.click(screen.getByTitle("2"));
     expect(await screen.findByText("任务 30 · Episode 21")).toBeVisible();
+  });
+
+  it("filters all pages by collection task and preserves the selection when changing stage", async () => {
+    const drafts = tasks("DRAFT", 25).map((row, index) => ({
+      ...row,
+      collection_task_id: index < 23 ? "capture-24" : "capture-31",
+      collection_task_code: index < 23 ? "00000024" : "00000031",
+      display_label: `Episode ${index + 1}`,
+    }));
+    listTasksMock.mockResolvedValue([
+      ...drafts,
+      task("SUBMITTED", { collection_task_id: "capture-31", collection_task_code: "00000031", display_label: "Review 31" }),
+      task("SUBMITTED", { task_id: "review-24", collection_task_id: "capture-24", collection_task_code: "00000024", display_label: "Review 24" }),
+    ]);
+    renderQueue("annotation", "/annotations/annotate?page=2&sort=task_episode");
+    await screen.findByText("第 21–25 条，共 25 条");
+    const picker = screen.getByRole("combobox", { name: "采集任务" });
+    expect(within(picker).getAllByRole("option")).toHaveLength(3);
+    fireEvent.change(picker, { target: { value: "capture-31" } });
+
+    expect(await screen.findByText("第 1–2 条，共 2 条")).toBeVisible();
+    expect(screen.getByText("Episode 24")).toBeVisible();
+    expect(screen.getByText("Episode 25")).toBeVisible();
+    expect(screen.getByLabelText("当前位置")).not.toHaveTextContent("page=");
+    const review = screen.getByRole("link", { name: /^待审核，.*1 项/ });
+    fireEvent.click(review);
+    expect(await screen.findByText("Review 31")).toBeVisible();
+    expect(screen.queryByText("Review 24")).toBeNull();
+    expect(picker).toHaveValue("capture-31");
+    expect(screen.getByRole("combobox", { name: "排序方式" })).toHaveValue("task_episode");
+    fireEvent.change(picker, { target: { value: "" } });
+    expect(await screen.findByText("Review 24")).toBeVisible();
+  });
+
+  it("sorts all pages by upload time in both directions and puts unknown times last", async () => {
+    const rows = tasks("DRAFT", 23).map((row, index) => ({
+      ...row,
+      collection_task_id: "capture-31",
+      collection_task_code: "00000031",
+      display_label: `Episode ${index + 1}`,
+      uploaded_at: index === 0 ? null : `2026-08-${String(index + 1).padStart(2, "0")}T10:00:00Z`,
+      updated_at: `2026-09-${String(23 - index).padStart(2, "0")}T10:00:00Z`,
+    }));
+    listTasksMock.mockResolvedValue(rows);
+    renderQueue("annotation", "/annotations/annotate?collectionTaskId=capture-31");
+    const table = await screen.findByRole("table");
+    const rowHeaders = () => within(table).getAllByRole("rowheader");
+    const sort = screen.getByRole("combobox", { name: "排序方式" });
+    expect(sort).toHaveValue("uploaded_at_desc");
+    expect(rowHeaders()[0]).toHaveTextContent("Episode 23");
+
+    fireEvent.click(screen.getByTitle("2"));
+    expect(await screen.findByText("第 21–23 条，共 23 条")).toBeVisible();
+    expect(rowHeaders().at(-1)).toHaveTextContent("Episode 1");
+    fireEvent.change(sort, { target: { value: "uploaded_at_asc" } });
+    expect(await screen.findByText("第 1–20 条，共 23 条")).toBeVisible();
+    expect(rowHeaders()[0]).toHaveTextContent("Episode 2");
+    expect(screen.queryByText("Episode 1")).toBeNull();
+    const queueLocation = screen.getByLabelText("当前位置").textContent!;
+    expect(queueLocation).toContain("collectionTaskId=capture-31");
+    expect(queueLocation).toContain("sort=uploaded_at_asc");
+    expect(within(rowHeaders()[0]!.closest("tr")!).getByRole("link")).toHaveAttribute(
+      "href", `/annotations/tasks/DRAFT-task-2?returnTo=${encodeURIComponent(queueLocation)}`,
+    );
+    fireEvent.click(screen.getByTitle("2"));
+    expect(await screen.findByText("第 21–23 条，共 23 条")).toBeVisible();
+    expect(rowHeaders()[0]).toHaveTextContent("Episode 22");
+    expect(rowHeaders().at(-1)).toHaveTextContent("Episode 1");
+    fireEvent.change(sort, { target: { value: "uploaded_at_desc" } });
+    expect(await screen.findByText("第 1–20 条，共 23 条")).toBeVisible();
+    expect(rowHeaders()[0]).toHaveTextContent("Episode 23");
+  });
+
+  it("filters on upload time even when annotation updates fall outside the selected interval", async () => {
+    const rows = tasks("DRAFT", 4).map((row, index) => ({
+      ...row,
+      display_label: `Episode ${index + 1}`,
+      updated_at: index === 0 ? "2026-09-10T09:15:00Z" : "2026-09-01T09:15:00Z",
+      uploaded_at: [
+        "2026-09-01T09:00:00Z", "2026-09-01T10:00:00Z", "2026-08-30T09:15:00Z", null,
+      ][index],
+    }));
+    listTasksMock.mockResolvedValue(rows);
+    renderQueue("annotation", "/annotations/annotate?uploadedFrom=2026-09-01T09:00:00Z&uploadedTo=2026-09-01T10:00:00Z");
+    expect(await screen.findByText("第 1–1 条，共 1 条")).toBeVisible();
+    expect(screen.getByText("Episode 1")).toBeVisible();
+    expect(screen.getByRole("link", { name: /^待审核，/ })).toHaveAttribute("href", expect.stringContaining("uploadedFrom="));
+  });
+
+  it("selects Beijing upload days and batches within the collection task, including earlier uploads", async () => {
+    const user = userEvent.setup();
+    const b896 = { batch_number: 896, uploaded_at: "2026-12-01T16:10:00Z" };
+    const b897 = { batch_number: 897, uploaded_at: "2026-12-02T16:10:00Z" };
+    const b898 = { batch_number: 898, uploaded_at: "2026-12-02T17:00:00Z" };
+    const b999 = { batch_number: 999, uploaded_at: "2026-12-03T20:00:00Z" };
+    const rows = [ [b896, b897], [b896], [b897], [b898], [b999] ].map((batches, index) => task("DRAFT", {
+      task_id: index === 4 ? "f6147724-d277-4966-998e-230f297f35e2" : `annotation-${index}`,
+      display_label: `Episode ${index + 1}`,
+      collection_task_id: index === 4 ? "collection-30" : "collection-24",
+      collection_task_code: index === 4 ? "00000030" : "00000024",
+      upload_batches: batches, uploaded_at: batches.at(-1)!.uploaded_at,
+    }));
+    listTasksMock.mockResolvedValue(rows);
+    renderQueue("annotation", "/annotations/annotate?q=24");
+    const collection = await screen.findByRole("combobox", { name: "采集任务" });
+    expect(collection).toHaveValue("collection-24");
+    expect(await screen.findByText("第 1–4 条，共 4 条")).toBeVisible();
+    expect(screen.queryByText("Episode 5")).toBeNull();
+    const dayPicker = screen.getByRole("combobox", { name: "上传日期（北京时间）" });
+    const batchPicker = screen.getByRole("combobox", { name: "上传批次" });
+    const option = (label: string) => screen.getByText(label, { selector: ".ant-select-item-option-content" });
+    await user.click(dayPicker);
+    expect(screen.queryByText("2026-12-04 · 1 个批次")).toBeNull();
+    await user.click(option("2026-12-02 · 1 个批次"));
+    expect(await screen.findByText("第 1–2 条，共 2 条")).toBeVisible();
+    expect(screen.getByText("Episode 1")).toBeVisible();
+    expect(screen.getByText("Episode 2")).toBeVisible();
+    await user.click(option("2026-12-03 · 2 个批次"));
+    expect(await screen.findByText("第 1–4 条，共 4 条")).toBeVisible();
+    await user.keyboard("{Escape}");
+    await user.click(batchPicker);
+    await user.click(option("第 896 次上传 · 2026-12-02"));
+    await user.click(option("第 897 次上传 · 2026-12-03"));
+    expect(await screen.findByText("第 1–3 条，共 3 条")).toBeVisible();
+    expect(screen.getByLabelText("当前位置")).toHaveTextContent("batch=897");
+    await user.keyboard("{Escape}");
+    await user.click(dayPicker);
+    await user.click(option("2026-12-02 · 1 个批次"));
+    expect(await screen.findByText("第 1–2 条，共 2 条")).toBeVisible();
+    expect(screen.queryByText("Episode 2")).toBeNull();
+    expect(screen.getByLabelText("当前位置")).not.toHaveTextContent("batch=896");
+    await user.keyboard("{Escape}");
+    await user.selectOptions(collection, "collection-30");
+    expect(await screen.findByText("Episode 5")).toBeVisible();
+    const location = screen.getByLabelText("当前位置");
+    expect(location).not.toHaveTextContent("uploadDay=");
+    expect(location).not.toHaveTextContent("batch=");
+    expect(location).not.toHaveTextContent("q=24");
+  });
+
+  it("requires one upload to match the selected batch, date and time range together", async () => {
+    const first = { batch_number: 896, uploaded_at: "2026-12-01T17:00:00Z" };
+    const second = { batch_number: 897, uploaded_at: "2026-12-02T17:00:00Z" };
+    listTasksMock.mockResolvedValue([task("DRAFT", {
+      display_label: "Repeated upload", uploaded_at: second.uploaded_at, upload_batches: [first, second],
+    })]);
+    renderQueue("annotation", "/annotations/annotate?uploadDay=2026-12-03&batch=896&uploadedFrom=2026-12-02T16:00:00Z&uploadedTo=2026-12-03T16:00:00Z");
+    expect(await screen.findByText("没有匹配的任务")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("Repeated upload")).toBeVisible();
+    expect(screen.getByLabelText("当前位置")).toHaveTextContent(/^\/annotations\/annotate$/);
   });
 
   it("pages through all tasks, keeps totals and return links, and omits the schema column", async () => {

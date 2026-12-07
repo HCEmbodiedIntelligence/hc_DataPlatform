@@ -200,9 +200,13 @@ class CaptureDraftDefinition(Strict):
             if not {"observation.state", "action"} <= self.output.features.keys():
                 raise ValueError("automatic schemes require observation.state and action")
         for adapter in self.adapters:
-            if self.output.algorithm == "capture-structure/v3":
-                if not isinstance(adapter, DraftMcapAdapter) or adapter.parser_version != "native-mcap-recording/4":
+            if self.output.algorithm == "capture-structure/v3" and not isinstance(adapter, LeRobotAdapter):
+                if isinstance(adapter, DraftMcapAdapter) and adapter.parser_version != "native-mcap-recording/4":
                     raise ValueError("capture-structure/v3 requires native-mcap-recording/4 MCAP input")
+                if isinstance(adapter, DraftCaptureBundleAdapter) and (
+                    adapter.configuration.semantic_output is None or adapter.configuration.time_source != self.output.time_source
+                ):
+                    raise ValueError("normalized capture bundles must preserve the output contract and clock")
                 if adapter.configuration.normalization != self.output.normalization or set(adapter.configuration.metadata_sources) != set(self.output.metadata_features):
                     raise ValueError("normalization/metadata selection must match the frozen output")
             if self.output.algorithm == "capture-structure/v2" and isinstance(adapter, DraftMcapAdapter) and adapter.parser_version != "native-mcap-recording/3":

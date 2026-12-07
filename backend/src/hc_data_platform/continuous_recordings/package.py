@@ -418,6 +418,33 @@ def preserved_frames(request, paths):
     return result
 
 
+def _infer_robot_type(snapshot, mcap_provenance, robot_id: str) -> str:
+    snapshot = snapshot or {}
+    adapter_cfg = snapshot.get("effective_adapter", {}).get("configuration", {})
+    output = snapshot.get("output", {})
+    for candidate in (
+        snapshot.get("robot_type"),
+        adapter_cfg.get("robot_type"),
+        output.get("robot_type"),
+    ):
+        if isinstance(candidate, str) and candidate.strip() and candidate != "unknown":
+            return candidate.strip()
+    timeline = str((mcap_provenance or {}).get("training_timeline") or "")
+    if timeline.startswith("x1-"):
+        return "hc_x1"
+    features = output.get("features", {})
+    state_names = set((features.get("observation.state") or {}).get("names") or ())
+    if {"Joint1_R", "leg_1", "zhi"}.issubset(state_names):
+        return "hc_x1"
+    if robot_id and robot_id.strip() and robot_id != "unknown":
+        if "openarm" in robot_id.lower():
+            return "openarm"
+        if "x1" in robot_id.lower():
+            return "hc_x1"
+        return robot_id.strip()
+    return "unknown"
+
+
 def freeze_plan(request, alignment, manifest, staging, upload, paths, quality, *, schemas=None):
     source = request.projection
     files = {file.relative_path: file for file in inventory(request)}
@@ -528,6 +555,7 @@ def freeze_plan(request, alignment, manifest, staging, upload, paths, quality, *
             request.capture_snapshot["output"],
             {key: "json" for key in mapping},
             frequency_hz=request.alignment_profile.frequency_hz,
+            training_alignment=(request.capture_validation or {}).get("training_alignment"),
         )
         if schemas is not None:
             # Resolve against the immutable server receipt again at packaging.
@@ -567,6 +595,11 @@ def freeze_plan(request, alignment, manifest, staging, upload, paths, quality, *
         metadata["capture_rgb_statistics"] = RGB_STATISTICS_HISTOGRAM
     if "mcap-provenance.json" in paths:
         metadata["source"]["mcap"] = read_json(paths["mcap-provenance.json"])
+    metadata["robot_type"] = _infer_robot_type(
+        request.capture_snapshot,
+        metadata["source"].get("mcap"),
+        source.robot_id,
+    )
     recording_evidence = []
     if "source/frames.jsonl" in files:
         recording_evidence.append("hc/recording/source_frames.jsonl")
@@ -836,6 +869,11 @@ def recording_steps(steps, plan, assets):
         and (assets.auxiliary_root / "hc/recording/source_frames.jsonl").is_file()
         else None
     )
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
+
+    source = (getattr(plan, "metadata", {}) or {}).get("source", {}).get("mcap", {})
+    cache_policy = (source.get("training_alignment") == LEROBOT_RECORD_REPLAY
+                    and source.get("camera_quality_policy") == "lerobot-cache/1")
     count = 0
     for step in steps:
         if step.step_index != count or count >= plan.frame_count:
@@ -896,15 +934,18 @@ def recording_steps(steps, plan, assets):
                     or row["target_timestamp_ns"] != step.timestamp_ns
                 ):
                     raise ValueError("depth provenance differs from the aligned Episode frame")
-                updates["source_timestamps_ns"][topic] = (
-                    () if row["missing"] else (row["source_timestamp_ns"],)
-                )
+                source_time = row["source_timestamp_ns"]
+                if not row["missing"] and source_time is None and not (
+                    cache_policy and row.get("source_clock") == "unavailable"
+                ):
+                    raise ValueError("present depth without exposure time requires an explicit unavailable clock and cache policy")
+                updates["source_timestamps_ns"][topic] = () if source_time is None else (source_time,)
                 updates["time_error_ns"][topic] = row["time_error_ns"]
                 updates["repeated"][topic] = row["repeated"]
                 updates["valid"][topic] = (
                     updates["valid"].get(topic, False)
                     and not row["missing"]
-                    and not row["time_threshold_exceeded"]
+                    and (cache_policy or not row["time_threshold_exceeded"])
                 )
                 updates["modalities"][topic] = {
                     **value,

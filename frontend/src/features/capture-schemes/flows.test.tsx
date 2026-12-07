@@ -36,7 +36,7 @@ import type {
 } from "./contracts";
 import { draftKey, saveDraft } from "./navigation";
 import { versionSchema } from "./contracts";
-import { normalizeAdapters } from "./editor-model";
+import { mcapConfiguration, newFeature, normalizeAdapters } from "./editor-model";
 import { Component as TagLibraryPage } from "../../pages/p29-tag-library/page";
 import { Component as QualityRulePage } from "../../pages/p27-quality-rules/page";
 import { ApplyQualityRule } from "./ApplyQualityRule";
@@ -1091,6 +1091,73 @@ it("edits QC as part of the capture document and preserves other rules", async (
   expect(await screen.findByRole("checkbox", {name: "启用完整采样比例不足"})).toBeChecked();
   expect(screen.getByRole("checkbox", {name: "启用关节值超出范围"})).not.toBeChecked();
   expect(Number(screen.getByLabelText<HTMLInputElement>("最小完整帧比例 · 拒绝").value)).toBe(0.6);
+});
+
+it.each([false, true])("saves three formats with the native v3 source mapping (restored draft: %s)", async (restored) => {
+  const doc = fixtureDocument();
+  doc.annotation_tags = ["抓取"];
+  doc.output.algorithm = "capture-structure/v3";
+  doc.output.time_source = "RGB_LOG_TIME";
+  doc.output.frequency_hz = null;
+  doc.output.normalization = {
+    profile: "hc_tj_17dof/v1", capture_clock: "header_stamp", clock_domain: "ros",
+    clock_evidence: "recording", waist_fallback_ms: 25, invalid_action: "drop",
+    camera_mode: "legacy_reference", hand_encoding: "independent_ban_command",
+  };
+  const axes = [...["R", "L"].flatMap((side) => Array.from({length: 7}, (_, i) => `Joint${i + 1}_${side}`)), "leg_1", "leg_2", "zhi"];
+  for (const role of ["action", "state"] as const) {
+    doc.output.features[role === "state" ? "observation.state" : role] = {
+      ...newFeature(role), dtype: "float64", shape: [17], names: axes, units: axes.map(() => "rad"),
+    };
+  }
+  doc.output.metadata_features = ["head.calibration"];
+  doc.output.features["action.hand.left"] = { ...newFeature("numeric"), names: ["L_ban"], units: ["command"] };
+  for (const [name, role] of [["head", "rgb"], ["head_depth", "depth"]] as const) {
+    doc.output.features["observation.images." + name] = {
+      ...newFeature(role), shape: [400, 640, role === "rgb" ? 3 : 1], dtype: "video",
+    };
+  }
+  const blank = mcapConfiguration(doc);
+  const configuration = {
+    ...blank, normalization: doc.output.normalization, time_source: "RGB_LOG_TIME" as const,
+    state_topic: "/observation/joint_states", action_topic: "/action/joint_states", maximum_time_error_ms: 25,
+    primary_camera: "/observation/cameras/head/color/compressed",
+    cameras: blank.cameras.map((c) => ({...c, message_type: "sensor_msgs/msg/CompressedImage",
+      topic: `/observation/cameras/head/${c.kind === "rgb" ? "color" : "depth"}/compressed`})),
+    numeric_sources: {"action.hand.left": {topic: "/action/left_hand/joint_states",
+      fields: ["position.L_ban"], message_type: "sensor_msgs/msg/JointState"}},
+    metadata_sources: {"head.calibration": "/head/calibration"}, depth_scale_m_per_unit: 0.001,
+    depth_unit_evidence: "millimetres", topic_aliases: {}, postprocessing_rules: {version: 2 as const, rules: []},
+  };
+  const lerobot = doc.adapters[0]!;
+  doc.adapters = [{source_format: "MCAP", parser_version: "native-mcap-recording/4", configuration}];
+  state = {...state, revision: 7, draft: doc};
+  if (restored) {
+    saveDraft(draftKey("scheme:shared", {organizationId: "org"}), {
+      revision: 7, step: 2, document: {...doc, adapters: [...doc.adapters, lerobot, {
+        source_format: "CAPTURE_BUNDLE", parser_version: "capture-bundle/1",
+        configuration: {...blank, state_topic: "/custom/state"},
+      }]},
+    });
+  }
+  const user = userEvent.setup();
+  mount(<Library />, "/settings/capture-schemes/shared?edit=1");
+  if (!restored) {
+    await user.click(await screen.findByText("原始文件配置"));
+    await user.click(screen.getByRole("checkbox", {name: /LeRobot v3/}));
+    await user.click(screen.getByRole("checkbox", {name: /独立 MP4/}));
+  }
+  expect(await screen.findByLabelText("CAPTURE_BUNDLE 状态话题")).toHaveValue(
+    restored ? "/custom/state" : configuration.state_topic,
+  );
+  await user.click(screen.getByText("确认与保存"));
+  await user.click(screen.getByRole("button", {name: "保存方案"}));
+  await waitFor(() => expect(state.revision).toBe(8));
+  expect(state.draft.annotation_tags).toEqual(doc.annotation_tags);
+  expect(state.draft.adapters.find(a => a.source_format === "MCAP")).toMatchObject(doc.adapters[0]!);
+  expect(state.draft.adapters.find(a => a.source_format === "LEROBOT_V3")).toMatchObject(lerobot);
+  const bundle = state.draft.adapters.find(a => a.source_format === "CAPTURE_BUNDLE");
+  expect(bundle?.configuration).toMatchObject({...configuration, state_topic: restored ? "/custom/state" : configuration.state_topic});
 });
 
 it("preserves local input after a revision conflict and loads the reviewed server revision", async () => {

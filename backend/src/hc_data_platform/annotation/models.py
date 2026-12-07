@@ -518,6 +518,11 @@ class AutoAnnotationSamplingReference(BaseModel):
         return self
 
 
+class ModelEpisodeUpload(BaseModel):
+    batch_number: int
+    uploaded_at: datetime
+
+
 class AnnotationTask(AnnotationDataBinding):
     """Task identity plus its current workflow pointers.
 
@@ -531,6 +536,10 @@ class AnnotationTask(AnnotationDataBinding):
     display_label: str | None = Field(default=None, exclude_if=lambda value: value is None)
     collection_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     collection_task_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    uploaded_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    upload_batches: tuple[ModelEpisodeUpload, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     current_tag_labels: tuple[str, ...] = Field(default_factory=tuple)
     allowed_tags: tuple[str, ...] | None = Field(default=None, exclude_if=lambda value: value is None)
     task_id: str = Field(min_length=1)

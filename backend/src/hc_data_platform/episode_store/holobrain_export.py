@@ -20,6 +20,7 @@ from hc_data_platform.continuous_recordings.joint_normalization import (
 )
 from hc_data_platform.continuous_recordings.mcap_native import decoded
 from hc_data_platform.episode_store.mcap_images import get_field
+from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
 from .holobrain_report import ReferenceConversionReport
@@ -153,8 +154,47 @@ def committed_action_labels(package, frames):
     return labels
 
 
+def replay_anchors(package, frames):
+    """Recover the selected camera exposure for each committed replay tick."""
+    anchors, selected_ticks = [], set()
+    with package.file("hc/recording/source_frames.jsonl") as path, path.open("rb") as stream:
+        for line in stream:
+            row = json.loads(line)["row"]
+            tick = row["target_time_ns"]
+            rgb = row["camera_timing"]["head"]
+            arrival, source = rgb["arrival_time_ns"], rgb["source_timestamp_ns"]
+            if type(tick) is not int or (anchors and tick <= anchors[-1][0]):
+                raise ValueError("HOLOBRAIN_REPLAY_TICK_ORDER_INVALID")
+            if type(arrival) is not int or type(source) is not int:
+                if tick in frames:
+                    raise ValueError("HOLOBRAIN_REPLAY_CAMERA_EVIDENCE_INVALID")
+                continue
+            anchors.append((tick, arrival, source))
+            if tick in frames:
+                selected_ticks.add(tick)
+    if len(selected_ticks) != len(frames):
+        raise ValueError("HOLOBRAIN_REPLAY_CAMERA_EVIDENCE_MISSING")
+    return anchors
+
+
+def rgb_candidates(db, anchors):
+    if anchors is None:
+        for stamp, data, ref in db.execute("SELECT stamp,data,ref FROM rgb ORDER BY stamp,id"):
+            yield stamp, stamp, data, ref
+        return
+    db.execute("CREATE INDEX rgb_receipt ON rgb(arrival,stamp,id)")
+    for tick, arrival, source in anchors:
+        result = db.execute(
+            "SELECT data,ref FROM rgb WHERE arrival=? AND stamp=? ORDER BY id LIMIT 1",
+            (arrival, source),
+        ).fetchone()
+        if result is None:
+            raise ValueError("HOLOBRAIN_REPLAY_CAMERA_SOURCE_MISSING")
+        yield tick, source, *result
+
+
 def synchronized(path, temporary, report, checkpoint, reference_report=None, *, joint_names=JOINT_LAYOUTS["16dof"],
-                 action_labels=None, legacy_sync=False):
+                 action_labels=None, legacy_sync=False, anchors=None):
     """Order images by acquisition time on disk; keep numeric streams in memory."""
     joint_match_ns = (20 if legacy_sync else JOINT_MATCH_MS) * 1_000_000
     action_labels = action_labels or {}
@@ -165,7 +205,7 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
     db = sqlite3.connect(str(Path(temporary) / "depth.sqlite"))
     try:
         db.execute("CREATE TABLE depth(id INTEGER PRIMARY KEY, data BLOB)")
-        db.execute("CREATE TABLE rgb(id INTEGER PRIMARY KEY, stamp INTEGER, data BLOB, ref TEXT)")
+        db.execute("CREATE TABLE rgb(id INTEGER PRIMARY KEY, arrival INTEGER, stamp INTEGER, data BLOB, ref TEXT)")
         with Path(path).open("rb") as stream:
             for ordinal, (s, c, m) in enumerate(make_reader(stream, validate_crcs=True).iter_messages(log_time_order=False)):
                 checkpoint()
@@ -182,8 +222,8 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                 stamp = capture_time(value, m)
                 ref = reference(m, stamp, ordinal)
                 if c.topic == RGB:
-                    db.execute("INSERT INTO rgb VALUES (?,?,?,?)",
-                               (ordinal, stamp, image_bytes(value, depth=False), json.dumps(ref)))
+                    db.execute("INSERT INTO rgb VALUES (?,?,?,?,?)",
+                               (ordinal, m.log_time, stamp, image_bytes(value, depth=False), json.dumps(ref)))
                 elif c.topic == DEPTH:
                     body = image_bytes(value, depth=True)
                     db.execute("INSERT INTO depth VALUES (?,?)", (len(depth_times), body))
@@ -209,15 +249,15 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
             if len(set(stamps)) != len(stamps):
                 raise ValueError(f"HOLOBRAIN_DUPLICATE_ACQUISITION_TIME: {topic}")
         report["calibration"] = {"intrinsics": parameters[PARAMETERS[0]][0], "extrinsics": parameters[PARAMETERS[1]][0]}
-        if db.execute("SELECT stamp FROM rgb GROUP BY stamp HAVING COUNT(*)>1 LIMIT 1").fetchone():
+        if anchors is None and db.execute("SELECT stamp FROM rgb GROUP BY stamp HAVING COUNT(*)>1 LIMIT 1").fetchone():
             raise ValueError(f"HOLOBRAIN_DUPLICATE_ACQUISITION_TIME: {RGB}")
-        for stamp, image, raw_ref in db.execute("SELECT stamp,data,ref FROM rgb ORDER BY stamp,id"):
+        for selected_tick, stamp, image, raw_ref in rgb_candidates(db, anchors):
             checkpoint()
             value, rgb_ref = {"data": image}, json.loads(raw_ref)
             report["candidate_frames"] += 1
             chosen = {topic: nearest_index(t, stamp, 150_000_000 if topic in HANDS else joint_match_ns) for topic, t in times.items()}
             depth = nearest_index(ordered_depth, stamp, 50_000_000)
-            label = action_labels.get(stamp) if legacy_sync or chosen[ACTION] is None else None
+            label = action_labels.get(selected_tick) if legacy_sync or chosen[ACTION] is None else None
             if label is not None:
                 del chosen[ACTION]
             if reference_report is not None:
@@ -225,7 +265,7 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                     **{topic: times[topic][index] if index is not None else None
                        for topic, index in chosen.items()},
                     DEPTH: ordered_depth[depth] if depth is not None else None,
-                }, state_label=label is not None)
+                }, state_label=label is not None, selection_time=selected_tick)
             missing = [topic for topic, index in chosen.items() if index is None] + ([DEPTH] if depth is None else [])
             if missing:
                 report["sync_drops"].append({"rgb_time_ns": stamp, "missing": missing})
@@ -249,6 +289,8 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                      "hand_state": "command_proxy", "all_modalities_min_ns": min(r["capture_time_ns"] for r in refs.values()),
                      "all_modalities_max_ns": max(r["capture_time_ns"] for r in refs.values()),
                      "image_sha256": {key: hashlib.sha256(row[key]["sensor_data"][0]).hexdigest() for key in ("head", "head_depth")}}
+            if anchors is not None:
+                trace["training_tick_ns"] = selected_tick
             yield row, trace
     finally:
         db.close()
@@ -313,9 +355,9 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
             with TemporaryDirectory(dir=root.parent) as temporary:
                 for row, trace in synchronized(
                     source["path"], temporary, report, checkpoint, reference, joint_names=joint_names,
-                    action_labels=source.get("action_labels"), legacy_sync=legacy_sync,
+                    action_labels=source.get("action_labels"), legacy_sync=legacy_sync, anchors=source.get("replay_anchors"),
                 ):
-                    stamp = trace["rgb_time_ns"]
+                    stamp = trace.get("training_tick_ns", trace["rgb_time_ns"])
                     selected = source.get("frames")
                     frame = selected.get(stamp) if selected is not None else {"task": source["task"], "segment": 0, "parent_frame_index": report["candidate_frames"] - 1}
                     if frame is None:
@@ -442,6 +484,8 @@ def write_collection(root, selections, *, storage, modalities, checkpoint=lambda
                     "audit_path": audit_path,
                     "provenance": provenance,
                     "frames": frames,
+                    "replay_anchors": replay_anchors(selected.package, frames)
+                    if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS else None,
                     "action_labels": committed_action_labels(selected.package, frames)
                     if use_committed_actions else {},
                     "identity": identity,

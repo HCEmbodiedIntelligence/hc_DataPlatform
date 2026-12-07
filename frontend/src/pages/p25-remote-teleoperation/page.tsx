@@ -59,7 +59,7 @@ function Workspace({
     null,
     {
       queryFn: ({ signal }) => onlineRobots(org, signal),
-      refetchInterval: 3000,
+      refetchInterval: robot ? false : 5_000,
       retry: false,
     },
   );

@@ -55,7 +55,7 @@ def configuration(*, camera=True):
     return cfg, output
 
 
-def source(path, layouts, *, old=False, corrupt=None, gap=False):
+def source(path, layouts, *, old=False, corrupt=None, gap=False, camera_ages_ns=None, fps=30, camera_headers=False):
     encoder = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
     image = io.BytesIO()
     Image.new("RGB",(32,24),(80,110,160)).save(image,"JPEG")
@@ -68,7 +68,7 @@ def source(path, layouts, *, old=False, corrupt=None, gap=False):
         camera = writer.register_channel("/io_teleop/camera_head/color" if old else "/observation/cameras/head/color/compressed", "cdr", writer.register_schema("sensor_msgs/CompressedImage" if old else SCHEMA.name, SCHEMA.encoding, SCHEMA.data))
         junk = writer.register_channel("/unselected/broken", "cdr", schema)
         for i, names in enumerate(layouts):
-            stamp = 10**12 + round(i * 1e9/30)
+            stamp = 10**12 + round(i * 1e9/fps)
             for channel, order in ((state, list(reversed(NAMES))), (action, list(names))):
                 values = [NAMES.index(n)+0.125 if n in NAMES else 99 for n in order]
                 obj = dict(header=dict(stamp=dict(sec=i, nanosec=123),frame_id="body"), name=order, position=values, velocity=[], effort=[v/2 for v in values])
@@ -78,7 +78,8 @@ def source(path, layouts, *, old=False, corrupt=None, gap=False):
                     if corrupt == "nan": obj["position"][0] = float("nan")
                 if not (gap and channel == action and i>0):
                     writer.add_message(channel,stamp,encoder(obj),stamp-567,i)
-            writer.add_message(camera,stamp,message(image.getvalue(),"jpeg",i).data,stamp-890,i)
+            camera_stamp = stamp if camera_ages_ns is None else stamp - camera_ages_ns[i]
+            writer.add_message(camera,camera_stamp,message(image.getvalue(),"jpeg",camera_stamp if camera_headers else i).data,camera_stamp-890,i)
             writer.add_message(junk,stamp,b"not decodable CDR",stamp,i)
         writer.finish()
     return path
@@ -146,3 +147,28 @@ def test_schema_identity_ignores_batch_rate_but_includes_missing_semantics():
     modified=output.model_dump(mode="json")
     modified["features"]["action"]["required_axes"] = NAMES
     assert format_version(modified)!=format_version(cfg.semantic_output)
+
+
+def test_camera_source_validity_uses_50ms_boundary(tmp_path):
+    cfg, output = configuration()
+    contract = output.model_dump(mode="json")
+    for field in ("observation.source_valid", "observation.source_available"):
+        contract["features"][field] = dict(
+            dtype="bool", shape=[1], names=["observation.images.head"], role="validity"
+        )
+    cfg = cfg.model_copy(update={"semantic_output": contract, "fps": 10})
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
+
+    raw = source(tmp_path / "camera.mcap", [NAMES] * 2,
+                 camera_ages_ns=[50_000_000, 50_000_001], fps=10, camera_headers=True)
+    prepare(raw, tmp_path / "out", cfg, training_alignment=LEROBOT_RECORD_REPLAY)
+    with (tmp_path / "out/sensors/robot.mcap").open("rb") as stream:
+        reader = make_reader(stream)
+        validity = [json.loads(m.data) for _, _, m in reader.iter_messages(
+            topics=[native_topic("observation.source_valid")]
+        )]
+        available = [json.loads(m.data) for _, _, m in reader.iter_messages(
+            topics=[native_topic("observation.source_available")]
+        )]
+    assert validity == [[True], [False]]
+    assert available == [[True], [True]]

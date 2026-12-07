@@ -117,7 +117,7 @@ export function QualityFields({
           </Checkbox>
         </>
       )}
-      {(["timing", "image", "point_cloud"] as const).some(
+      {(["timing", "image", "synchronization"] as const).some(
         (key) => key === group,
       ) && (
         <Collapse
@@ -125,7 +125,7 @@ export function QualityFields({
             [
               ["feature_timing", "timing", "按字段调整时间检查"],
               ["feature_images", "image", "按相机调整图像检查"],
-              ["feature_point_clouds", "point_cloud", "按字段调整点云检查"],
+              ["feature_synchronization", "synchronization", "按字段调整同步检查"],
             ] as const
           )
             .filter(([, keyGroup]) => keyGroup === group)

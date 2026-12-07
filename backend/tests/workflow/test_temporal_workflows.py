@@ -1110,11 +1110,11 @@ async def test_temporal_ingest_gates_retries_duplicate_start_and_replays() -> No
                 risk_id,
                 result_type=JobRecord,
             ).result()
-            assert risk_result.status is JobStatus.QUALITY_RISK
-            assert risk_result.result["media_state"] == "NOT_PRODUCED"
+            assert risk_result.status is JobStatus.SUCCEEDED
+            assert risk_result.result["quality_risk"] is True
             assert risk_result.result["training_eligible"] is False
             assert risk_verifier.calls == 1
-            assert risk_writers.calls == 0
+            assert risk_writers.calls == 1
             third = await launcher.start(
                 workflow_name=INGEST_ROLLOUT_WORKFLOW,
                 workflow_input=risk_input,
@@ -1124,10 +1124,10 @@ async def test_temporal_ingest_gates_retries_duplicate_start_and_replays() -> No
                 resource_id="r-risk",
             )
             assert third.job_id == risk_id
-            assert third.status is JobStatus.QUALITY_RISK
+            assert third.status is JobStatus.SUCCEEDED
             assert risk_verifier.calls == 1
             recovered_job = await launcher.get(risk_id)
-            assert recovered_job.status is JobStatus.QUALITY_RISK
+            assert recovered_job.status is JobStatus.SUCCEEDED
 
             # A human review cannot mutate the RISK result into PASS. Only a new
             # automatic QC execution may open the alignment/Lance path.

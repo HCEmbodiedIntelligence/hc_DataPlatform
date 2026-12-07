@@ -114,3 +114,53 @@ def test_old_policy_reports_and_digest_remain_unchanged():
     assert all(f.severity == FindingSeverity.WARNING for f in report.findings)
     assert conversion_window(report, 10) == (0, 20 * SECOND)
     assert report.has_valid_digest()
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_be06_qc5_enforces_active_window_timing_and_suppresses_coverage(streamed):
+    # 1.2s gap + dropped samples inside active window while boundaries stay trimmable.
+    action = tuple(
+        t for t in timestamps(3, 17)
+        if not (6 * SECOND <= t < 7200_000_000)
+    )
+    topics = {"camera": timestamps(0, 20), "action": action}
+    data = QualityInputV1(
+        rollout_id="qc5-test",
+        source_sha256="a" * 64,
+        start_ns=0,
+        end_ns=20 * SECOND,
+        topic_timestamps_ns=topics if not streamed else {},
+    )
+    profile = QualityProfileV1(
+        profile_id="qc5-test",
+        engine_version="be06-qc/5",
+        required_topics={"camera", "action"},
+        default_timing={
+            "target_frequency_hz": 10,
+            "minimum_frequency_hz_risk": 9.5,
+            "minimum_frequency_hz_reject": 7.5,
+            "maximum_gap_ns_risk": 200_000_000,
+            "maximum_gap_ns_reject": 1_000_000_000,
+            "maximum_consecutive_missing_risk": 2,
+            "maximum_consecutive_missing_reject": 10,
+        },
+        action={"minimum_observation_count_risk": 0, "minimum_observation_count_reject": 0},
+    )
+    engine = QualityEngine()
+    if not streamed:
+        eval_res = engine.evaluate_with_evidence(data, profile)
+    else:
+        observations = sorted(
+            (QualityStreamObservationV1(topic=t, timestamp_ns=s) for t, st in topics.items() for s in st),
+            key=lambda item: item.timestamp_ns,
+        )
+        eval_res = engine.evaluate_with_evidence(data, profile, observations=observations)
+    report = eval_res.report
+    assert report.status == QualityStatus.REJECT
+    by_code = {f.code: f for f in report.findings if f.topic == "action"}
+    assert by_code[QualityCode.GAP_EXCESSIVE].severity == FindingSeverity.ERROR
+    assert by_code[QualityCode.CONSECUTIVE_FRAMES_MISSING].severity == FindingSeverity.ERROR
+    assert by_code[QualityCode.FREQUENCY_LOW].severity == FindingSeverity.WARNING
+    assert QualityCode.COVERAGE_LOW not in by_code
+    assert conversion_window(report, 10) == (3 * SECOND, 17 * SECOND)
+    assert eval_res.evidence.engine_version == "be06-qc/5"

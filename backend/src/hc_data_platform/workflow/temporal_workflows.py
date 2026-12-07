@@ -532,6 +532,7 @@ class IngestRolloutWorkflow(_JobLifecycle):
                     None if frame_selection is None else frame_selection.model_dump(mode="json")
                 ),
             }
+            allow_quality_risk = workflow.patched("ingest-allow-quality-risk-v1")
             if quality.report.status is QualityStatus.REJECT:
                 return await self._finish_and_persist(
                     request,
@@ -540,15 +541,23 @@ class IngestRolloutWorkflow(_JobLifecycle):
                     error_code="QUALITY_REJECTED",
                 )
             if quality.report.status is QualityStatus.RISK:
-                return await self._finish_and_persist(
-                    request,
-                    JobStatus.QUALITY_RISK,
-                    result={
-                        **common_result,
-                        "training_eligible": False,
-                        "media_state": "NOT_PRODUCED",
-                    },
-                )
+                if not allow_quality_risk:
+                    return await self._finish_and_persist(
+                        request,
+                        JobStatus.QUALITY_RISK,
+                        result={
+                            **common_result,
+                            "training_eligible": False,
+                            "media_state": "NOT_PRODUCED",
+                        },
+                    )
+                common_result = {
+                    **common_result,
+                    "quality_risk": True,
+                    "warning_codes": sorted(
+                        {f.code.value for f in quality.report.findings if f.severity.value == "warning"}
+                    ),
+                }
 
             if aligned is None:
                 raise ApplicationError(

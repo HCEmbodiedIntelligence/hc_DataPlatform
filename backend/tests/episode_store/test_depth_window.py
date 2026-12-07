@@ -132,6 +132,42 @@ def test_missing_rgb_reference_in_raw_evidence_does_not_block_valid_cuts(tmp_pat
         feature_key="depth")
 
 
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        {"source_clock": None},
+        {"source_seq": None},
+        {"source_id": ""},
+        {"depth_scale_m_per_unit": None},
+        {"source_timestamp_ns": START},
+    ],
+)
+def test_undated_depth_requires_clock_marker_source_identity_and_units(tmp_path, corruption):
+    media = make_depth(tmp_path / "input", count=1)
+    path = media.evidence_root / "frames.parquet"
+    table = pq.read_table(path)
+    row = table.to_pylist()[0]
+    row.update(
+        source_clock="unavailable",
+        source_timestamp_ns=None,
+        time_error_ns=None,
+        time_threshold_exceeded=True,
+    )
+    schema = table.schema.append(pa.field("source_clock", pa.string()))
+
+    def validate():
+        pq.write_table(pa.Table.from_pylist([row], schema=schema), path)
+        return validate_depth(
+            media.evidence_root.parent, media.evidence_root.name, media.path,
+            media.feature, 1, 25, target_rows=iter([{"hc.timestamp_ns": START}]), feature_key="depth",
+        )
+
+    assert validate()["missing_frames"] == 0
+    row.update(corruption)
+    with pytest.raises(ValueError, match="depth source (unit/identity missing|clock conflicts)"):
+        validate()
+
+
 def test_final_episode_cannot_claim_a_null_time_even_for_missing_depth(tmp_path):
     media = make_depth(tmp_path / "input", fps=30, missing_reference=True)
     with pytest.raises(ValueError, match="temporal status"):

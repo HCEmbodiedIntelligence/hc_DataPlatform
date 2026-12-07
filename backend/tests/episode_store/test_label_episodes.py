@@ -1,6 +1,7 @@
 """Selected annotation identity defines exported episodes, not label text."""
 
 import copy
+import hashlib
 import json
 import shutil
 import zipfile
@@ -123,7 +124,7 @@ def add_committed_mcap_rows(selected, monkeypatch):
     monkeypatch.setattr(
         committed_mcap,
         "media_frames",
-        lambda package, indices, info: ((b"rgb", b"depth") for i in indices),
+        lambda package, indices, info, *, fast_png: ((b"rgb", b"depth") for _ in indices),
     )
 
 
@@ -148,9 +149,18 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
     selected = labels(tmp_path / "parent", snapshot)
     if output_format == "mcap":
         add_committed_mcap_rows(selected, monkeypatch)
-    file = SimpleNamespace(
-        object=SimpleNamespace(sha256=real["provenance"]["selected_mcap"]["sha256"])
-    )
+    upload = raw / "raw.mcap"
+    upload_bytes = upload.read_bytes()
+    real["provenance"]["source_object"] = {
+        "path": upload.name,
+        "object_key": "uploads/raw.mcap",
+        "size": len(upload_bytes),
+        "sha256": hashlib.sha256(upload_bytes).hexdigest(),
+    }
+    selected_cache.freeze_selection(real["provenance"], "selected")
+    file = selected_cache.selected_reference(real["provenance"])
+    objects = {"uploads/raw.mcap": [upload_bytes]}
+    storage = SimpleNamespace(read_chunks=objects.__getitem__)
     monkeypatch.setattr(
         native_sources, "export_source", lambda *_: (file, real["provenance"], real["audit_path"])
     )
@@ -173,7 +183,7 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
     repository = SimpleNamespace(
         phase=lambda *_: None, pin_totals=lambda *_: None, progress=lambda *_: None
     )
-    delivery = CollectionDelivery(SimpleNamespace(repository=repository, storage=None))
+    delivery = CollectionDelivery(SimpleNamespace(repository=repository, storage=storage))
     monkeypatch.setattr(delivery, "sources", lambda _: [selected])
     archive_format = get_format(output_format).archive
     plan = SimpleNamespace(
@@ -216,8 +226,9 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
         assert report["episode_count"] == 3 and report["total_frames"] == 3
     else:
         downloaded = tmp_path / "download/collection"
-        files = sorted(downloaded.glob("episode-*.mcap"))
-        assert len(files) == 3
+        files = sorted(downloaded.rglob("*.mcap"))
+        md5 = hashlib.md5(upload_bytes, usedforsecurity=False).hexdigest()
+        assert files == [downloaded / f"episode-{i:06d}" / f"raw_{md5}.mcap" for i in range(3)]
         for path, index in zip(files, (1, 2, 4), strict=True):
             with path.open("rb") as stream:
                 stamps = [m.log_time for _, _, m in make_reader(stream).iter_messages(topics=[RGB])]

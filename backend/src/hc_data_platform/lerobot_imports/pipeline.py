@@ -148,6 +148,7 @@ class LeRobotPipeline:
         cache_max_bytes: int = 5 * 1024**3,
         cache_ttl_hours: int = 24,
         cache_retention=None,
+        retain_source_cache: bool = True,
         native_schemas: NativeSchemaRegistry,
         native_catalog: NativeSampleCatalog,
         schema_builder: DatasetSchemaBuilder = build_dataset_schema,
@@ -167,6 +168,7 @@ class LeRobotPipeline:
         self.schema_builder = schema_builder
         self.staging = staging
         self.cache_root = cache_root
+        self.retain_source_cache = retain_source_cache
         self.cache = SourceCache(
             cache_root, max_bytes=cache_max_bytes, ttl_seconds=cache_ttl_hours * 3600,
             retention=cache_retention
@@ -230,6 +232,8 @@ class LeRobotPipeline:
         return hashlib.sha256(f"{raw.content_hash}:episode:{episode_index}".encode()).hexdigest()
 
     def _sibling_roots(self, raw: RawSource, episode_index: int) -> Iterator[Path]:
+        if not self.retain_source_cache:
+            return
         for distance in range(1, _SIBLING_EPISODE_SPAN + 1):
             for index in (episode_index - distance, episode_index + distance):
                 if index >= 0:
@@ -237,10 +241,26 @@ class LeRobotPipeline:
                     if root.is_dir():
                         yield root
 
-    def _localize(self, raw: RawSource, manifest: dict[str, Any], episode_index: int) -> Path:
+    @contextmanager
+    def _source_directory(self, raw, episode_index):
+        identity = self._episode_cache_key(raw, episode_index)
+        if not self.retain_source_cache:
+            identity = hashlib.sha256(("temporary:" + identity).encode()).hexdigest()
+        with self.cache.pin(identity):
+            directory = self.cache_root / identity
+            if self.retain_source_cache:
+                yield directory
+            else:
+                # Keep the existing shared-volume admission accounting, including
+                # private files of other in-flight activities under their own pin.
+                with tempfile.TemporaryDirectory(dir=directory) as temporary:
+                    yield Path(temporary)
+
+    def _localize(self, raw: RawSource, manifest: dict[str, Any], episode_index: int, *, root=None) -> Path:
         # Each episode owns a reconstructible cache entry. Concurrent episodes
         # must not evict each other's chunks or wait on one source-wide file lock.
-        root = self.cache_root / self._episode_cache_key(raw, episode_index)
+        if root is None:
+            root = self.cache_root / self._episode_cache_key(raw, episode_index)
         root.mkdir(parents=True, exist_ok=True)
         files = {item["path"]: item for item in manifest["files"]}
 
@@ -343,19 +363,19 @@ class LeRobotPipeline:
             copy(relative)
         # These are optional for plain RGB sources, mandatory for declared depth
         # in the new package path. Retain the exact bytes and validate on commit.
+        from .local_files import episode_evidence_file
+
         for relative in sorted(files):
-            if relative in {"hc/calibration.json", "hc/modalities.json"} or (
-                relative.startswith("hc/depth/")
-            ):
+            if episode_evidence_file(relative, {episode_index}):
                 copy(relative)
         return root
 
     def prepare(self, task: LeRobotEpisodeTaskV1) -> IngestRolloutWorkflowInput:
         raw = self.source(task)
         manifest, body = self._read_manifest(raw)
-        with self.cache.pin(self._episode_cache_key(raw, task.source.episode_index)):
+        with self._source_directory(raw, task.source.episode_index) as directory:
             try:
-                root = self._localize(raw, manifest, task.source.episode_index)
+                root = self._localize(raw, manifest, task.source.episode_index, root=directory)
                 return self._prepare(task, raw, body, root)
             except (ValueError, KeyError, IndexError) as exc:
                 import re
@@ -611,8 +631,8 @@ class LeRobotPipeline:
         manifest, body = self._read_manifest(raw)
         if hashlib.sha256(body).hexdigest() != source.source_sha256:
             raise ValueError("native manifest hash differs from workflow input")
-        with self.cache.pin(self._episode_cache_key(raw, source.lerobot.episode_index)):
-            root = self._localize(raw, manifest, source.lerobot.episode_index)
+        with self._source_directory(raw, source.lerobot.episode_index) as directory:
+            root = self._localize(raw, manifest, source.lerobot.episode_index, root=directory)
             with LeRobotAdapter().open_episode(
                 root,
                 source.lerobot,

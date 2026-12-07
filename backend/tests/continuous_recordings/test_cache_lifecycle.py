@@ -79,3 +79,40 @@ def test_failed_cache_expiry_preserves_original_and_recent_failures():
     lifecycle.retire_failed(("o", "p", "r"))
     assert store.objects == {"raw/original": b"original"}
     assert len(audits) == 1 and audits[0].details["reclaimed_bytes"] == 6
+
+
+def test_retire_failed_pushes_cutoff_to_sql_and_does_not_log_for_recent_rows(caplog) -> None:
+    import logging
+    from contextlib import contextmanager
+
+    from hc_data_platform.continuous_recordings.cache_lifecycle import ProcessingCacheLifecycle
+    from hc_data_platform.object_storage.memory import InMemoryObjectStorage
+
+    now = datetime(2026, 11, 5, tzinfo=timezone.utc)
+    seen_queries = []
+
+    def execute(sql, params):
+        seen_queries.append((sql, params))
+        if "SELECT processing_id" in sql:
+            return SimpleNamespace(fetchall=lambda: [("b" * 64,)])
+        if "pg_try" in sql:
+            return SimpleNamespace(fetchone=lambda: (True,))
+        if "SELECT updated_at" in sql:
+            # Simulate a row that became recent before lock acquisition.
+            return SimpleNamespace(fetchone=lambda: (now - timedelta(days=2), {}))
+        return SimpleNamespace(fetchone=lambda: None)
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(execute=execute)
+
+    repository = SimpleNamespace(all_policies=lambda **kw: [policy(7)], append_audit=lambda *a: None)
+    lifecycle = ProcessingCacheLifecycle(connections, InMemoryObjectStorage(), repository, clock=lambda: now)
+    with caplog.at_level(logging.INFO):
+        lifecycle.retire_failed(("o", "p", "r"))
+
+    select_sql, select_params = next((s, p) for s, p in seen_queries if "SELECT processing_id" in s)
+    assert "updated_at <= %s" in select_sql
+    assert "LIMIT 50" in select_sql
+    assert select_params == ("o", "p", "r", now - timedelta(days=7))
+    assert not caplog.records

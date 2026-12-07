@@ -13,6 +13,10 @@ from .models import (
 )
 
 BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/3"
+ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/5"
+BOUNDARY_ENGINE_VERSIONS = frozenset(
+    {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4", ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION}
+)
 BOUNDARY_CODES = frozenset({QualityCode.LEADING_IDLE, QualityCode.TRAILING_IDLE})
 _SECOND = 1_000_000_000
 
@@ -26,10 +30,12 @@ def active_topic_timing(
     metrics: TopicTimingMetricsV1,
     findings: list[QcFinding],
     required: bool,
+    strict_thresholds: bool = False,
 ) -> tuple[TopicTimingMetricsV1, list[QcFinding]]:
     """Consume sorted unique timestamps once; retain every significant interior gap."""
     first = previous = None
     maximum_gap = maximum_missing = 0
+    gap_start = gap_end = data.start_ns
     result = [
         f
         for f in findings
@@ -50,11 +56,28 @@ def active_topic_timing(
     for stamp in timestamps:
         if first is None:
             first = stamp
+            gap_start = gap_end = stamp
         if previous is not None:
-            maximum_gap = max(maximum_gap, stamp - previous)
+            interval = stamp - previous
+            if interval > maximum_gap:
+                maximum_gap = interval
+                gap_start, gap_end = previous, stamp
             missing = max(0, slot(stamp) - slot(previous) - 1)
             maximum_missing = max(maximum_missing, missing)
-            if missing > thresholds.maximum_consecutive_missing_risk:
+            if strict_thresholds and missing > thresholds.maximum_consecutive_missing_reject:
+                result.append(
+                    QcFinding(
+                        code=QualityCode.CONSECUTIVE_FRAMES_MISSING,
+                        severity=FindingSeverity.ERROR,
+                        message="interior missing samples exceed the profile reject limit",
+                        topic=topic,
+                        start_ns=previous,
+                        end_ns=stamp,
+                        observed=missing,
+                        threshold=thresholds.maximum_consecutive_missing_reject,
+                    )
+                )
+            elif missing > thresholds.maximum_consecutive_missing_risk:
                 result.append(
                     QcFinding(
                         code=QualityCode.CONSECUTIVE_FRAMES_MISSING,
@@ -97,7 +120,47 @@ def active_topic_timing(
     duration = coverage_end - first
     frequency = metrics.unique_frame_count * _SECOND / duration
     expected = max(1, (duration * hz + _SECOND - 1) // _SECOND)
-    if frequency < thresholds.minimum_frequency_hz_risk:
+    if strict_thresholds:
+        if maximum_gap > thresholds.maximum_gap_ns_reject:
+            result.append(
+                QcFinding(
+                    code=QualityCode.GAP_EXCESSIVE,
+                    severity=FindingSeverity.ERROR,
+                    message="maximum active-window topic gap exceeds the profile reject limit",
+                    topic=topic,
+                    start_ns=gap_start,
+                    end_ns=gap_end,
+                    observed=maximum_gap,
+                    threshold=thresholds.maximum_gap_ns_reject,
+                )
+            )
+        elif maximum_gap > thresholds.maximum_gap_ns_risk:
+            result.append(
+                QcFinding(
+                    code=QualityCode.GAP_EXCESSIVE,
+                    severity=FindingSeverity.WARNING,
+                    message="maximum active-window topic gap exceeds the profile limit",
+                    topic=topic,
+                    start_ns=gap_start,
+                    end_ns=gap_end,
+                    observed=maximum_gap,
+                    threshold=thresholds.maximum_gap_ns_risk,
+                )
+            )
+    if strict_thresholds and frequency < thresholds.minimum_frequency_hz_reject:
+        result.append(
+            QcFinding(
+                code=QualityCode.FREQUENCY_LOW,
+                severity=FindingSeverity.ERROR,
+                message="topic frequency inside its active window is below the profile reject limit",
+                topic=topic,
+                start_ns=first,
+                end_ns=coverage_end,
+                observed=round(frequency, 9),
+                threshold=thresholds.minimum_frequency_hz_reject,
+            )
+        )
+    elif frequency < thresholds.minimum_frequency_hz_risk:
         result.append(
             QcFinding(
                 code=QualityCode.FREQUENCY_LOW,
@@ -132,7 +195,7 @@ def common_window(start_ns: int, end_ns: int, findings: Iterable[QcFinding]) -> 
 
 def conversion_window(report: QcReportV1, frequency_hz: int) -> tuple[int, int]:
     """Keep the original grid phase while starting derived step/frame indices at zero."""
-    if report.engine_version not in {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4"}:
+    if report.engine_version not in BOUNDARY_ENGINE_VERSIONS:
         return report.start_ns, report.end_ns
     start, end = common_window(report.start_ns, report.end_ns, report.findings)
     first_step = ((start - report.start_ns) * frequency_hz + _SECOND - 1) // _SECOND

@@ -120,7 +120,7 @@ def prepared(selection, parent_directory, checkpoint, *, compact_invalid=False):
         yield LocalDerivative(root, selection.package, manifest)
 
 
-def selected_info(package, modalities):
+def selected_info(package, modalities, *, preserve_committed=False, strip_hc_columns=False):
     info = copy.deepcopy(package.document("meta/info.json"))
     if info["codebase_version"] != "v3.0" or info["total_episodes"] != 1:
         raise CollectionIncompatible("independent LeRobot v3 package layout")
@@ -132,10 +132,12 @@ def selected_info(package, modalities):
     excluded_columns = {
         key
         for key in info["features"]
-        if key in excluded or any(key.startswith("hc.") and key.endswith("." + d) for d in excluded)
+        if key in excluded
+        or any(key.startswith("hc.") and key.endswith("." + d) for d in excluded)
+        or (strip_hc_columns and key.startswith("hc."))
     }
     declaration = info.get("hc.capture_contract", {}).get("features")
-    if declaration:
+    if declaration and not preserve_committed:
         bookkeeping = {"index", "frame_index", "episode_index", "task_index", "timestamp",
                        "hc.timestamp_ns", "hc.sample_valid", "hc.action_source_origins",
                        "subtask_index", "hc.annotation.excluded"}
@@ -190,9 +192,9 @@ def differing_field(left, right, path):
     return path
 
 
-def preflight(selections, modalities, *, processor_version=None):
-    if modalities not in {"rgb", "rgbd"} or not 1 <= len(selections) <= 100:
-        raise ValueError("collection requires 1..100 Episodes and explicit rgb/rgbd selection")
+def preflight(selections, modalities, *, processor_version=None, preserve_committed=False, strip_hc_columns=False):
+    if modalities not in {"rgb", "rgbd"} or not 1 <= len(selections) <= 10000:
+        raise ValueError("collection requires 1..10000 Episodes and explicit rgb/rgbd selection")
     sources = sorted(selections, key=lambda s: s.package.receipt.data.data_version_id)
     data = [s.package.receipt.data for s in sources]
     if len({d.identity.scope for d in data}) != 1:
@@ -203,12 +205,12 @@ def preflight(selections, modalities, *, processor_version=None):
         raise ValueError("unsupported collection processor")
     for selection in sources:
         assert_scope(selection.package.receipt.data.identity)
-    selected = [selected_info(s.package, modalities) for s in sources]
+    selected = [selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns) for s in sources]
     infos = [item[0] for item in selected]
     selected_capture = all(info.get("hc.capture_contract", {}).get("algorithm") == "capture-structure/v3" for info in infos)
     if processor_version == LEGACY_SELECTED_PROCESSOR and not selected_capture:
         raise CollectionIncompatible("normalized capture contract")
-    if processor_version is None:
+    if processor_version is None and (not preserve_committed or any(s.annotation_file is not None for s in sources)):
         needs_selection = selected_capture or any(s.annotation_file is not None for s in sources)
         if not needs_selection:
             for source in sources:
@@ -293,7 +295,7 @@ def pooled_stats(items):
 
 
 def write_collection(
-    root, selections, *, modalities, checkpoint=lambda: None, processor_version=None
+    root, selections, *, modalities, checkpoint=lambda: None, processor_version=None, preserve_committed=False, strip_hc_columns=False
 ):
     """Rebuild indexes, task/subtask tables, metadata, moments and media offsets.
 
@@ -301,14 +303,16 @@ def write_collection(
     collection assembly. Legacy frozen plans retain their original behavior.
     """
     sources, tasks, metadata = preflight(
-        selections, modalities, processor_version=processor_version
+        selections, modalities, processor_version=processor_version, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns
     )
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
     info = metadata.info
     annotated = any(s.annotation_file is not None for s in sources)
     if annotated:
-        info["features"].update(ANNOTATION_FEATURES)
+        info["features"].update(
+            {k: v for k, v in ANNOTATION_FEATURES.items() if not (strip_hc_columns and k.startswith("hc."))}
+        )
     numeric = {
         k: Moments() for k, v in info["features"].items() if v["dtype"] not in {"video", "string"}
     }
@@ -362,6 +366,8 @@ def write_collection(
                     mapping,
                     annotated,
                     checkpoint,
+                    preserve_committed,
+                    strip_hc_columns,
                 )
                 calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
                 if selection.camera_calibration is not None:
@@ -395,11 +401,20 @@ def write_collection(
             "splits": {"train": f"0:{len(episodes)}"},
             "data_path": DATA_TEMPLATE,
             "video_path": VIDEO_PATH if videos else None,
-            "hc.package_version": metadata.processor_version,
-            "hc.collection": "hc/collection.json",
+            **(
+                {}
+                if strip_hc_columns
+                else {
+                    "hc.package_version": metadata.processor_version,
+                    "hc.collection": "hc/collection.json",
+                    "hc.camera_calibration": "meta/camera_calibration.json",
+                }
+            ),
         }
     )
-    info["hc.camera_calibration"] = "meta/camera_calibration.json"
+    if strip_hc_columns:
+        for hc_key in [k for k in info if k.startswith("hc.")]:
+            info.pop(hc_key, None)
     write_json(
         root,
         "meta/camera_calibration.json",
@@ -505,10 +520,12 @@ def write_member(
     mapping,
     annotated,
     checkpoint,
+    preserve_committed,
+    strip_hc_columns=False,
 ):
     parent = selection.package
     data = parent.receipt.data
-    source_info, depth, excluded_columns = selected_info(parent, modalities)
+    source_info, depth, excluded_columns = selected_info(parent, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
     excluded = depth if modalities == "rgb" else set()
     attachment = f"hc/episodes/{index:06d}"
     local_info = view.document("meta/info.json")
@@ -553,13 +570,14 @@ def write_member(
         parquet = pq.ParquetFile(path)
         schema = pa.schema([f for f in parquet.schema_arrow if f.name not in excluded_columns])
         if annotated and selection.annotation_file is None:
-            schema = schema.append(pa.field("subtask_index", pa.int64())).append(
-                pa.field("hc.annotation.excluded", pa.bool_())
-            )
+            schema = schema.append(pa.field("subtask_index", pa.int64()))
+            if not strip_hc_columns:
+                schema = schema.append(pa.field("hc.annotation.excluded", pa.bool_()))
         with pq.ParquetWriter(destination, schema) as output:
             for batch in parquet.iter_batches(batch_size=1024):
                 checkpoint()
-                table = pa.Table.from_batches([batch]).select(
+                raw_table = pa.Table.from_batches([batch])
+                table = raw_table.select(
                     schema.names
                     if not (annotated and selection.annotation_file is None)
                     else [n for n in schema.names if n not in ANNOTATION_FEATURES]
@@ -586,7 +604,7 @@ def write_member(
                     replacements["subtask_index"] = [
                         s + subtask_offset if s >= 0 else -1 for s in original
                     ]
-                    if "hc.annotation.excluded" not in table.column_names:
+                    if not strip_hc_columns and "hc.annotation.excluded" not in table.column_names:
                         replacements["hc.annotation.excluded"] = [False] * len(batch)
                 for key, values in replacements.items():
                     values = pa.array(values, type=schema.field(key).type)
@@ -599,11 +617,11 @@ def write_member(
                 for key in numeric:
                     values = table[key].to_pylist()
                     validity = "hc.valid." + key
-                    if validity in table.column_names:
+                    if validity in raw_table.column_names:
                         values = [
                             value
                             for value, valid in zip(
-                                values, table[validity].to_pylist(), strict=True
+                                values, raw_table[validity].to_pylist(), strict=True
                             )
                             if valid
                         ]
@@ -618,7 +636,7 @@ def write_member(
                             table["frame_index"],
                             pa.array([data.data_version_id] * len(batch)),
                             pa.array([view.frames[n][1]["parent_frame_index"] for n in frames], type=pa.int64()) if hasattr(view, "frames") else table["frame_index"],
-                            pa.array([view.frames[n][0] for n in frames], type=pa.int64()) if hasattr(view, "frames") else table["hc.timestamp_ns"],
+                            pa.array([view.frames[n][0] for n in frames], type=pa.int64()) if hasattr(view, "frames") else raw_table["hc.timestamp_ns"],
                         ],
                         schema=mapping.schema,
                     )

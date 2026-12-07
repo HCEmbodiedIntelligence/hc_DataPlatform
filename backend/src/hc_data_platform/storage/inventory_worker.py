@@ -56,11 +56,9 @@ class StorageInventoryRuntime:
 
 def local_inventory_scopes(postgres_dsn: str) -> tuple[str, ...]:
     """Discover persisted storage scopes only for the explicit local profile."""
-    import psycopg
+    from hc_data_platform.core.dbapi import pooled_psycopg_connect
 
-    from hc_data_platform.core.dbapi import normalize_postgres_dsn
-
-    with psycopg.connect(normalize_postgres_dsn(postgres_dsn)) as connection:
+    with pooled_psycopg_connect(postgres_dsn) as connection:
         rows = connection.execute(
             """
             SELECT DISTINCT s.organization_id, s.project_id, s.region_code

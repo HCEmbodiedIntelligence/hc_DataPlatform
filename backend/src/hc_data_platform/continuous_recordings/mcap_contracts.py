@@ -163,6 +163,10 @@ class McapDraftConfig(BaseModel):
     collection_mode: Literal["RGB", "JOINT_ONLY"] = "RGB"
     time_source: Literal["RGB_LOG_TIME", "STATE_LOG_TIME"] = "RGB_LOG_TIME"
     cameras: tuple[CameraMapping, ...] = ()
+    # Omitted in historical snapshots; replay receipts freeze the effective policy.
+    camera_quality_policy: Literal["source-age-strict/1", "lerobot-cache/1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     depth_unit_evidence: str | None = Field(default=None, max_length=2048)
     # Discovery provides candidates only; role assignments are explicit.
     state_topic: str | None = None

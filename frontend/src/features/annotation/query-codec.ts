@@ -5,7 +5,11 @@ export type AnnotationQueue = "assigned_to_me" | "claimable";
 export type AnnotationQueueSort =
   | "priority_desc"
   | "due_at_asc"
-  | "updated_at_desc";
+  | "updated_at_desc"
+  | "updated_at_asc"
+  | "uploaded_at_desc"
+  | "uploaded_at_asc"
+  | "task_episode";
 export type AnnotationQueueStage =
   | "DRAFT"
   | "SUBMITTED"
@@ -15,10 +19,14 @@ export type AnnotationQueueStage =
 
 export interface AnnotationQueueSearch {
   readonly timeRange?: TimeRange;
+  readonly uploadRange?: TimeRange;
+  readonly batchNumbers?: readonly number[];
+  readonly uploadDays?: readonly string[];
   readonly queue: AnnotationQueue;
   readonly stage: AnnotationQueueStage;
   readonly states: readonly AnnotationTaskDisplayState[];
   readonly datasetId?: string;
+  readonly collectionTaskId?: string;
   readonly schemaVersionId?: string;
   readonly assigneeId?: string;
   readonly q?: string;
@@ -43,6 +51,10 @@ const sortValues = new Set<AnnotationQueueSort>([
   "priority_desc",
   "due_at_asc",
   "updated_at_desc",
+  "updated_at_asc",
+  "uploaded_at_desc",
+  "uploaded_at_asc",
+  "task_episode",
 ]);
 const stageValues = new Set<AnnotationQueueStage>([
   "DRAFT",
@@ -124,6 +136,14 @@ export const annotationQueueQueryCodec = {
     const queueValue = params.get("queue") as AnnotationQueue | null;
     const sortValue = params.get("sort") as AnnotationQueueSort | null;
     const stageValue = params.get("stage") as AnnotationQueueStage | null;
+    const batchNumbers = [...new Set(params.getAll("batch")
+      .filter(value => /^[1-9]\d*$/.test(value))
+      .map(Number).filter(Number.isSafeInteger))];
+    const uploadDays = [...new Set(params.getAll("uploadDay").filter(value => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const day = new Date(value);
+      return Number.isFinite(day.getTime()) && day.toISOString().startsWith(value);
+    }))];
     const limitValue = Number(params.get("limit"));
     const pageValue = Number(params.get("page"));
     const after = normalizedText(params.get("after"), 1024);
@@ -142,6 +162,10 @@ export const annotationQueueQueryCodec = {
       stage:
         stageValue && stageValues.has(stageValue) ? stageValue : defaultStage,
       states,
+      batchNumbers,
+      uploadDays,
+      collectionTaskId: normalizedText(params.get("collectionTaskId"), 128),
+      uploadRange: readTimeRange(params.get("uploadedFrom"), params.get("uploadedTo")),
       timeRange: readTimeRange(params.get("from"), params.get("to")),
       ...(normalizedText(params.get("datasetId"), 128)
         ? { datasetId: normalizedText(params.get("datasetId"), 128)! }
@@ -161,7 +185,7 @@ export const annotationQueueQueryCodec = {
         ? { q: normalizedText(params.get("q"))! }
         : {}),
       sort:
-        sortValue && sortValues.has(sortValue) ? sortValue : "priority_desc",
+        sortValue && sortValues.has(sortValue) ? sortValue : "uploaded_at_desc",
       ...(after && !before ? { after } : {}),
       ...(before && !after ? { before } : {}),
       page: Number.isSafeInteger(pageValue) && pageValue > 0 ? pageValue : 1,
@@ -174,7 +198,14 @@ export const annotationQueueQueryCodec = {
     if (search.stage !== "DRAFT") params.set("stage", search.stage);
     if (search.states.length)
       params.set("state", [...search.states].sort().join(","));
+    for (const number of search.batchNumbers ?? []) params.append("batch", String(number));
+    for (const day of search.uploadDays ?? []) params.append("uploadDay", day);
+    if (search.collectionTaskId) params.set("collectionTaskId", search.collectionTaskId);
     if (search.datasetId) params.set("datasetId", search.datasetId);
+    if (search.uploadRange) {
+      params.set("uploadedFrom", search.uploadRange.from);
+      params.set("uploadedTo", search.uploadRange.to);
+    }
     if (search.timeRange) {
       params.set("from", search.timeRange.from);
       params.set("to", search.timeRange.to);
@@ -184,7 +215,7 @@ export const annotationQueueQueryCodec = {
     if (search.assigneeId) params.set("assigneeId", search.assigneeId);
     if (search.q)
       params.set("q", search.q.normalize("NFC").trim().slice(0, 100));
-    if (search.sort !== "priority_desc") params.set("sort", search.sort);
+    if (search.sort !== "uploaded_at_desc") params.set("sort", search.sort);
     if (search.after) params.set("after", search.after);
     else if (search.before) params.set("before", search.before);
     if (search.page > 1) params.set("page", String(search.page));

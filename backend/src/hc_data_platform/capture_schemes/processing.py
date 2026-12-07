@@ -166,6 +166,8 @@ def validate_lerobot(root: Path, index: int, output: OutputContract, adapter: Do
     comparison = compare_lerobot(output, adapter, info)
     if comparison["differences"]:
         reject("CAPTURE_STRUCTURE_MISMATCH", "实际数据与采集方案不一致", **comparison)
+    if output.algorithm == "capture-structure/v3":
+        comparison["normalization_evidence"] = normalized_lerobot_evidence(root, index, info, output)
     _, _, episode = read_episode(
         root,
         index,
@@ -173,6 +175,57 @@ def validate_lerobot(root: Path, index: int, output: OutputContract, adapter: Do
         capture_snapshot={"output": output.model_dump(mode="json"), "effective_adapter": adapter},
     )
     return {**comparison, "frame_count": episode.frame_count, "frequency_hz": episode.fps}
+
+
+def normalized_lerobot_evidence(root: Path, index: int, info: Document, output: OutputContract) -> Document:
+    """Check the producer's selection receipt for already normalized, aligned values."""
+    from hc_data_platform.alignment.timing import JOINT_MATCH_MS
+    from hc_data_platform.lerobot_imports.local_files import episode_evidence_prefix
+
+    from .schema import structure_contract
+
+    attachment = episode_evidence_prefix(root, index)
+    path = root / attachment / "hc/source.json"
+    if not path.is_file() or (not attachment and info.get("total_episodes") != 1):
+        reject("CAPTURE_STRUCTURE_MISMATCH", "HC TJ 的 LeRobot 输入需要该 Episode 的归一化来源记录")
+    source = json.loads(path.read_bytes())
+    provenance = source.get("mcap") if isinstance(source, dict) else None
+    if not isinstance(provenance, dict):
+        reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 缺少关节归一化来源记录")
+    selected, cfg = provenance.get("selected_mcap"), provenance.get("config")
+    if not isinstance(selected, dict) or not isinstance(cfg, dict):
+        reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 的归一化配置或来源记录不完整")
+    declared = OutputContract.model_validate(info.get("hc.capture_contract")).model_dump(mode="json")
+    wanted = output.model_dump(mode="json")
+    declared_policy = wanted["normalization"]
+    # New derivations upgrade the historical HC TJ fallback window. Keep both
+    # the original declaration and the measured effective policy in evidence.
+    current_policy = {**declared_policy, "waist_fallback_ms": JOINT_MATCH_MS}
+    effective_policy = cfg.get("normalization")
+    if (
+        selected.get("format") != "hc-selected-mcap/2"
+        or provenance.get("clock") != "ros_header_stamp"
+        or structure_contract(declared) != structure_contract(wanted)
+        or effective_policy not in (declared_policy, current_policy)
+        or not isinstance(selected.get("normalization"), dict)
+        or selected["normalization"].get("policy") != effective_policy
+        or cfg.get("time_source") != output.time_source
+    ):
+        reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 的关节归一化或采集时钟证据与方案不符")
+    topics = cfg.get("metadata_sources", {})
+    counts = selected.get("message_counts", {})
+    if not isinstance(topics, dict) or not isinstance(counts, dict):
+        reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 的采集话题记录无效")
+    for field in output.metadata_features:
+        topic = topics.get(field)
+        if not isinstance(topic, str) or type(counts.get(topic)) is not int or counts[topic] < 1:
+            reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 缺少方案要求的标定或外参话题采集记录", field=field)
+    return {
+        "source_document_sha256": digest(source),
+        "policy": cfg["normalization"],
+        "clock": provenance["clock"],
+        "metadata_message_counts": {field: counts[topics[field]] for field in output.metadata_features},
+    }
 
 
 def validate_mcap_output(output: OutputContract, config: Any, provenance: Document) -> Document:

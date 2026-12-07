@@ -116,14 +116,11 @@ def localize(
         required.update(required_episode_files(info, row))
     for relative in sorted(required):
         copy(relative)
+    from hc_data_platform.lerobot_imports.local_files import episode_evidence_file
+
+    indexes = set(indices)
     for relative in files:
-        if relative in {
-            "capture-context.json",
-            "export-complete.json",
-            "source_mapping.jsonl",
-            "hc/calibration.json",
-            "hc/modalities.json",
-        } or relative.startswith("hc/depth/"):
+        if relative in {"capture-context.json", "export-complete.json", "source_mapping.jsonl"} or episode_evidence_file(relative, indexes):
             copy(relative)
     return indices, root / "meta/info.json"
 
@@ -174,7 +171,7 @@ def validate_sample(
                 if session.get("schema_version") == "hc-topic-video/v1":
                     from hc_data_platform.continuous_recordings.topic_video import restore
 
-                    path = restore(root, workspace / "restored.mcap")
+                    path = restore(root, workspace / "restored.mcap", normalized=bool(adapter["configuration"].get("normalization")))
                     frequency = document["output"].get("frequency_hz") or adapter[
                         "configuration"
                     ].get("fps")
@@ -187,6 +184,9 @@ def validate_sample(
                         )["configuration"]
                     )
                     _, decoded = prepare(path, workspace / "decoded", cfg, preserve_source=True)
+                    from hc_data_platform.continuous_recordings.takeovers import add_bundle_takeovers
+
+                    add_bundle_takeovers(root, cfg.postprocessing_rules, decoded)
                     evidence.update(
                         validate_mcap_output(
                             OutputContract.model_validate(resolved["output"]), cfg, decoded

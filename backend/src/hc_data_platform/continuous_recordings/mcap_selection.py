@@ -84,7 +84,7 @@ def joint_values(value, selected, required, *, topic, stamp, nan_as_missing=(), 
     return {n: float(positions[indices[n]]) for n in selected if positions and n in indices and n not in ignored}
 
 
-def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=None, source_inventory=None, source_sha256=None, legacy_tail=False):
+def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=None, source_inventory=None, source_sha256=None, legacy_tail=False, preserve_depth_profiles=False, record_replay=False):
     """Validate the full container, decode only selected fields, preserve all three clocks."""
     from .mcap_contracts import HAND_COMMAND_FEATURES
     if metadata_output is None:
@@ -127,6 +127,11 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
 
         required_topics = selected_topics(cfg) if cfg.normalization else {cfg.state_topic, cfg.action_topic}
         absent = required_topics - set(sources.values())
+        if record_replay:
+            optional = {c.topic for c in cfg.cameras if not c.required}
+            optional.update(m.topic for key, m in cfg.numeric_sources.items()
+                            if not cfg.semantic_output["features"][key].get("required", True))
+            absent -= optional - {cfg.primary_camera, cfg.state_topic, cfg.action_topic}
         if (
             cfg.action_topic in absent
             and cfg.postprocessing_rules
@@ -301,7 +306,10 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
             if schema.id not in schemas:
                 schemas[schema.id] = writer.register_schema(kind, schema.encoding, schema.data)
             if channel.id not in channels:
-                channels[channel.id] = writer.register_channel(topic, channel.message_encoding, schemas[schema.id])
+                metadata = {}
+                if preserve_depth_profiles and "hc.depth_source" in channel.metadata:
+                    metadata["hc.depth_source"] = channel.metadata["hc.depth_source"]
+                channels[channel.id] = writer.register_channel(topic, channel.message_encoding, schemas[schema.id], metadata)
             writer.add_message(channels[channel.id], message.log_time, data, message.publish_time, message.sequence)
             counts[topic] += 1
             if topic != cfg.state_topic:
@@ -378,6 +386,8 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
         audit_path.write_bytes(canonical({**normalization, "messages": audit, "dropped": dropped}))
         normalization["audit"] = {"path": "source/normalization.json", "sha256": sha(audit_path)}
     return {
+        **({"preserve_depth_profiles": True} if preserve_depth_profiles else {}),
+        **({"record_replay": True} if record_replay else {}),
         "format": "hc-selected-mcap/2" if cfg.normalization else "hc-selected-mcap/1", "path": "source/selected.mcap",
         "sha256": sha(target), "size_bytes": Path(target).stat().st_size,
         "source_sha256": source_sha256 or sha(path), "source_size_bytes": Path(path).stat().st_size,

@@ -84,10 +84,10 @@ class PostgresPlatformTaskLeaseRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> DbApiConnection:
-            import psycopg
             from psycopg.rows import dict_row
+            from hc_data_platform.core.dbapi import pooled_psycopg_connect
 
-            return psycopg.connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
 
         return cls(connect)
 

@@ -131,6 +131,9 @@ def read_episode(
     data_file = local_file(root, relative)
     table = pq.read_table(data_file, filters=[("episode_index", "=", index)])
     sources = (capture_snapshot or {}).get("effective_adapter", {}).get("feature_sources", {})
+    normalized = (capture_snapshot or {}).get("output", {}).get("algorithm") == "capture-structure/v3"
+    if normalized:
+        sources = {**sources, "source.timestamp_ns": "hc.timestamp_ns"}
     source_features = dict(source_info["features"])
     for name, feature in (capture_snapshot or {}).get("output", {}).get("features", {}).items():
         original_name = sources.get(name, name)
@@ -184,19 +187,27 @@ def read_episode(
         ):
             raise ValueError(f"LEROBOT_VECTOR_TYPE: {key} must contain float32 values")
     rows = table.to_pylist()
+    if normalized:
+        stamps = table["source.timestamp_ns"].to_pylist() if "source.timestamp_ns" in table.column_names else []
+        if not stamps or stamps[0] <= 0 or any(a >= b for a, b in zip(stamps, stamps[1:])):
+            raise ValueError("LEROBOT_SOURCE_TIMESTAMP: normalized input requires ordered acquisition timestamps")
     if not set(profile.extra_features).issubset(table.column_names):
         raise ValueError("LEROBOT_COLUMN_MISSING: declared source features absent from Parquet")
     count, fps = metadata["length"], float(info["fps"])
     if len(rows) != count:
         raise ValueError("LEROBOT_FRAME_COUNT: metadata differs from rows")
     vectors: dict[str, list[tuple[float, ...]]] = {"observation.state": [], "action": []}
+    single_precision_time = table.schema.field("timestamp").type == pa.float32()
     for frame, row in enumerate(rows):
+        expected_time = frame / fps
+        if single_precision_time:
+            expected_time = struct.unpack("f", struct.pack("f", expected_time))[0]
         if (
             row["frame_index"] != frame
             or row["index"] != metadata["dataset_from_index"] + frame
             or not isinstance(row["timestamp"], (int, float))
             or not math.isfinite(row["timestamp"])
-            or abs(row["timestamp"] - struct.unpack("f", struct.pack("f", frame / fps))[0]) > 1e-7
+            or abs(row["timestamp"] - expected_time) > 1e-7
         ):
             raise ValueError("LEROBOT_TIME_GRID: rows must preserve the declared fixed grid")
         for key, names in (
@@ -251,7 +262,7 @@ def read_episode(
         ):
             raise ValueError("LEROBOT_VIDEO_RANGE: video duration differs from episode")
         video = g1.VideoSlice(local_file(root, relative_video), relative_video, start, end)
-        validate_video(video, info["features"][camera.feature_key], count, fps)
+        validate_video(video, info["features"][camera.feature_key], count, fps, whole_file=normalized)
         videos[camera.feature_key] = video
     layout = g1.SourceLayout(info, metadata, data_file, relative, videos)
     episode = GenericEpisode(
@@ -273,15 +284,15 @@ def read_episode(
     return profile, layout, episode
 
 
-def validate_video(video: Any, feature: dict[str, Any], count: int, fps: float) -> None:
+def validate_video(video: Any, feature: dict[str, Any], count: int, fps: float, *, whole_file=False) -> None:
     # Decode the declared slice, including PTS, rather than trusting MP4 header counts.
     try:
-        _validate_video(video, feature, count, fps)
+        _validate_video(video, feature, count, fps, whole_file=whole_file)
     except (subprocess.SubprocessError, KeyError, TypeError) as exc:
         raise ValueError("LEROBOT_VIDEO_DECODE: cannot decode the declared video slice") from exc
 
 
-def _validate_video(video: Any, feature: dict[str, Any], count: int, fps: float) -> None:
+def _validate_video(video: Any, feature: dict[str, Any], count: int, fps: float, *, whole_file=False) -> None:
     result = subprocess.run(
         [
             "ffprobe",
@@ -289,8 +300,7 @@ def _validate_video(video: Any, feature: dict[str, Any], count: int, fps: float)
             "error",
             "-select_streams",
             "v:0",
-            "-read_intervals",
-            f"{video.from_timestamp}%{video.to_timestamp + 1.0}",
+            *([] if whole_file else ["-read_intervals", f"{video.from_timestamp}%{video.to_timestamp + 1.0}"]),
             "-show_frames",
             "-show_streams",
             "-show_entries",
@@ -306,6 +316,8 @@ def _validate_video(video: Any, feature: dict[str, Any], count: int, fps: float)
     probe = json.loads(result.stdout)
     if result.stderr.strip():
         raise ValueError("LEROBOT_VIDEO_DECODE: decoder reported invalid media")
+    if whole_file and (video.from_timestamp != 0 or len(probe.get("frames", [])) != count):
+        raise ValueError("LEROBOT_VIDEO_WINDOW_REQUIRED: normalized Episode needs its complete independent video")
     stream = probe["streams"][0]
     actual_info = {
         "video.codec": stream["codec_name"],

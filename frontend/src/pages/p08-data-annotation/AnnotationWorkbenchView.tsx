@@ -1,3 +1,4 @@
+import type { AnnotationQueueSearch } from "../../features/annotation/query-codec";
 import { Space } from "antd";
 import {
   ResourceLabel,
@@ -119,6 +120,7 @@ export interface AnnotationWorkbenchPermissions {
 }
 
 export interface AnnotationWorkbenchViewProps {
+  readonly queueContext?: AnnotationQueueSearch;
   readonly episodeOutcome?: "success" | "fail";
   readonly onEpisodeOutcomeChange?: (value: "success" | "fail") => void;
   readonly bundle: RuntimeAnnotationBundle;
@@ -3183,6 +3185,7 @@ export function AnnotationWorkbenchView(
       {props.onSelectTask && (
         <AnnotationNavigator
           task={props.bundle.task}
+          queueContext={props.queueContext}
           tasks={props.bundle.tasks}
           items={adapter.collectionItems}
           mode={props.mode}

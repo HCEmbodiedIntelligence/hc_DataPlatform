@@ -15,6 +15,7 @@ from hc_data_platform.episode_store.collection_export import DATA_TEMPLATE
 from .capture_plan import LEROBOT_GENERATED_FEATURES, validate_lerobot_info
 from .features import features_for
 from .inputs import Progress
+from .recording_time import CAMERA_MAX_AGE_NS
 from .reference import encode_episode_mp4, prepare_mcap
 from .training_stats import DEFAULT_QUANTILES, aggregate_stats, compute_episode_stats
 
@@ -380,6 +381,7 @@ def prepared(
     record_hands=None,
     *,
     logical_grip_targets=True,
+    camera_max_age_ns=CAMERA_MAX_AGE_NS,
 ):
     if type(fps) is not int or not 1 <= fps <= 120:
         raise ValueError("fps must be an integer between 1 and 120")
@@ -393,6 +395,7 @@ def prepared(
         action_sources,
         record_hands,
         logical_grip_targets=logical_grip_targets,
+        camera_max_age_ns=camera_max_age_ns,
     )
     return json.loads(path.read_bytes())
 

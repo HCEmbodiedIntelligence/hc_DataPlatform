@@ -58,7 +58,8 @@ def freeze(service, body, auth):
     lerobot = body.mode in {"rgb", "rgbd"}
     request = RequestCollectionDelivery(members=({"data": body.data},),
                                         output_format="lerobot" if lerobot else body.mode,
-                                        modalities=body.mode if lerobot else "rgbd", export_filter=body.export_filter)
+                                        modalities=body.mode if lerobot else "auto" if body.mode == "lerobot" else "rgbd",
+                                        export_filter=body.export_filter)
     return service.collection.freeze(request, auth)[0]
 
 

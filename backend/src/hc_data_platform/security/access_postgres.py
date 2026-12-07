@@ -281,9 +281,9 @@ class PostgresAccessRepository(PostgresGovernance):
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> Any:
-            import psycopg
+            from hc_data_platform.core.dbapi import pooled_psycopg_connect
 
-            return psycopg.connect(normalized)
+            return pooled_psycopg_connect(normalized)
 
         return cls(
             connect,

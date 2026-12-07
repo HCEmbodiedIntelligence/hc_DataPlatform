@@ -46,8 +46,10 @@ async def serve_outbox(
 
     parsed = tuple(_parse_scope(item) for item in scopes)
     refreshed_at = float("-inf")
+    idle_sleep = poll_interval_seconds
+    max_idle_sleep = max(poll_interval_seconds, min(poll_interval_seconds * 10.0, 5.0))
     while True:
-        if scope_provider is not None and time.monotonic() - refreshed_at >= 5:
+        if scope_provider is not None and time.monotonic() - refreshed_at >= 30:
             discovered = await asyncio.to_thread(scope_provider)
             parsed = tuple(_parse_scope(item) for item in dict.fromkeys((*scopes, *discovered)))
             refreshed_at = time.monotonic()
@@ -93,8 +95,11 @@ async def serve_outbox(
                 # A long-lived worker must never inherit a request/test scope
                 # after completing its explicit tenant claim.
                 clear_request_context()
-        if not dispatched:
-            await asyncio.sleep(poll_interval_seconds)
+        if dispatched:
+            idle_sleep = poll_interval_seconds
+        else:
+            await asyncio.sleep(idle_sleep)
+            idle_sleep = min(idle_sleep * 2.0, max_idle_sleep)
 
 
 def local_project_scopes(postgres_dsn: str) -> tuple[str, ...]:
@@ -103,12 +108,10 @@ def local_project_scopes(postgres_dsn: str) -> tuple[str, ...]:
     Only the explicit local development profile enables this directory read. Managed
     deployments continue to require the operator's fixed scope allowlist.
     """
-    import psycopg
+    from hc_data_platform.core.dbapi import pooled_psycopg_connect
 
     with (
-        psycopg.connect(
-            postgres_dsn.replace("postgresql+asyncpg://", "postgresql://")
-        ) as connection,
+        pooled_psycopg_connect(postgres_dsn) as connection,
         connection.cursor() as cursor,
     ):
         cursor.execute(

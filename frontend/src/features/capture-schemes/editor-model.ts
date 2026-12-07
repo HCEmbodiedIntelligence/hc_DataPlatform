@@ -50,6 +50,33 @@ export function emptyDocument(): SchemeDocument {
     quality_policy: qualityPolicySchema.parse({}),
   });
 }
+export function restoreBundleDraft(doc: SchemeDocument): SchemeDocument {
+  const bundle = doc.adapters.find((a) => a.source_format === "CAPTURE_BUNDLE");
+  const native = doc.adapters.find((a) => a.source_format === "MCAP");
+  if (doc.input_mode !== "EXPLICIT" || doc.output.algorithm !== "capture-structure/v3" ||
+      !native?.configuration.normalization || !bundle || bundle.configuration.normalization) return doc;
+
+  // Older editors created an empty bundle configuration when the native source
+  // already described the device. Keep any source fields entered before reload.
+  const inherited = structuredClone(native.configuration);
+  const entered = bundle.configuration;
+  const configuration: McapConfig = {
+    ...inherited,
+    state_topic: entered.state_topic || inherited.state_topic,
+    action_topic: entered.action_topic || inherited.action_topic,
+    primary_camera: entered.primary_camera || inherited.primary_camera,
+    depth_scale_m_per_unit: entered.depth_scale_m_per_unit ?? inherited.depth_scale_m_per_unit,
+    depth_unit_evidence: entered.depth_unit_evidence || inherited.depth_unit_evidence,
+    cameras: entered.cameras.map((camera) => {
+      const source = inherited.cameras.find((c) => c.camera_id === camera.camera_id);
+      return { ...camera, topic: camera.topic || source?.topic || "",
+        message_type: camera.message_type || source?.message_type || "" };
+    }),
+    numeric_sources: { ...inherited.numeric_sources, ...entered.numeric_sources },
+  };
+  return { ...doc, adapters: doc.adapters.map((a) => a === bundle ? { ...bundle, configuration } : a) };
+}
+
 export function mcapConfiguration(
   doc: SchemeDocument,
   format: "MCAP" | "CAPTURE_BUNDLE" = "MCAP",
@@ -58,6 +85,10 @@ export function mcapConfiguration(
   const old = doc.adapters.find(
     (a) => a.source_format === (automatic ? "MCAP" : format),
   );
+  if (!old && !automatic && format === "CAPTURE_BUNDLE" && doc.output.algorithm === "capture-structure/v3" &&
+      doc.adapters.some((a) => a.source_format === "MCAP")) {
+    return structuredClone(mcapConfiguration(doc, "MCAP"));
+  }
   const previous =
     old && old.source_format !== "LEROBOT_V3" ? old.configuration : null;
   const cameras: McapConfig["cameras"] = Object.entries(doc.output.features)

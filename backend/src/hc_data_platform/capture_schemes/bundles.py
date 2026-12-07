@@ -13,6 +13,10 @@ def validate_prepared(root, destination, config, snapshot):
     from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessingConfig
 
     snapshot = require_snapshot(snapshot)
+    # Topic-video packages take the ROS decoder path. Native OpenArm sessions
+    # carry float32 vectors and cannot attest the HC TJ normalization policy.
+    if snapshot["output"].get("algorithm") == "capture-structure/v3":
+        raise ValueError("normalized capture requires an hc-topic-video/v1 ROS bundle")
     root, destination = Path(root), Path(destination)
     session = json.loads((root / "session.json").read_text())
     cfg = McapProcessingConfig.model_validate(snapshot["effective_adapter"]["configuration"])

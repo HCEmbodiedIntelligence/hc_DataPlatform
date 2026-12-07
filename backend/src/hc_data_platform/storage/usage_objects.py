@@ -117,8 +117,9 @@ def _cache_objects(bucket, overflow):
     if cache.overflow.root:
         cache.overflow.check_mount()
     local, spilled = [], []
+    candidate = bucket.legacy_cache_key if bucket.remote_only else bucket.local_key
     for item in cache.listing(sweep=False):
-        if not bucket.local_key(item.key):
+        if not candidate(item.key):
             continue
         payload = cache.directory(item.key) / "payload"
         target = cache.overflow.target(payload)
@@ -145,8 +146,9 @@ def oss_usage_objects(client, *, overflow_uri=None):
         listing = pool.submit(copy_context().run, _cloud_objects, bucket.remote, bucket, overflow)
         local, spilled = _cache_objects(bucket, overflow)
         accessible, cloud, sizes = listing.result()
-    accessible.extend(local)
+    remote_keys = {obj.object_key for obj in accessible} if bucket.remote_only else set()
+    accessible.extend(obj for obj in local if obj.object_key not in remote_keys)
     for key, path, modified in spilled:
-        if path in sizes:
+        if path in sizes and key not in remote_keys:
             accessible.append(ProviderInventoryObject(key, sizes[path], modified))
     return UsageObjectIndex(accessible), cloud

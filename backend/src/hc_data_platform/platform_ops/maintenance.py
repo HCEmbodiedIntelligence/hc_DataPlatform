@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from threading import Event, RLock, Thread
+from threading import Condition, RLock, Thread
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
@@ -166,27 +169,129 @@ class MaintenanceWriteGate(Protocol):
     def append_platform_audit(self, event: PlatformAuditEvent) -> None: ...
 
 
+@dataclass
+class _RenewalEntry:
+    entry_id: int
+    gate: MaintenanceWriteGate
+    permit_id: UUID
+    interval_seconds: float
+    next_due: float
+    error: BaseException | None = None
+    active: bool = True
+
+
+class _PermitRenewalHub:
+    """Single shared daemon hub renewing all active writer permits without per-request threads."""
+
+    def __init__(self) -> None:
+        self._condition = Condition()
+        self._entries: dict[int, _RenewalEntry] = {}
+        self._next_id = 1
+        self._pid = os.getpid()
+        self._thread: Thread | None = None
+
+    def _reset_on_fork_locked(self) -> None:
+        current_pid = os.getpid()
+        if current_pid != self._pid:
+            self._entries.clear()
+            self._thread = None
+            self._pid = current_pid
+
+    def register(
+        self,
+        gate: MaintenanceWriteGate,
+        permit_id: UUID,
+        interval_seconds: float,
+    ) -> _RenewalEntry:
+        interval = max(0.001, float(interval_seconds))
+        now = time.monotonic()
+        with self._condition:
+            self._reset_on_fork_locked()
+            earliest_due = min((e.next_due for e in self._entries.values()), default=float("inf"))
+            entry_id = self._next_id
+            self._next_id += 1
+            entry = _RenewalEntry(
+                entry_id=entry_id,
+                gate=gate,
+                permit_id=permit_id,
+                interval_seconds=interval,
+                next_due=now + interval,
+            )
+            self._entries[entry_id] = entry
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = Thread(
+                    target=self._run,
+                    name="writer-permit-renewer-hub",
+                    daemon=True,
+                )
+                self._thread.start()
+            elif entry.next_due < earliest_due:
+                self._condition.notify()
+            return entry
+
+    def unregister(self, entry: _RenewalEntry | None) -> None:
+        if entry is None:
+            return
+        with self._condition:
+            self._reset_on_fork_locked()
+            entry.active = False
+            self._entries.pop(entry.entry_id, None)
+
+    def _run(self) -> None:
+        while True:
+            with self._condition:
+                while not self._entries:
+                    self._condition.wait()
+                now = time.monotonic()
+                earliest = min(entry.next_due for entry in self._entries.values())
+                wait_seconds = earliest - now
+                if wait_seconds > 0:
+                    self._condition.wait(timeout=wait_seconds)
+                    continue
+                due = [entry for entry in self._entries.values() if entry.next_due <= now]
+            for entry in due:
+                if not entry.active:
+                    continue
+                try:
+                    entry.gate.renew_writer_permit(entry.permit_id)
+                except BaseException as exc:
+                    with self._condition:
+                        entry.error = exc
+                        entry.active = False
+                        self._entries.pop(entry.entry_id, None)
+                    continue
+                with self._condition:
+                    if entry.active and entry.entry_id in self._entries:
+                        entry.next_due = time.monotonic() + entry.interval_seconds
+
+
+_RENEWAL_HUB = _PermitRenewalHub()
+
+
 class WriterPermitRenewer:
     """Keep a permit live for long operations and surface any lost fencing epoch."""
 
     def __init__(self, gate: MaintenanceWriteGate, permit_id: UUID) -> None:
         self._gate = gate
         self._permit_id = permit_id
-        self._stop = Event()
+        self._entry: _RenewalEntry | None = None
         self._error: BaseException | None = None
-        self._thread = Thread(
-            target=self._run,
-            name=f"writer-permit-{str(permit_id)[:8]}",
-            daemon=True,
-        )
 
     def start(self) -> None:
-        self._thread.start()
+        if self._entry is not None:
+            return
+        self._entry = _RENEWAL_HUB.register(
+            self._gate,
+            self._permit_id,
+            RENEWAL_INTERVAL_SECONDS,
+        )
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread.is_alive():
-            self._thread.join(timeout=1)
+        entry = self._entry
+        _RENEWAL_HUB.unregister(entry)
+        self._entry = None
+        if entry is not None and entry.error is not None:
+            self._error = entry.error
 
     def raise_if_failed(self) -> None:
         if self._error is not None:
@@ -196,15 +301,6 @@ class WriterPermitRenewer:
                 "PLATFORM_WRITER_PERMIT_RENEWAL_FAILED",
                 "writer permit renewal failed",
             ) from self._error
-
-    def _run(self) -> None:
-        while not self._stop.wait(RENEWAL_INTERVAL_SECONDS):
-            try:
-                self._gate.renew_writer_permit(self._permit_id)
-            except BaseException as exc:
-                self._error = exc
-                self._stop.set()
-                return
 
 
 @contextmanager
@@ -426,10 +522,11 @@ class PostgresMaintenanceRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> DbApiConnection:
-            import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
+            from hc_data_platform.core.dbapi import pooled_psycopg_connect
+
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
 
         return cls(connect)
 

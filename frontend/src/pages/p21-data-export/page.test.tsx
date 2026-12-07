@@ -482,7 +482,7 @@ describe("P21 data export page", () => {
     await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("checkbox", {name: "全选筛选结果"}));
     await waitFor(() => expect(screen.getByText(/查看已选数据（2）/)).toBeVisible());
-    expect(screen.getByRole("radio", { name: "LeRobot RGB-D 集合" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "LeRobot" })).toBeChecked();
     if (destination === "oss") await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
     await user.click(screen.getByRole("button", { name: "导出" }));
     await waitFor(() => expect(queued).toHaveBeenCalledTimes(1));
@@ -492,11 +492,11 @@ describe("P21 data export page", () => {
     expect(screen.queryByRole("button", { name: /导出$/ })).toBeNull();
     releaseFirstPart();
     await waitFor(() => expect(queued).toHaveBeenCalledTimes(1));
-    expect(queued).toHaveBeenCalledWith({data: [second.data, first], mode:"rgbd", export_filter:{stage:"qc_passed", all_batches:true, ...timeFilter}});
+    expect(queued).toHaveBeenCalledWith({data: [second.data, first], mode:"lerobot", export_filter:{stage:"qc_passed", all_batches:true, ...timeFilter}});
     await waitFor(() => expect(archived).toHaveBeenCalledWith({
       ...(destination === "oss" && { kind: "bundle" }),
       part_ids: ["b".repeat(64), "a".repeat(64)],
-      download_name: expect.stringMatching(/^lerobot_rgbd_.+_\d{8}_\d{4}\.zip$/),
+      download_name: expect.stringMatching(/^lerobot_.+_\d{8}_\d{4}\.zip$/),
       export_filter: { stage: "qc_passed", all_batches: true, ...timeFilter },
     }));
     if (destination === "zip") await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
@@ -508,7 +508,7 @@ describe("P21 data export page", () => {
       await user.click(screen.getByRole("link", { name: "返回数据导出" }));
       const copy = await screen.findByRole("button", { name: "复制 OSS 地址" });
       expect(screen.queryByText("已导出到 OSS")).toBeNull();
-      expect(screen.getByText("LeRobot（含深度） · 2 条 Episode")).toBeVisible();
+      expect(screen.getByText("LeRobot · 2 条 Episode")).toBeVisible();
       const contents = screen.getByText("查看 Episode 明细（2）").closest("details")!;
       await user.click(within(contents).getByText("查看 Episode 明细（2）"));
       expect(await within(contents).findByText("batch-one-episode")).toBeVisible();
@@ -557,7 +557,7 @@ describe("P21 data export page", () => {
     expect(await screen.findByRole("radio", { name: "质检通过且已入库的数据" })).toBeChecked();
     expect(screen.queryByRole("radio", { name: "数据集数据" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /独立标准包/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "LeRobot RGB-D 集合" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "LeRobot" })).toBeChecked();
     await waitFor(() => expect(queries.some(query =>
       query.get("stage") === "qc_passed" && query.get("dataset_id") === datasetIds.dataset
     )).toBe(true));

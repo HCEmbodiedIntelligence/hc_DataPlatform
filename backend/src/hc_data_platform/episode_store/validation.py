@@ -194,8 +194,11 @@ def validate_depth(
                 type(row["target_timestamp_ns"]) is not int and not absent_reference
             ):
                 raise ValueError("depth temporal status has an invalid timestamp/missing flag")
+            undated = row.get("source_clock") == "unavailable"
+            if undated and (row["missing"] or row["source_timestamp_ns"] is not None):
+                raise ValueError("unavailable depth source clock conflicts with source evidence")
             if not row["missing"] and (
-                type(row["source_timestamp_ns"]) is not int
+                (type(row["source_timestamp_ns"]) is not int and not undated)
                 or type(row["source_seq"]) is not int
                 or not isinstance(row["source_id"], str)
                 or not row["source_id"]
@@ -203,7 +206,7 @@ def validate_depth(
                 raise ValueError("depth source unit/identity missing")
             identity = None if row["missing"] else (row["source_id"], row["source_seq"])
             error = (
-                None if row["missing"] else row["source_timestamp_ns"] - row["target_timestamp_ns"]
+                None if row["missing"] or undated else row["source_timestamp_ns"] - row["target_timestamp_ns"]
             )
             threshold = row["max_time_error_ns"]
             association_target = row.get(
@@ -212,7 +215,7 @@ def validate_depth(
             if not row["missing"] and type(association_target) is not int:
                 raise ValueError("depth association reference is absent")
             threshold_error = (
-                None if row["missing"] else row["source_timestamp_ns"] - association_target
+                None if row["missing"] or undated else row["source_timestamp_ns"] - association_target
             )
             if (
                 row["time_error_ns"] != error
@@ -220,15 +223,14 @@ def validate_depth(
                 and (type(threshold) is not int or threshold < 0)
                 or row["time_threshold_exceeded"]
                 != (
-                    threshold_error is not None
-                    and threshold is not None
-                    and abs(threshold_error) > threshold
+                    undated or (threshold_error is not None
+                    and threshold is not None and abs(threshold_error) > threshold)
                 )
                 or row["repeated"] != (identity is not None and identity == previous_source)
             ):
                 raise ValueError("depth temporal status differs from original source identity/time")
             previous_source = identity
-            expected_source = () if row["missing"] else (row["source_timestamp_ns"],)
+            expected_source = () if row["missing"] or undated else (row["source_timestamp_ns"],)
             for kind, expected in (
                 ("source_timestamps_ns", list(expected_source)),
                 ("time_error_ns", row["time_error_ns"]),
@@ -322,8 +324,6 @@ def validate_depth(
                     scale is None
                     or not math.isfinite(scale)
                     or scale <= 0
-                    or row["source_timestamp_ns"] is None
-                    or row["source_seq"] is None
                 ):
                     raise ValueError("depth source unit/identity missing")
                 with_source = True

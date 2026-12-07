@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -1114,10 +1115,11 @@ def create_app(
             if writer_permit is not None:
                 writer_token = bind_writer_permit(writer_permit.permit_id)
                 writer_retention_token = bind_writer_permit_retention()
-                writer_renewer = WriterPermitRenewer(
-                    resolved_maintenance_write_gate, writer_permit.permit_id
-                )
-                writer_renewer.start()
+                if command_requires_permit:
+                    writer_renewer = WriterPermitRenewer(
+                        resolved_maintenance_write_gate, writer_permit.permit_id
+                    )
+                    writer_renewer.start()
             if opaque_session:
                 session_mutation_token = bind_session_mutations_allowed(
                     writer_permit is not None or not maintenance_fencing_enabled
@@ -1171,10 +1173,10 @@ def create_app(
                 response = await call_next(request)
             except MaintenanceContractError:
                 return _maintenance_problem_response(request_id=context.request_id)
-            if writer_permit is not None:
+            if writer_permit is not None and command_requires_permit:
                 try:
                     if writer_renewer is not None:
-                        await run_in_threadpool(writer_renewer.stop)
+                        writer_renewer.stop()
                         writer_renewer.raise_if_failed()
                     retention_seconds = current_writer_permit_retention_seconds()
                     if response.status_code < 400 and retention_seconds is not None:
@@ -1226,7 +1228,7 @@ def create_app(
             return response
         finally:
             if writer_renewer is not None:
-                await run_in_threadpool(writer_renewer.stop)
+                writer_renewer.stop()
             if request_context_token is not None:
                 reset_request_context(request_context_token)
             if session_mutation_token is not None:
@@ -1402,6 +1404,10 @@ def create_app(
     async def metrics() -> Response:
         return Response(content=_safe_metrics_payload(), media_type=CONTENT_TYPE_LATEST)
 
+    readiness_cache_ttl_seconds = 0.0 if resolved_settings.environment == "test" else 5.0
+    readiness_lock = asyncio.Lock()
+    cached_ready_at: float | None = None
+
     @app.get(
         "/health/ready",
         tags=["health"],
@@ -1409,10 +1415,26 @@ def create_app(
         responses={503: {"model": ProblemDetails, "description": "A dependency is not ready"}},
     )
     async def ready(request: Request) -> PublicReadinessReport | JSONResponse:
-        report = await check_readiness(
-            probes,
-            timeout_seconds=resolved_settings.readiness_timeout_seconds,
-        )
+        nonlocal cached_ready_at
+        if (
+            readiness_cache_ttl_seconds > 0
+            and cached_ready_at is not None
+            and (time.monotonic() - cached_ready_at) < readiness_cache_ttl_seconds
+        ):
+            return PublicReadinessReport()
+        async with readiness_lock:
+            if (
+                readiness_cache_ttl_seconds > 0
+                and cached_ready_at is not None
+                and (time.monotonic() - cached_ready_at) < readiness_cache_ttl_seconds
+            ):
+                return PublicReadinessReport()
+            report = await check_readiness(
+                probes,
+                timeout_seconds=resolved_settings.readiness_timeout_seconds,
+            )
+            if report.status == "ready" and readiness_cache_ttl_seconds > 0:
+                cached_ready_at = time.monotonic()
         if report.status != "ready":
             context = _request_context_from_state(request)
             return _problem_response(

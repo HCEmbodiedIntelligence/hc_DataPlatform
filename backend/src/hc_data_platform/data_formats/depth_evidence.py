@@ -129,9 +129,13 @@ class DepthEvidenceVideo:
         max_time_error_ns: int | None = None,
         source_profile: dict[str, Any] | None = None,
         encoded_frame: dict[str, Any] | None = None,
+        source_clock: str | None = None,
     ) -> NDArray[np.uint16]:
         if self.closed:
             raise ValueError("depth evidence writer is closed")
+        source_time_unavailable = source_clock == "unavailable"
+        if source_time_unavailable and (missing or source_timestamp_ns is not None):
+            raise ValueError("unavailable depth source clock conflicts with source evidence")
         source_profile_sha256 = None
         if encoded_frame is not None:
             from .compact_depth import validate_encoded_depth
@@ -152,7 +156,7 @@ class DepthEvidenceVideo:
             result = quantize(array, 1, self.profile)
             source_dtype = None
         else:
-            if source_seq is None or source_timestamp_ns is None:
+            if source_seq is None or (source_timestamp_ns is None and not source_time_unavailable):
                 raise ValueError("present depth requires source frame identity and time")
             if source_profile is not None or self.require_source_profile:
                 pixels = np.asarray(array)
@@ -209,12 +213,13 @@ class DepthEvidenceVideo:
         record = {
             "frame_index": self.frames,
             "target_timestamp_ns": target_timestamp_ns,
+            **({"source_clock": source_clock} if source_clock is not None else {}),
             "source_id": source_id,
             "source_seq": source_seq,
             "source_timestamp_ns": source_timestamp_ns,
             "time_error_ns": error_ns,
             "max_time_error_ns": max_time_error_ns,
-            "time_threshold_exceeded": exceeded,
+            "time_threshold_exceeded": exceeded or source_time_unavailable,
             "missing": missing,
             "repeated": repeated,
             "source_dtype": source_dtype,

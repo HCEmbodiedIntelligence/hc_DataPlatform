@@ -8,6 +8,7 @@ import {
   loadPackageJob,
   listPackageJobs,
   loadCollectionAnnotationHistory,
+  loadExportAnnotationOptions,
 } from "../../features/exports/package-deliveries";
 import { packageDeliveryFixture } from "./testing/package-delivery-fixture";
 
@@ -76,6 +77,23 @@ it("submits and reads a single HoloBrain job with more than 1000 episodes", asyn
   await expect(createPackageBatch(scope, members, "holobrain", "large-selection")).resolves.toEqual(job);
   expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
     path: expect.stringMatching(/\/collections$/), body: { members, output_format: "holobrain", modalities: "rgbd" },
+  }));
+});
+
+it("creates a LeRobot job which retains the depth available on each committed Episode", async () => {
+  const { scope, job } = packageDeliveryFixture();
+  job.plan.archive_format = "lerobot_collection_zip/2";
+  job.plan.processor_version = "hc-export/1";
+  const second = structuredClone(job.plan.members[0]!);
+  second.data.data_version_id = "dv_" + "4".repeat(64);
+  second.data.identity.episode_id += "-without-depth";
+  second.selected_depth_profiles = {};
+  job.plan.members.push(second);
+  const members = job.plan.members.map(({ data }) => ({ data }));
+  vi.mocked(request).mockResolvedValueOnce(job);
+  await expect(createPackageBatch(scope, members, "lerobot", "mixed-depth")).resolves.toEqual(job);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    body: { members, modalities: "auto", output_format: "lerobot" },
   }));
 });
 
@@ -281,3 +299,46 @@ it.each(["mcap", "original", "holobrain", "hdf5"])(
     );
   },
 );
+
+it("reads approved annotation options for exactly the requested versions, including empty matches", async () => {
+  const { data, scope } = packageDeliveryFixture(true);
+  const other = { ...data, data_version_id: "dv_other", identity: { ...data.identity, episode_id: "second" } };
+  const tag = { annotation_id: "one", tag_id: "pick", label: "抓取", start_step: 0, end_step: 1 };
+  const rows = [
+    { data_version_id: other.data_version_id, tasks: [] },
+    { data_version_id: data.data_version_id, tasks: [{ task_id: "task1", revision: 2, tags: [tag, {
+      ...tag, annotation_id: "two", start_step: 1, end_step: 2,
+    }] }] },
+  ];
+  vi.mocked(request).mockResolvedValue(rows);
+  const signal = new AbortController().signal;
+  await expect(loadExportAnnotationOptions(scope, [data, other], signal)).resolves.toEqual(rows);
+  expect(request).toHaveBeenCalledWith({
+    method: "POST", path: `/projects/${scope.projectId}/regions/${scope.regionCode}/episode-deliveries/annotation-options`,
+    scope, signal, cache: "no-store", body: { data: [data, other] },
+  });
+});
+
+it("rejects out-of-scope, duplicate or excessive annotation requests before fetching", async () => {
+  const { data, scope } = packageDeliveryFixture(true);
+  const foreign = { ...data, identity: { ...data.identity, region_code: "other" } };
+  for (const members of [[], [foreign], [data, data], Array(101).fill(data)])
+    await expect(loadExportAnnotationOptions(scope, members)).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("rejects missing, duplicate or foreign versions, duplicate IDs and invalid tag intervals", async () => {
+  const { data, scope } = packageDeliveryFixture(true);
+  const tag = { annotation_id: "instance", tag_id: "pick", label: null, start_step: 0, end_step: 1 };
+  const task = { task_id: "task1", revision: 1, tags: [tag] };
+  const row = { data_version_id: data.data_version_id, tasks: [task] };
+  for (const invalid of [
+    [], [row, row], [{ ...row, data_version_id: "foreign" }], [{ ...row, tasks: [task, task] }],
+    [{ ...row, tasks: [{ ...task, tags: [tag, tag] }] }],
+    [{ ...row, tasks: [{ ...task, tags: [{ ...tag, start_step: 1 }] }] }],
+    [{ ...row, tasks: [{ ...task, tags: [{ ...tag, end_step: data.frame_count + 1 }] }] }],
+  ]) {
+    vi.mocked(request).mockResolvedValue(invalid);
+    await expect(loadExportAnnotationOptions(scope, [data])).rejects.toThrow();
+  }
+});

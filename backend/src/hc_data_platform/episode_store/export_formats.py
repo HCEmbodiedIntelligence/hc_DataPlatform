@@ -50,11 +50,14 @@ def get_format(name):
 
 
 def from_archive(archive):
-    if archive == "hc_lerobot_collection_zip/1":
+    if archive == "lerobot_collection_zip/1":
+        return ExportFormat("lerobot", archive, "LeRobot", True, lerobot, reader_version="lerobot/0.6.1")
+    if archive in {"hc_lerobot_collection_zip/1", "hc_lerobot_collection_zip/2"}:
+        version = int(archive.rsplit("/", 1)[1])
         return ExportFormat(
             "hc_lerobot", archive, get_format("hc_lerobot").title, False,
-            partial(hc_lerobot, logical_grip_targets=False), originals=True,
-            reader_version="hc-raw-lerobot/1", standalone_dataset=True, supports_annotations=False,
+            partial(hc_lerobot, archive_version=version), originals=True,
+            reader_version=f"hc-raw-lerobot/{version}", standalone_dataset=True, supports_annotations=False,
         )
     if archive == "mcap_collection_zip/1":
         return ExportFormat("mcap", archive, "MCAP（历史原话题）", False, legacy_mcap, True, "mcap/1")
@@ -120,7 +123,7 @@ def formats():
             "supports_annotations": a.supports_annotations,
             "requires_originals": a.originals,
         }
-        for a in _FORMATS.values()
+        for a in _FORMATS.values() if a.name != "hc_lerobot"
     ]
 
 
@@ -134,6 +137,12 @@ def lerobot(root, selections, *, storage, modalities, checkpoint, processor_vers
         checkpoint=checkpoint,
         processor_version=processor_version,
     )
+
+
+def committed_lerobot(root, selections, *, storage, modalities, checkpoint):
+    from .committed_lerobot_export import write_committed_collection
+
+    return write_committed_collection(root, selections, checkpoint=checkpoint)
 
 
 def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=True, fast_png=False, hash_files=True):
@@ -187,11 +196,12 @@ def original(root, selections, *, storage, modalities, checkpoint):
 register(
     ExportFormat(
         "lerobot",
-        "lerobot_collection_zip/1",
+        "lerobot_collection_zip/2",
         "LeRobot",
-        True,
-        lerobot,
+        False,
+        committed_lerobot,
         reader_version="lerobot/0.6.1",
+        standalone_dataset=True,
     )
 )
 register(
@@ -215,6 +225,6 @@ def hc_lerobot(root, selections, **kwargs):
     return write_collection(root, selections, **kwargs)
 
 
-register(ExportFormat("hc_lerobot", "hc_lerobot_collection_zip/2", "LeRobot（原始 MCAP，HC 对齐）", False,
-                      hc_lerobot, originals=True, reader_version="hc-raw-lerobot/2",
+register(ExportFormat("hc_lerobot", "hc_lerobot_collection_zip/3", "LeRobot（原始 MCAP，HC 对齐）", False,
+                      hc_lerobot, originals=True, reader_version="hc-raw-lerobot/3",
                       standalone_dataset=True, supports_annotations=False))

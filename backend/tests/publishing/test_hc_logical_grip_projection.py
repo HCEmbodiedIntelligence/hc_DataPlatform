@@ -45,7 +45,7 @@ def profile():
     }
 
 
-def archive(path, *, missing=None, with_camera=False, resume=False):
+def archive(path, *, missing=None, with_camera=False, resume=False, camera_offset_ns=25_000_000):
     with path.open("wb") as f:
         w = Writer(f)
         info = profile()
@@ -115,9 +115,9 @@ def archive(path, *, missing=None, with_camera=False, resume=False):
                 "string format\nuint8[] data",
             )
             image_schema = w.register_msgdef("sensor_msgs/msg/CompressedImage", text)
-            stamp = ORIGIN + 25_000_000
+            stamp = ORIGIN + camera_offset_ns
             msg = {
-                "header": {"stamp": {"sec": 3, "nanosec": 25_000_000}, "frame_id": "camera"},
+                "header": {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": "camera"},
                 "format": "png",
                 "data": buf.getvalue(),
             }
@@ -250,3 +250,26 @@ def test_later_gap_and_stale_real_camera_keep_original_grid(tmp_path):
         rows[-1]["values"]["observation.images.camera_front"]
         == rows[0]["values"]["observation.images.camera_front"]
     )
+
+
+@pytest.mark.parametrize(
+    ("age_ns", "options", "valid"),
+    [
+        (50_000_000, {}, True),
+        (50_000_001, {}, False),
+        (50_000_001, {"camera_max_age_ns": 250_000_000}, True),
+    ],
+)
+def test_camera_freshness_at_last_tick(tmp_path, age_ns, options, valid):
+    path = tmp_path / "camera.mcap"
+    camera_offset = 50_000_000 - age_ns
+    archive(path, with_camera=True, camera_offset_ns=camera_offset)
+    manifest = json.loads(prepare_mcap(path, tmp_path, 100, "demo", "robot", **options).read_text())
+    last = manifest["episodes"][0][-1]
+    camera = "observation.images.camera_front"
+    index = manifest["source_keys"].index(camera)
+    assert last["observation.timestamp_ns"] == [ORIGIN + 50_000_000]
+    assert last["observation.camera_time_ns"] == [ORIGIN + camera_offset]
+    assert last["observation.camera_valid"] == [valid]
+    assert bool(last["source_valid"][index]) is valid
+    assert manifest["sync_audit"]["invalid_by_stream"].get(camera, 0) == int(not valid)

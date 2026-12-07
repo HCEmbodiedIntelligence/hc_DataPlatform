@@ -5,6 +5,8 @@ from collections import Counter
 
 from mcap.reader import make_reader
 
+from hc_data_platform.quality.models import QualityCode
+
 from .action_labels import window_messages
 
 POLICY = "capture-availability/v1"
@@ -132,6 +134,16 @@ def summarize(paths, start_ns, end_ns, profile, *, output=None, label_config=Non
     return result
 
 
+def _count_camera_evidence(summary, by_topic, stamp, source_frame):
+    for topic, evidence in by_topic.items():
+        if topic not in summary:
+            summary[topic] = {
+                "count": 0,
+                "first": {**evidence, "offset_ns": stamp, "source_frame": source_frame},
+            }
+        summary[topic]["count"] += 1
+
+
 def aggregate(frames, start_ns, end_ns, profile, *, preserve_source=False):
     total = len(frames)
     fps = profile.default_timing.target_frequency_hz
@@ -140,8 +152,23 @@ def aggregate(frames, start_ns, end_ns, profile, *, preserve_source=False):
         raise ValueError("capture validity evidence does not cover the selected window")
     invalid = {stamp for stamp, value in frames.items() if not value["valid"]}
     reasons = Counter(reason for value in frames.values() for reason in set(value["reasons"]))
+    camera_failures = {}
+    camera_diagnostics = {}
+    cam_run = {}
+    cam_longest = {}
     run = longest = 0
-    for _stamp, value in sorted(frames.items()):
+    for stamp, value in sorted(frames.items()):
+        for field, summary in (("camera_failures", camera_failures),
+                               ("camera_source_diagnostics", camera_diagnostics)):
+            if evidence := value.get(field):
+                _count_camera_evidence(summary, evidence, stamp, value["source_frame"])
+        failures_here = value.get("camera_failures") or {}
+        for topic in set(cam_run) | set(failures_here):
+            if topic in failures_here:
+                cam_run[topic] = cam_run.get(topic, 0) + 1
+                cam_longest[topic] = max(cam_longest.get(topic, 0), cam_run[topic])
+            else:
+                cam_run[topic] = 0
         if value["valid"]:
             run = 0
         else:
@@ -150,19 +177,37 @@ def aggregate(frames, start_ns, end_ns, profile, *, preserve_source=False):
     ratio = (total - len(invalid)) / total
     # Use the frozen profile's existing completeness and interruption limits.
     timing = profile.default_timing
+    enabled_codes = getattr(profile, "enabled_codes", None)
+    enabled = set(enabled_codes) if enabled_codes is not None else None
     rejects, warnings = [], []
-    if ratio < profile.complete_step.minimum_ratio_reject:
-        rejects.append("CAPTURE_VALID_RATIO_LOW")
-    elif ratio < profile.complete_step.minimum_ratio_risk:
-        warnings.append("CAPTURE_VALID_RATIO_LOW")
-    if longest > timing.maximum_consecutive_missing_reject:
-        rejects.append("CAPTURE_INTERRUPTION_TOO_LONG")
-    elif longest > timing.maximum_consecutive_missing_risk:
-        warnings.append("CAPTURE_INTERRUPTION")
+    if camera_failures:
+        cam_ratio = min((total - info["count"]) / total for info in camera_failures.values())
+        cam_max_run = max(cam_longest.values(), default=0)
+        if (
+            cam_ratio < profile.complete_step.minimum_ratio_reject
+            or cam_max_run > timing.maximum_consecutive_missing_reject
+        ):
+            rejects.append("MCAP_CAMERA_FRAME_UNAVAILABLE")
+        else:
+            warnings.append("MCAP_CAMERA_FRAME_UNAVAILABLE")
+    if camera_diagnostics:
+        warnings.append("MCAP_CAMERA_SOURCE_TIMING_RISK")
+    if enabled is None or QualityCode.COMPLETE_STEP_RATIO_LOW in enabled:
+        if ratio < profile.complete_step.minimum_ratio_reject:
+            rejects.append("CAPTURE_VALID_RATIO_LOW")
+        elif ratio < profile.complete_step.minimum_ratio_risk:
+            warnings.append("CAPTURE_VALID_RATIO_LOW")
+    if enabled is None or QualityCode.CONSECUTIVE_FRAMES_MISSING in enabled:
+        if longest > timing.maximum_consecutive_missing_reject:
+            rejects.append("CAPTURE_INTERRUPTION_TOO_LONG")
+        elif longest > timing.maximum_consecutive_missing_risk:
+            warnings.append("CAPTURE_INTERRUPTION")
     if invalid:
         warnings.append("CAPTURE_ROWS_MASKED")
     return {
         "policy": POLICY,
+        **({"camera_failures": camera_failures} if camera_failures else {}),
+        **({"camera_source_diagnostics": camera_diagnostics} if camera_diagnostics else {}),
         "total_rows": total,
         "valid_rows": total - len(invalid),
         "invalid_rows": len(invalid),

@@ -4,7 +4,7 @@ import { safeReturnTo } from "../../shared/routing/route-registry";
 
 describe("application page catalog", () => {
   it("discovers ingestion and account pages alongside all enabled business pages", () => {
-    expect(pageCatalog.routes).toHaveLength(42);
+    expect(pageCatalog.routes).toHaveLength(40);
     expect(pageCatalog.routes.map((route) => route.path)).toEqual(
       expect.arrayContaining(["/teleoperation", "/model-training", "/annotations/model", "/settings/access/management", "/settings/quality-rules", "/settings/annotation-tags", "/data-trace"]),
     );
@@ -38,7 +38,7 @@ describe("application page catalog", () => {
     for (const path of [
       "/collection-tasks",
       "/annotations/tag-review/task-1",
-      "/manual/drafts/draft-1",
+      "/manual/issues",
       "/account/settings",
     ]) {
       expect(safeReturnTo(`${path}?source=previous#details`)).toBe(
@@ -67,6 +67,6 @@ describe("application page catalog", () => {
       ),
     ).toEqual(["episode.workspace"]);
     expect(permissions("/settings/access")).toEqual([]);
-    expect(permissions("/manual/drafts/:draftId")).toEqual(["cleaning.read"]);
+    expect(permissions("/manual/issues")).toEqual(["manual_issue.read"]);
   });
 });

@@ -46,6 +46,28 @@
   width: min(320px, 100%);
 }
 
+.labelFilter {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border-radius: 6px;
+}
+
+.labelFilter legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.labelFilter :global(.ant-checkbox-group) {
+  max-height: 160px;
+  gap: 6px 12px;
+  overflow: auto;
+}
+
 .candidates {
   min-width: 0;
   overflow: hidden;

@@ -425,12 +425,21 @@ class LocalCacheBucket:
 
 
 class CacheRoutingBucket:
-    def __init__(self, remote, cache, *, local_processing=False):
+    def __init__(self, remote, cache, *, local_processing=False, remote_only=False):
         self.remote, self.cache = remote, cache
         self.local_processing = local_processing
+        self.remote_only = remote_only
         self.bucket_name, self.key_prefix = remote.bucket_name, remote.key_prefix
 
     def local_key(self, key):
+        if self.remote_only:
+            return None
+        legacy = self.legacy_cache_key(key)
+        if legacy and not self.local_processing and processing_cache_key(legacy):
+            return None
+        return legacy
+
+    def legacy_cache_key(self, key):
         if key.startswith("oss://"):
             from .oss_reference import reference_key
 
@@ -440,7 +449,7 @@ class CacheRoutingBucket:
         else:
             value = key
         if processing_cache_key(value):
-            return value if self.local_processing else None
+            return value
         return value if value.split("/", 1)[0] in PREVIEW_CACHE_KINDS else None
 
     def __getattr__(self, name):
@@ -450,6 +459,35 @@ class CacheRoutingBucket:
             return getattr(self.remote, name)
 
         def invoke(key, *args, **kwargs):
+            if self.remote_only:
+                if name in {"get_object", "get_object_meta", "head_object"}:
+                    try:
+                        return getattr(self.remote, name)(key, *args, **kwargs)
+                    except Exception as exc:
+                        from hc_data_platform.object_storage.providers import _not_found
+
+                        legacy = self.legacy_cache_key(key)
+                        if (not legacy or not _not_found(exc) or getattr(exc, "code", None) == "NoSuchBucket"
+                                or not (self.cache.directory(legacy) / "meta.json").is_file()):
+                            raise
+                        return getattr(self.cache, name)(legacy, *args, **kwargs)
+                if name in {"upload_part", "list_parts", "complete_multipart_upload", "abort_multipart_upload"}:
+                    upload = args[0] if args else kwargs.get("upload_id")
+                    if isinstance(upload, str) and re.fullmatch("[a-f0-9]{32}", upload):
+                        owner = self.cache.root / ".uploads" / upload / "owner.json"
+                        legacy = self.legacy_cache_key(key)
+                        if legacy and owner.is_file():
+                            result = getattr(self.cache, name)(legacy, *args, **kwargs)
+                            if name == "complete_multipart_upload":
+                                self._publish_legacy(legacy, key)
+                            return result
+                if name == "delete_object":
+                    result = self.remote.delete_object(key, *args, **kwargs)
+                    legacy = self.legacy_cache_key(key)
+                    if legacy and (self.cache.directory(legacy) / "meta.json").is_file():
+                        self.cache.delete_object(legacy)
+                    return result
+                return getattr(self.remote, name)(key, *args, **kwargs)
             local = self.local_key(key)
             return (
                 getattr(self.cache, name)(local, *args, **kwargs)
@@ -459,8 +497,38 @@ class CacheRoutingBucket:
 
         return invoke
 
+    def _publish_legacy(self, source, target):
+        from contextlib import closing
+        from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
+        from hc_data_platform.object_storage.providers import OssObjectStorage
+
+        meta = self.cache.head_object(source)
+        with closing(self.cache.get_object(source)) as body:
+            MultipartImmutableWriter(OssObjectStorage(self.remote)).write_immutable(
+                target, body, size=meta.content_length, sha256=meta.headers["x-oss-meta-sha256"]
+            )
+        return self.remote.head_object(target)
+
+    def legacy_metadata_if_remote_missing(self, key):
+        from hc_data_platform.object_storage.providers import _not_found
+
+        legacy = self.legacy_cache_key(key)
+        if not legacy or not (self.cache.directory(legacy) / "meta.json").is_file():
+            return None
+        try:
+            self.remote.get_object_meta(key)
+        except Exception as exc:
+            if not _not_found(exc) or getattr(exc, "code", None) == "NoSuchBucket":
+                raise
+            return legacy, self.cache.head_object(legacy)
+        return None
+
     def sign_url(self, method, key, *args, **kwargs):
-        local = self.local_key(key)
+        if self.remote_only and method.upper() in {"GET", "HEAD"}:
+            legacy = self.legacy_metadata_if_remote_missing(key)
+            local = legacy[0] if legacy else None
+        else:
+            local = self.local_key(key)
         return (
             self.cache.sign_url(method, local, *args, **kwargs)
             if local
@@ -468,6 +536,8 @@ class CacheRoutingBucket:
         )
 
     def copy_object(self, bucket, source, target, **kwargs):
+        if self.remote_only and bucket == self.bucket_name and (legacy := self.legacy_metadata_if_remote_missing(source)):
+            return self._publish_legacy(legacy[0], target)
         source_local, target_local = self.local_key(source), self.local_key(target)
         if not source_local and not target_local:
             return self.remote.copy_object(bucket, source, target, **kwargs)
@@ -482,16 +552,19 @@ class CacheRoutingBucket:
             source_body.close()
 
     def list_objects_v2(self, prefix="", **kwargs):
-        self.cache.sweep()
+        if not self.remote_only:
+            self.cache.sweep()
         cursor = kwargs.get("continuation_token") or ""
-        if prefix.split("/", 1)[0] in PREVIEW_CACHE_KINDS or cursor.startswith("hc-local:"):
-            items = self.cache.listing(prefix)
+        if (not self.remote_only and prefix.split("/", 1)[0] in PREVIEW_CACHE_KINDS) or cursor.startswith("hc-local:"):
+            items = self.cache.listing(prefix, sweep=not self.remote_only)
             token = cursor.removeprefix("hc-local:") or "0"
             if not re.fullmatch("[0-9]+", token):
                 raise ValueError("invalid local cache cursor")
             offset = int(token)
             limit = max(1, min(int(kwargs.get("max_keys", 1000)), 1000))
             page = items[offset : offset + limit]
+            if self.remote_only:
+                page = [item for item in page if self.legacy_metadata_if_remote_missing(item.key)]
             more = offset + limit < len(items)
             return SimpleNamespace(
                 object_list=page,
@@ -501,7 +574,7 @@ class CacheRoutingBucket:
             )
         page = self.remote.list_objects_v2(prefix=prefix, **kwargs)
         page.object_list = [item for item in page.object_list if not self.local_key(item.key)]
-        if not page.is_truncated and self.cache.listing(prefix):
+        if not page.is_truncated and self.cache.listing(prefix, sweep=not self.remote_only):
             page.is_truncated = True
             page.next_continuation_token = "hc-local:0"
         return page
@@ -510,7 +583,7 @@ class CacheRoutingBucket:
 def local_payload_cache_for(storage):
     """Only a routing bucket serves local payloads and signs their playback URLs."""
     bucket = getattr(storage, "_bucket", None)
-    return bucket.cache if isinstance(bucket, CacheRoutingBucket) else None
+    return bucket.cache if isinstance(bucket, CacheRoutingBucket) and not bucket.remote_only else None
 
 
 def local_cache_for(storage):

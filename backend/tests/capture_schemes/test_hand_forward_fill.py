@@ -13,8 +13,11 @@ from .test_mcap_v3 import JOINT
 from .test_mcap_v4 import config
 
 
-@pytest.mark.parametrize(("enabled", "empty_message"), [(False, False), (True, False), (True, True)])
-def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled, empty_message):
+@pytest.mark.parametrize(
+    ("enabled", "empty_message", "replay"),
+    [(False, False, False), (True, False, False), (True, True, False), (True, False, True)],
+)
+def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled, empty_message, replay):
     cfg = config().model_dump(mode="json")
     cfg["numeric_sources"] = {}
     cfg["postprocessing_rules"] = {"version": 2, "rules": [{"kind": "forward_fill_hands", "enabled": enabled}]}
@@ -54,7 +57,13 @@ def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled
         sample(right, 17, ["R_ban"], [8.0])
         writer.finish()
 
-    _, evidence = prepare(src, dest, cfg)
+    replay_options = {}
+    if replay:
+        from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
+
+        cfg["fps"] = 20
+        replay_options["training_alignment"] = LEROBOT_RECORD_REPLAY
+    _, evidence = prepare(src, dest, cfg, **replay_options)
     values = {}
     with (dest / "sensors/robot.mcap").open("rb") as stream:
         for _, channel, message in make_reader(stream).iter_messages():
@@ -62,6 +71,19 @@ def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled
     left = values[native_topic("action.hand.left")]
     right = values[native_topic("action.hand.right")]
     provenance = values["/metadata/source"]
+    if replay:
+        # Row zero is the first full observation at t4. Each hand keeps its independent source.
+        sources = [row["physical_numeric_sources"] for row in provenance.values()]
+        assert len(sources) == 15
+        assert left[0] == [0.0] and right[0] == [7.0]
+        assert [source["action.hand.left"]["message_index"] for source in sources] == [38]*12 + [39]*3
+        assert [source["action.hand.right"]["message_index"] for source in sources] == [40]*13 + [41]*2
+        for side, seq in (("left", 4), ("right", 0)):
+            hand = sources[0]["action.hand." + side]
+            assert hand["topic"] == f"/action/{side}_hand/joint_states"
+            assert hand["sequence"] == seq
+            assert hand["header_ns"] == hand["arrival_ns"] == 10**12 + seq * 50_000_000
+        return
     assert left[0] == [None] and right[0] == [7.0]
     assert left[4] == [0.0] and right[17] == [8.0] and left[16] == [2.0]
     if not enabled:

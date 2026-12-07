@@ -1,20 +1,15 @@
 """Selectable annotation work with exact upload lineage and current draft tags."""
 
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
-from hc_data_platform.episode_store.upload_candidates import ADMITTED_UPLOADS
+from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
+from .models import ModelEpisodeUpload
 from .queue_sql import QUEUE_TASKS
 from .task_labels import SCHEME_TAG_NAMES_SQL
-
-
-class ModelEpisodeUpload(BaseModel):
-    batch_number: int
-    uploaded_at: datetime
 
 
 class ModelEpisode(BaseModel):
@@ -43,22 +38,12 @@ _LABELS = SCHEME_TAG_NAMES_SQL.format(
     version="q.data_ref->>'data_version_id'",
 )
 _EPISODES = (
-    ADMITTED_UPLOADS
+    admitted_upload_batches()
     + f"""
-, queue AS ({_QUEUE}), batch_rows AS (
-    SELECT DISTINCT a.data_ref, b.batch_number, b.created_at
-    FROM admitted a JOIN ingest.upload_batch_members m
-        ON (m.organization_id,m.project_id,m.region_code,m.upload_id)
-         = (%(org)s,%(project)s,%(region)s,a.upload_id)
-    JOIN ingest.upload_batches b USING (organization_id,project_id,region_code,batch_key)
-), uploads AS (
-    SELECT data_ref, jsonb_agg(jsonb_build_object('batch_number',batch_number,
-                 'uploaded_at',created_at) ORDER BY created_at DESC,batch_number DESC) AS records
-    FROM batch_rows GROUP BY data_ref
-)
+, queue AS ({_QUEUE})
 SELECT q.task_id,q.data_ref #>> '{{identity,episode_id}}',q.queue_ordinal,q.queue_task_code,
        q.collection_task_id,q.status,q.assignee_id,coalesce(jsonb_array_length(r.tags),0),
-       labels.names,u.records
+       labels.names,u.upload_batches
 FROM queue q
 LEFT JOIN uploads u ON u.data_ref=q.data_ref
 LEFT JOIN annotation.annotation_revisions r ON r.task_id=q.task_id AND r.revision=q.current_revision

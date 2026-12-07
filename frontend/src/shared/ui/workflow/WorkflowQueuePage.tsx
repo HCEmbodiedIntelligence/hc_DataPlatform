@@ -33,6 +33,7 @@ export interface WorkflowQueuePageProps<Key extends string> {
   readonly selectedStage: Key;
   readonly stageNavigationLabel: string;
   readonly search: WorkflowQueueSearch;
+  readonly searchControls?: ReactNode;
   readonly visibleCount: number;
   readonly resultLabel?: string;
   readonly tableLabel: string;
@@ -157,7 +158,8 @@ export function WorkflowQueuePage<Key extends string>({
               />
             </span>
           </label>
-          <span>{props.search.meta}</span>
+          {props.searchControls}
+          {props.search.meta && <span>{props.search.meta}</span>}
         </div>
 
         <div

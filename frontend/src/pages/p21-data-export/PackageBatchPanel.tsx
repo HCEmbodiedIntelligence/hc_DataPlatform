@@ -1,6 +1,6 @@
 import { MAX_EXPORT_ITEMS } from "../../shared/lib/ordered-transfer";
 import { ResourceLabel } from "../../shared/lib/resource-labels";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
   Alert,
@@ -25,6 +25,7 @@ import { formatBytes } from "../../features/ingest/upload/upload-contract";
 import { startPackageExport } from "../../features/exports/package-export-task";
 import { ExportTaskList } from "../../features/exports/ExportTaskList";
 import { startEpisodeBundleExport } from "../../features/exports/episode-bundle-export";
+import { ExportLabelFilter, useExportLabels } from "./ExportLabelFilter";
 import { CollectionAnnotationChooser } from "./CollectionAnnotationChooser";
 import {
   commandPackageJob,
@@ -58,6 +59,8 @@ function formatName(job: PackageJob) {
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))
     return "HoloBrain（19维，含腰部）";
+  if (plan.archive_format === "lerobot_collection_zip/2") return "LeRobot";
+  if (plan.archive_format.startsWith("hc_lerobot_collection_zip/")) return "LeRobot（原始 MCAP，HC 对齐）";
   if (plan.archive_format === "lerobot_collection_zip/1")
     return plan.modalities === "rgb"
       ? "LeRobot RGB（不含深度）"
@@ -93,14 +96,9 @@ const builtInFormats = [
     label: "MCAP 数据包集合",
   },
   {
-    value: "rgbd",
-    title: "LeRobot（含深度）",
-    label: "LeRobot RGB-D 集合",
-  },
-  {
-    value: "rgb",
-    title: "LeRobot（不含深度）",
-    label: "LeRobot RGB 子集（排除深度）",
+    value: "lerobot",
+    title: "LeRobot",
+    label: "LeRobot",
   },
 ] as const;
 export function PackageBatchPanel({
@@ -142,7 +140,7 @@ export function PackageBatchPanel({
     ...(formats.data ?? [])
       .filter(
         (f) =>
-          !["lerobot", "mcap", "original", "independent"].includes(f.id) &&
+          !["lerobot", "hc_lerobot", "mcap", "original", "independent"].includes(f.id) &&
           (!annotated || f.supports_annotations),
       )
       .map((f) => ({
@@ -156,10 +154,11 @@ export function PackageBatchPanel({
   const [annotations, setAnnotations] = useState<
     Record<string, AnnotationSelection | null>
   >({});
-  const [mode, setMode] = useState<BatchMode>("rgbd");
+  const [mode, setMode] = useState<BatchMode>("lerobot");
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const qcBundle = filter?.stage === "qc_passed";
-  const useEpisodeBundle = qcBundle;
+  const [showIndividual, setShowIndividual] = useState(false);
+  const [expandedSelection, setExpandedSelection] = useState(false);
   const selectionLimit = mode === "holobrain" ? undefined : mode === "independent" && !qcBundle ? 100 : MAX_EXPORT_ITEMS;
   const selectedPageBatches = useRef(new Map<string, number[]>());
   const [selectingAll, setSelectingAll] = useState(false);
@@ -250,11 +249,25 @@ export function PackageBatchPanel({
   }
   historyRows.sort((a, b) => b.time - a.time);
   const items = filter ? uploaded.map(row => row.data) : candidates.data?.pages.flatMap((p) => p.items) ?? [];
-  const selections = Object.values(selected).toSorted((a, b) =>
+  const selections = useMemo(() => Object.values(selected).sort((a, b) =>
     a.data_version_id.localeCompare(b.data_version_id),
-  );
-  const missingAnnotations =
-    annotated && selections.some((d) => !annotations[d.data_version_id]);
+  ), [selected]);
+  const labelFilter = useExportLabels(scope, selections, canReadAnnotations && !historyOnly);
+  const individual = annotated && !labelFilter.active && (selections.length === 1 || showIndividual ||
+    selections.some(d => annotations[d.data_version_id]?.track.annotation_ids.length));
+  const useBatchAnnotations = labelFilter.active || (annotated && !individual);
+  const missingAnnotations = useBatchAnnotations
+    ? !labelFilter.ready || !labelFilter.members.length || (!labelFilter.active && labelFilter.members.length !== selections.length)
+    : individual && selections.some(d => !annotations[d.data_version_id]);
+  const incompatibleFormat = labelFilter.active && !["lerobot", "mcap", "holobrain"].includes(mode);
+  function resetSelection() {
+    setSelected({});
+    setAnnotations({});
+    setShowIndividual(false);
+    setExpandedSelection(false);
+    labelFilter.setLabels([]);
+    labelFilter.setTaskChoices({});
+  }
   const mutation = useMutation({
     mutationFn: (action: { kind: "cancel"; job: PackageJob }) =>
       commandPackageJob(scope!, action.job, action.kind, lifetime.current!.signal),
@@ -263,7 +276,7 @@ export function PackageBatchPanel({
 
   function startJob(action: "create" | "retry" | "download", destination: ExportDestination, job?: PackageJob) {
     if (!scope) return;
-    const members = selections.map(data => ({ data, annotation: annotated ? annotations[data.data_version_id] : null }));
+    const members = useBatchAnnotations ? labelFilter.members : selections.map(data => ({ data, annotation: annotated ? annotations[data.data_version_id] : null }));
     const signature = JSON.stringify({ mode, members, filter });
     if (pending.current?.signature !== signature)
       pending.current = { signature, key: crypto.randomUUID() };
@@ -308,7 +321,8 @@ export function PackageBatchPanel({
       }
       lifetime.current!.signal.throwIfAborted();
       selectedPageBatches.current = allBatches;
-      setSelected(next);
+      if (Object.keys(next).length) setSelected(next);
+      else resetSelection();
     } catch (error) {
       setSelectionError(error instanceof Error ? error.message : "全选失败，请重试。");
     } finally {
@@ -335,6 +349,10 @@ export function PackageBatchPanel({
       )
     ) {
       setSelectionError("同一 Episode 只能选择一个数据版本，请先移除旧选择。");
+      return;
+    }
+    if (!enabled && selections.length === 1) {
+      resetSelection();
       return;
     }
     if (!enabled)
@@ -420,7 +438,7 @@ export function PackageBatchPanel({
                 <Checkbox checked={selections.length === uploadCandidates.data?.pages[0]?.total}
                   indeterminate={selections.length > 0 && selections.length !== uploadCandidates.data?.pages[0]?.total}
                   disabled={!canDownload || selectingAll || mutation.isPending}
-                  onChange={event => event.target.checked ? void selectFiltered() : setSelected({})}>
+                  onChange={event => event.target.checked ? void selectFiltered() : resetSelection()}>
                   {selectingAll ? "正在读取全部 Episode…" : "全选筛选结果"}
                 </Checkbox>
               )}
@@ -477,9 +495,10 @@ export function PackageBatchPanel({
             <Alert showIcon type="warning" title={selectionError} />
           )}
           {selections.length > 0 && (
-            <details className={styles.selectionDetails}>
+            <details className={styles.selectionDetails} open={expandedSelection}
+              onToggle={event => setExpandedSelection(event.currentTarget.open)}>
               <summary>查看已选数据（{selections.length}）</summary>
-              <div className={styles.selectedList} aria-label="已选 Episode">
+              {expandedSelection && <div className={styles.selectedList} aria-label="已选 Episode">
                 {selections.map((data) => (
                   <span
                     className={styles.selectedItem}
@@ -503,8 +522,20 @@ export function PackageBatchPanel({
                     />
                   </span>
                 ))}
-              </div>
+              </div>}
             </details>
+          )}
+          {scope && canReadAnnotations && selections.length > 0 && (
+            <ExportLabelFilter filter={labelFilter} total={selections.length} useBatchAnnotations={useBatchAnnotations} />
+          )}
+          {scope && !annotated && !canReadAnnotations && selections.length > 0 && (
+            <span className={styles.annotationHint}>按标签筛选需要标注读取权限。</span>
+          )}
+          {annotated && canReadAnnotations && selections.length > 1 && !labelFilter.active && (
+            <Checkbox checked={individual} onChange={event => {
+              setShowIndividual(event.target.checked);
+              if (!event.target.checked) setAnnotations({});
+            }}>逐条选择分段</Checkbox>
           )}
         </section>
         <section
@@ -540,12 +571,12 @@ export function PackageBatchPanel({
               disabled={
                 !scope || !canCreate || selectingAll ||
                 !selections.length || !selections.every(canDownloadData) ||
-                missingAnnotations ||
-                (annotated && !canReadAnnotations)
+                missingAnnotations || incompatibleFormat ||
+                ((annotated || labelFilter.active) && !canReadAnnotations)
               }
               onExport={destination => {
                 if (!scope) return;
-                if (useEpisodeBundle && filter) {
+                if (qcBundle && !labelFilter.active && filter) {
                   mutation.reset();
                   void startEpisodeBundleExport(scope, selections, mode, filter, destination, datasetNumbers,
                     {
@@ -559,6 +590,7 @@ export function PackageBatchPanel({
               }}
             />
           </div>
+          {incompatibleFormat && <Alert type="warning" title="按标签导出片段请选择 LeRobot、MCAP 或 HoloBrain。" />}
           {scope && annotated && !canReadAnnotations && (
             <Alert type="warning" title="带标注集合需要标注读取权限" />
           )}
@@ -567,7 +599,7 @@ export function PackageBatchPanel({
               仅导出当前已通过审核的标注
             </p>
           )}
-          {scope && annotated &&
+          {scope && individual &&
             canReadAnnotations &&
             selections.map((data) => (
               <div
@@ -586,7 +618,7 @@ export function PackageBatchPanel({
                 />
               </div>
             ))}
-          {missingAnnotations && (
+          {individual && missingAnnotations && (
             <span className={styles.annotationHint}>
               标注尚未就绪，请查看上方读取状态或分段提示。
             </span>

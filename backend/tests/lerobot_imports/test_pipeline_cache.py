@@ -15,8 +15,8 @@ from hc_data_platform.lerobot_imports.pipeline import LeRobotPipeline
 from hc_data_platform.tools import hf_unitree_g1_to_mcap as reader
 
 
-@pytest.mark.parametrize("parallel", [False, True])
-def test_episode_caches_are_independent_and_idle_entries_are_evicted(tmp_path, parallel):
+@pytest.mark.parametrize("parallel,retain", [(False, True), (True, True), (False, False)])
+def test_episode_caches_are_independent_and_idle_entries_are_evicted(tmp_path, parallel, retain):
     info = {
         "robot_type": "unitree_g1",
         "data_path": "data/{file_index}.parquet",
@@ -64,9 +64,24 @@ def test_episode_caches_are_independent_and_idle_entries_are_evicted(tmp_path, p
         quality_profiles=Mock(),
         native_schemas=Mock(),
         native_catalog=Mock(),
+        retain_source_cache=retain,
         cache_max_bytes=one_episode_bytes * (2 if parallel else 1) + 100,
     )
     raw = SimpleNamespace(content_hash="a" * 64, storage_prefix="raw")
+    if not retain:
+        with pytest.raises(RuntimeError, match="retry"):
+            with pipeline._source_directory(raw, 0) as directory:
+                first = pipeline._localize(raw, manifest, 0, root=directory)
+                assert (first / "data/0.parquet").read_bytes() == originals["data/0.parquet"]
+                raise RuntimeError("retry")
+        assert not first.exists()
+        count = storage.read_chunks.call_count
+        with pipeline._source_directory(raw, 0) as directory:
+            again = pipeline._localize(raw, manifest, 0, root=directory)
+            assert again != first and storage.read_chunks.call_count > count
+        assert not again.exists() and not list(tmp_path.rglob("*.parquet"))
+        storage.delete.assert_not_called()
+        return
     if parallel:
         barrier = Barrier(2)
 

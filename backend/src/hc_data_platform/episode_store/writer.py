@@ -43,6 +43,7 @@ def capture_value(value, enabled):
         and set(value)
         <= {"values", "names", "units", "source_origins", "validity", "source_timestamp_ns",
             "nearest_source_timestamp_ns", "alignment_reference_timestamp_ns", "source_topic",
+            "arrival_time_ns", "available_time_ns",
             "action_origin", "source_frame", "state_reference_timestamp_ns"}
         and isinstance(value.get("values"), list)
         and value["values"]
@@ -142,8 +143,19 @@ def write_episode(
     from .capture_validity import apply_validity
 
     contract = (metadata.get("capture") or {}).get("output", {})
-    capture_values = capture_masking or bool(contract)
-    iterator = typed_stream(apply_validity(steps, metadata), contract, capture_values,
+    mcap_source = metadata.get("source", {}).get("mcap", {})
+    hc_features = mcap_source.get("output_features", {}) if mcap_source.get("training_alignment") else {}
+    recorded_floats = {
+        name for name, feature in hc_features.items()
+        if name.startswith("recorded.") and feature["dtype"] in {"float32", "float64"}
+    } if (mcap_source.get("training_alignment") in {"lerobot-record-replay/2", "lerobot-record-replay/3"}
+          and mcap_source.get("training_joint_values") == "recorded_positions_by_name/v1") else set()
+    grips = set(mcap_source.get("hc_reference", {}).get("nullable_logical_grips", ()))
+    logical_axes = {name: [i for i, axis in enumerate(hc_features.get(name, {}).get("names", ())) if axis in grips]
+                    for name in ("observation.state", "action")} if grips else {}
+    capture_values = capture_masking or bool(contract) or bool(hc_features)
+    types_contract = {"features": {**hc_features, **contract.get("features", {})}}
+    iterator = typed_stream(apply_validity(steps, metadata), types_contract, capture_values,
                             set(assets.videos), metadata.get("camera_topics"))
     first = next(iterator, None)
     if first is None:
@@ -168,7 +180,7 @@ def write_episode(
             )
         else:
             column = target
-        declaration = contract.get("features", {}).get(target)
+        declaration = contract.get("features", {}).get(target) or hc_features.get(target)
         if declaration and target not in cameras:
             # The frozen definition supplies the type even when the first
             # frame precedes a source's first sample. Preserve nulls and their
@@ -197,6 +209,10 @@ def write_episode(
             features[column].update(
                 names=declaration.get("names"), units=declaration.get("units", [])
             )
+            if target in hc_features:
+                features[column].update({k: v for k, v in hc_features[target].items() if k.startswith("hc.")})
+        if target in recorded_floats:
+            features[column]["hc.missing_value"] = "ieee_nan"
         if encoding:
             encodings[target] = encoding
             if "units" in encoding and not declaration:
@@ -296,7 +312,7 @@ def write_episode(
                     if encoding != encodings.get(target):
                         raise ValueError("numeric semantics changed within Episode")
                     if (
-                        not contract.get("features", {}).get(target)
+                        not types_contract["features"].get(target)
                         and not (missing_value(value) and not step.valid.get(name, False))
                         and capture_type(value, encoding, name, capture_masking)[0]
                         != source_types[target]
@@ -315,6 +331,19 @@ def write_episode(
                                 f"missing numerical value is marked valid or shape differs: {target} at frame {count}, "
                                 f"{len(axes)} values for {len(mask)} axes"
                             )
+                    if target in recorded_floats:
+                        # A torch tensor can carry IEEE NaN, but not an Arrow null.
+                        # Record the original validity mask before encoding missing measurements.
+                        if value is None:
+                            shape = source_shapes[target]
+                            value = [np.nan] * shape[0] if shape else np.nan
+                        elif isinstance(value, (list, tuple)):
+                            value = [np.nan if axis is None else axis for axis in value]
+                    if target in logical_axes:
+                        value = list(value)
+                        for i in logical_axes[target]:
+                            if value[i] is None:
+                                value[i] = np.nan  # HC LeRobot stores masked logical targets as IEEE NaN.
                     row[target] = value[0] if value is not None and source_shapes[target] == [1] else value
                 # Unknown stays unknown in the trace; never infer validity from absent evidence.
                 row[f"hc.source_timestamps_ns.{target}"] = canonical(
@@ -496,6 +525,12 @@ def write_episode(
             else {}
         ),
     }
+    if (mcap_source.get("training_joint_values") == "recorded_positions_by_name/v1"
+        and any(key.startswith("recorded.") for key in features)):
+        from .statistics import RECORDED_AXIS_STATS, write_recorded_axis_statistics
+
+        info["hc.recorded_axis_statistics"] = RECORDED_AXIS_STATS
+        write_recorded_axis_statistics(root, features)
     for relative, value in {
         "meta/info.json": info,
         "meta/stats.json": stats,

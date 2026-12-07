@@ -276,6 +276,22 @@ class OssObjectStorage:
         self._presign_bucket = presign_bucket or bucket
         self._part_info_factory = part_info_factory or _oss_part_info
 
+    def immutable_write_target(self, key, size, sha256):
+        from hc_data_platform.storage.local_cache import CacheRoutingBucket
+        from .models import ObjectIntegrityError
+
+        bucket = self._bucket
+        if not isinstance(bucket, CacheRoutingBucket) or not bucket.remote_only:
+            return None
+        legacy = bucket.legacy_metadata_if_remote_missing(key)
+        if legacy:
+            _, meta = legacy
+            if meta.content_length != size or meta.headers["x-oss-meta-sha256"] != sha256:
+                raise ObjectIntegrityError("existing legacy cache identity differs from immutable write")
+        # Reads can still use a legacy-only object. A publish retry must prove
+        # durability against physical OSS even when those same bytes exist locally.
+        return OssObjectStorage(bucket.remote, part_info_factory=self._part_info_factory)
+
     def list_object_keys(self, prefix: str) -> tuple[str, ...]:
         import oss2
         return tuple(item.key for item in oss2.ObjectIteratorV2(self._bucket, prefix=prefix))

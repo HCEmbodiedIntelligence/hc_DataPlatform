@@ -92,3 +92,17 @@ def test_ratio_details_use_required_axis_counts_with_the_correct_modality():
     rows = analysis.failure_items("QC_FAILED", {"finding_codes": ["CAPTURE_VALID_RATIO_LOW"], "capture_quality": capture},
                                  None, {"action_topic": "/cmd", "state_topic": "/actual"})
     assert [(r[1], r[0].split("：")[-1]) for r in rows[1:]] == [("/cmd", "zhi（1 帧）"), ("/actual", "Joint1_L（2 帧）")]
+
+
+def test_camera_failure_report_identifies_the_clock_that_failed():
+    failure = {"reasons": ["camera_cache_stale"], "source_frame": 16, "age_ns": 1_000_000,
+               "limit_ns": 50_000_000, "cache_age_ns": 533_333_333, "cache_limit_ns": 500_000_000}
+    evidence = {"count": 1, "first": failure}
+    report = {"finding_codes": ["MCAP_CAMERA_FRAME_UNAVAILABLE"],
+              "capture_quality": {"camera_failures": {"/head": evidence}}}
+    row, = analysis.failure_items("QC_FAILED", report, None, {})
+    assert row[1] == "/head"
+    assert "533.333333 ms" in row[2] and "500 ms" in row[2]
+    failure.update(reasons=["image_source_time_error"], age_ns=55_000_000)
+    row, = analysis.failure_items("QC_FAILED", report, None, {})
+    assert "55.000000 ms" in row[2] and "50 ms" in row[2]

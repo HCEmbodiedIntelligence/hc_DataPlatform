@@ -79,3 +79,67 @@ def test_short_layout_retains_full_version_identity_and_package_relative_paths()
     assert compact_alias(key) == (key, "episode-deliveries/ed_" + "b" * 64 + ".zip")
     assert compact_alias("oss-smoke/test/source.mcap") is None
     assert compact_alias("raw/a") is None
+
+
+def test_derived_lerobot_import_compact_alias_and_readable_category():
+    import hashlib
+    from hc_data_platform.storage.oss_readable import CATEGORIES, group_key
+
+    logical = "derived/lerobot-imports/id-org/ds-x1/batch-001/meta/info.json"
+    group = "derived/lerobot-imports/id-org/ds-x1/batch-001"
+    expected_short = "derived/" + hashlib.sha256(group.encode()).hexdigest()[:32]
+    assert compact_alias(logical) == (group, expected_short)
+    assert "derived" in CATEGORIES
+    assert group_key(logical) == group
+
+
+def test_oss_readable_episode_uses_bindings_before_commit_and_background_scope(monkeypatch):
+    from hc_data_platform.storage.oss_readable import describe_group, scoped_group
+
+    class FakeResult:
+        def __init__(self, row):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class FakeDb:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, sql, params=()):
+            self.queries.append((sql, params))
+            if "FROM episode_store.bindings" in sql:
+                return FakeResult(("ds-x1", "rec-01:seg-02", 2))
+            if "FROM episode_store.versions" in sql:
+                return FakeResult(None)
+            if "FROM ingest.mcap_processing_files" in sql or "FROM ingest.continuous_recordings" in sql:
+                return FakeResult(("teleop_x1.mcap", "2026-08-28", 0))
+            if "FROM collection_tasks.collection_tasks" in sql:
+                return FakeResult(("007", "抓取任务"))
+            return FakeResult(None)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    fake_db = FakeDb()
+    group = (
+        "episodes/id-org/id-proj/cn-beijing/20260828/robot-x1/task-1/ep-01/id-dv_"
+        + "b" * 64
+    )
+    rendered = describe_group(fake_db, group)
+    assert "片段版本-" not in rendered
+    assert "版本2-" in rendered
+    assert rendered.startswith("episodes/任务-7-抓取任务/")
+
+    monkeypatch.setattr(
+        "hc_data_platform.storage.oss_readable.psycopg_connection_factory",
+        lambda _dsn: (lambda: fake_db),
+    )
+    # Background worker context has no project_id, yet scoped episode group resolves without RuntimeError.
+    assert scoped_group("postgresql://unused", group) == rendered
+    with pytest.raises(RuntimeError):
+        scoped_group("postgresql://unused", "episodes/only-two")

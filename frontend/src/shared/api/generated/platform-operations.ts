@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: 28284179764941dad468d03b243b0b0ae99651f94cdaf17048a997d668ae10ad
+// Runtime-OpenAPI-SHA256: 4988297a15140706166a07ab1ef973216512e425d24be2ecb1440d85ca35e0f2
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -35,6 +35,7 @@ export const runtimeOperations = [
   { method: "POST", path: "/aligned-media/authorize" },
   { method: "GET", path: "/annotation-tasks/{task_id}" },
   { method: "GET", path: "/annotation-tasks/{task_id}/annotation-file" },
+  { method: "GET", path: "/annotation-tasks/{task_id}/annotation-file/current" },
   { method: "POST", path: "/annotation-tasks/{task_id}/auto-annotation" },
   { method: "GET", path: "/annotation-tasks/{task_id}/auto-annotation-jobs/{job_id}" },
   { method: "POST", path: "/annotation-tasks/{task_id}/auto-annotation-jobs/{job_id}:apply" },
@@ -369,6 +370,7 @@ export const runtimeOperations = [
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/{job_id}/cancel" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/{job_id}/download" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/{job_id}/retry" },
+  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/annotation-options" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/bundle" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/bundle-parts" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/episode-deliveries/candidates" },

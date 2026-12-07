@@ -245,8 +245,8 @@ def required_stream(key: str) -> bool:
     return key in ('observation.state', 'action') or key.startswith('observation.images.')
 
 
-def sample_max_age(key: str) -> int:
-    return CAMERA_MAX_AGE_NS if key.startswith('observation.images.') else JOINT_MAX_AGE_NS
+def sample_max_age(key: str, camera_max_age_ns: int = CAMERA_MAX_AGE_NS) -> int:
+    return camera_max_age_ns if key.startswith('observation.images.') else JOINT_MAX_AGE_NS
 
 
 def synchronized_episodes(streams: dict[str, list], fps: int, audit: dict | None = None,
@@ -305,7 +305,7 @@ def synchronized_episodes(streams: dict[str, list], fps: int, audit: dict | None
     yield grid_rows() if use_epoch_grid else list(grid_rows())
 
 
-def preserved_episode(streams, fps, audit):
+def preserved_episode(streams, fps, audit, *, camera_max_age_ns=CAMERA_MAX_AGE_NS):
     """Shared plans preserve source state timestamps/count; never synthesize frames."""
     from .capture_plan import UploadError
     timeline = streams['observation.state']
@@ -317,7 +317,10 @@ def preserved_episode(streams, fps, audit):
         audit['source_frequency_hz'] = actual_hz
     rows = []
     for stamp, _ in timeline:
-        selected = {key: latest_sample(samples, stamp, sample_max_age(key)) for key, samples in streams.items()}
+        selected = {
+            key: latest_sample(samples, stamp, sample_max_age(key, camera_max_age_ns))
+            for key, samples in streams.items()
+        }
         missing = [key for key, value in selected.items()
                    if value is None and (streams[key] or required_stream(key))]
         if missing:
@@ -331,7 +334,8 @@ def preserved_episode(streams, fps, audit):
 
 def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: str,
                  progress: Progress | None = None, action_sources: list | None = None,
-                 record_hands=None, *, logical_grip_targets: bool = True) -> Path:
+                 record_hands=None, *, logical_grip_targets: bool = True,
+                 camera_max_age_ns: int = CAMERA_MAX_AGE_NS) -> Path:
     from mcap.reader import make_reader
     from mcap_ros2.decoder import DecoderFactory
     from .action_origins import ActionOriginIndex, append_origin_range
@@ -769,7 +773,8 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
         declared = [camera['feature'] for camera in live_recording.get('cameras', ())]
         live_camera_keys = [key for key in declared if key in dimensions] if declared else sorted(dimensions)
         audit['grid_clock'] = 'ros_epoch'
-    aligned = (preserved_episode(streams, fps, audit) if snapshot or motion_task else
+    max_ages.update(dict.fromkeys(dimensions, camera_max_age_ns))
+    aligned = (preserved_episode(streams, fps, audit, camera_max_age_ns=camera_max_age_ns) if snapshot or motion_task else
                synchronized_episodes(streams, fps, audit, (recording_start, recording_end), max_ages,
                                      use_epoch_grid=live_recording is not None, first_grid_ns=first_grid_ns))
     if (snapshot or motion_task) and audit.get('source_frequency_hz'):
@@ -824,7 +829,7 @@ def prepare_mcap(source: Path, staging: Path, fps: int, task: str, robot_type: s
                     row['observation.camera_time_ns'] = [
                         selected[key][0] if selected[key] is not None else -1 for key in live_camera_keys]
                     row['observation.camera_valid'] = [
-                        selected[key] is not None and stamp - selected[key][0] <= sample_max_age(key)
+                        selected[key] is not None and stamp - selected[key][0] <= camera_max_age_ns
                         for key in live_camera_keys]
             if session:
                 row['intervention'] = any(interval['start_ns'] <= stamp < interval.get('end_ns', session['end_ns'])

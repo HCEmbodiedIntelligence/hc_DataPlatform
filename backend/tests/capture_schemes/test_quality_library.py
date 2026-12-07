@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from hc_data_platform.capture_schemes.components import CaptureServices
-from hc_data_platform.capture_schemes.quality_library import ThresholdRule
+from hc_data_platform.capture_schemes.quality_library import INACTIVE_ENGINE_CODES, ThresholdRule, library
 from hc_data_platform.continuous_recordings import capture_quality, processing
 from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHECKS
 from hc_data_platform.quality.models import QualityCode
@@ -45,8 +45,8 @@ def test_library_persists_across_requests_and_is_scoped(environment):
     path = f"/api/v1/organizations/{org}/quality-rules"
     with TestClient(application(identity(scope, "robot.manage", "robot.read"), services)) as client:
         catalog = client.get(path).json()
-        assert {r["code"] for r in catalog["engine_rules"]} == set(QualityCode)
-        assert set(catalog["verification_checks"]) == set(VerificationCode)
+        assert {r["code"] for r in catalog["engine_rules"]} == set(QualityCode) - INACTIVE_ENGINE_CODES
+        assert catalog["verification_checks"] == {}
         assert catalog["custom_rules"] == []
         for check in catalog["engine_rules"]:
             if check["group"]:
@@ -71,3 +71,19 @@ def test_library_persists_across_requests_and_is_scoped(environment):
 def test_fixed_check_cannot_be_saved_as_custom_threshold():
     with pytest.raises(ValidationError):
         ThresholdRule(name="边界检查", code="QC_TRAILING_IDLE", parameters={})
+
+
+def test_library_excludes_inactive_engine_codes_and_verification_checks():
+    class FakeCursor:
+        def fetchall(self):
+            return []
+
+    class FakeDb:
+        def execute(self, *args, **kwargs):
+            return FakeCursor()
+
+    result = library(FakeDb(), "org-1")
+    codes = {rule.code for rule in result.engine_rules}
+    assert codes == set(QualityCode) - INACTIVE_ENGINE_CODES
+    assert not (codes & INACTIVE_ENGINE_CODES)
+    assert result.verification_checks == {}

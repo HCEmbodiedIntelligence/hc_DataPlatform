@@ -2797,6 +2797,19 @@ components:
           format: date-time
           title: Updated At
           type: string
+        upload_batches:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ModelEpisodeUpload'
+            type: array
+          - type: 'null'
+          title: Upload Batches
+        uploaded_at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Uploaded At
       required:
       - task_id
       - project_id
@@ -18233,6 +18246,22 @@ components:
       - download
       title: EpisodeAnnotationMigration
       type: object
+    EpisodeAnnotationOptions:
+      additionalProperties: false
+      properties:
+        data_version_id:
+          title: Data Version Id
+          type: string
+        tasks:
+          items:
+            $ref: '#/components/schemas/ExportAnnotationTask'
+          title: Tasks
+          type: array
+      required:
+      - data_version_id
+      - tasks
+      title: EpisodeAnnotationOptions
+      type: object
     EpisodeAnnotationState:
       additionalProperties: false
       properties:
@@ -20080,6 +20109,26 @@ components:
       - parameters
       title: ExecutionStart
       type: object
+    ExportAnnotationTask:
+      additionalProperties: false
+      properties:
+        revision:
+          title: Revision
+          type: integer
+        tags:
+          items:
+            $ref: '#/components/schemas/ExportTagOption'
+          title: Tags
+          type: array
+        task_id:
+          title: Task Id
+          type: string
+      required:
+      - task_id
+      - revision
+      - tags
+      title: ExportAnnotationTask
+      type: object
     ExportDataStage:
       default: annotated
       enum:
@@ -20334,6 +20383,32 @@ components:
       - cancellation_requested
       - created_at
       - updated_at
+      type: object
+    ExportTagOption:
+      properties:
+        annotation_id:
+          title: Annotation Id
+          type: string
+        end_step:
+          title: End Step
+          type: integer
+        label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Label
+        start_step:
+          title: Start Step
+          type: integer
+        tag_id:
+          title: Tag Id
+          type: string
+      required:
+      - annotation_id
+      - tag_id
+      - start_step
+      - end_step
+      title: ExportTagOption
       type: object
     ExportUploadBatch:
       additionalProperties: false
@@ -30338,6 +30413,20 @@ components:
       - track
       title: RequestAnnotationDelivery
       type: object
+    RequestAnnotationOptions:
+      additionalProperties: false
+      properties:
+        data:
+          items:
+            $ref: '#/components/schemas/DataVersionRef'
+          maxItems: 100
+          minItems: 1
+          title: Data
+          type: array
+      required:
+      - data
+      title: RequestAnnotationOptions
+      type: object
     RequestCollectionDelivery:
       additionalProperties: false
       properties:
@@ -30352,7 +30441,9 @@ components:
           title: Members
           type: array
         modalities:
+          default: auto
           enum:
+          - auto
           - rgb
           - rgbd
           title: Modalities
@@ -30365,7 +30456,6 @@ components:
           type: string
       required:
       - members
-      - modalities
       title: RequestCollectionDelivery
       type: object
     RequestContext:
@@ -39565,6 +39655,66 @@ paths:
       security:
       - bearerAuth: []
       summary: Download Revision File
+      tags:
+      - annotation
+  /api/v1/annotation-tasks/{task_id}/annotation-file/current:
+    get:
+      description: Read the latest saved annotation.json, including unreviewed drafts.
+      operationId: downloadCurrentAnnotationFile
+      parameters:
+      - in: path
+        name: task_id
+        required: true
+        schema:
+          title: Task Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+          description: Successful Response
+        '401':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Verified authentication required
+        '403':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Organization/project/region or action capability denied
+        '404':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Task or immutable revision unavailable in the selected scope
+        '409':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: File not ready, integrity mismatch, generation conflict or explicit review selection
+            required
+        '422':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Validation Error
+        '503':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: File service or object store unavailable
+      security:
+      - bearerAuth: []
+      summary: Download Current Annotation File
       tags:
       - annotation
   /api/v1/annotation-tasks/{task_id}/auto-annotation:
@@ -60702,6 +60852,51 @@ paths:
       security:
       - bearerAuth: []
       summary: Request Episode Delivery
+      tags:
+      - episode_data
+      - episode_data
+  /api/v1/projects/{project_id}/regions/{region_code}/episode-deliveries/annotation-options:
+    post:
+      operationId: exportAnnotationOptions
+      parameters:
+      - in: path
+        name: project_id
+        required: true
+        schema:
+          title: Project Id
+          type: string
+      - in: path
+        name: region_code
+        required: true
+        schema:
+          title: Region Code
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestAnnotationOptions'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/EpisodeAnnotationOptions'
+                title: Response Export Annotation Options Api V1 Projects  Project Id  Regions  Region
+                  Code  Episode Deliveries Annotation Options Post
+                type: array
+          description: Successful Response
+        '422':
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+          description: Validation Error
+      security:
+      - bearerAuth: []
+      summary: Export Annotation Options
       tags:
       - episode_data
       - episode_data

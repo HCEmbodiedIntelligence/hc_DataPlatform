@@ -42,7 +42,7 @@ class ReferenceConversionReport:
         self.starts = {}
         self.action_origins = {}
 
-    def observe(self, stamp, matches, *, state_label=False):
+    def observe(self, stamp, matches, *, state_label=False, selection_time=None):
         errors, reason = {}, None
         # Match the reference's stream order and first-failure accounting.
         for name, topic, _ in self.streams:
@@ -53,7 +53,7 @@ class ReferenceConversionReport:
                 reason = name + "_outside_tolerance"
                 break
             errors[name] = abs(matched - stamp) / 1_000_000
-        self.samples.append((stamp, errors, reason))
+        self.samples.append((stamp if selection_time is None else selection_time, errors, reason))
 
     def select(self, stamp, episode_index, *, action_origin=None):
         if action_origin:

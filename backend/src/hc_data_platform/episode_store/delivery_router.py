@@ -16,6 +16,7 @@ from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 from hc_data_platform.lerobot_imports.source_archive import OriginalArchiveRequest
 from hc_data_platform.storage.export_archive import publish_archive
 
+from .annotation_options import EpisodeAnnotationOptions, RequestAnnotationOptions, annotation_options
 from .models import FrozenModel
 from .collection_delivery_models import EpisodeDeliveryCandidates, RequestCollectionDelivery
 from .collection_export import CollectionIncompatible
@@ -118,6 +119,16 @@ def request_episode_delivery(
     response.headers["Cache-Control"] = "no-store"
     with delivery_service(packages, auth, project_id, region_code) as service:
         return service.request(body, idempotency_key, auth)
+
+
+@router.post(BASE + "/annotation-options", response_model=list[EpisodeAnnotationOptions])
+def export_annotation_options(
+    project_id: str, region_code: str, body: RequestAnnotationOptions, auth: VerifiedAuth,
+    packages: PackageServices, response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    with delivery_service(packages, auth, project_id, region_code) as service:
+        return annotation_options(service, body, auth)
 
 
 @router.post(BASE + "/collections", response_model=EpisodeDeliveryJob)

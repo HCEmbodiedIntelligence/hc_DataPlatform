@@ -73,6 +73,8 @@ from hc_data_platform.workflow.models import (
     ContinuousEpisodeWorkflowInput,
 )
 
+from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
+
 from .action_labels import ALIGNED_ACTION_VERSION, aligned_left_action, left_action_axes
 from .asset_models import (
     EpisodeProcessingStatus,
@@ -446,7 +448,8 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                 from hc_data_platform.capture_schemes.schema import semantic_schema
 
                 cursor.execute(
-                    """SELECT raw_source_id, config_reference, channel_inventory
+                    """SELECT raw_source_id, config_reference, channel_inventory, source_document->>'training_alignment',
+                    source_document->>'training_fps'
                     FROM ingest.mcap_processing_files
                     WHERE organization_id=%s AND project_id=%s AND region_code=%s
                     AND recording_id=%s AND status='READY' ORDER BY created_at LIMIT 1""",
@@ -505,12 +508,10 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                             },
                         )
                     )
+                from hc_data_platform.capture_schemes.schema import recording_modalities
+                training_alignment = receipt[3] if receipt and len(receipt) > 3 else None
                 dataset_id = _DATASET_ID.validate_python(frozen["dataset_id"])
-                if frozen["effective_adapter"].get("configuration", {}).get("semantic_output"):
-                    from hc_data_platform.capture_schemes.schema import native_topic
-
-                    logical = {native_topic(name) for name in frozen["output"]["features"]}
-                    modality_keys = frozenset(modality_keys & (logical | {"/metadata/source"}))
+                modality_keys = recording_modalities(configuration, frozen, training_alignment)
                 from hc_data_platform.capture_schemes.plans import check_dataset
 
                 check_dataset(
@@ -539,16 +540,18 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                         frequency_hz = max(
                             1, round((observed["message_count"] - 1) * 1e9 / (last - first))
                         )
+                if receipt and len(receipt) > 4 and receipt[4] is not None:
+                    frequency_hz = int(receipt[4])
                 snapshot = semantic_schema(
                     project_id,
                     dataset_id,
                     frozen["output"],
                     {topic: "json" for topic in modality_keys},
-                    frequency_hz=frequency_hz,
+                    frequency_hz=frequency_hz, training_alignment=training_alignment,
                 )
                 from hc_data_platform.capture_schemes.quality import from_snapshot
 
-                quality_profile = from_snapshot(frozen, modality_keys, frequency_hz)
+                quality_profile = from_snapshot(frozen, modality_keys, frequency_hz, training_alignment=training_alignment)
                 connection.commit()
         finally:
             connection.close()
@@ -565,6 +568,7 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                 else "continuous-recording-episode/v1",
                 "recording_id": recording_id,
                 "episode_id": episode_id,
+                **({"training_alignment": training_alignment} if training_alignment in PHYSICAL_REPLAY_VERSIONS else {}),
                 "start_offset_ns": processing.start_offset_ns,
                 "end_offset_ns": processing.end_offset_ns,
                 "config": configuration.model_dump(mode="json"),
@@ -637,6 +641,7 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
             capture_snapshot=frozen,
             task_labels=task_labels,
             capture_validation={
+                **({"training_alignment": training_alignment} if training_alignment else {}),
                 "presence": {
                     name: name in feature_names(sorted(modality_keys)).values()
                     for name in frozen["output"]["features"]
@@ -646,7 +651,7 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
             quality_profile=quality_profile,
             alignment_profile=AlignmentProfileV1(
                 profile_id=f"continuous:{snapshot.schema_snapshot_id}",
-                converter_version=(resume_converter or (ALIGNED_ACTION_VERSION if left_action_axes(frozen)
+                converter_version=(resume_converter or (ALIGNED_ACTION_VERSION if training_alignment not in PHYSICAL_REPLAY_VERSIONS and left_action_axes(frozen)
                                                         else "continuous-episode-package/6"))
                 if self._package_schemas is not None
                 else "continuous-mp4-sensor/1",
@@ -1008,7 +1013,7 @@ class ContinuousEpisodeProcessingService:
                     request.quality_profile,
                     output=(request.capture_snapshot or {}).get("output"),
                     check_action_gaps=request.recording_config.recorder_version.startswith("native-mcap-recording/"),
-                    label_config=window_config(request.capture_snapshot),
+                    label_config=window_config(request.capture_snapshot, request.capture_validation),
                 )
                 findings.update(capture_quality["reject_codes"])
                 warning_codes.update(capture_quality["warning_codes"])
@@ -1058,7 +1063,7 @@ class ContinuousEpisodeProcessingService:
             measured_offsets = alignment_offsets(
                 [localized[a.asset_id] for a in _assets_for_role(request.assets, RecordingAssetRole.SENSOR_DATA)],
                 request.start_offset_ns, request.end_offset_ns,
-                label_config=window_config(request.capture_snapshot),
+                label_config=window_config(request.capture_snapshot, request.capture_validation),
             ) if capture_quality is not None else {}
             if raw_timing:
                 measured_offsets = raw_timing.offsets
@@ -1091,9 +1096,7 @@ class ContinuousEpisodeProcessingService:
                     quality_data, quality_observations(), request.quality_profile
                 )
             sensor_count = sensor_counter[0]
-            if report.status is QualityStatus.REJECT or (
-                report.status is not QualityStatus.PASS and capture_quality is None
-            ):
+            if report.status is QualityStatus.REJECT:
                 findings.add(f"QUALITY_{report.status.value}")
             elif report.status is not QualityStatus.PASS:
                 warning_codes.add(f"QUALITY_{report.status.value}")
@@ -1276,7 +1279,8 @@ class ContinuousEpisodeProcessingService:
                 writer=writer,
                 drop_invalid=package_source is None,
                 **({"row_transform": aligned_left_action(request.capture_snapshot, stream_kinds)}
-                   if request.alignment_profile.converter_version == ALIGNED_ACTION_VERSION else {}),
+                   if request.alignment_profile.converter_version == ALIGNED_ACTION_VERSION
+                   and (request.capture_validation or {}).get("training_alignment") not in PHYSICAL_REPLAY_VERSIONS else {}),
                 **({"target_timestamps": (origin + stamp for _, stamp in preserved)} if preserved else {}),
             )
         staging = self._publish_staging(request, manifest)
@@ -1761,6 +1765,18 @@ class ContinuousEpisodeProcessingService:
                 try:
                     body = json.loads(message.data)
                     names, units, values = body["names"], body["units"], body["values"]
+                    declaration = ((getattr(request, "capture_snapshot", None) or {}).get("output", {})
+                                   .get("features", {}).get("action" if topic == "/action" else "observation.state", {}))
+                    required_axes = declaration.get("required_axes")
+                    axis_valid = body.get("validity")
+                    optional_gaps = (
+                        required_axes is not None and isinstance(axis_valid, list) and isinstance(values, list)
+                        and len(values) == len(names) == len(axis_valid)
+                        and any(v is None for v in values)
+                        and all(v is None and name not in required_axes and valid is False
+                                or type(v) in (int, float) and math.isfinite(v)
+                                for name, v, valid in zip(names, values, axis_valid, strict=True))
+                    )
                     masked_missing = bool(
                         capture_quality
                         and int(message.log_time) in invalid_offsets
@@ -1779,7 +1795,7 @@ class ContinuousEpisodeProcessingService:
                         or len(set(names)) != len(names)
                         or any(not isinstance(n, str) or not n for n in names + units)
                         or (
-                            not masked_missing
+                            not masked_missing and not optional_gaps
                             and any(
                                 type(v) not in (int, float) or not math.isfinite(v) for v in values
                             )
@@ -1793,13 +1809,15 @@ class ContinuousEpisodeProcessingService:
                         continue
                     if topic == "/action":
                         actions.append(
-                            ActionObservation(timestamp_ns=timestamp, values=tuple(values), validity=body.get("validity"))
+                            # The action QC delta excludes every masked axis on either side.
+                            ActionObservation(timestamp_ns=timestamp, values=tuple(0.0 if v is None else v for v in values),
+                                              validity=axis_valid)
                         )
                     else:
                         joints.append(
                             JointObservation(
                                 timestamp_ns=timestamp,
-                                positions=dict(zip(names, values, strict=True)),
+                                positions={name: v for name, v in zip(names, values, strict=True) if v is not None},
                             )
                         )
                 except (ValueError, TypeError, KeyError, AttributeError):
@@ -2049,8 +2067,10 @@ class ContinuousEpisodeProcessingService:
     @staticmethod
     def _preserved_video_observations(path, camera, frames, origin, findings):
         """Decode the CFR media indices selected by the recording's acquisition-time trace."""
+        import hashlib
         import av
 
+        is_depth = camera.modality_key.endswith("_depth") or camera.camera_id.endswith("_depth")
         fps = Fraction(str(camera.fps))
         first = frames[0][0]
         matched = 0
@@ -2075,10 +2095,24 @@ class ContinuousEpisodeProcessingService:
                     return
                 if decoded.is_corrupt:
                     findings.add("VIDEO_DECODE_FAILED")
+                    yield QualityStreamObservationV1(
+                        topic=camera.modality_key, timestamp_ns=origin + offset,
+                        is_camera=True, corrupt=True,
+                    )
                     return
+                luma_mean = None
+                fingerprint = None
+                if not is_depth:
+                    thumb = decoded.reformat(
+                        width=min(decoded.width, 32),
+                        height=min(decoded.height, 32),
+                        format="gray",
+                    ).to_ndarray()
+                    luma_mean = round(float(thumb.mean()), 4)
+                    fingerprint = hashlib.blake2b(thumb.tobytes(), digest_size=8).hexdigest()
                 yield QualityStreamObservationV1(
                     topic=camera.modality_key, timestamp_ns=origin + offset,
-                    is_camera=True, corrupt=False,
+                    is_camera=True, luma_mean=luma_mean, fingerprint=fingerprint, corrupt=False,
                 )
                 matched += 1
                 if matched == len(frames):
@@ -2334,7 +2368,7 @@ def _episode_messages(path, request):
     from .action_labels import window_config, window_messages
 
     return window_messages(_mcap_messages(path), request.start_offset_ns, request.end_offset_ns,
-                           window_config(getattr(request, "capture_snapshot", None)))
+                           window_config(getattr(request, "capture_snapshot", None), getattr(request, "capture_validation", None)))
 
 
 def _mcap_messages(path: Path) -> Iterator[tuple[Any, Any, Any]]:

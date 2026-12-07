@@ -1208,3 +1208,31 @@ def test_openapi_cli_rejects_missing_baseline(tmp_path: Path) -> None:
             ]
         )
     assert captured.value.code == 1
+
+
+def test_readiness_caches_healthy_result_in_local_and_never_caches_not_ready() -> None:
+    probes = _probes(postgres_error="pg down")
+    settings = Settings(
+        environment="local",
+        runtime_backend="memory",
+        readiness_timeout_seconds=0.5,
+        _env_file=None,
+    )
+    app = create_app(
+        settings=settings,
+        readiness_probes=probes,
+        module_package=_empty_package(),
+    )
+
+    with TestClient(app) as client:
+        first = client.get("/health/ready")
+        assert first.status_code == 503
+        assert probes["postgresql"].calls == 1
+
+        # Recover dependency: 503 was not cached, so next call re-probes and succeeds.
+        probes["postgresql"].error = None
+        second = client.get("/health/ready")
+        third = client.get("/health/ready")
+        assert second.status_code == 200
+        assert third.status_code == 200
+        assert probes["postgresql"].calls == 2

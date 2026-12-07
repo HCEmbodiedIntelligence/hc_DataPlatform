@@ -188,7 +188,21 @@ function RecordingListPage({
     queryFn: ({ signal }) => gateway.list(scope as RecordingScope, signal),
     enabled: scope !== null,
     retry: false,
-    refetchInterval: 5_000,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items;
+      if (!items) return 5_000;
+      const hasActive = items.some(
+        (item) =>
+          item.status === "PENDING_QC" ||
+          item.status === "QC_RUNNING" ||
+          (item.ingest_mode === "WHOLE_RECORDING" &&
+            item.whole_episode_status !== "READY" &&
+            item.whole_episode_status !== "FAILED" &&
+            item.whole_episode_status !== "QC_FAILED" &&
+            item.whole_episode_status !== "DISCARDED"),
+      );
+      return hasActive ? 5_000 : 30_000;
+    },
   });
   const progressId = searchParams.get("progress");
   const progressRow = list.data?.items.find(item => item.recording_id === progressId);

@@ -46,6 +46,7 @@ import {
   saveTagDraftRecovery,
 } from "./tag-draft-recovery";
 import type { TagDraftRecoveryIdentity, StoredRecovery } from "./tag-draft-recovery";
+import { annotationQueueQueryCodec, annotationTaskQueryCodec } from "../../features/annotation/query-codec";
 import { annotationRoutes } from "../../features/annotation/routing";
 import { selectRobotActionStream } from "../../features/viewer/robot-action-stream";
 import { buildRuntimeJointAngleStream } from "../../features/annotation/runtime/joint-angle-stream";
@@ -291,6 +292,13 @@ function RuntimeAnnotationTaskPage({
 }): JSX.Element {
   const { taskId } = useParams<{ taskId: string }>();
   const location = useLocation();
+  const { returnTo } = annotationTaskQueryCodec.parse(location.search);
+  const queueContext = useMemo(() => {
+    if (!returnTo) return undefined;
+    const [path, search = ""] = returnTo.split("?");
+    if (path !== annotationRoutes.annotate.pattern && path !== annotationRoutes.tagReview.pattern) return undefined;
+    return annotationQueueQueryCodec.parse(search);
+  }, [returnTo]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const capabilities = useCapabilities();
@@ -353,7 +361,7 @@ function RuntimeAnnotationTaskPage({
       capabilities.loading || capabilities.failed
     ) return;
     if (mode === "tag-review" && (bundle.task.status === "DRAFT" || bundle.task.status === "NEEDS_REVISION"))
-      void navigate(annotationRoutes.task.build({ taskId: bundle.task.task_id }), { replace: true });
+      void navigate(annotationRoutes.task.build({ taskId: bundle.task.task_id }, { returnTo }), { replace: true });
     else if (mode === "annotation" && bundle.task.status === "SUBMITTED") {
       // Carry the current submission across modes so a cached draft cannot
       // redirect the review page back to annotation.
@@ -361,9 +369,9 @@ function RuntimeAnnotationTaskPage({
         taskQueryKey(scope, bundle.task.task_id, "tag-review", scopeRevision),
         { ...bundle, draft: null },
       );
-      void navigate(annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }), { replace: true });
+      void navigate(annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo }), { replace: true });
     }
-  }, [mode, bundle, scope, scopeRevision, changingTask, query.isFetching, canRead, capabilities.loading, capabilities.failed, navigate, queryClient]);
+  }, [mode, bundle, scope, scopeRevision, changingTask, query.isFetching, canRead, capabilities.loading, capabilities.failed, navigate, queryClient, returnTo]);
   const prepareTask = useCallback(async (selectedTaskId: string) => {
     if (!scope || !canRead) return;
     const tasks = queryClient.getQueryData<RuntimeAnnotationBundle["tasks"]>(annotationTaskListKey(scope, scopeRevision));
@@ -558,7 +566,7 @@ function RuntimeAnnotationTaskPage({
     if (recoveryIdentity) clearTagDraftRecovery(recoveryIdentity);
     setRecoveryDraft(null);
     void navigate(
-      annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }),
+      annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo }),
     );
   };
   const review = async (decision: RuntimeReviewDecision, comment: string) => {
@@ -670,23 +678,16 @@ function RuntimeAnnotationTaskPage({
     if (selectedTaskId === bundle.task.task_id && !(needsReview && mode !== "tag-review")) return;
     const target =
       needsReview || (mode === "tag-review" && !needsAnnotation)
-        ? annotationRoutes.tagReviewTask.build({ taskId: selectedTaskId })
-        : annotationRoutes.task.build(
-            { taskId: selectedTaskId },
-            {
-              returnTo:
-                new URLSearchParams(location.search).get("returnTo") ??
-                annotationRoutes.annotate.pattern,
-            },
-          );
+        ? annotationRoutes.tagReviewTask.build({ taskId: selectedTaskId }, { returnTo })
+        : annotationRoutes.task.build({ taskId: selectedTaskId }, { returnTo });
     void navigate(target);
   };
   const switchMode = (nextMode: AnnotationWorkbenchMode) => {
     if (nextMode === mode) return;
     void navigate(
       nextMode === "tag-review"
-        ? annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id })
-        : annotationRoutes.task.build({ taskId: bundle.task.task_id }),
+        ? annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo })
+        : annotationRoutes.task.build({ taskId: bundle.task.task_id }, { returnTo }),
     );
   };
   const openRevisions = () => {
@@ -705,6 +706,7 @@ function RuntimeAnnotationTaskPage({
       key={`${scope.organizationId}:${scope.projectId}:${scope.regionCode}:${scopeRevision}`}
       bundle={bundle}
       principalId={principal?.actorId}
+      queueContext={queueContext}
       navigatorPreferences={navigatorPreferences}
       onNavigatorChange={setNavigatorPreferences}
       revisionFilesPanel={

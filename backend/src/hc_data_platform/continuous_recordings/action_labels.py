@@ -6,7 +6,11 @@ import json
 from hc_data_platform.episode_store.models import canonical
 
 
-def window_config(snapshot):
+def window_config(snapshot, validation=None):
+    from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
+
+    if (validation or {}).get("training_alignment") in PHYSICAL_REPLAY_VERSIONS:
+        return None
     cfg = (snapshot or {}).get("effective_adapter", {}).get("configuration", {})
     rules = cfg.get("postprocessing_rules") or {}
     if any(r.get("kind") == "fill_action_from_next_frame" and r.get("enabled")

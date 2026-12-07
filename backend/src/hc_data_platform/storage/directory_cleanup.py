@@ -3,10 +3,9 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import logging
-import psycopg
 
 from .directory_objects import DirectoryObjectPurger
-from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 from hc_data_platform.core.errors import ProblemException
 from .directory_files import ASSETS, collect_files, exclude_shared
 from .directory_records import delete_records
@@ -70,7 +69,7 @@ class DirectoryCleanup:
         self.storage = storage
 
     def run_once(self):
-        with psycopg.connect(self.dsn) as db:
+        with pooled_psycopg_connect(self.dsn) as db:
             row = db.execute("SELECT * FROM access_control.next_directory_cleanup()").fetchone()
             if not row:
                 return 0

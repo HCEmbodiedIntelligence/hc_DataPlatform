@@ -26,7 +26,21 @@ function useEpisode({ recording, scope, gateway }: Props) {
     queryKey: ["continuous-recording-processing",
       `${scope.organizationId}:${scope.projectId}:${scope.regionCode}`, recording.recording_id],
     queryFn: ({ signal }) => gateway.processing(scope, recording.recording_id, signal),
-    refetchInterval: 5000,
+    refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
+      const item = query.state.data?.items.find(
+        (entry) => entry.episode_id === "episode_full_recording",
+      );
+      if (
+        item?.status === "FAILED" ||
+        item?.status === "QC_FAILED" ||
+        item?.status === "DISCARDED"
+      ) {
+        return false;
+      }
+      if (item?.status === "READY" && item.annotation_task_id) return false;
+      return 5_000;
+    },
     retry: false,
   });
   const episode = result.data?.items.find(item => item.episode_id === "episode_full_recording");

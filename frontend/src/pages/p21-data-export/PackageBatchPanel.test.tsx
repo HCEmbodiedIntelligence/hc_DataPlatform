@@ -18,6 +18,7 @@ import {
   downloadPackageJob,
   listPackageJobs,
   loadExportFormats,
+  loadExportAnnotationOptions,
   loadPackageCandidates,
   loadPackageJob,
   loadCollectionAnnotationHistory,
@@ -31,6 +32,8 @@ vi.mock("../../features/exports/package-deliveries", () => ({
   createPackageBatch: vi.fn(),
   listPackageJobs: vi.fn(),
   loadExportFormats: vi.fn(),
+  loadExportAnnotationOptions: vi.fn(),
+  EXPORT_ANNOTATION_BATCH_SIZE: 100,
   loadPackageCandidates: vi.fn(),
   loadPackageJob: vi.fn(),
   commandPackageJob: vi.fn(),
@@ -95,6 +98,16 @@ function mount(annotated = false, canDownload = true, filter?: PackageExportFilt
   vi.mocked(loadCollectionAnnotationHistory).mockResolvedValue(
     { ...f.annotation.history, task: { ...f.annotation.history.task,
       status: "APPROVED", approved_revision: f.annotation.revision.revision } },
+  );
+  vi.mocked(loadExportAnnotationOptions).mockImplementation(async (_scope, items) =>
+    items.map((data) => ({
+      data_version_id: data.data_version_id,
+      tasks: [{
+        task_id: f.annotation.task.task_id,
+        revision: f.annotation.revision.revision,
+        tags: f.annotation.revision.tags,
+      }],
+    })),
   );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -279,7 +292,7 @@ it("continues the same Episode bundle across page visits and retains the finishe
   }
 });
 
-it("shows RGB depth exclusion and retains the key after an interrupted request", async () => {
+it("offers one LeRobot export and retains the key after an interrupted request", async () => {
   const f = mount();
   vi.mocked(createPackageBatch)
     .mockRejectedValueOnce(new Error("响应中断"))
@@ -292,11 +305,11 @@ it("shows RGB depth exclusion and retains the key after an interrupted request",
   );
   await user.click(
     screen
-      .getByRole("radio", { name: "LeRobot RGB 子集（排除深度）" })
+      .getByRole("radio", { name: "LeRobot" })
       .closest("label")!,
   );
   expect(
-    screen.getByRole("radio", { name: "LeRobot RGB 子集（排除深度）" }),
+    screen.getByRole("radio", { name: "LeRobot" }),
   ).toBeChecked();
   const create = screen.getByRole("button", { name: "导出" });
   await user.click(create);
@@ -304,7 +317,7 @@ it("shows RGB depth exclusion and retains the key after an interrupted request",
   await user.click(create);
   await waitFor(() => expect(createPackageBatch).toHaveBeenCalledTimes(2));
   const calls = vi.mocked(createPackageBatch).mock.calls;
-  expect(calls[0]![2]).toBe("rgb");
+  expect(calls[0]![2]).toBe("lerobot");
   expect(calls[0]![3]).toBe(calls[1]![3]);
   expect(calls[0]![1]).toEqual([{ data: f.data, annotation: null }]);
 });
@@ -336,7 +349,7 @@ it("requests only completed candidates and exports approved annotations after se
           }),
         },
       ],
-      "rgbd",
+      "lerobot",
       expect.any(String),
       expect.any(AbortSignal),
       undefined,
@@ -444,7 +457,7 @@ it("exports the current RGB selection and automatically downloads that job once,
   );
   await user.click(
     screen
-      .getByRole("radio", { name: "LeRobot RGB 子集（排除深度）" })
+      .getByRole("radio", { name: "LeRobot" })
       .closest("label")!,
   );
   const button = screen.getByRole("button", { name: "导出" });
@@ -482,7 +495,7 @@ it("exports the current RGB selection and automatically downloads that job once,
   expect(createPackageBatch).toHaveBeenCalledExactlyOnceWith(
     f.scope,
     [{ data: f.data, annotation: null }],
-    "rgb",
+    "lerobot",
     expect.any(String),
     expect.any(AbortSignal),
     undefined,
@@ -602,9 +615,104 @@ it.each(["success", "failure"])("starts a second selection before the first sett
   await user.click(screen.getByRole("button", { name: "导出" }));
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
-  await waitFor(() => expect(started).toEqual(["rgbd/zip", "mcap/zip"]));
+  await waitFor(() => expect(started).toEqual(["lerobot/zip", "mcap/zip"]));
   expect(await screen.findByText(/下载完成 · 1 条 Episode · mcap.zip/)).toBeVisible();
   await act(async () => finish());
-  await waitFor(() => expect(started).toEqual(["rgbd/zip", "mcap/zip"]));
+  await waitFor(() => expect(started).toEqual(["lerobot/zip", "mcap/zip"]));
   expect(screen.queryByText("等待前面的导出完成")).toBeNull();
+});
+
+it.each(["annotated", "qc_passed"] as const)(
+  "exports matching segments across %s pages and blocks overlapping selections", async (stage) => {
+    const f = packageDeliveryFixture(true);
+    const episode = (id: string) => ({
+      ...f.data,
+      data_version_id: "dv_" + id.repeat(64),
+      identity: { ...f.data.identity, episode_id: "episode-" + id },
+    });
+    const page = (data: typeof f.data[], next_after: string | null) => ({
+      total: 3, next_after, items: data.map((item) => ({ data: item, batch_numbers: [882] })),
+    });
+    vi.mocked(loadUploadCandidates)
+      .mockResolvedValueOnce(page([episode("a")], "page-two"))
+      .mockResolvedValueOnce(page([episode("b"), episode("c")], null));
+    const filter = { stage, batch_numbers: [882] };
+    const { scope } = mount(stage === "annotated", true, filter);
+    const revision = f.annotation.revision;
+    const tag = (id: string, label: string, start: number, end: number, tagId = label) => ({
+      ...revision.tags[0]!, annotation_id: id, tag_id: tagId, label, start_step: start, end_step: end,
+    });
+    const tagsByEpisode = new Map([
+      ["episode-a", [tag("a1", "抓取", 0, 2), tag("a2", "抓取", 2, 4), tag("cross", "移动", 1, 3)]],
+      ["episode-b", [tag("b1", "", 0, 2, "抓取")]],
+      ["episode-c", [tag("c1", "松开", 0, 2)]],
+    ]);
+    vi.mocked(loadExportAnnotationOptions).mockImplementation(async (_scope, items) =>
+      items.map((data) => ({
+        data_version_id: data.data_version_id,
+        tasks: [{
+          task_id: "task-" + data.identity.episode_id,
+          revision: revision.revision,
+          tags: tagsByEpisode.get(data.identity.episode_id) ?? [],
+        }],
+      })),
+    );
+    vi.mocked(createPackageBatch).mockResolvedValue(f.job);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("checkbox", { name: "全选筛选结果" }));
+    expect(await screen.findByText(/3 条 · 已选 3 条/)).toBeVisible();
+    expect(loadUploadCandidates).toHaveBeenLastCalledWith(scope, filter, [], [], expect.any(AbortSignal), "page-two");
+    const submit = screen.getByRole("button", { name: "导出" });
+    const pick = await screen.findByRole("checkbox", { name: /^抓取/ });
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(pick);
+    await waitFor(() => expect(submit).toBeEnabled());
+    const move = screen.getByRole("checkbox", { name: /^移动/ });
+    await user.click(move);
+    await waitFor(() => expect(submit).toBeDisabled());
+    await user.click(submit);
+    expect(createPackageBatch).not.toHaveBeenCalled();
+    await user.click(move);
+    await waitFor(() => expect(submit).toBeEnabled());
+    await user.click(submit);
+    await waitFor(() => expect(createPackageBatch).toHaveBeenCalledTimes(1));
+    const [selectedScope, members, mode, , , selectedFilter] = vi.mocked(createPackageBatch).mock.calls[0]!;
+    expect([selectedScope, mode, selectedFilter]).toEqual([scope, "lerobot", filter]);
+    expect(downloadEpisodeBundle).not.toHaveBeenCalled();
+    expect(members.map(({ data, annotation }) => [data.identity.episode_id, annotation?.track.annotation_ids]))
+      .toEqual([["episode-a", ["a1", "a2"]], ["episode-b", ["b1"]]]);
+  },
+);
+
+it("discovers labels on the second batch and disables export when the last matching Episode is removed", async () => {
+  const { data } = packageDeliveryFixture(true);
+  const records = Array.from({ length: 101 }, (_, i) => ({
+    ...data, data_version_id: "dv_" + i.toString(16).padStart(64, "0"),
+    identity: { ...data.identity, episode_id: "record-" + i },
+  }));
+  const page = (items: typeof records, next_after: string | null) => ({
+    total: records.length, next_after, items: items.map(data => ({ data, batch_numbers: [4] })),
+  });
+  vi.mocked(loadUploadCandidates)
+    .mockResolvedValueOnce(page(records.slice(0, 100), "next"))
+    .mockResolvedValueOnce(page(records.slice(100), null));
+  mount(false, true, { stage: "qc_passed", batch_numbers: [4] });
+  vi.mocked(loadExportAnnotationOptions).mockImplementation(async (_scope, refs) => refs.map(ref => ({
+    data_version_id: ref.data_version_id,
+    tasks: ref.identity.episode_id === "record-100" ? [{
+      task_id: "task-100", revision: 1,
+      tags: [{ annotation_id: "tag-100", tag_id: "grasp", label: "抓取", start_step: 0, end_step: 2 }],
+    }] : [],
+  })));
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("checkbox", { name: "全选筛选结果" }));
+  await user.click(await screen.findByRole("checkbox", { name: "抓取" }));
+  expect(vi.mocked(loadExportAnnotationOptions).mock.calls.map(([, refs]) => refs.length)).toEqual([100, 1]);
+  expect(await screen.findByText("已选 101 条数据，匹配 1 条，共 1 个标签片段。")).toBeVisible();
+  await user.click(screen.getByText("查看已选数据（101）"));
+  await user.click(screen.getByRole("button", { name: "移除 record-100" }));
+  expect(await screen.findByText("已选 100 条数据，匹配 0 条，共 0 个标签片段。")).toBeVisible();
+  expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
+  expect(downloadEpisodeBundle).not.toHaveBeenCalled();
+  expect(createPackageBatch).not.toHaveBeenCalled();
 });

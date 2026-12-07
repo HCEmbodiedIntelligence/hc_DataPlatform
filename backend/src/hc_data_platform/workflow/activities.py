@@ -912,7 +912,7 @@ async def process_ingest_source(
                     report=quality_report,
                 )
             quality_output = QualityActivityOutput(report=quality_report)
-            if quality_report.status is not QualityStatus.PASS:
+            if quality_report.status is QualityStatus.REJECT:
                 return IngestSourceProcessingActivityOutput(
                     verification=verification_output,
                     quality=quality_output,

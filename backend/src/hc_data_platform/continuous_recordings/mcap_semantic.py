@@ -18,6 +18,10 @@ from mcap.writer import Writer
 from hc_data_platform.alignment.timing import JOINT_MATCH_NS
 from hc_data_platform.episode_store.mcap_images import get_field
 from hc_data_platform.episode_store.models import canonical
+from hc_data_platform.hc_lerobot.recording_time import (
+    CAMERA_CACHE_LIMIT_NS, CAMERA_MAX_AGE_NS, JOINT_MAX_AGE_NS, LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3,
+    PHYSICAL_REPLAY_VERSIONS, REPLAY_VERSIONS, nearest_index as source_nearest_index,
+)
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
 GENERATED = {
@@ -85,12 +89,12 @@ def _definition(feature):
     }
 
 
-def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_inventory=None, source_sha256=None, preview_frames=None, rgb_keyframe_interval=None, depth_encoder_pools=None):
+def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None, training_alignment=None, source_inventory=None, source_sha256=None, preview_frames=None, rgb_keyframe_interval=None, depth_encoder_pools=None):
     from hc_data_platform.capture_schemes.models import OutputContract
     from hc_data_platform.capture_schemes.schema import native_topic
 
     from .mcap_contracts import HAND_COMMAND_FEATURES, JointEditRules
-    from .mcap_native import decoded, prepare
+    from .mcap_native import _prepare, decoded, prepare, replay_source_stamp
     from .mcap_selection import empty_hand_position, ros_type, select_mcap
 
     path, destination = Path(path), Path(destination)
@@ -98,6 +102,10 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
     # FRAME_TIMESTAMP means the preserved state timeline for this ROS adapter.
     if output.time_source == "FRAME_TIMESTAMP" and cfg.time_source != "STATE_LOG_TIME":
         raise ValueError("MCAP_FRAME_CLOCK_REQUIRES_STATE")
+    replay = training_alignment in REPLAY_VERSIONS
+    physical = training_alignment in PHYSICAL_REPLAY_VERSIONS
+    source_aligned = training_alignment == LEROBOT_RECORD_REPLAY_V3
+    original_path = path
     versioned = output.algorithm in {"capture-structure/v2", "capture-structure/v3"}
     rules = cfg.postprocessing_rules
     edits = rules.active if isinstance(rules, JointEditRules) else {}
@@ -105,14 +113,47 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
     selection = None
     if versioned or (isinstance(rules, JointEditRules) and rules.has_joint_edits):
         selected = destination.parent / (destination.name + "-selected.mcap")
-        selection = select_mcap(path, selected, cfg, progress, source_inventory=source_inventory, source_sha256=source_sha256)
+        selection = select_mcap(path, selected, cfg, progress, source_inventory=source_inventory, source_sha256=source_sha256,
+                                preserve_depth_profiles=replay, record_replay=replay)
         path = selected
-    base = cfg.model_copy(update={
+    from .physical_joint_replay import RecordedJointFields, physical_message_identity, physical_topics
+
+    sensors_cfg = physical_topics(cfg, selection["source_topics"] if selection else {}) if physical else cfg
+    raw_joints = RecordedJointFields(sensors_cfg) if physical else None
+    if physical:
+        held_hands = set()
+    base = sensors_cfg.model_copy(update={
         "semantic_output": None, "postprocessing_rules": None, "numeric_sources": {}, "alignment_policy": "PRESERVE",
         **({role + "_required_axes": cfg.required_axes(role) for role in ("state", "action")} if versioned else {}),
     })
-    fill_gaps = "fill_action_from_next_frame" in edits
-    recording, evidence = prepare(path, destination, base, progress, preserve_source=True,
+    fill_gaps = "fill_action_from_next_frame" in edits and not replay
+    dependencies = {}
+    if replay and not physical and selection and selection.get("normalization"):
+        # A frozen calibration can consume measured axes from a later ROS message.
+        # It becomes observable only once every referenced physical input has arrived.
+        audit = json.loads(path.with_suffix(".audit.json").read_bytes())
+        for item in audit["messages"]:
+            original = item.get("action") or item.get("message")
+            if original is None:
+                continue
+            stamp = original["log_time_ns"]
+            ready = max([stamp, *(axis["state"]["log_time_ns"] for axis in item["axes"].values() if "state" in axis)])
+            if ready > stamp:
+                dependencies[item["topic"], stamp, original["sequence"]] = ready
+    required_topics = [mapping.topic for key, mapping in sensors_cfg.numeric_sources.items() if output.features[key].required]
+    last_raw = None
+    if replay and source_inventory and selection:
+        relevant = selection["source_topics"]
+        if physical:
+            relevant = {sensors_cfg.state_topic, sensors_cfg.action_topic,
+                        *(c.topic for c in sensors_cfg.cameras),
+                        *(m.topic for m in sensors_cfg.numeric_sources.values())}
+        last_raw = max((source_inventory[topic]["last_log_time_ns"] for topic in relevant
+                        if source_inventory.get(topic, {}).get("message_count")), default=None)
+    entry, options = (prepare, {}) if not replay else (_prepare, dict(replay_end=last_raw, cli=cli,
+        replay_dependencies=dependencies, replay_required=required_topics,
+        replay_extra=[mapping.topic for mapping in sensors_cfg.numeric_sources.values()]))
+    recording, evidence = entry(original_path if physical else path, destination, base, progress, **options, preserve_source=True, training_alignment=training_alignment,
                                   fill_action_gaps=fill_gaps, interpolate_short_gaps="interpolate_short_gaps" in edits,
                                   preview_frames=preview_frames,
                                   rgb_keyframe_interval=rgb_keyframe_interval,
@@ -134,12 +175,19 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
             evidence["action_origin"] = "sent_with_state_replacement"
         elif normalization.get("postprocessing_rules") and normalization.get("fallback_messages"):
             evidence["action_origin"] = "sent_with_state_fallback"
+        if physical:
+            selection["joint_value_semantics"] = evidence["action_origin"]
+            evidence["action_origin"] = "as_recorded"
         evidence["selected_mcap"] = selection
         from hc_data_platform.capture_schemes.schema import format_version
         evidence["format_version"] = format_version(cfg.semantic_output)
+    if physical:
+        # Re-open the upload for per-topic auxiliary sampling; the selected MCAP is the frozen business view.
+        path = original_path
+        evidence["training_joint_values"] = "recorded_positions_by_name/v1"
     features = output.features
     masks = {f.validity_feature: name for name, f in features.items() if f.validity_feature and f.role in {"state", "action"}}
-    cameras = {"observation.images." + camera.camera_id: camera for camera in cfg.cameras}
+    cameras = {"observation.images." + camera.camera_id: camera for camera in sensors_cfg.cameras}
     supported = {"observation.state", "action", *cameras, *cfg.numeric_sources, *GENERATED, *masks}
     if set(features) - supported:
         raise ValueError(
@@ -148,13 +196,15 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
     if set(cfg.numeric_sources) - set(features):
         raise ValueError("MCAP_SOURCE_MAPPING_INVALID: undeclared numeric output")
     logical_topics = {
-        "observation.state": cfg.state_topic,
-        "action": cfg.action_topic,
+        "observation.state": sensors_cfg.state_topic,
+        "action": sensors_cfg.action_topic,
         **{key: camera.topic for key, camera in cameras.items()},
-        **{key: mapping.topic for key, mapping in cfg.numeric_sources.items()},
+        **{key: mapping.topic for key, mapping in sensors_cfg.numeric_sources.items()},
     }
     source_times = {name: [] for name in logical_topics}
+    acquisition_times = {name: [] for name in logical_topics}
     values = {name: [] for name in cfg.numeric_sources}
+    identities = {name: [] for name in logical_topics if name not in cameras} if physical else {}
     by_topic = {}
     for name, topic in logical_topics.items():
         by_topic.setdefault(topic, []).append(name)
@@ -162,20 +212,38 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
     origin = None
     reference_frames = {}
     with path.open("rb") as stream:
-        for schema, channel, message in make_reader(stream, validate_crcs=True).iter_messages():
+        messages = make_reader(stream, validate_crcs=True).iter_messages(log_time_order=not physical)
+        for message_index, (schema, channel, message) in enumerate(messages):
             progress()
             origin = message.log_time if origin is None else min(origin, message.log_time)
             names = by_topic.get(channel.topic, ())
             stamp = message.log_time
             value = None
-            if names and cfg.normalization:
+            measured = stamp
+            if names and replay:
+                value = decoded(schema, channel, message, decoder)
+                measured, clock = replay_source_stamp(value, message, camera=any(name in cameras for name in names))
+                if source_aligned:
+                    stamp = measured if measured is not None else message.log_time
+                else:
+                    stamp = dependencies.get((channel.topic, message.log_time, message.sequence), message.log_time)
+            elif names and cfg.normalization:
                 from .joint_normalization import capture_time
 
                 value = decoded(schema, channel, message, decoder)
                 stamp = capture_time(value, message)
             for name in names:
                 source_times[name].append(stamp)
-                mapping = cfg.numeric_sources.get(name)
+                acquisition_times[name].append(measured if replay else stamp)
+                if raw_joints is not None:
+                    raw_joints.observe(name, value)
+                if name in identities:
+                    ids = identities[name]
+                    ids.append(physical_message_identity(
+                        channel.topic, message, value, message_index=message_index,
+                        topic_index=len(ids), source_ns=measured, clock=clock,
+                    ))
+                mapping = sensors_cfg.numeric_sources.get(name)
                 if mapping is None:
                     continue
                 if schema is None or ros_type(schema.name) != ros_type(mapping.message_type):
@@ -192,11 +260,19 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
                     for field in mapping.fields
                 ]
                 values[name].append(_cast(numbers, features[name]))
-    for name in source_times:
+    for name, times in source_times.items():
+        # Stable sorting resolves equal arrivals in the original MCAP message order.
+        order = sorted(range(len(times)), key=times.__getitem__)
+        acquisition_times[name] = [acquisition_times[name][i] for i in order]
         if name in values:
-            pairs = sorted(zip(source_times[name], values[name], strict=True), key=lambda p: p[0])
-            values[name] = [p[1] for p in pairs]
-        source_times[name].sort()
+            values[name] = [values[name][i] for i in order]
+        if name in identities:
+            identities[name] = [identities[name][i] for i in order]
+        if raw_joints is not None and name in raw_joints.samples:
+            raw_joints.samples[name] = [raw_joints.samples[name][i] for i in order]
+        times.sort()
+    if replay:
+        origin = evidence["source_origin_ns"]
     if origin is None:
         raise ValueError("MCAP_EMPTY_REQUIRED_TOPIC")
     for name, samples in values.items():
@@ -204,6 +280,8 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
             raise ValueError(f"MCAP_REQUIRED_SIGNAL_MISSING: {name}")
 
     actual = dict(evidence["output_features"])
+    if raw_joints is not None:
+        actual.update(raw_joints.definitions())
     actual.update({name: _definition(features[name]) for name in masks})
     for name in ("observation.state", "action"):
         feature = features.get(name)
@@ -256,7 +334,9 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
     aligned_action = None
     fill_counts = {name: 0 for name in held_hands}
     no_history = {name: 0 for name in held_hands}
-    with original.open("rb") as source, replacement.open("wb") as target:
+    regenerated = {native_topic(name) for name in present & GENERATED}
+    with (original.open("rb") as source, replacement.open("wb") as target,
+          (destination / "source/frames.jsonl").open("rb") as traces):
         writer = Writer(target, enable_crcs=True, enable_data_crcs=True)
         writer.start(profile=evidence["format"])
         schema_id = writer.register_schema("hc-recording-value/1", "jsonschema", b"{}")
@@ -276,6 +356,9 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
 
         for _, channel, message in make_reader(source, validate_crcs=True).iter_messages():
             progress()
+            if channel.topic in regenerated:
+                # The frozen capture contract specifies the axes of its validity features.
+                continue
             value = json.loads(message.data)
             logical = {"/observation/state": "observation.state", "/action": "action"}.get(
                 channel.topic
@@ -295,14 +378,28 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
             if channel.topic != "source.timestamp_ns":
                 continue
             stamp = value
+            camera_timing = {}
+            if physical:
+                trace = json.loads(next(traces))["row"]
+                if trace["target_time_ns"] != stamp:
+                    raise ValueError("MCAP_PHYSICAL_REPLAY_TICK_MISMATCH")
+                camera_timing = trace.get("camera_timing", {})
             if fill_gaps:
                 if aligned_action is None or aligned_action[0] != message.sequence:
                     raise ValueError("MCAP_ACTION_EVIDENCE_MISSING")
                 action_row = aligned_action[1]
-            selected = {
-                name: bisect.bisect_right(times, stamp) - 1 for name, times in source_times.items()
-            }
-            if cfg.normalization:
+            read = cli.rows[message.sequence] if cli else None
+            if source_aligned:
+                selected = {
+                    name: pos if (pos := source_nearest_index(times, stamp, None if name in cameras else JOINT_MAX_AGE_NS)) is not None else -1
+                    for name, times in source_times.items()
+                }
+            else:
+                selected = {
+                    name: bisect.bisect_right(times, read.cutoff(logical_topics[name]) if read else stamp) - 1
+                    for name, times in source_times.items()
+                }
+            if cfg.normalization and not replay:
                 from .joint_normalization import nearest_index
 
                 selected = {
@@ -310,12 +407,15 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
                     for name, times in source_times.items()
                 }
                 selected = {name: -1 if pos is None else pos for name, pos in selected.items()}
+            if raw_joints is not None:
+                for field, axes in raw_joints.at(selected):
+                    emit(native_topic(field), axes, message)
             carried = {}
             for name in present:
                 feature = features[name]
                 if name in values:
                     pos = selected[name]
-                    fresh = pos >= 0 and abs(stamp - source_times[name][pos]) <= (150_000_000 if cfg.normalization else round(cfg.maximum_time_error_ms * 1e6))
+                    fresh = pos >= 0 and (replay or abs(stamp - source_times[name][pos]) <= (150_000_000 if cfg.normalization else round(cfg.maximum_time_error_ms * 1e6)))
                     row = values[name][pos] if fresh else [None] * feature.shape[0]
                     if name in held_hands:
                         if row[0] is not None:
@@ -332,24 +432,48 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
                     row = []
                     for key in feature.names:
                         pos = selected[key]
-                        source_stamp = source_times[key][pos] if pos >= 0 else None
+                        source_stamp = acquisition_times[key][pos] if pos >= 0 else None
+                        chosen_camera = camera_timing.get(cameras[key].camera_id) if key in cameras else None
+                        if chosen_camera is not None:
+                            source_stamp = chosen_camera["source_timestamp_ns"]
+                            pos = 0 if chosen_camera["arrival_time_ns"] is not None else -1
                         if fill_gaps and key == "action":
                             source_stamp = action_row["source_timestamp_ns"]
                             pos = 0 if source_stamp is not None else -1
                         age = (stamp - source_stamp) / 1e9 if source_stamp is not None else -1.0
-                        row.append(
-                            (source_stamp - origin) / 1e9
-                            if name == "observation.source_time" and source_stamp is not None
-                            else -1.0
-                            if name == "observation.source_time"
-                            else age
-                            if name == "observation.source_age"
-                            else pos >= 0
-                            if name == "observation.source_available"
-                            else bool(interpolated_axes.get(key)) or (pos >= 0 and age <= (0.25 if key in cameras else 0.2))
-                        )
+                        if name == "observation.source_time":
+                            sample = (source_stamp - origin) / 1e9 if source_stamp is not None else -1.0
+                        elif name == "observation.source_age":
+                            sample = age
+                        elif name == "observation.source_available":
+                            sample = pos >= 0
+                        elif chosen_camera is not None:
+                            age_ns = chosen_camera["age_ns"]
+                            cache_age = chosen_camera["cache_age_ns"]
+                            cache_ok = (chosen_camera["arrival_time_ns"] is not None) if source_aligned else (
+                                cache_age is not None and 0 <= cache_age <= chosen_camera["cache_limit_ns"]
+                            )
+                            sample = (age_ns is not None and abs(age_ns) <= chosen_camera["limit_ns"]
+                                      and cache_ok
+                                      and chosen_camera.get("source_clock") != "ros_header_clock_mismatch")
+                        elif key in cameras and replay:
+                            sample = (source_stamp is not None and abs(stamp - source_stamp) <= CAMERA_MAX_AGE_NS
+                                      and (source_aligned or 0 <= stamp - source_times[key][pos] <= CAMERA_CACHE_LIMIT_NS))
+                        elif key in cameras:
+                            # Existing receipts retain their original source-validity flags on replay.
+                            sample = pos >= 0 and age <= 0.25
+                        else:
+                            sample = bool(interpolated_axes.get(key)) or (
+                                pos >= 0 and (abs(age) <= 0.2 if source_aligned else age <= 0.2)
+                            )
+                        row.append(sample)
                 emit(native_topic(name), _cast(row, feature), message)
             provenance = {"format": "MCAP", "source_timestamp_ns": stamp}
+            if physical:
+                provenance["physical_numeric_sources"] = {
+                    name: items[selected[name]] if selected[name] >= 0 else None
+                    for name, items in identities.items()
+                }
             if fill_gaps:
                 provenance["recording_origin_ns"] = origin
             if interpolated_axes:
@@ -368,7 +492,10 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
         native_topic(name): features[name].required
         for name in present | set(masks) | ({"observation.state", "action"} & set(features))
     }
+    if raw_joints is not None:
+        canonical_sensors.update({native_topic(name): False for name in raw_joints.definitions()})
     canonical_sensors["/metadata/source"] = True
+    recording["sensors"] = [sensor for sensor in recording["sensors"] if sensor["topic"] not in canonical_sensors]
     recording["sensors"].extend(
         {
             "topic": name,
@@ -388,7 +515,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, source_in
         config={
             **cfg.model_dump(mode="json"),
             "fps": evidence["config"]["fps"],
-            "alignment_policy": "PRESERVE",
+            "alignment_policy": "FIXED_GRID" if replay else "PRESERVE",
         },
         output_features=actual,
         semantic_projection="explicit-ros-features/v2" if versioned else "explicit-ros-features/v1",

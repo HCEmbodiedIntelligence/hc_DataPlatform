@@ -4,7 +4,7 @@ import asyncio
 import importlib
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -70,21 +70,32 @@ class PostgreSQLProbe:
             await connection.close()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class TemporalProbe:
     settings: Settings
+    _client: Any = field(default=None, init=False, repr=False)
 
     async def check(self) -> None:
-        client_module: Any = importlib.import_module("temporalio.client")
-        client = await client_module.Client.connect(self.settings.temporal_target, lazy=True)
-        healthy = await client.service_client.check_health()
+        if self._client is None:
+            client_module: Any = importlib.import_module("temporalio.client")
+            self._client = await client_module.Client.connect(
+                self.settings.temporal_target, lazy=True
+            )
+        try:
+            healthy = await self._client.service_client.check_health()
+        except Exception:
+            self._client = None
+            raise
         if not healthy:
+            self._client = None
             raise RuntimeError("Temporal health service reported not serving")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class ObjectStorageProbe:
     settings: Settings
+    _client: Any = field(default=None, init=False, repr=False)
+    _client_key: tuple[object, ...] | None = field(default=None, init=False, repr=False)
 
     async def check(self) -> None:
         from hc_data_platform.platform_ops.object_store_config import (
@@ -93,34 +104,58 @@ class ObjectStorageProbe:
 
         if not settings_object_store_configured(self.settings):
             raise RuntimeError("object storage is not configured")
+        key = (
+            self.settings.object_store_provider,
+            self.settings.object_store_endpoint,
+            self.settings.object_store_bucket,
+            self.settings.object_store_access_key,
+            self.settings.object_store_region,
+            self.settings.readiness_timeout_seconds,
+        )
         if self.settings.object_store_provider == "oss":
-            from hc_data_platform.storage.oss_client import build_oss_bucket
+            if self._client is None or self._client_key != key:
+                from hc_data_platform.storage.oss_client import build_oss_bucket
 
-            bucket = build_oss_bucket(
-                endpoint=self.settings.object_store_endpoint,
-                bucket=self.settings.object_store_bucket,
-                access_key=self.settings.object_store_access_key,
-                secret_key=self.settings.object_store_secret_key,
-                connect_timeout=self.settings.readiness_timeout_seconds,
-            )
-            await asyncio.to_thread(bucket.get_bucket_info)
+                self._client = build_oss_bucket(
+                    endpoint=self.settings.object_store_endpoint,
+                    bucket=self.settings.object_store_bucket,
+                    access_key=self.settings.object_store_access_key,
+                    secret_key=self.settings.object_store_secret_key,
+                    connect_timeout=self.settings.readiness_timeout_seconds,
+                )
+                self._client_key = key
+            try:
+                await asyncio.to_thread(self._client.get_bucket_info)
+            except Exception:
+                self._client = None
+                self._client_key = None
+                raise
             return
-        boto3: Any = importlib.import_module("boto3")
-        config_module: Any = importlib.import_module("botocore.config")
-        config = config_module.Config(
-            connect_timeout=self.settings.readiness_timeout_seconds,
-            read_timeout=self.settings.readiness_timeout_seconds,
-            retries={"max_attempts": 0},
-        )
-        client = boto3.client(
-            "s3",
-            endpoint_url=self.settings.object_store_endpoint,
-            aws_access_key_id=self.settings.object_store_access_key,
-            aws_secret_access_key=self.settings.object_store_secret_key,
-            region_name=self.settings.object_store_region,
-            config=config,
-        )
-        await asyncio.to_thread(client.head_bucket, Bucket=self.settings.object_store_bucket)
+        if self._client is None or self._client_key != key:
+            boto3: Any = importlib.import_module("boto3")
+            config_module: Any = importlib.import_module("botocore.config")
+            config = config_module.Config(
+                connect_timeout=self.settings.readiness_timeout_seconds,
+                read_timeout=self.settings.readiness_timeout_seconds,
+                retries={"max_attempts": 0},
+            )
+            self._client = boto3.client(
+                "s3",
+                endpoint_url=self.settings.object_store_endpoint,
+                aws_access_key_id=self.settings.object_store_access_key,
+                aws_secret_access_key=self.settings.object_store_secret_key,
+                region_name=self.settings.object_store_region,
+                config=config,
+            )
+            self._client_key = key
+        try:
+            await asyncio.to_thread(
+                self._client.head_bucket, Bucket=self.settings.object_store_bucket
+            )
+        except Exception:
+            self._client = None
+            self._client_key = None
+            raise
 
 
 def default_readiness_probes(settings: Settings) -> dict[str, ReadinessProbe]:

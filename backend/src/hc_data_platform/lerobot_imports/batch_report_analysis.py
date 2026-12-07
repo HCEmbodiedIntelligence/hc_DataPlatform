@@ -101,6 +101,17 @@ def rejection(report, cfg):
             continue
         topic = ""
         label = RECORDING_CHECKS.get(code, code)
+        if code == "MCAP_CAMERA_FRAME_UNAVAILABLE" and capture.get("camera_failures"):
+            for camera, evidence in capture["camera_failures"].items():
+                first = evidence["first"]
+                is_cache_failure = any(reason.startswith("camera_cache_") for reason in first.get("reasons", ()))
+                age = first["cache_age_ns"] if is_cache_failure else first["age_ns"]
+                limit = first["cache_limit_ns"] if is_cache_failure else first["limit_ns"]
+                clock = "相机缓存年龄" if is_cache_failure else "画面时间差"
+                reason = "无可用图像" if age is None else f"{clock} {age / 1e6:.6f} ms"
+                detail = f"首个异常在第 {first['source_frame']} 帧，{reason}，上限 {limit / 1e6:g} ms"
+                yield f"{label}（共 {evidence['count']} 帧）", camera, detail
+            continue
         if code == "MCAP_INTERIOR_ACTION_MISSING":
             yield from interior_items(capture, cfg)
             continue

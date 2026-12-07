@@ -13,6 +13,13 @@ from .common import encoded, reject
 from .quality_models import CaptureQualityPolicy
 
 Group = Literal["timing", "completeness", "synchronization", "image", "action", "point_cloud"]
+INACTIVE_ENGINE_CODES = frozenset(
+    {
+        QualityCode.POINT_CLOUD_EMPTY,
+        QualityCode.POINT_COUNT_ABNORMAL,
+        QualityCode.COVERAGE_LOW,
+    }
+)
 Scalar = float | int | bool | None
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -81,6 +88,8 @@ def library(db, org: str) -> RuleLibrary:
     policy = CaptureQualityPolicy()
     engine_rules = []
     for code in QualityCode:
+        if code in INACTIVE_ENGINE_CODES:
+            continue
         rule = EngineRule(code=code)
         if code in PARAMETERS:
             group, fields = PARAMETERS[code]
@@ -98,7 +107,7 @@ def library(db, org: str) -> RuleLibrary:
     return RuleLibrary(
         engine_rules=engine_rules,
         recording_checks=RECORDING_CHECKS,
-        verification_checks={c.value: LABELS.get(c.value, c.value) for c in VerificationCode},
+        verification_checks={},
         custom_rules=[ThresholdRule.model_validate(row[0]) for row in rows],
     )
 

@@ -118,7 +118,7 @@ class DerivedCache:
             def rebuild(name, **options):
                 destination = folder / name
                 prepare(source, destination, cfg, capture_snapshot=reference if preserve else None,
-                        preserve_source=preserve, **options)
+                        preserve_source=preserve, training_alignment=original.get("training_alignment"), **options)
                 return destination
 
             self.prepared[ident] = (rebuild, {})

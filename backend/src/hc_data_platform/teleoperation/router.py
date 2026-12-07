@@ -217,7 +217,7 @@ def sync_robot(
     org, robot = auth.organization_id, auth.authenticated_robot_id
     select_organization_scope(org)
     initial = Endpoint(instance_id=command.instance_id, name=command.name, seen=time.time())
-    with store(request).edit(org, robot, initial=initial) as row:
+    with store(request).edit(org, robot, initial=initial, heartbeat_persist_interval=5.0) as row:
         assert row is not None
         now = time.time()
         if row.seen <= now - LEASE:

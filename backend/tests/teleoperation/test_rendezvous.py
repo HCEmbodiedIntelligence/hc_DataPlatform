@@ -235,3 +235,95 @@ def test_capture_round_trip_keeps_machine_receipt_and_rejects_stale_commands(end
     final = http.get(cap, params={"project_id": "p"}).json()
     assert (final["state"], final["record_id"]) == ("saved", "episode-qa")
     assert http.post(cap, json=command).status_code == 409
+
+
+def test_presence_store_throttles_idle_heartbeats_but_persists_state_changes() -> None:
+    import json
+    from contextlib import contextmanager
+
+    from hc_data_platform.teleoperation.models import Endpoint
+
+    stored: dict[str, object] = {}
+    statements: list[str] = []
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self._rows: list[tuple[object, ...]] = []
+
+        def __enter__(self) -> object:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute(self, sql: str, params: tuple[object, ...] = ()) -> None:
+            statements.append(" ".join(sql.split()))
+            if sql.lstrip().startswith("SELECT document"):
+                self._rows = [(stored["doc"],)] if "doc" in stored else []
+            elif sql.lstrip().startswith("INSERT INTO"):
+                if "doc" not in stored:
+                    stored["doc"] = json.loads(str(params[2]))
+                    self._rows = [(stored["doc"],)]
+                else:
+                    self._rows = []
+            elif sql.lstrip().startswith("UPDATE ingest.teleoperation_endpoints"):
+                stored["doc"] = json.loads(str(params[0]))
+                self._rows = []
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self._rows[0] if self._rows else None
+
+    @contextmanager
+    def _fake_connect():
+        yield type("_FakeDB", (), {"cursor": lambda self: _FakeCursor()})()
+
+    ps = PresenceStore(_fake_connect)
+    instance_id = str(uuid4())
+    # 1. First heartbeat inserts row.
+    with ps.edit(
+        "o",
+        "r1",
+        initial=Endpoint(instance_id=instance_id, name="arm", seen=100.0),
+        heartbeat_persist_interval=5.0,
+    ) as row:
+        assert row is not None
+        row.seen = 100.0
+    assert any(s.startswith("INSERT INTO") for s in statements)
+    assert not any(s.startswith("UPDATE ") for s in statements)
+
+    # 2. Idle heartbeat 1.1s later with unchanged state skips INSERT and UPDATE.
+    statements.clear()
+    with ps.edit(
+        "o",
+        "r1",
+        initial=Endpoint(instance_id=instance_id, name="arm", seen=101.1),
+        heartbeat_persist_interval=5.0,
+    ) as row:
+        assert row is not None
+        row.seen = 101.1
+    assert len(statements) == 1 and statements[0].startswith("SELECT document")
+
+    # 3. Idle heartbeat >= 5.0s later persists UPDATE.
+    statements.clear()
+    with ps.edit(
+        "o",
+        "r1",
+        initial=Endpoint(instance_id=instance_id, name="arm", seen=105.1),
+        heartbeat_persist_interval=5.0,
+    ) as row:
+        assert row is not None
+        row.seen = 105.1
+    assert any(s.startswith("UPDATE ") for s in statements)
+
+    # 4. State change within 5.0s persists UPDATE immediately.
+    statements.clear()
+    with ps.edit(
+        "o",
+        "r1",
+        initial=Endpoint(instance_id=instance_id, name="arm", seen=106.0),
+        heartbeat_persist_interval=5.0,
+    ) as row:
+        assert row is not None
+        row.seen = 106.0
+        row.name = "arm-renamed"
+    assert any(s.startswith("UPDATE ") for s in statements)

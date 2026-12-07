@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.models import DataVersionRef
+from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
 from .models import (
     AnnotationMutationRecord,
@@ -292,6 +293,16 @@ class PostgresAnnotationRepository:
             columns=columns + ", " + CURRENT_TAG_LABELS,
             predicate="a.project_id = %s AND (%s::text IS NULL OR a.status = %s)",
         )
+        scope = (
+            "current_setting('app.organization_id', true)",
+            "current_setting('app.project_id', true)",
+            "current_setting('app.region_code', true)",
+        )
+        query = admitted_upload_batches(scope) + f"""
+            SELECT q.*, u.uploaded_at, coalesce(u.upload_batches, '[]'::jsonb) AS upload_batches
+            FROM ({query}) q LEFT JOIN uploads u ON u.data_ref=q.data_ref
+            ORDER BY q.updated_at DESC, q.task_id DESC
+        """
         return self._read_task_rows(query, (project_id, state, state))
 
     def _read_task_rows(self, query: str, params: Sequence[object]) -> tuple[AnnotationTask, ...]:
@@ -1033,6 +1044,8 @@ class PostgresAnnotationRepository:
             current_tag_labels=tuple(cast(Sequence[str], row.get("current_tag_labels") or ())),
             collection_task_id=cast(str | None, row.get("collection_task_id")),
             collection_task_code=cast(str | None, row.get("queue_task_code")),
+            uploaded_at=cast(datetime | None, row.get("uploaded_at")),
+            upload_batches=_as_json(row.get("upload_batches")),
             display_label=(
                 annotation_task_label(
                     _as_int(row["queue_ordinal"]), cast(str | None, row["queue_task_code"])

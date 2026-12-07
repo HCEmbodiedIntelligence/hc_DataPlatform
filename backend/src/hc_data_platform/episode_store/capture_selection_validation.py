@@ -1,5 +1,6 @@
 """Read-only capture selection checks, independent of package writing and media edits."""
 
+import numpy as np
 import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
@@ -65,6 +66,10 @@ def validate_capture_selection(root, info):
                     "hc.alignment_timestamp_ns",
                 }
                 and after[key] != value
+                and not (
+                    info["features"].get(key, {}).get("hc.missing_value") == "ieee_nan"
+                    and np.array_equal(after[key], value, equal_nan=True)
+                )
             ):
                 raise ValueError(f"capture selection shifted or changed a source value: {key}")
         if mapped is not None:

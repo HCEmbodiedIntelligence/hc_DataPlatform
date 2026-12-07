@@ -30,5 +30,7 @@ RECORDING_CHECKS = {
     "CAPTURE_VALID_RATIO_LOW": "有效采集行比例过低",
     "CAPTURE_INTERRUPTION_TOO_LONG": "连续无效采集行超过拒绝阈值",
     "CAPTURE_INTERRUPTION": "连续无效采集行超过提示阈值",
+    "MCAP_CAMERA_SOURCE_TIMING_RISK": "相机采集时间缺失或与训练时刻的偏差超过提示阈值",
+    "MCAP_CAMERA_FRAME_UNAVAILABLE": "相机画面缺失或超过有效时限",
     "CAPTURE_ROWS_MASKED": "存在已标记为无效的采集行",
 }

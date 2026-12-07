@@ -195,10 +195,11 @@ def prepare_depth_window(
                 )
                 missing = row["missing"]
                 identity = None if missing else (row["source_id"], row["source_seq"])
-                error = None if missing else row["source_timestamp_ns"] - target
+                undated = row.get("source_clock") == "unavailable" and row["source_timestamp_ns"] is None
+                error = None if missing or undated else row["source_timestamp_ns"] - target
                 threshold = row["max_time_error_ns"]
                 association_target = row.get('association_target_timestamp_ns', row['target_timestamp_ns'])
-                threshold_error = (None if missing else row['source_timestamp_ns'] - association_target) if preserve_association_reference else error
+                threshold_error = (None if missing or undated else row['source_timestamp_ns'] - association_target) if preserve_association_reference else error
                 output = {
                     **row,
                     "frame_index": index,
@@ -206,9 +207,8 @@ def prepare_depth_window(
                     "parent_target_timestamp_ns": row["target_timestamp_ns"],
                     "target_timestamp_ns": target,
                     "time_error_ns": error,
-                    "time_threshold_exceeded": threshold_error is not None
-                    and threshold is not None
-                    and abs(threshold_error) > threshold,
+                    "time_threshold_exceeded": undated or (threshold_error is not None
+                    and threshold is not None and abs(threshold_error) > threshold),
                     **({'association_target_timestamp_ns': association_target} if preserve_association_reference else {}),
                     "repeated": identity is not None and identity == previous,
                 }

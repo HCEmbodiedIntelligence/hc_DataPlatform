@@ -819,3 +819,26 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.p08-queue-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.p08-queue-filters select,
+.p08-range-field {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--hc-color-border-subtle);
+  border-radius: 6px;
+  background: var(--hc-color-surface, white);
+  color: inherit;
+  font: inherit;
+}
+
+.p08-upload-filter {
+  width: 210px;
+  max-width: 100%;
+}

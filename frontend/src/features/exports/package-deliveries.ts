@@ -396,7 +396,8 @@ export async function createPackageBatch(
     throw new Error("带选定标注的批量交付请选择 LeRobot 集合。");
   const modalities = mode === "rgb" || mode === "hc_lerobot" ? "rgb" : "rgbd";
   const expectedArchive =
-    mode === "rgb" || mode === "rgbd"
+    mode === "lerobot" ? "lerobot_collection_zip/2"
+    : mode === "rgb" || mode === "rgbd"
       ? "lerobot_collection_zip/1"
       : mode === "independent"
         ? "independent_episode_batch_zip/1"
@@ -412,7 +413,7 @@ export async function createPackageBatch(
         }
       : {
           members,
-          modalities,
+          modalities: mode === "lerobot" ? "auto" : modalities,
           ...(mode !== "rgb" && mode !== "rgbd" ? { output_format: mode } : {}),
         };
   const job = checkedPackageJob(
@@ -542,6 +543,65 @@ const tagWire = z
     end_step: count.positive(),
   })
   .passthrough();
+export const EXPORT_ANNOTATION_BATCH_SIZE = 100;
+const exportAnnotationTask = z.object({
+  task_id: z.string().min(1),
+  revision: count,
+  tags: z.array(tagWire.extend({
+    annotation_id: z.string().min(1),
+    tag_id: z.string().min(1),
+  })),
+});
+const exportAnnotationOptions = z.object({
+  data_version_id: z.string().min(1),
+  tasks: z.array(exportAnnotationTask),
+});
+export type ExportAnnotationOptions = z.infer<typeof exportAnnotationOptions>;
+export type ExportAnnotationTask = ExportAnnotationOptions["tasks"][number];
+export type ExportAnnotationTag = ExportAnnotationTask["tags"][number];
+
+export async function loadExportAnnotationOptions(
+  scope: Scope,
+  data: readonly PackageData[],
+  signal?: AbortSignal,
+): Promise<ExportAnnotationOptions[]> {
+  if (!data.length || data.length > EXPORT_ANNOTATION_BATCH_SIZE)
+    throw new Error(`每次可读取 1–${EXPORT_ANNOTATION_BATCH_SIZE} 条数据的标注。`);
+  const framesByVersion = new Map<string, number>();
+  for (const item of data) {
+    scopeData(dataWire.parse(item), scope);
+    if (framesByVersion.has(item.data_version_id))
+      throw new Error("标注请求包含重复的数据版本。");
+    framesByVersion.set(item.data_version_id, item.frame_count);
+  }
+  const rows = z.array(exportAnnotationOptions).max(EXPORT_ANNOTATION_BATCH_SIZE).parse(await request({
+    method: "POST",
+    path: base(scope) + "/annotation-options",
+    scope, signal, cache: "no-store", body: { data },
+  }));
+  const seenTasks = new Set<string>();
+  for (const row of rows) {
+    const frames = framesByVersion.get(row.data_version_id);
+    if (frames === undefined)
+      throw new Error("标注结果与所选数据版本不一致。");
+    framesByVersion.delete(row.data_version_id);
+    for (const task of row.tasks) {
+      if (seenTasks.has(task.task_id))
+        throw new Error("标注结果包含重复的任务。");
+      seenTasks.add(task.task_id);
+      const ids = new Set<string>();
+      for (const tag of task.tags) {
+        if (ids.has(tag.annotation_id) || tag.start_step >= tag.end_step || tag.end_step > frames)
+          throw new Error("标签 ID 或区间与固定数据版本不一致。");
+        ids.add(tag.annotation_id);
+      }
+    }
+  }
+  if (framesByVersion.size)
+    throw new Error("标注结果缺少所选数据版本。");
+  return rows;
+}
+
 export async function loadCollectionAnnotationHistory(
   scope: Scope,
   data: PackageData,

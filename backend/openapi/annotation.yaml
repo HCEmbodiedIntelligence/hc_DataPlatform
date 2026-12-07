@@ -1175,6 +1175,19 @@ components:
           format: date-time
           title: Updated At
           type: string
+        upload_batches:
+          anyOf:
+          - items:
+              $ref: '#/components/schemas/ModelEpisodeUpload'
+            type: array
+          - type: 'null'
+          title: Upload Batches
+        uploaded_at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Uploaded At
       required:
       - task_id
       - project_id

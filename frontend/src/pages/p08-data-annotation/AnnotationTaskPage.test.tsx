@@ -13,6 +13,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AnnotationNavigator } from "./AnnotationNavigator";
 import { AnnotationTaskPage, TagReviewTaskPage } from "./AnnotationTaskPage";
 import type { AnnotationWorkbenchView } from "./AnnotationWorkbenchView";
 import type { RuntimeAnnotationBundle } from "../../features/annotation/runtime/runtime-annotation-adapter";
@@ -37,13 +38,12 @@ const { grantedCapabilities, loadBundleMock, reviewMock, reviewErrorMock, reopen
 vi.mock("../../shared/auth/use-capabilities", async (importOriginal) => {
   const { expandGrantedCapabilities } =
     await importOriginal<typeof import("../../shared/auth/use-capabilities")>();
-  return {
-    useCapabilities: () => ({
-      has: (capability: string) => expandGrantedCapabilities([...grantedCapabilities]).has(capability),
-      loading: false,
-      failed: false,
-    }),
-  };
+  const capabilities = () => ({
+    has: (capability: string) => expandGrantedCapabilities([...grantedCapabilities]).has(capability),
+    loading: false,
+    failed: false,
+  });
+  return { useCapabilities: capabilities, useOrganizationCapabilities: capabilities };
 });
 
 vi.mock("../../shared/scope/shell-store", () => ({
@@ -93,11 +93,22 @@ vi.mock("./AnnotationWorkbenchView", () => ({
     onCreateAnnotation,
     onSelectTask,
     onRefresh,
+    mode,
+    queueContext,
     navigatorPreferences,
     onNavigatorChange,
     switchingTask,
   }: ComponentProps<typeof AnnotationWorkbenchView>) => (
     <section data-testid="workbench">
+      {queueContext && navigatorPreferences && onNavigatorChange && onSelectTask && (
+        <AnnotationNavigator
+          task={bundle.task} tasks={bundle.tasks}
+          items={bundle.tasks.map(task => ({ id: task.task_id, label: task.task_id, status: task.status }))}
+          mode={mode} queueContext={queueContext}
+          preferences={navigatorPreferences} onChange={onNavigatorChange}
+          disabled={Boolean(switchingTask)} onSelect={onSelectTask}
+        />
+      )}
       <button disabled={!permissions.canEdit} onClick={() => onEpisodeOutcomeChange?.("fail")}>标记失败</button>
       <output aria-label="Episode 结果">{episodeOutcome}</output>
       <button onClick={() => onTagsChange(tags.map((tag) => ({ ...tag, end_step: tag.end_step - 1 })))}>编辑区间</button>
@@ -136,10 +147,11 @@ vi.mock("./AnnotationWorkbenchView", () => ({
 }));
 
 function RouteLocation() {
-  return <output aria-label="当前路由">{useLocation().pathname}</output>;
+  const location = useLocation();
+  return <output aria-label="当前路由">{location.pathname + location.search}</output>;
 }
 
-function renderReview(bundle: RuntimeAnnotationBundle, mode: "annotation" | "tag-review" = "tag-review", cachedReview?: RuntimeAnnotationBundle, load?: () => Promise<RuntimeAnnotationBundle>) {
+function renderReview(bundle: RuntimeAnnotationBundle, mode: "annotation" | "tag-review" = "tag-review", cachedReview?: RuntimeAnnotationBundle, load?: () => Promise<RuntimeAnnotationBundle>, returnTo?: string) {
   if (load) loadBundleMock.mockImplementation(load);
   else loadBundleMock.mockResolvedValue(bundle);
   const queryClient = new QueryClient({
@@ -164,7 +176,8 @@ function renderReview(bundle: RuntimeAnnotationBundle, mode: "annotation" | "tag
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter
-        initialEntries={[mode === "tag-review" ? `/annotations/tag-review/${bundle.task.task_id}` : `/annotations/tasks/${bundle.task.task_id}`]}
+        initialEntries={[(mode === "tag-review" ? `/annotations/tag-review/${bundle.task.task_id}` : `/annotations/tasks/${bundle.task.task_id}`) +
+          (returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : "")]}
       >
         <RouteLocation />
         <Routes>
@@ -206,6 +219,39 @@ afterEach(() => {
 });
 
 describe("TagReviewTaskPage self review", () => {
+  it.each([["上一条", "newer"], ["下一条", "older"]] as const)(
+    "keeps the collection, upload days, batches and order from the queue when using %s",
+    async (button, target) => {
+      const fixture = createVisualAnnotationBundle({ mode: "annotation" });
+      const makeTask = (id: string, uploadedAt: string, batch: number, collectionTaskId = "capture-31") => ({
+        ...fixture.task, task_id: id, collection_task_id: collectionTaskId, uploaded_at: uploadedAt,
+        upload_batches: [{ batch_number: batch, uploaded_at: uploadedAt }],
+      });
+      const current = makeTask("current", "2026-09-02T09:00:00Z", 896);
+      const tasks = [
+        makeTask("older", "2026-09-02T08:00:00Z", 895),
+        makeTask("other", "2026-09-02T09:00:00Z", 896, "capture-24"),
+        current,
+        makeTask("outside", "2026-09-02T17:00:00Z", 899),
+        makeTask("wrong-batch", "2026-09-02T09:30:00Z", 898),
+        makeTask("newer", "2026-09-02T10:00:00Z", 897),
+      ];
+      const bundle = { ...fixture, task: current, history: { ...fixture.history, task: current }, tasks };
+      const returnTo = "/annotations/annotate?collectionTaskId=capture-31&sort=uploaded_at_desc&uploadDay=2026-09-02&batch=895&batch=896&batch=897&batch=899&uploadedFrom=2026-09-02T00:00:00Z&uploadedTo=2026-09-03T00:00:00Z";
+      const client = renderReview(bundle, "annotation", undefined, undefined, returnTo);
+      const neighbor = tasks.find(task => task.task_id === target)!;
+      client.setQueryData(taskQueryKey(visualAnnotationScope, target, "annotation", "session:1:capabilities:1"),
+        { ...bundle, task: neighbor, history: { ...fixture.history, task: neighbor } });
+      expect(screen.queryByRole("button", { name: "切换到标注数据 outside" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "切换到标注数据 other" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "切换到标注数据 wrong-batch" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      await waitFor(() => expect(screen.getByLabelText("当前路由")).toHaveTextContent(
+        `/annotations/tasks/${target}?returnTo=${encodeURIComponent(returnTo)}`,
+      ));
+    },
+  );
+
   it("keeps the workbench and navigator preferences while switching to an uncached task in another mode", async () => {
     const first = createVisualAnnotationBundle({ mode: "annotation" });
     const review = createVisualAnnotationBundle({ mode: "tag-review" });

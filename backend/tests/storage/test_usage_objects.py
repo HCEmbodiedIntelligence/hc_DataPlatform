@@ -83,3 +83,17 @@ def test_ranges_include_pivot_unregistered_and_unicode_objects(monkeypatch):
     monkeypatch.setitem(sys.modules, "oss2", SimpleNamespace(ObjectIteratorV2=listing))
     assert [obj.key for obj in usage_objects.iter_oss_objects(None, "p/", hints)] == keys
     assert sorted(afters) == ["", "p/episodes/0512", "p/episodes/1024"]
+
+
+def test_remote_only_usage_reports_legacy_copy_until_authoritative_key_exists(tmp_path, monkeypatch):
+    from hc_data_platform.storage.local_cache import LocalCacheBucket
+    cache = LocalCacheBucket(tmp_path, "test")
+    old, migrated = "episode-deliveries/old.zip", "episode-previews/migrated.mp4"
+    cache.put_object(old, b"local")
+    cache.put_object(migrated, b"before")
+    remote = SimpleNamespace(bucket_name="bucket", key_prefix="site/", key_layout=None, _delegate=object())
+    router = CacheRoutingBucket(remote, cache, remote_only=True)
+    monkeypatch.setattr(usage_objects, "iter_oss_objects", lambda *_: iter([item("site/" + migrated, size=7)]))
+    index, cloud = usage_objects.oss_usage_objects(SimpleNamespace(_bucket=router))
+    assert index.head(old).physical_bytes == 5 and index.head(migrated).physical_bytes == 7
+    assert [entry.object_key for entry in cloud] == [migrated]

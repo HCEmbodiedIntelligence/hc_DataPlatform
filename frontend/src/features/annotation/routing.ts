@@ -31,8 +31,8 @@ export const annotationRoutes = {
   },
   tagReviewTask: {
     pattern: `${dataAnnotationRoutes.tagReview}/:taskId`,
-    build(params: { taskId: string }) {
-      return `${dataAnnotationRoutes.tagReview}/${encodeURIComponent(params.taskId)}`;
+    build(params: { taskId: string }, search?: AnnotationTaskSearch) {
+      return `${dataAnnotationRoutes.tagReview}/${encodeURIComponent(params.taskId)}${suffix(search ? annotationTaskQueryCodec.build(search) : "")}`;
     },
   },
   task: {

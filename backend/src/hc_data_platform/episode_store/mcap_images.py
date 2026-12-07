@@ -135,7 +135,16 @@ class CameraFrame:
         return cls(pixels, value["source"], profile)
 
 
-def decode_camera(schema, channel, message, decoder):
+def plain_gray16_png(value):
+    if get_field(value, "format", "").strip().lower() != "png":
+        return False
+    data = get_field(value, "data", ())
+    prefix = bytes(data[:26])
+    return (len(prefix) == 26 and prefix[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+            and prefix[24:26] == bytes((16, 0)))
+
+
+def decode_camera(schema, channel, message, decoder, *, declared_png_depth=False):
     if not isinstance(message.data, bytes) or not 0 < len(message.data) <= MAX_BYTES * 2:
         raise ValueError("MCAP image message exceeds the decode limit")
     if channel.message_encoding == "json":
@@ -208,10 +217,15 @@ def decode_camera(schema, channel, message, decoder):
             )
             if expected is None:
                 raise ValueError("unsupported MCAP CompressedImage format")
+            declared_encoding = encoding.split(";", 1)[0].strip()
+            if profile is not None and declared_png_depth and plain_gray16_png(value):
+                # A frozen physical source profile supplies the units and axis semantics;
+                # the PNG IHDR proves this particular sample is single-channel uint16.
+                declared_encoding = profile["encoding"]
             if profile is not None and (
                 expected != "PNG"
-                or encoding.split(";", 1)[0].strip() not in {"16UC1", "mono16"}
-                or encoding.split(";", 1)[0].strip() != profile["encoding"]
+                or declared_encoding not in {"16UC1", "mono16"}
+                or declared_encoding != profile["encoding"]
             ):
                 raise ValueError("MCAP compressed depth requires an explicit pixel-layout contract")
             pixels = encoded_pixels(bounded_bytes(get_field(value, "data")), expected, profile)
