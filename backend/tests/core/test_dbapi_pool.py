@@ -30,6 +30,7 @@ class _FakeConnection:
         self.closed = False
         self.broken = broken
         self.autocommit = False
+        self.prepare_threshold: int | None = 5
         self.tx_status = _FakeTxStatus.IDLE
         self.info = SimpleNamespace(transaction_status=_FakeTxStatus.IDLE)
         self.executed: list[tuple[str, object]] = []
@@ -95,6 +96,7 @@ def test_pool_reuses_connection_across_context_manager_and_close(
         c1.execute("SELECT 1")
     assert len(created) == 1
     assert created[0].commits == 1
+    assert created[0].prepare_threshold is None
     assert created[0].closed is False
     assert ("DISCARD ALL", None) in created[0].executed
     assert created[0].autocommit is False

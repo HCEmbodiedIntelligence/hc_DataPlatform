@@ -132,6 +132,11 @@ class _PsycopgConnectionPool:
 
         raw = self._connect_raw(psycopg)
         if isinstance(raw, conn_cls):
+            # DISCARD ALL on release runs DEALLOCATE ALL on PostgreSQL; disable
+            # psycopg3 auto-prepared statements so reused connections never hit
+            # InvalidSqlStatementName.
+            if hasattr(raw, "prepare_threshold"):
+                raw.prepare_threshold = None
             return _PooledConnection(raw, self)
         return raw
 
