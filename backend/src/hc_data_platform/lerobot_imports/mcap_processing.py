@@ -860,7 +860,7 @@ def process_file(handler, event, checkpoint):
                     from hc_data_platform.episode_store.selected_cache import RETENTION, SELECTED_PATH
 
                     rebuildable = ((provenance.get("selected_mcap") or {}).get("retention") == RETENTION
-                                   and provenance.get("training_timeline") not in {"x1-lerobot-record-replay/v1", "x1-lerobot-record-replay/v2", "x1-lerobot-record-replay/v3"})
+                                   and provenance.get("training_timeline") not in {"x1-lerobot-record-replay/v1", "x1-lerobot-record-replay/v2"})
                     # A raw channel selection is a near-complete copy of Raw. Keep the expensive
                     # HC training projection as a verified artifact; it can also be reconstructed.
                     # Its hash/size are frozen in provenance; exports rebuild it
@@ -982,9 +982,9 @@ def process_file(handler, event, checkpoint):
                     WHERE organization_id=%s AND project_id=%s
                     AND region_code=%s
                     AND processing_id=%s""",
-                    (recorded.command.recording_id, json.dumps(registered if projection else {**original, **(
-                        {"training_fps": registered["training_fps"]} if "training_fps" in registered else {}
-                    )}), *scope, ident),
+                    (recorded.command.recording_id, json.dumps(registered if projection else {**original, **{
+                        k: registered[k] for k in ("training_fps", "training_alignment") if k in registered
+                    }}), *scope, ident),
                 )
                 sync_source(cursor, scope, event.aggregate_id)
                 db.commit()

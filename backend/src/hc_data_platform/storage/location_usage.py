@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import stat
 from collections import defaultdict
 
 from .task_usage_models import StorageLocationUsage, StoragePurposeUsage
+
+logger = logging.getLogger(__name__)
 
 # Descriptive policies, never deletion authorizations.
 PURPOSES = {
@@ -259,9 +262,9 @@ def saved_oss_location(settings, client_factory):
             scope = f"oss://{stored.bucket}/{settings.storage_oss_usage_prefix.strip('/')}/"
             client, _, _ = client_factory(configured)
             objects = S3StorageInventoryProvider(client, stored.bucket).list_prefix("")
-    except Exception:
+    except Exception as exc:
         # Capacity failure must neither hide local capacity nor reveal credential errors.
-        pass
+        logger.warning("Optional OSS location usage lookup failed (%s)", type(exc).__name__)
     return storage_locations(
         objects=objects, provider="oss", object_scope=scope, local_roots={}, database_bytes=None
     )[1:]

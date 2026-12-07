@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Protocol
 from uuid import NAMESPACE_URL, uuid5
+
+logger = logging.getLogger(__name__)
 
 
 class DatasetSchemaTargetsQuery(Protocol):
@@ -124,8 +127,12 @@ def ensure_dataset_tag_schema_binding(
     if auto_commit and hasattr(cursor, "connection") and cursor.connection:
         try:
             cursor.connection.commit()
-        except Exception:
+        except (AttributeError, TypeError, NotImplementedError):
             pass
+        except Exception as exc:
+            logger.warning(
+                "Default annotation schema snapshot commit failed (%s)", type(exc).__name__
+            )
 
     return (default_snapshot_id,)
 

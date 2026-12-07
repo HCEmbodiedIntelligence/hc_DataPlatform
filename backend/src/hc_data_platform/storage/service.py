@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -1995,9 +1996,14 @@ class StorageGovernanceService:
                 error_code="STORAGE_OBJECT_OPERATION_FAILED",
                 completed_at=self._clock(),
             )
-        except Exception:
+        except Exception as exc:
             # Preserve the provider/domain exception. The durable operation remains
             # PENDING if even failure recording is unavailable and is safe to retry.
+            logging.getLogger(__name__).warning(
+                "Failed to mark storage object operation %s FAILED (%s)",
+                operation.operation_id,
+                type(exc).__name__,
+            )
             return
 
     def _require_object_action(

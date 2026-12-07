@@ -81,7 +81,7 @@ def select_rgb(source, destination, indices, fps):
         raise ValueError('selected RGB frames are missing from the source video')
 
 
-def compact_capture_media(root: Path, *, rgb_statistics='legacy'):
+def compact_capture_media(root: Path, *, rgb_statistics='legacy', media_selections=None):
     """Upgrade a selected-row package in an unpublished attempt directory only."""
     info = json.loads((root/'meta/info.json').read_bytes())
     if info.get('hc.media_selection') == MEDIA_POLICY:
@@ -125,9 +125,19 @@ def compact_capture_media(root: Path, *, rgb_statistics='legacy'):
                 selected_feature, statistics = inspect_depth_video(path, len(indices), fps,
                     feature['info'], masks=masks())
             else:
-                if indices != tuple(range(info['hc.media_frame_count'])):
+                selection_map = (media_selections or {}).get(key)
+                target_indices = (
+                    tuple(selection_map[i] for i in indices) if selection_map is not None else indices
+                )
+                source_frame_count = info['hc.media_frame_count']
+                if selection_map is not None:
+                    with av.open(str(path)) as incoming:
+                        stream_frames = incoming.streams.video[0].frames
+                    if stream_frames > 0:
+                        source_frame_count = stream_frames
+                if target_indices != tuple(range(source_frame_count)):
                     output = work/(key+'.mp4')
-                    select_rgb(path, output, indices, fps)
+                    select_rgb(path, output, target_indices, fps)
                     shutil.copyfile(output, path)
                 selected_feature, statistics = inspect_video(path, frame_count=len(indices), fps=fps,
                     statistics_method=rgb_statistics)

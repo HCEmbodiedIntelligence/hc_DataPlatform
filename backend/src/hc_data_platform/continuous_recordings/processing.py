@@ -981,7 +981,7 @@ class ContinuousEpisodeProcessingService:
             try:
                 raw_config = json.loads(localized[config_asset.asset_id].read_bytes())
                 persisted_config = RecordingConfigurationV1.model_validate(raw_config)
-            except Exception:
+            except (OSError, KeyError, UnicodeDecodeError, ValueError, TypeError, ValidationError):
                 persisted_config = None
                 findings.add("RECORDING_CONFIG_INVALID")
             if persisted_config != request.recording_config:
@@ -2389,7 +2389,7 @@ def _looks_like_jpeg_message(channel: Any, payload: bytes) -> bool:
         return False
     try:
         value = json.loads(payload)
-    except Exception:
+    except (UnicodeDecodeError, ValueError, TypeError):
         return False
     return isinstance(value, dict) and str(value.get("encoding", "")).lower() in {
         "jpeg",

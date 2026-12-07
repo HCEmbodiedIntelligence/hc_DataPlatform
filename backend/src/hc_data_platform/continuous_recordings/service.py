@@ -996,6 +996,38 @@ class ContinuousRecordingService:
             )
         return RecordingVideoSourceEnvelope(sources=sources)
 
+    def _committed_episode_video_fallback(self, upload, camera) -> str | None:
+        connections = getattr(self._assets, "_connection_factory", None)
+        if connections is None:
+            return None
+        from hc_data_platform.data_formats.feature_names import feature_names
+        from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
+
+        all_cams = sorted(c.modality_key for c in upload.command.recording_config.cameras)
+        feature = feature_names(all_cams or [camera.modality_key]).get(camera.modality_key)
+        if not feature:
+            return None
+        with connections() as db:
+            rows = db.execute(
+                """SELECT e.status, e.data_ref
+                   FROM ingest.recording_episode_processing e
+                   WHERE e.organization_id=%s AND e.project_id=%s AND e.region_code=%s
+                     AND e.recording_id=%s""",
+                (
+                    upload.scope.organization_id,
+                    upload.scope.project_id,
+                    upload.scope.region_code,
+                    upload.command.recording_id,
+                ),
+            ).fetchall()
+        if len(rows) != 1 or rows[0][0] != "READY" or not rows[0][1]:
+            return None
+        prefix = rows[0][1].get("package_prefix")
+        if not prefix:
+            return None
+        candidate = f"{prefix}/{VIDEO_PATH.format(video_key=feature, chunk_index=0, file_index=0)}"
+        return candidate if self._storage.head(candidate) is not None else None
+
     def _video_media(self, upload, asset, assets, camera, *, episode=False, original_rgb=False):
         depth = is_depth(camera)
         selected_preview = not original_rgb and any(a.manifest.path == "source/frames.jsonl" for a in assets)
@@ -1014,10 +1046,12 @@ class ContinuousRecordingService:
         if playback is None and not depth:
             from .preview_cache import cache_original_video
             playback = cache_original_video(self._storage, upload, asset, assets, getattr(self._assets, "_connection_factory", None))
+            if playback is None and self._storage.head(asset.object_key) is None:
+                playback = self._committed_episode_video_fallback(upload, camera)
         return {
             "modality": "depth" if depth else "rgb",
             "preview_status": "UNAVAILABLE" if depth and not preview else "READY",
-            "media_type": "video/mp4" if preview else asset.manifest.media_type,
+            "media_type": "video/mp4" if (preview or playback) else asset.manifest.media_type,
             "source_url": self._storage.presign_read(
                 playback or asset.object_key, self._preview_ttl
             ),

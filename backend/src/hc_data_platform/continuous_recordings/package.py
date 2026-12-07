@@ -737,6 +737,12 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
     with TemporaryDirectory(prefix="recording-window-") as temporary:
         root = Path(temporary)
         videos = {}
+        will_compact = bool(plan.metadata.get("quality", {}).get("capture_quality")) and not bool(
+            (plan.metadata.get("capture") or {})
+            .get("effective_adapter", {})
+            .get("configuration", {})
+            .get("semantic_output")
+        )
         for feature, descriptor in plan.videos.items():
             entries = tuple(
                 FileEntry(
@@ -763,8 +769,8 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
             )
             window = plan.windows[feature]
             destination = root / digest(feature)
-            videos[feature] = (
-                prepare_depth_window(
+            if entries:
+                videos[feature] = prepare_depth_window(
                     media,
                     window,
                     destination,
@@ -772,9 +778,41 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
                         plan.metadata.get("quality", {}).get("capture_quality")
                     ),
                 )
-                if entries
-                else prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
-            )
+            elif will_compact:
+                deferred = None
+                fps = Fraction(str(media.feature["info"]["video.fps"]))
+                if window.source_frame(0, fps) == window.first_source_frame:
+                    with av.open(str(media.path)) as container:
+                        stream = container.streams.video[0]
+                        stream_frames = stream.frames
+                        whole = (
+                            window.first_source_frame == 0
+                            and window.stop_source_frame == stream_frames
+                            and window.frame_count == stream_frames
+                            and Fraction(str(window.frequency_hz)) == fps
+                            and window.source_start_offset_ns in (None, 0)
+                        )
+                        if not whole and stream_frames > 0 and window.stop_source_frame <= stream_frames:
+                            window_indices = tuple(
+                                window.source_frame(i, fps) for i in range(window.frame_count)
+                            )
+                            deferred = PreparedVideo(
+                                media.path,
+                                media.sha256,
+                                media.size,
+                                {
+                                    **media.feature,
+                                    "info": {**media.feature["info"], "video.fps": window.frequency_hz},
+                                },
+                                source_frame_indices=window_indices,
+                            )
+                videos[feature] = (
+                    deferred
+                    if deferred is not None
+                    else prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
+                )
+            else:
+                videos[feature] = prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
         extra = []
         for relative in plan.metadata["source"]["recording_evidence"]:
             output = root / relative

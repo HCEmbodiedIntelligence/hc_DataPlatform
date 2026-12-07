@@ -10,6 +10,10 @@ from hc_data_platform.episode_store.native_reference import ready as reference_r
 from hc_data_platform.object_storage.immutable import verify_object
 
 from .asset_models import RecordingAsset, RecordingUpload
+from hc_data_platform.data_formats.feature_names import feature_names
+from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
+from hc_data_platform.storage.local_cache import local_cache_for
+
 from .derived_cache import DerivedCache, evictable
 from .previews import read_preview
 
@@ -68,19 +72,43 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
         and evictable(a.manifest.path)
         and storage.head(a.object_key) is not None
     ]
-    # A video reused directly by the viewer is already its only preview copy.
-    # Retain that file; absence of a separate RGB preview must not block other caches.
     cameras = {camera.camera_id: camera for camera in upload.command.recording_config.cameras}
     from .previews import is_depth
+
+    has_local_cache = local_cache_for(storage) is not None
+    mapping = feature_names([cam.modality_key for cam in upload.command.recording_config.cameras])
+    whole_episode_pkg = (
+        packages.files.open(
+            DataVersionRef.model_validate(episodes[0][1]).identity,
+            DataVersionRef.model_validate(episodes[0][1]).data_version_id,
+        )
+        if len(episodes) == 1
+        else None
+    )
 
     safe = []
     for asset in candidates:
         if asset.manifest.role == "RAW_VIDEO":
+            camera = cameras[asset.manifest.camera_id]
             preview = read_preview(storage, upload, asset, assets)
-            if preview is None and is_depth(cameras[asset.manifest.camera_id]):
+            if preview is None and is_depth(camera):
                 preview = read_preview(storage, upload, asset, assets, selected=False)
             if preview is None:
-                continue
+                if is_depth(camera):
+                    continue
+                if not has_local_cache:
+                    # Pure OSS without a local cache cannot transparently rehydrate an evicted RGB video;
+                    # allow retirement only when a single committed Episode holds the whole-recording video fallback.
+                    feature = mapping.get(camera.modality_key)
+                    if whole_episode_pkg is None or not feature:
+                        continue
+                    video_key = f"{whole_episode_pkg.receipt.data.package_prefix}/{VIDEO_PATH.format(video_key=feature, chunk_index=0, file_index=0)}"
+                    info = whole_episode_pkg.document("meta/info.json")
+                    if (
+                        info.get("hc.media_frame_count") != info.get("total_frames")
+                        or storage.head(video_key) is None
+                    ):
+                        continue
         safe.append(asset)
     candidates = safe
     if not candidates:

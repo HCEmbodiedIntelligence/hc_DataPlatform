@@ -8,6 +8,7 @@ PostgreSQL with the process credential-encryption key.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +29,8 @@ from hc_data_platform.core.dbapi import normalize_postgres_dsn
 
 if TYPE_CHECKING:
     from hc_data_platform.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 
 _UNCONFIGURED_VALUES = frozenset(
@@ -627,7 +630,11 @@ def load_persisted_object_store_settings(settings: Settings) -> tuple[Settings, 
             encryption_key=settings.data_source_credential_key.get_secret_value(),
         )
         stored = repository.current(settings.platform_environment_id)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Failed to load persisted object store settings (%s); falling back to boot environment",
+            type(exc).__name__,
+        )
         return settings, 0
     if stored is None:
         return settings, 0

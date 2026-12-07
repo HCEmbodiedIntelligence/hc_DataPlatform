@@ -143,7 +143,7 @@ def _current_trace_id() -> str | None:
         if not span_context.is_valid:
             return None
         return f"{span_context.trace_id:032x}"
-    except Exception:
+    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError):
         return None
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -284,7 +285,10 @@ class S3AlignedMediaArtifactStore:
         try:
             for item in publication.objects:
                 self._verify(item.key, size=item.size, sha256=item.sha256)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Aligned media publication verification failed (%s)", type(exc).__name__
+            )
             return False
         return True
 

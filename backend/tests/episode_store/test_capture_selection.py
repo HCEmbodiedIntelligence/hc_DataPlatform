@@ -224,3 +224,100 @@ def test_sparse_rgb_depth_compacts_all_media_together(tmp_path):
     assert [r["hc.source_frame_index"] for r in retained] == [0, 2, 3]
     assert [r["hc.timestamp_ns"] for r in retained] == [1000000000, 1066666666, 1099999999]
     assert [r["hc.video_frame_index"] for r in retained] == [0, 1, 2]
+
+
+def test_sliced_capture_masking_defers_rgb_window_to_single_pass_encode(tmp_path, monkeypatch):
+    import numpy as np
+    import av
+    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.data_formats.depth_evidence import file_hash
+    from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
+    from hc_data_platform.data_formats.rgb_video import RgbVideoWriter
+    from hc_data_platform.data_formats.video import inspect_video
+    from hc_data_platform.episode_store import capture_media
+    from hc_data_platform.episode_store.models import PackageInput
+    from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
+    from hc_data_platform.episode_store.writer import write_episode
+    from hc_data_platform.lance_catalog.models import StepRecord
+    from tests.episode_store.test_writer import identity
+
+    # Create a 6-frame source RGB MP4 where pixel mean cleanly identifies each frame index (0, 30, 60, 90, 120, 150).
+    src_mp4 = tmp_path / "full_source.mp4"
+    writer = RgbVideoWriter(src_mp4, 30, [24, 32, 3], keyframe_interval=30)
+    for i in range(6):
+        writer.write(np.full((24, 32, 3), i * 30, dtype=np.uint8))
+    writer.close()
+
+    feat, _ = inspect_video(src_mp4, frame_count=6, fps=30)
+    ident = identity()
+    source = PackageInput(
+        identity=ident,
+        source_sha256="1" * 64,
+        processor_version="test-single-pass/1",
+        configuration_sha256="2" * 64,
+        schema_snapshot_id="single-pass-v1",
+        required_features=("observation.state", "observation.images.head_rgb"),
+    )
+    # Episode slice covers source frames (1, 2, 3, 4), and row 0 of slice (frame 1) is invalid -> keep (2, 3, 4).
+    assets = PreparedAssets(
+        ident,
+        "attempt-single",
+        {
+            "observation.images.head_rgb": PreparedVideo(
+                path=src_mp4,
+                sha256=file_hash(src_mp4),
+                size=src_mp4.stat().st_size,
+                feature=feat,
+                source_frame_indices=(1, 2, 3, 4),
+            )
+        },
+    )
+    rows = [
+        StepRecord(
+            rollout_id=ident.rollout_id,
+            step_index=i,
+            timestamp_ns=(i + 1) * 33_333_333,
+            modalities={"observation.state": [float(i)], "observation.images.head_rgb": True},
+            valid={"observation.state": i != 0, "observation.images.head_rgb": True},
+            sample_valid=(i != 0),
+        )
+        for i in range(4)
+    ]
+
+    select_calls = []
+    real_select_rgb = capture_media.select_rgb
+
+    def spy_select_rgb(src, dst, indices, fps):
+        select_calls.append(tuple(indices))
+        return real_select_rgb(src, dst, indices, fps)
+
+    monkeypatch.setattr(capture_media, "select_rgb", spy_select_rgb)
+    tok = bind_request_context(
+        RequestContext(
+            organization_id=ident.organization_id,
+            project_id=ident.project_id,
+            region_code=ident.region_code,
+        )
+    )
+    ep_root = tmp_path / "episode"
+    try:
+        manifest = write_episode(
+            ep_root,
+            source,
+            rows,
+            assets,
+            fps=30,
+            metadata={"quality": {"capture_quality": {"status": "PASS"}}},
+        )
+    finally:
+        reset_request_context(tok)
+
+    assert select_calls == [(2, 3, 4)]
+    assert manifest.frame_count == 3
+    out_mp4 = ep_root / VIDEO_PATH.format(video_key="observation.images.head_rgb", chunk_index=0, file_index=0)
+    with av.open(str(out_mp4)) as container:
+        decoded_means = [float(f.to_ndarray(format="rgb24").mean()) for f in container.decode(video=0)]
+    assert decoded_means == pytest.approx([60.0, 90.0, 120.0], abs=4)
+    retained = pq.read_table(ep_root / DATA_PATH).to_pylist()
+    assert [r["hc.source_frame_index"] for r in retained] == [1, 2, 3]
+    assert [r["hc.video_frame_index"] for r in retained] == [0, 1, 2]

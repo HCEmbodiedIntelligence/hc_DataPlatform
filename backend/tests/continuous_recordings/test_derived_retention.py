@@ -131,3 +131,332 @@ def test_pause_after_rebuild_prevents_cache_deletion(monkeypatch):
     assert retention.retire_recording(connections, store, None, ('o','p','r'), 'recording',
                                       authorize=lambda *args: next(calls)) == []
     assert store.objects == {'cache':body}
+
+
+def test_x1_replay_v3_derived_cache_recovers_rgb_and_selected_mcap(tmp_path):
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
+    from tests.publishing.test_hc_logical_grip_projection import archive
+
+    raw = tmp_path / "raw_x1.mcap"
+    archive(raw, with_camera=True)
+    cfg = {
+        "state_topic": "/observation/joint_states",
+        "action_topic": "/action/joint_states",
+        "primary_camera": "/camera/front/compressed",
+        "fps": 100,
+    }
+    baseline = tmp_path / "baseline"
+    prepare(raw, baseline, cfg, training_alignment=LEROBOT_RECORD_REPLAY_V3, preserve_source=True)
+    rel = "videos/" + next((baseline / "videos").glob("*.mp4")).name
+    expected = (baseline / rel).read_bytes()
+    sha = hashlib.sha256(expected).hexdigest()
+    original = {
+        "object_key": "raw/capture.mcap",
+        "size": raw.stat().st_size,
+        "sha256": hashlib.sha256(raw.read_bytes()).hexdigest(),
+        "training_alignment": LEROBOT_RECORD_REPLAY_V3,
+    }
+    ident = "b" * 64
+    key = f"derived-mcap/o/p/r/{ident}/{sha}/{rel}"
+    store = InMemoryObjectStorage()
+    store.objects[original["object_key"]] = raw.read_bytes()
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(
+            execute=lambda *args: SimpleNamespace(
+                fetchone=lambda: (original, cfg, {"schema_version": "capture-recording-snapshot/v1"})
+            )
+        )
+
+    rebuilt = DerivedCache(store, connections, ("o", "p", "r"), tmp_path / "cache").recover(
+        key, rel, len(expected), sha
+    )
+    assert rebuilt.read_bytes() == expected
+
+
+def test_retirement_plan_handles_rgb_local_cache_and_pure_oss_fallback(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid5, NAMESPACE_URL
+    from hc_data_platform.continuous_recordings.asset_models import (
+        CameraRecordingConfigV1,
+        CreateRecordingUploadCommand,
+        RecordingAsset,
+        RecordingConfigurationV1,
+        RecordingScope,
+        RecordingUpload,
+    )
+    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+
+    scope = ("o", "p", "r")
+    ident = "c" * 64
+    video_bytes = b"dummy-mp4-stream"
+    video_sha = hashlib.sha256(video_bytes).hexdigest()
+    video_key = f"derived-mcap/o/p/r/{ident}/{video_sha}/videos/head.mp4"
+    raw_bytes = b"raw-mcap"
+    raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+    ep_prefix = "episodes/o/p/r/20260828/robot/task/ep/id-dv_" + "e" * 64
+    ep_video_key = f"{ep_prefix}/videos/observation.images.head/chunk-000/file-000.mp4"
+
+    now = datetime.now(timezone.utc)
+    uid = uuid5(NAMESPACE_URL, "test-ret-rgb")
+    camera = CameraRecordingConfigV1(
+        camera_id="head",
+        topic="/camera/head/image",
+        fps=30,
+        width=64,
+        height=48,
+        codec="h264",
+        clock_domain="ros2",
+        time_base_denominator=30,
+    )
+    cfg = RecordingConfigurationV1(
+        collection_mode="RGB",
+        time_source="RGB_LOG_TIME",
+        recorder_version="native-mcap-recording/3",
+        primary_clock_domain="ros2",
+        cameras=(camera,),
+    )
+    cmd = CreateRecordingUploadCommand(
+        recording_id="rec-1",
+        rollout_id="rec-1-ep-1",
+        data_package_id="pkg-1",
+        collection_task_id="task-1",
+        collection_job_id="job-1",
+        robot_id="rob-1",
+        device_id="rob-1",
+        capture_started_at=now,
+        capture_ended_at=now + timedelta(seconds=10),
+        recording_config=cfg,
+        assets=(
+            {
+                "path": "videos/head.mp4",
+                "role": "RAW_VIDEO",
+                "camera_id": "head",
+                "media_type": "video/mp4",
+                "size": len(video_bytes),
+                "sha256": video_sha,
+            },
+            {
+                "path": "sensors/robot.mcap",
+                "role": "SENSOR_DATA",
+                "media_type": "application/mcap",
+                "size": len(raw_bytes),
+                "sha256": raw_sha,
+            },
+            {
+                "path": "recording-config.json",
+                "role": "RECORDING_CONFIG",
+                "media_type": "application/json",
+                "size": 2,
+                "sha256": "2" * 64,
+            },
+        ),
+    )
+    upload = RecordingUpload(
+        scope=RecordingScope(organization_id="o", project_id="p", region_code="r"),
+        upload_id=uid,
+        command=cmd,
+        manifest_sha256="f" * 64,
+        status="COMMITTED",
+        created_by="test",
+        created_at=now,
+        updated_at=now,
+    )
+    asset = RecordingAsset(
+        scope=upload.scope,
+        upload_id=uid,
+        asset_id=uuid5(uid, "videos/head.mp4"),
+        manifest=cmd.assets[0],
+        object_key=video_key,
+        multipart_upload_id="platform-derived",
+        status="COMMITTED",
+        committed_at=now,
+    )
+    ep_ident = EpisodeIdentity(
+        organization_id="o",
+        project_id="p",
+        region_code="r",
+        dataset_id="ds-1",
+        episode_id="ep",
+        rollout_id="rec-1:ep",
+    )
+    dv = DataVersionRef(
+        identity=ep_ident,
+        data_version_id="dv_" + "e" * 64,
+        version=1,
+        content_hash="1" * 64,
+        schema_snapshot_id="s-1",
+        package_prefix=ep_prefix,
+        frame_count=10,
+    )
+    store = InMemoryObjectStorage()
+    store.objects = {
+        "raw/capture.mcap": raw_bytes,
+        video_key: video_bytes,
+        ep_video_key: video_bytes,
+    }
+    monkeypatch.setattr(retention, "reference_ready", lambda *a: True)
+
+    class FakeRecovery:
+        def __init__(self, *a):
+            pass
+
+        def recover(self, *a, **k):
+            p = tmp_path / "recovered.mp4"
+            p.write_bytes(video_bytes)
+            return p
+
+    monkeypatch.setattr(retention, "DerivedCache", FakeRecovery)
+
+    pkg = SimpleNamespace(
+        receipt=SimpleNamespace(data=dv),
+        document=lambda rel: {"hc.media_frame_count": 10, "total_frames": 10},
+    )
+    packages = SimpleNamespace(files=SimpleNamespace(open=lambda *a: pkg))
+
+    def make_conns(num_episodes):
+        ep_rows = [("READY", dv.model_dump(mode="json")) for _ in range(num_episodes)]
+        @contextmanager
+        def _conns():
+            def execute(sql, params=()):
+                if "FROM ingest.mcap_processing_files" in sql:
+                    return SimpleNamespace(fetchone=lambda: (ident, {"object_key": "raw/capture.mcap", "size": len(raw_bytes), "sha256": raw_sha}, str(uid)))
+                if "FROM ingest.recording_episode_processing" in sql:
+                    return SimpleNamespace(fetchall=lambda: ep_rows)
+                if "FROM ingest.recording_uploads" in sql:
+                    return SimpleNamespace(fetchone=lambda: (upload.model_dump(mode="json"),))
+                if "FROM ingest.recording_upload_assets" in sql:
+                    return SimpleNamespace(fetchall=lambda: [(asset.model_dump(mode="json"),)])
+                return SimpleNamespace(fetchone=lambda: None, fetchall=lambda: [])
+            yield SimpleNamespace(execute=execute)
+        return _conns
+
+    tok = bind_request_context(RequestContext(organization_id="o", project_id="p", region_code="r"))
+    try:
+        # 1) Pure OSS (local_cache_for None) + 2 sliced episodes -> keep RGB RAW_VIDEO so p23 never 404s.
+        monkeypatch.setattr(retention, "local_cache_for", lambda s: None)
+        assert retention.retirement_plan(make_conns(2), store, packages, scope, "rec-1") == []
+
+        # 2) Pure OSS + single whole-recording committed episode -> allow retiring RGB RAW_VIDEO safely.
+        plan_whole = retention.retirement_plan(make_conns(1), store, packages, scope, "rec-1")
+        assert len(plan_whole) == 1 and plan_whole[0]["key"] == video_key
+
+        # 3) With local_cache configured + 2 sliced episodes -> allow retiring RGB RAW_VIDEO via cache rebuild.
+        monkeypatch.setattr(retention, "local_cache_for", lambda s: object())
+        plan_cached = retention.retirement_plan(make_conns(2), store, packages, scope, "rec-1")
+        assert len(plan_cached) == 1 and plan_cached[0]["key"] == video_key
+    finally:
+        reset_request_context(tok)
+
+
+def test_video_media_pure_oss_fallback_uses_committed_episode_video():
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid5, NAMESPACE_URL
+    from hc_data_platform.continuous_recordings.asset_models import (
+        CameraRecordingConfigV1,
+        CreateRecordingUploadCommand,
+        RecordingAsset,
+        RecordingConfigurationV1,
+        RecordingScope,
+        RecordingUpload,
+    )
+    from hc_data_platform.continuous_recordings.service import ContinuousRecordingService
+
+    now = datetime.now(timezone.utc)
+    uid = uuid5(NAMESPACE_URL, "test-svc-fallback")
+    ep_key = "episodes/o/p/r/ds/ep/videos/observation.images.head/chunk-000/file-000.mp4"
+    camera = CameraRecordingConfigV1(
+        camera_id="head",
+        topic="/camera/head/image",
+        fps=30,
+        width=64,
+        height=48,
+        codec="h264",
+        clock_domain="ros2",
+        time_base_denominator=30,
+    )
+    cfg = RecordingConfigurationV1(
+        collection_mode="RGB",
+        time_source="RGB_LOG_TIME",
+        recorder_version="native-mcap-recording/3",
+        primary_clock_domain="ros2",
+        cameras=(camera,),
+    )
+    cmd = CreateRecordingUploadCommand(
+        recording_id="rec-1",
+        rollout_id="rec-1-ep-1",
+        data_package_id="pkg-1",
+        collection_task_id="task-1",
+        collection_job_id="job-1",
+        robot_id="rob-1",
+        device_id="rob-1",
+        capture_started_at=now,
+        capture_ended_at=now + timedelta(seconds=10),
+        recording_config=cfg,
+        assets=(
+            {
+                "path": "videos/head.mp4",
+                "role": "RAW_VIDEO",
+                "camera_id": "head",
+                "media_type": "video/mp4",
+                "size": 5,
+                "sha256": "0" * 64,
+            },
+            {
+                "path": "sensors/robot.mcap",
+                "role": "SENSOR_DATA",
+                "media_type": "application/mcap",
+                "size": 5,
+                "sha256": "1" * 64,
+            },
+            {
+                "path": "recording-config.json",
+                "role": "RECORDING_CONFIG",
+                "media_type": "application/json",
+                "size": 2,
+                "sha256": "2" * 64,
+            },
+        ),
+    )
+    upload = RecordingUpload(
+        scope=RecordingScope(organization_id="o", project_id="p", region_code="r"),
+        upload_id=uid,
+        command=cmd,
+        manifest_sha256="a" * 64,
+        status="COMMITTED",
+        created_by="test",
+        created_at=now,
+        updated_at=now,
+    )
+    asset = RecordingAsset(
+        scope=upload.scope,
+        upload_id=uid,
+        asset_id=uuid5(uid, "videos/head.mp4"),
+        manifest=cmd.assets[0],
+        object_key="derived-mcap/o/p/r/" + "a" * 64 + "/sha/videos/head.mp4",
+        multipart_upload_id="platform-derived",
+        status="COMMITTED",
+        committed_at=now,
+    )
+    store = InMemoryObjectStorage()
+    store.objects[ep_key] = b"epmp4"
+    store.presign_read = lambda key, ttl: f"https://oss.example/{key}?ttl={ttl}"
+
+    @contextmanager
+    def conns():
+        yield SimpleNamespace(
+            execute=lambda *a: SimpleNamespace(
+                fetchall=lambda: [("READY", {"package_prefix": "episodes/o/p/r/ds/ep"})]
+            )
+        )
+
+    svc = SimpleNamespace(
+        _storage=store,
+        _preview_ttl=600,
+        _assets=SimpleNamespace(_connection_factory=conns),
+    )
+    svc._committed_episode_video_fallback = ContinuousRecordingService._committed_episode_video_fallback.__get__(svc)
+    media = ContinuousRecordingService._video_media(svc, upload, asset, (asset,), camera)
+    assert ep_key in media["source_url"]

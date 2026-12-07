@@ -23,6 +23,7 @@ class PreparedVideo:
     # Frozen, hashed files in the per-camera evidence root. Required for depth.
     evidence_root: Path | None = None
     evidence_files: tuple[FileEntry, ...] = ()
+    source_frame_indices: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)

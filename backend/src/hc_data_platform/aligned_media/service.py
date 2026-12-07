@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import socket
 import time
 from collections.abc import Callable, Iterator
@@ -479,7 +480,10 @@ class AlignedMediaGenerationService:
                         lease_expires_at=now + self._lease_duration,
                         now=now,
                     )
-                except Exception:
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "Aligned media lease heartbeat renewal failed (%s)", type(exc).__name__
+                    )
                     alive = False
                 if not alive:
                     failed.set()
@@ -564,7 +568,10 @@ class AlignedMediaGenerationService:
                     lease_expires_at=lease_expires_at,
                     now=now,
                 )
-            except Exception:
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Aligned media lease heartbeat renewal failed (%s)", type(exc).__name__
+                )
                 failed.set()
                 return
             if not job_ok or not slot_ok:

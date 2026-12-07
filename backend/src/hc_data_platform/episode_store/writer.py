@@ -603,7 +603,14 @@ def write_episode(
     if capture_masking or invalid_count:
         from .capture_selection import compact_capture_rows
 
+        media_selections = {
+            key: assets.videos[key].source_frame_indices
+            for key in sorted(cameras)
+            if assets.videos[key].source_frame_indices is not None
+        }
         compact_capture_rows(
-            root, rgb_statistics=metadata.get("capture_rgb_statistics", "legacy")
+            root,
+            rgb_statistics=metadata.get("capture_rgb_statistics", "legacy"),
+            media_selections=media_selections or None,
         )
     return validate_package(root, source)

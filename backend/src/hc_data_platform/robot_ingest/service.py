@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 from collections.abc import Callable, Sequence
@@ -1805,7 +1806,10 @@ class RobotIngestService:
         # Audit persistence must not turn the safe authentication response into a 500.
         try:
             self.repository.append_attempt(attempt)
-        except Exception:
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Failed to persist robot ingest auth attempt (%s)", type(exc).__name__
+            )
             return
 
 
