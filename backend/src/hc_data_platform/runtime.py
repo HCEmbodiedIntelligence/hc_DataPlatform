@@ -945,52 +945,21 @@ def build_runtime(
         ),
         persistent_export_store=S3PersistentExportStore(
             S3StorageInventoryProvider(
-                remote_inventory_client(s3_client),
+                s3_client,
                 resolved.object_store_bucket,
+                client_transform=remote_inventory_client,
             ),
             object_storage,
             bucket=resolved.object_store_bucket,
             scheme=resolved.object_store_provider,
             prefix=resolved.object_store_prefix,
-        ),
-        task_usage_reader=TaskStorageUsageReader(
-            connection_factory,
-            PostgresStorageInventoryCatalog(
-                connection_factory,
-                object_store_bucket=resolved.object_store_bucket,
-                object_store_scheme=resolved.object_store_provider,
-                artifact_prefix=resolved.artifact_prefix,
+            settings_resolver=lambda: (
+                type(s3_client).current_settings(s3_client)
+                if callable(getattr(type(s3_client), "current_settings", None))
+                else resolved
             ),
-            S3StorageInventoryProvider(s3_client, resolved.object_store_bucket),
-            disk_path=resolved.storage_disk_usage_path,
-            report_root=resolved.storage_usage_report_root,
-            report_namespace=(resolved.postgres_dsn, resolved.object_store_endpoint, resolved.object_store_bucket,
-                              resolved.object_store_prefix, resolved.object_store_provider, resolved.object_store_cache_root),
-            inventory_snapshot=(lambda: oss_usage_objects(s3_client, overflow_uri=resolved.storage_usage_overflow_uri))
-            if resolved.environment == "local" and resolved.object_store_provider == "oss" else None,
-            object_store_provider=resolved.object_store_provider,
-            object_scope=f"oss://{resolved.object_store_bucket}/{resolved.object_store_prefix.strip('/')}/",
-            local_usage_roots=resolved.storage_local_usage_roots,
-            extra_location_provider=(
-                lambda: saved_oss_location(resolved, _object_store_clients)
-            ) if resolved.environment == "local" and resolved.object_store_provider == "s3"
-                 and resolved.storage_oss_usage_prefix else None,
-            bucket_usage_provider=(
-                lambda: S3StorageInventoryProvider(
-                    remote_inventory_client(
-                        s3_client.unwrap_client()
-                        if hasattr(s3_client, "unwrap_client")
-                        else s3_client
-                    ),
-                    s3_client.current_settings().object_store_bucket
-                    if hasattr(s3_client, "current_settings")
-                    else resolved.object_store_bucket,
-                ).list_prefix("")
-            ) if resolved.environment == "local" else None,
-            client=s3_client,
-            remote_inventory_client_fn=remote_inventory_client,
-            full_bucket_scan=resolved.environment == "local",
         ),
+        task_usage_reader=_build_task_usage_reader(resolved, connection_factory, s3_client),
     )
     registry = RegistryService(
         PostgresRegistryRepository(connection_factory, binding_usage=model_has_binding_history),
@@ -1570,6 +1539,65 @@ def build_frame_selection_lifecycle_collector(
     )
 
 
+def _build_task_usage_reader(
+    resolved: Settings,
+    connection_factory: Any,
+    s3_client: Any,
+) -> TaskStorageUsageReader:
+    report_namespace = (
+        resolved.postgres_dsn,
+        resolved.object_store_endpoint,
+        resolved.object_store_bucket,
+        resolved.object_store_prefix,
+        resolved.object_store_provider,
+        resolved.object_store_cache_root,
+    )
+    prefix = resolved.object_store_prefix.strip("/")
+    return TaskStorageUsageReader(
+        connection_factory,
+        PostgresStorageInventoryCatalog(
+            connection_factory,
+            object_store_bucket=resolved.object_store_bucket,
+            object_store_scheme=resolved.object_store_provider,
+            artifact_prefix=resolved.artifact_prefix,
+        ),
+        S3StorageInventoryProvider(s3_client, resolved.object_store_bucket),
+        disk_path=resolved.storage_disk_usage_path,
+        report_root=resolved.storage_usage_report_root,
+        report_namespace=report_namespace,
+        inventory_snapshot=(
+            lambda: oss_usage_objects(
+                s3_client, overflow_uri=resolved.storage_usage_overflow_uri
+            )
+        )
+        if resolved.environment == "local" and resolved.object_store_provider == "oss"
+        else None,
+        object_store_provider=resolved.object_store_provider,
+        object_scope=f"oss://{resolved.object_store_bucket}/{prefix}/",
+        local_usage_roots=resolved.storage_local_usage_roots,
+        extra_location_provider=(
+            lambda: saved_oss_location(resolved, _object_store_clients)
+        )
+        if resolved.environment == "local"
+        and resolved.object_store_provider == "s3"
+        and resolved.storage_oss_usage_prefix
+        else None,
+        bucket_usage_provider=(
+            lambda: S3StorageInventoryProvider(
+                remote_inventory_client(s3_client),
+                s3_client.current_settings().object_store_bucket
+                if hasattr(s3_client, "current_settings")
+                else resolved.object_store_bucket,
+            ).list_prefix("")
+        )
+        if resolved.environment == "local"
+        else None,
+        client=s3_client,
+        remote_inventory_client_fn=remote_inventory_client,
+        full_bucket_scan=resolved.environment == "local",
+    )
+
+
 def build_storage_inventory(
     settings: Settings | None = None,
     *,
@@ -1585,6 +1613,26 @@ def build_storage_inventory(
     s3_client, _, object_storage = _object_store_clients(resolved)
     from .storage.cache_lifecycle import CacheLifecycle
     from .storage.inventory_retention import InventoryRetention
+
+    def _active_settings() -> Settings:
+        cls_settings = getattr(type(s3_client), "current_settings", None)
+        if callable(cls_settings):
+            return cls_settings(s3_client)
+        return resolved
+
+    usage_report_refresh = None
+    if resolved.storage_usage_report_root:
+        usage_reader = _build_task_usage_reader(resolved, connection_factory, s3_client)
+
+        def _refresh_usage_report(raw_scope: str) -> None:
+            if usage_reader.reports is None:
+                return
+            project_id = raw_scope.split("/")[1]
+            report_path = usage_reader.reports.path(project_id)
+            usage_reader.reports.refresh(project_id, report_path).result()
+
+        usage_report_refresh = _refresh_usage_report
+
     service = StorageGovernanceService(
         PostgresStorageRepository(connection_factory),
         cursor_secret=resolved.cursor_secret,
@@ -1598,17 +1646,26 @@ def build_storage_inventory(
         retired_episode_cleanup=RetiredEpisodeCleanup(
             connection_factory, object_storage, storage_repository
         ),
+        usage_report_refresh=usage_report_refresh,
         producer=StorageInventorySnapshotProducer(
             PostgresStorageInventoryCatalog(
                 connection_factory,
                 object_store_bucket=resolved.object_store_bucket,
                 object_store_scheme=resolved.object_store_provider,
                 artifact_prefix=resolved.artifact_prefix,
+                settings_resolver=_active_settings,
             ),
-            S3StorageInventoryProvider(s3_client, resolved.object_store_bucket),
+            S3StorageInventoryProvider(
+                s3_client,
+                resolved.object_store_bucket,
+                bucket_resolver=lambda: _active_settings().object_store_bucket,
+            ),
             service,
             provider_name=resolved.object_store_provider,
-            observation_interval_seconds=max(int(resolved.storage_inventory_interval_seconds), 1),
+            provider_name_resolver=lambda: _active_settings().object_store_provider,
+            observation_interval_seconds=max(
+                int(resolved.storage_inventory_interval_seconds), 1
+            ),
         ),
         scopes=configured_scopes,
         interval_seconds=resolved.storage_inventory_interval_seconds,

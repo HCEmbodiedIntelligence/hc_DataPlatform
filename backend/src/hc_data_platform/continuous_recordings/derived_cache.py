@@ -21,9 +21,14 @@ def link_cached(storage, key, size, sha256, destination):
     overwrites it, so the link shares those verified bytes. Any other case,
     including a different filesystem, returns False and the caller copies.
     """
-    from hc_data_platform.storage.local_cache import CacheError, CacheRoutingBucket
+    from hc_data_platform.storage.local_cache import (
+        CacheError,
+        CacheRoutingBucket,
+        unwrap_storage_target,
+    )
 
-    bucket = getattr(storage, "_bucket", None)
+    target = unwrap_storage_target(storage)
+    bucket = getattr(target, "_bucket", None)
     if not isinstance(bucket, CacheRoutingBucket):
         return False
     local = bucket.local_key(key)

@@ -140,25 +140,30 @@ def progress(scope, raw_id, manifest=None):
     files = list(
         {f["path"]: next(x for x in history if x["path"] == f["path"]) for f in history}.values()
     )
-    if not files and source and source[0] and source[1] and manifest:
-        frozen = (receipt[0].get("processing_config_snapshot") or {}) if receipt else {}
-        files = [
-            {
-                "processing_id": "receipt:" + f["path"],
-                "path": f["path"],
-                "status": "FAILED",
-                "error": source[2] or frozen.get("error") or "ROBOT_PROCESSING_CONFIG_REQUIRED",
-                "robot_id": source[0],
-                "collection_task_id": source[1],
-                "recording_id": None,
-                "configuration": frozen.get("configuration", {}),
-                "config_reference": {k: v for k, v in frozen.items() if k != "validation"},
-                "channel_inventory": None,
-                "attempts": 0,
-            }
-            for f in manifest["files"]
-            if f["path"].lower().endswith(".mcap")
-        ]
+    if not files and source and source[0] and source[1] and manifest is not None:
+        resolved_manifest = manifest() if callable(manifest) else manifest
+        if resolved_manifest:
+            frozen = (receipt[0].get("processing_config_snapshot") or {}) if receipt else {}
+            fallback_error = (
+                source[2] or frozen.get("error") or "ROBOT_PROCESSING_CONFIG_REQUIRED"
+            )
+            files = [
+                {
+                    "processing_id": "receipt:" + f["path"],
+                    "path": f["path"],
+                    "status": "FAILED",
+                    "error": fallback_error,
+                    "robot_id": source[0],
+                    "collection_task_id": source[1],
+                    "recording_id": None,
+                    "configuration": frozen.get("configuration", {}),
+                    "config_reference": {k: v for k, v in frozen.items() if k != "validation"},
+                    "channel_inventory": None,
+                    "attempts": 0,
+                }
+                for f in resolved_manifest["files"]
+                if f["path"].lower().endswith(".mcap")
+            ]
     for file in files:
         if file["status"] == "FAILED":
             config = file["configuration"] or {}

@@ -16,7 +16,6 @@ from uuid import uuid4
 from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.models import DataVersionRef
-from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
 from .models import (
     AnnotationMutationRecord,
@@ -335,18 +334,13 @@ class PostgresAnnotationRepository:
     ) -> tuple[AnnotationTask, ...]:
         columns = ", ".join(f"a.{name.strip()}" for name in _TASK_COLUMNS.split(","))
         state = status.value if status else None
-        query = QUEUE_TASKS.format(
-            columns=columns + ", " + CURRENT_TAG_LABELS,
+        base_queue_sql = QUEUE_TASKS.format(
+            columns=columns,
             predicate=(
                 "a.project_id = %s "
                 "AND (%s::text IS NULL OR a.status = %s) "
                 "AND (%s::text IS NULL OR a.assignee_id = %s)"
             ),
-        )
-        scope = (
-            "current_setting('app.organization_id', true)",
-            "current_setting('app.project_id', true)",
-            "current_setting('app.region_code', true)",
         )
         where_clause = ""
         params: list[object] = [project_id, state, state, assignee_id, assignee_id]
@@ -360,10 +354,146 @@ class PostgresAnnotationRepository:
         if offset > 0:
             tail.append("OFFSET %s")
             params.append(offset)
-        query = admitted_upload_batches(scope) + f"""
-            SELECT q.*, u.uploaded_at, coalesce(u.upload_batches, '[]'::jsonb) AS upload_batches
-            FROM ({query}) q LEFT JOIN uploads u ON u.data_ref=q.data_ref
-            {where_clause}{" ".join(tail)}
+        query = f"""
+            WITH base_q AS (
+                {base_queue_sql}
+            ), page_q AS MATERIALIZED (
+                SELECT q.*
+                FROM base_q q
+                {where_clause}{" ".join(tail)}
+            ), page_scope AS NOT MATERIALIZED (
+                SELECT NULLIF(current_setting('app.organization_id', true), '') AS organization_id,
+                       NULLIF(current_setting('app.project_id', true), '') AS project_id,
+                       NULLIF(current_setting('app.region_code', true), '') AS region_code
+            ), page_tag_labels AS MATERIALIZED (
+                SELECT rev.task_id,
+                       rev.revision,
+                       array_agg(
+                           DISTINCT resolved.label COLLATE "C"
+                           ORDER BY resolved.label COLLATE "C"
+                       ) FILTER (WHERE resolved.label IS NOT NULL) AS current_tag_labels
+                FROM (
+                    SELECT DISTINCT q.project_id, q.task_id, q.current_revision
+                    FROM page_q q
+                ) pt
+                CROSS JOIN page_scope s
+                JOIN annotation.annotation_revisions rev
+                  ON rev.task_id = pt.task_id
+                 AND rev.revision = pt.current_revision
+                CROSS JOIN LATERAL jsonb_array_elements(COALESCE(rev.tags, '[]'::jsonb)) tag
+                LEFT JOIN annotation.tag_schema_versions schema
+                  ON (schema.organization_id, schema.project_id, schema.schema_id, schema.version)
+                   = (s.organization_id, pt.project_id, rev.tag_schema_id, rev.tag_schema_version)
+                CROSS JOIN LATERAL (
+                    SELECT COALESCE(tag->>'label', (
+                        SELECT node->>'display_name'
+                        FROM jsonb_array_elements(schema.document->'nodes') node
+                        WHERE node->>'tag_id' = tag->>'tag_id'
+                        LIMIT 1
+                    )) AS label
+                ) resolved
+                GROUP BY rev.task_id, rev.revision
+            ), page_refs AS MATERIALIZED (
+                SELECT DISTINCT data_ref, data_ref->>'data_version_id' AS data_version_id
+                FROM page_q
+                WHERE data_ref IS NOT NULL
+            ), page_admitted AS (
+                SELECT p.data_ref,
+                       coalesce(
+                           src.upload_id, r.upload_session_id::text, r.recording_upload_id::text
+                       ) AS upload_id
+                FROM page_refs pr
+                CROSS JOIN page_scope s
+                JOIN ingest.recording_episode_processing p
+                  ON (p.organization_id, p.project_id, p.region_code)
+                   = (s.organization_id, s.project_id, s.region_code)
+                 AND (p.data_ref ->> 'data_version_id') = pr.data_version_id
+                 AND p.data_ref = pr.data_ref
+                 AND p.status = 'READY'
+                 AND p.data_ref IS NOT NULL
+                JOIN ingest.continuous_recordings r
+                  ON (r.organization_id, r.project_id, r.region_code, r.recording_id)
+                   = (p.organization_id, p.project_id, p.region_code, p.recording_id)
+                LEFT JOIN ingest.mcap_processing_files m
+                  ON (m.organization_id, m.project_id, m.region_code, m.recording_id)
+                   = (p.organization_id, p.project_id, p.region_code, p.recording_id)
+                LEFT JOIN ingest.raw_sources src
+                  ON (src.organization_id, src.project_id, src.region_code, src.raw_source_id)
+                   = (m.organization_id, m.project_id, m.region_code, m.raw_source_id)
+                UNION ALL
+                SELECT pr.data_ref,
+                       src.upload_id
+                FROM ingest.raw_source_episodes e
+                JOIN page_scope s
+                  ON (e.organization_id, e.project_id, e.region_code)
+                   = (s.organization_id, s.project_id, s.region_code)
+                JOIN ingest.raw_sources src
+                  ON (src.organization_id, src.project_id, src.region_code, src.raw_source_id)
+                   = (e.organization_id, e.project_id, e.region_code, e.raw_source_id)
+                LEFT JOIN ingest.raw_ingest_jobs j
+                  ON (j.organization_id, j.project_id, j.region_code, j.raw_source_id)
+                   = (e.organization_id, e.project_id, e.region_code, e.raw_source_id)
+                LEFT JOIN workflow.jobs w
+                  ON e.data_ref IS NULL
+                 AND w.organization_id = j.organization_id
+                 AND w.project_id = j.project_id
+                 AND w.workflow_id = j.workflow_id
+                 AND w.status = 'SUCCEEDED'
+                 AND w.resource_id = e.episode_id
+                JOIN episode_store.versions v
+                  ON (v.organization_id, v.project_id, v.region_code, v.data_version_id)
+                   = (
+                         e.organization_id,
+                         e.project_id,
+                         e.region_code,
+                         coalesce(e.data_ref, w.result#>'{{derived,data}}')->>'data_version_id'
+                     )
+                JOIN page_refs pr
+                  ON pr.data_version_id = v.data_version_id
+                 AND pr.data_ref = coalesce(e.data_ref, w.result#>'{{derived,data}}')
+                WHERE EXISTS (SELECT 1 FROM page_refs)
+                  AND src.raw_status = 'COMMITTED'
+                  AND (
+                      e.status = 'READY'
+                      OR (
+                          e.status <> 'DISCARDED'
+                          AND e.data_ref IS NULL
+                          AND w.result#>'{{derived,data}}' = v.receipt_document->'data'
+                      )
+                  )
+            ), page_batch_rows AS (
+                SELECT DISTINCT a.data_ref, b.batch_number, b.created_at
+                FROM page_admitted a
+                CROSS JOIN page_scope s
+                JOIN ingest.upload_batch_members m
+                  ON (m.organization_id, m.project_id, m.region_code, m.upload_id)
+                   = (s.organization_id, s.project_id, s.region_code, a.upload_id)
+                JOIN ingest.upload_batches b
+                  ON (b.organization_id, b.project_id, b.region_code, b.batch_key)
+                   = (m.organization_id, m.project_id, m.region_code, m.batch_key)
+            ), page_uploads AS MATERIALIZED (
+                SELECT data_ref,
+                       max(created_at) AS uploaded_at,
+                       jsonb_agg(
+                           jsonb_build_object(
+                               'batch_number', batch_number,
+                               'uploaded_at', created_at
+                           )
+                           ORDER BY created_at DESC, batch_number DESC
+                       ) AS upload_batches
+                FROM page_batch_rows
+                GROUP BY data_ref
+            )
+            SELECT q.*,
+                   coalesce(tl.current_tag_labels, ARRAY[]::text[]) AS current_tag_labels,
+                   u.uploaded_at,
+                   coalesce(u.upload_batches, '[]'::jsonb) AS upload_batches
+            FROM page_q q
+            LEFT JOIN page_tag_labels tl
+              ON tl.task_id = q.task_id AND tl.revision = q.current_revision
+            LEFT JOIN page_uploads u
+              ON u.data_ref = q.data_ref
+            ORDER BY q.updated_at DESC, q.task_id DESC
         """
         return self._read_task_rows(query, tuple(params))
 

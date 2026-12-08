@@ -252,3 +252,303 @@ def test_execute_deletes_in_fk_order_and_never_deletes_dataset_versions() -> Non
     assert "DELETE FROM dataset_registry.dataset_version_source_provenance" in delete_queries[2]
     for query in delete_queries:
         assert "DELETE FROM dataset_registry.dataset_versions" not in query
+
+
+
+def test_protected_sql_includes_version_prefix_for_releases_and_delivery_jobs() -> None:
+    cursor = FakeCursor(
+        existing_tables={
+            "episode_store.collection_releases",
+            "episode_store.delivery_jobs",
+        },
+        summary_row={"scopes_scanned": 1, "total_versions": 10, "candidate_versions": 2},
+    )
+    compactor = DatasetVersionCompactor(lambda: FakeConnection(cursor), keep_latest_versions=5)
+    compactor.compact(dry_run=True, organization_id="01", project_id="01", region_code="global")
+
+    summary_query = next(q for q, _ in cursor.executed if "protected_versions AS" in q)
+    assert "'version_' || collection_version_id" in summary_query
+    assert "'version_' || NULLIF(dj.plan ->> 'collection_version_id', '')" in summary_query
+    assert "'version_' || NULLIF(member ->> 'collection_version_id', '')" in summary_query
+
+
+@pytest.mark.integration
+def test_postgres_compactor_protects_prefixed_collection_versions_for_releases_and_deliveries(
+) -> None:
+    import asyncio
+    import json
+    import os
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import urlsplit
+    from uuid import uuid4
+
+    import psycopg
+    from psycopg import sql
+
+    from hc_data_platform.core.dbapi import normalize_postgres_dsn
+    from hc_data_platform.core.migrations import apply_migrations
+
+    base_dsn = os.environ.get("HC_TEST_POSTGRES_DSN")
+    if not base_dsn:
+        pytest.skip("HC_TEST_POSTGRES_DSN is not set")
+    base_dsn = normalize_postgres_dsn(base_dsn)
+    database = f"hc_vc_{uuid4().hex[:12]}"
+    with psycopg.connect(base_dsn, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+    dsn = urlsplit(base_dsn)._replace(path=f"/{database}").geturl()
+    try:
+        asyncio.run(apply_migrations(dsn))
+        org_id, project_id, region_code, dataset_id = "org-a", "project-a", "cn-test", "dataset_01"
+        base_time = datetime(2026, 8, 26, 0, 0, tzinfo=timezone.utc)
+        release_hash = "a" * 64
+        release_vid = "version_release_" + ("1" * 32)
+        scope_obj = {
+            "organization_id": org_id,
+            "project_id": project_id,
+            "region_code": region_code,
+        }
+
+        with psycopg.connect(dsn) as conn:
+            conn.execute(
+                """INSERT INTO registry.organization_projects
+                   (organization_id, project_id, display_name)
+                   VALUES (%s, %s, 'Compaction Test')""",
+                (org_id, project_id),
+            )
+            conn.execute(
+                """SELECT set_config('app.organization_id', %s, true),
+                          set_config('app.project_id', %s, true),
+                          set_config('app.region_code', %s, true)""",
+                (org_id, project_id, region_code),
+            )
+            conn.execute(
+                """INSERT INTO dataset_registry.datasets
+                   (organization_id, project_id, region_code, dataset_id, name, description,
+                    availability, owner_id, owner_display_name, asset_state, storage_class,
+                    version, dataset_document, created_at, updated_at, activity_at)
+                   VALUES (%s, %s, %s, %s, 'DS', 'desc', 'ACTIVE', 'owner-1', 'Owner',
+                           'READY', 'STANDARD', 1, %s::jsonb, %s, %s, %s)""",
+                (
+                    org_id,
+                    project_id,
+                    region_code,
+                    dataset_id,
+                    json.dumps({"dataset_id": dataset_id, "scope": scope_obj}),
+                    base_time,
+                    base_time,
+                    base_time,
+                ),
+            )
+
+            # Seed 5 collection versions + 1 DATASET_RELEASE version
+            versions = [
+                ("version_cv_unprotected", "v1", base_time + timedelta(minutes=1), "INTERNAL"),
+                ("version_cv_rel", "v2", base_time + timedelta(minutes=2), "INTERNAL"),
+                ("version_cv_dj_root", "v3", base_time + timedelta(minutes=3), "INTERNAL"),
+                ("version_cv_dj_member", "v4", base_time + timedelta(minutes=4), "INTERNAL"),
+                (release_vid, "r1", base_time + timedelta(minutes=5), "DATASET_RELEASE"),
+                ("version_cv_latest", "v5", base_time + timedelta(minutes=6), "INTERNAL"),
+            ]
+            for vid, disp, ts, vscope in versions:
+                doc: dict[str, object] = {
+                    "dataset_id": dataset_id,
+                    "version_id": vid,
+                    "kind": "RAW",
+                    "status": "READY",
+                    "scope": scope_obj,
+                }
+                if vscope == "DATASET_RELEASE":
+                    doc["manifest"] = {"sha256": release_hash}
+                conn.execute(
+                    """INSERT INTO dataset_registry.dataset_versions
+                       (organization_id, project_id, region_code, dataset_id, version_id,
+                        display_version, version_kind, version_status, version_scope,
+                        created_at, published_at, version_document)
+                       VALUES (%s, %s, %s, %s, %s, %s, 'RAW', 'READY', %s, %s, %s, %s::jsonb)""",
+                    (
+                        org_id,
+                        project_id,
+                        region_code,
+                        dataset_id,
+                        vid,
+                        disp,
+                        vscope,
+                        ts,
+                        ts,
+                        json.dumps(doc),
+                    ),
+                )
+                conn.execute(
+                    """INSERT INTO dataset_registry.dataset_version_source_provenance
+                       (organization_id, project_id, region_code, dataset_id, version_id,
+                        provenance_id, upload_id, source_manifest_id, registered_at,
+                        provenance_document)
+                       VALUES (%s, %s, %s, %s, %s, %s, 'u-1', 'm-1', %s, '{}'::jsonb)""",
+                    (org_id, project_id, region_code, dataset_id, vid, f"prov-{vid}", ts),
+                )
+
+            # Collection & release referencing collection_version_id='cv_rel'
+            conn.execute(
+                """INSERT INTO episode_store.collections
+                   (organization_id, project_id, region_code, dataset_id,
+                    collection_version_id, content_hash, document)
+                   VALUES (%s, %s, %s, %s, 'cv_rel', %s, '{}'::jsonb)""",
+                (org_id, project_id, region_code, dataset_id, release_hash),
+            )
+            release_doc = {
+                "format": "hc-collection-release/1",
+                "content_hash": release_hash,
+                "content": {
+                    "dataset_version": "r1",
+                    "source_collection": {
+                        "organization_id": org_id,
+                        "project_id": project_id,
+                        "region_code": region_code,
+                        "dataset_id": dataset_id,
+                        "collection_version_id": "cv_rel",
+                    },
+                },
+            }
+            conn.execute(
+                """INSERT INTO episode_store.collection_releases
+                   (organization_id, project_id, region_code, dataset_id, dataset_version,
+                    version_id, collection_version_id, request_document, document,
+                    content_hash, document_sha256, document_size, object_key, actor_id, created_at)
+                   VALUES (%s, %s, %s, %s, 'r1', %s, 'cv_rel', %s::jsonb, %s::jsonb,
+                           %s, %s, 128, 'rel/r1.json', 'actor-1', %s)""",
+                (
+                    org_id,
+                    project_id,
+                    region_code,
+                    dataset_id,
+                    release_vid,
+                    json.dumps({"collection_version_id": "cv_rel"}),
+                    json.dumps(release_doc),
+                    release_hash,
+                    release_hash,
+                    base_time,
+                ),
+            )
+
+            # Seed a committed episode_store version so delivery_jobs trigger validates members
+            conn.execute(
+                """INSERT INTO episode_store.bindings
+                   (organization_id, project_id, region_code, dataset_id, episode_id, rollout_id)
+                   VALUES (%s, %s, %s, %s, 'ep-1', 'rollout-1')""",
+                (org_id, project_id, region_code, dataset_id),
+            )
+            member_data = {"data_version_id": "dv-1"}
+            receipt_doc = {"data": member_data, "manifest_sha256": release_hash}
+            conn.execute(
+                """INSERT INTO episode_store.versions
+                   (organization_id, project_id, region_code, dataset_id, episode_id,
+                    data_version_id, version, idempotency_key, input_document, content_hash,
+                    status, receipt_document, committed_at)
+                   VALUES (%s, %s, %s, %s, 'ep-1', 'dv-1', 1, %s, '{}'::jsonb, %s,
+                           'COMMITTED', %s::jsonb, %s)""",
+                (
+                    org_id,
+                    project_id,
+                    region_code,
+                    dataset_id,
+                    release_hash,
+                    release_hash,
+                    json.dumps(receipt_doc),
+                    base_time,
+                ),
+            )
+            base_member = {
+                "data": member_data,
+                "manifest_sha256": release_hash,
+                "annotation": None,
+            }
+            # Delivery job 1: top-level plan.collection_version_id='cv_dj_root'
+            conn.execute(
+                """INSERT INTO episode_store.delivery_jobs
+                   (organization_id, project_id, region_code, job_id, plan, actor_id,
+                    status, phase, total_files, total_bytes)
+                   VALUES (
+                       %s, %s, %s, %s, %s::jsonb, 'actor-1', 'PENDING', 'queued', NULL, NULL
+                   )""",
+                (
+                    org_id,
+                    project_id,
+                    region_code,
+                    "ed_" + ("2" * 64),
+                    json.dumps(
+                        {
+                            "format": "hc-collection-delivery-plan/1",
+                            "modalities": "rgb",
+                            "archive_format": "lerobot_collection_zip/1",
+                            "annotation_selection": "per_episode_fixed_selection",
+                            "collection_version_id": "cv_dj_root",
+                            "members": [base_member],
+                        }
+                    ),
+                ),
+            )
+            # Delivery job 2: plan.members[].collection_version_id='cv_dj_member'
+            conn.execute(
+                """INSERT INTO episode_store.delivery_jobs
+                   (organization_id, project_id, region_code, job_id, plan, actor_id,
+                    status, phase, total_files, total_bytes)
+                   VALUES (
+                       %s, %s, %s, %s, %s::jsonb, 'actor-1', 'PENDING', 'queued', NULL, NULL
+                   )""",
+                (
+                    org_id,
+                    project_id,
+                    region_code,
+                    "ed_" + ("3" * 64),
+                    json.dumps(
+                        {
+                            "format": "hc-collection-delivery-plan/1",
+                            "modalities": "rgb",
+                            "archive_format": "lerobot_collection_zip/1",
+                            "annotation_selection": "per_episode_fixed_selection",
+                            "members": [{**base_member, "collection_version_id": "cv_dj_member"}],
+                        }
+                    ),
+                ),
+            )
+
+        compactor = DatasetVersionCompactor(
+            lambda: psycopg.connect(dsn),
+            keep_latest_versions=1,
+        )
+        report = compactor.run(
+            dry_run=False,
+            organization_id=org_id,
+            project_id=project_id,
+            region_code=region_code,
+            dataset_id=dataset_id,
+        )
+        assert report.candidate_versions == 1
+        assert report.total_deleted_rows == 1
+
+        with psycopg.connect(dsn) as conn:
+            conn.execute(
+                """SELECT set_config('app.organization_id', %s, true),
+                          set_config('app.project_id', %s, true),
+                          set_config('app.region_code', %s, true)""",
+                (org_id, project_id, region_code),
+            )
+            remaining = {
+                row[0]
+                for row in conn.execute(
+                    """SELECT version_id
+                         FROM dataset_registry.dataset_version_source_provenance
+                        WHERE dataset_id = %s""",
+                    (dataset_id,),
+                ).fetchall()
+            }
+        assert remaining == {
+            "version_cv_rel",
+            "version_cv_dj_root",
+            "version_cv_dj_member",
+            "version_cv_latest",
+            release_vid,
+        }
+    finally:
+        with psycopg.connect(base_dsn, autocommit=True) as admin:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(database)))

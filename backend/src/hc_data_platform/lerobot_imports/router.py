@@ -457,7 +457,11 @@ def mcap_progress(
     _require_import_read(auth, service, (organization_id, project_id, region_code), import_id)
     browser = OriginalSourceBrowser(service.storage, service.raw_sources)
     raw = browser.source(organization_id, project_id, region_code, import_id)
-    return progress((organization_id, project_id, region_code), import_id, browser.manifest(raw))
+    return progress(
+        (organization_id, project_id, region_code),
+        import_id,
+        lambda: browser.manifest(raw),
+    )
 
 
 @router.get("")

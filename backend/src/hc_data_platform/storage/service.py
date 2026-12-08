@@ -137,6 +137,7 @@ class S3PersistentExportStore:
         bucket: str,
         scheme: str = "s3",
         prefix: str = "",
+        settings_resolver: Callable[[], Any] | None = None,
     ) -> None:
         self._inventory_provider = inventory_provider
         self._storage = storage
@@ -144,14 +145,22 @@ class S3PersistentExportStore:
         self._scheme = scheme
         cleaned = prefix.strip("/")
         self._prefix = f"{cleaned}/" if cleaned else ""
+        self._settings_resolver = settings_resolver
 
     def _to_item(self, obj: Any) -> PersistentExportItem:
         uri_for = getattr(self._storage, "persistent_oss_uri", None)
-        oss_uri = (
-            uri_for(obj.object_key)
-            if callable(uri_for)
-            else f"{self._scheme}://{self._bucket}/{self._prefix}{obj.object_key}"
-        )
+        if callable(uri_for):
+            oss_uri = uri_for(obj.object_key)
+        else:
+            if self._settings_resolver is not None:
+                active = self._settings_resolver()
+                bucket = str(active.object_store_bucket)
+                scheme = str(active.object_store_provider)
+                cleaned = str(active.object_store_prefix).strip("/")
+                prefix = f"{cleaned}/" if cleaned else ""
+            else:
+                bucket, scheme, prefix = self._bucket, self._scheme, self._prefix
+            oss_uri = f"{scheme}://{bucket}/{prefix}{obj.object_key}"
         return PersistentExportItem(
             object_key=obj.object_key,
             filename=obj.object_key.rsplit("/", 1)[-1],

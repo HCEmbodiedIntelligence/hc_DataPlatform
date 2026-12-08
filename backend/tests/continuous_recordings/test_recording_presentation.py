@@ -137,6 +137,10 @@ def test_postgres_list_presented_reuses_one_connection_and_presents_only_page_it
     assert "LIMIT %s" in list_sql and "OFFSET %s" in list_sql
     assert list_params[-2:] == (1, 2)
     assert "LEFT JOIN LATERAL" in pres_sql
+    assert "r.ingest_mode='WHOLE_RECORDING'" in pres_sql
+    assert "recording_document" not in pres_sql
+    assert "right(lower(a.asset_path), 5) = '.mcap'" in pres_sql
+    assert "(left(a.asset_path, 16) = 'source/original/') DESC" in pres_sql
     assert pres_params[-1] == ["rec-01"]
 
 

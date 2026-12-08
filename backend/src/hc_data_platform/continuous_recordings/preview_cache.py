@@ -1,5 +1,6 @@
 """Rehydrate local recording previews, including evicted derived source media."""
 
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,17 +10,41 @@ from .derived_cache import DerivedCache
 from .previews import prepare_recording_previews, preview_key, read_preview
 
 
+@contextmanager
+def _preview_rebuild_lock(cache, connections, lock_name):
+    if cache is not None:
+        with cache.rebuild_lock(lock_name):
+            yield
+        return
+    with connections() as lock:
+        lock.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (lock_name,))
+        try:
+            yield
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (lock_name,))
+
+
 def restore_preview(storage, upload, asset, assets, connections):
     cache = local_cache_for(storage)
-    if cache is None:
+    if cache is None and connections is None:
         return
     key = preview_key(upload, asset, assets)
-    with cache.rebuild_lock("recording-previews/rebuild/" + str(upload.upload_id)):
+    lock_name = "recording-previews/rebuild/" + str(upload.upload_id)
+    with _preview_rebuild_lock(cache, connections, lock_name):
+        def _delete_orphan_receipt(pkey):
+            if storage.head(pkey) is None and storage.head(pkey + ".json") is not None:
+                # An independently expired video must not leave a receipt blocking publication.
+                if cache is not None:
+                    cache.delete_object(pkey + ".json")
+                else:
+                    storage.delete_object(pkey + ".json")
+
+        _delete_orphan_receipt(key)
         if read_preview(storage, upload, asset, assets):
             return
-        # An independently expired video must not leave a receipt blocking publication.
-        if storage.head(key) is None and storage.head(key + ".json") is not None:
-            cache.delete_object(key + ".json")
+        for item in assets:
+            if item.manifest.role == "RAW_VIDEO" and item.status == "COMMITTED":
+                _delete_orphan_receipt(preview_key(upload, item, assets))
         with TemporaryDirectory(prefix="recording-preview-cache-") as root:
             scope = upload.scope
             recovery = DerivedCache(

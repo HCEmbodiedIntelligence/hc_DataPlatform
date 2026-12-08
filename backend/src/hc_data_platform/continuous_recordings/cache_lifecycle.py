@@ -50,6 +50,9 @@ class ProcessingCacheLifecycle:
             clock,
         )
         self._cursor = {}
+        self._failed_cursor = {}
+        self._qc_failed_cursor = {}
+        self._empty_retired = set()
 
     def authorize(self, scope, recording_id):
         context = current_request_context()
@@ -123,7 +126,7 @@ class ProcessingCacheLifecycle:
         if not ids:
             return
         start = self._cursor.get(raw_scope, 0) % len(ids)
-        batch_size = min(100, len(ids))
+        batch_size = min(500, len(ids))
         for offset in range(batch_size):
             recording_id = ids[(start + offset) % len(ids)]
             try:
@@ -179,6 +182,13 @@ class ProcessingCacheLifecycle:
         from types import SimpleNamespace
 
         from hc_data_platform.lerobot_imports.mcap_retention import purge_failed
+        from hc_data_platform.object_storage.providers import OssObjectStorage
+        from hc_data_platform.storage.local_cache import (
+            CacheRoutingBucket,
+            cleanup_cache_for,
+            unwrap_storage_target,
+        )
+        from hc_data_platform.storage.superseded_batches import old_previews, receipt
 
         policy = enabled_policy(self.repository, scope[1])
         if policy is None:
@@ -190,11 +200,33 @@ class ProcessingCacheLifecycle:
                 WHERE organization_id=%s AND project_id=%s AND region_code=%s
                 AND status='FAILED' AND recording_id IS NULL
                 AND updated_at <= %s
-                ORDER BY updated_at
-                LIMIT 50""",
+                ORDER BY updated_at, processing_id""",
                 (*scope, cutoff),
             ).fetchall()
-        for (ident,) in rows:
+        rows = [
+            row
+            for row in rows
+            if ("failed", *scope, row[0]) not in self._empty_retired
+        ]
+        if not rows:
+            self._failed_cursor.pop(scope, None)
+            return
+
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
+        remote_store = (
+            OssObjectStorage(bucket.remote)
+            if isinstance(bucket, CacheRoutingBucket)
+            else target
+        )
+        local_cache = cleanup_cache_for(target)
+
+        start = self._failed_cursor.get(scope, 0) % len(rows)
+        batch_size = min(300, len(rows))
+        batch = [rows[(start + offset) % len(rows)] for offset in range(batch_size)]
+        newly_retired: set[str] = set()
+
+        for (ident,) in batch:
             with self.connections() as lock:
                 token = "mcap:" + ident
                 if not lock.execute(
@@ -233,17 +265,55 @@ class ProcessingCacheLifecycle:
                         continue
                     current_policy, original = eligible
                     prefix = "/".join(("derived-mcap", *scope, ident)) + "/"
-                    if not any(self.storage.list_object_keys(prefix)):
+                    parsed_receipt = None
+                    try:
+                        parsed_receipt = receipt(target, prefix)
+                    except Exception:
+                        parsed_receipt = None
+                    preview_keys = old_previews(parsed_receipt)
+                    has_remote = any(remote_store.list_object_keys(prefix))
+                    local_keys = (
+                        [item.key for item in local_cache.listing(prefix, sweep=False)]
+                        if (local_cache is not None and local_cache is not bucket)
+                        else []
+                    )
+                    if local_cache is not None and local_cache is not bucket:
+                        for pkey in preview_keys:
+                            if pkey not in local_keys:
+                                try:
+                                    if local_cache.head_object(pkey) is not None:
+                                        local_keys.append(pkey)
+                                except Exception:
+                                    pass
+                    if not has_remote and not local_keys:
+                        self._empty_retired.add(("failed", *scope, ident))
+                        newly_retired.add(ident)
                         continue
-                    orig_head = self.storage.head(original["object_key"])
+                    orig_head = target.head(original["object_key"])
                     if orig_head is None or orig_head.size != original["size"]:
                         raise ValueError("original raw source unavailable or size mismatch")
-                    reclaimed = purge_failed(
-                        SimpleNamespace(connections=self.connections, storage=self.storage),
-                        scope,
-                        ident,
-                        checkpoint=checkpoint,
-                    )
+                    reclaimed = 0
+                    if has_remote:
+                        reclaimed += purge_failed(
+                            SimpleNamespace(connections=self.connections, storage=remote_store),
+                            scope,
+                            ident,
+                            checkpoint=checkpoint,
+                        )
+                    if local_cache is not None and local_cache is not bucket:
+                        for key in dict.fromkeys(local_keys):
+                            if key.startswith("raw/"):
+                                continue
+                            checkpoint()
+                            try:
+                                meta = local_cache.head_object(key)
+                            except Exception:
+                                meta = None
+                            if meta is not None:
+                                local_cache.delete_object(key)
+                                reclaimed += int(meta.content_length)
+                    self._empty_retired.add(("failed", *scope, ident))
+                    newly_retired.add(ident)
                     if reclaimed:
                         self.audit(
                             scope,
@@ -269,10 +339,19 @@ class ProcessingCacheLifecycle:
                 finally:
                     lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (token,))
 
+        next_idx = (start + batch_size) % len(rows)
+        self._failed_cursor[scope] = sum(
+            1 for i in range(next_idx) if rows[i][0] not in newly_retired
+        )
+
     def retire_qc_failed(self, scope):
         """Expire derived caches of old QC_FAILED recordings while keeping raw/ and DB rows."""
         from hc_data_platform.object_storage.providers import OssObjectStorage
-        from hc_data_platform.storage.local_cache import CacheRoutingBucket, cleanup_cache_for
+        from hc_data_platform.storage.local_cache import (
+            CacheRoutingBucket,
+            cleanup_cache_for,
+            unwrap_storage_target,
+        )
         from hc_data_platform.storage.superseded_batches import old_previews, receipt
 
         policy = enabled_policy(self.repository, scope[1])
@@ -308,18 +387,33 @@ class ProcessingCacheLifecycle:
                           v.input_document->'identity'->>'rollout_id', ':', 1
                       ) = r.recording_id
                   )
-                ORDER BY r.updated_at
-                LIMIT 50""",
+                ORDER BY r.updated_at, r.recording_id""",
                 (*scope, cutoff),
             ).fetchall()
-        bucket = getattr(self.storage, "_bucket", None)
+        rows = [
+            row
+            for row in rows
+            if ("qc_failed", *scope, row[1]) not in self._empty_retired
+        ]
+        if not rows:
+            self._qc_failed_cursor.pop(scope, None)
+            return
+
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
         remote_store = (
             OssObjectStorage(bucket.remote)
             if isinstance(bucket, CacheRoutingBucket)
-            else self.storage
+            else target
         )
-        local_cache = cleanup_cache_for(self.storage)
-        for recording_id, ident, original in rows:
+        local_cache = cleanup_cache_for(target)
+
+        start = self._qc_failed_cursor.get(scope, 0) % len(rows)
+        batch_size = min(300, len(rows))
+        batch = [rows[(start + offset) % len(rows)] for offset in range(batch_size)]
+        newly_retired: set[str] = set()
+
+        for recording_id, ident, original in batch:
             with self.connections() as lock:
                 token = "mcap:" + ident
                 if not lock.execute(
@@ -339,34 +433,35 @@ class ProcessingCacheLifecycle:
                         ).fetchone()
                     if row is None or not expired(current_policy, row[0], self.clock()):
                         continue
-                    if isinstance(original, dict) and original.get("object_key"):
-                        orig_head = self.storage.head(original["object_key"])
-                        if orig_head is None or orig_head.size != original.get("size"):
-                            continue
                     prefix = "/".join(("derived-mcap", *scope, ident)) + "/"
                     parsed_receipt = None
                     try:
-                        parsed_receipt = receipt(self.storage, prefix)
+                        parsed_receipt = receipt(target, prefix)
                     except Exception:
                         parsed_receipt = None
                     preview_keys = old_previews(parsed_receipt)
-                    reclaimed = 0
                     remote_keys = list(remote_store.list_object_keys(prefix))
                     for pkey in preview_keys:
                         if pkey not in remote_keys:
                             remote_keys.append(pkey)
+                    local_keys = (
+                        [item.key for item in local_cache.listing(prefix, sweep=False)]
+                        if (local_cache is not None and local_cache is not bucket)
+                        else []
+                    )
+                    if local_cache is not None and local_cache is not bucket:
+                        for pkey in preview_keys:
+                            if pkey not in local_keys:
+                                local_keys.append(pkey)
+                    existing_remote = []
                     for key in dict.fromkeys(remote_keys):
                         if key.startswith("raw/"):
                             continue
                         head = remote_store.head(key)
                         if head is not None:
-                            remote_store.delete_object(key)
-                            reclaimed += head.size
+                            existing_remote.append((key, head.size))
+                    existing_local = []
                     if local_cache is not None and local_cache is not bucket:
-                        local_keys = [item.key for item in local_cache.listing(prefix, sweep=False)]
-                        for pkey in preview_keys:
-                            if pkey not in local_keys:
-                                local_keys.append(pkey)
                         for key in dict.fromkeys(local_keys):
                             if key.startswith("raw/"):
                                 continue
@@ -375,8 +470,24 @@ class ProcessingCacheLifecycle:
                             except Exception:
                                 meta = None
                             if meta is not None:
-                                local_cache.delete_object(key)
-                                reclaimed += int(meta.content_length)
+                                existing_local.append((key, int(meta.content_length)))
+                    if not existing_remote and not existing_local:
+                        self._empty_retired.add(("qc_failed", *scope, ident))
+                        newly_retired.add(ident)
+                        continue
+                    if isinstance(original, dict) and original.get("object_key"):
+                        orig_head = target.head(original["object_key"])
+                        if orig_head is None or orig_head.size != original.get("size"):
+                            continue
+                    reclaimed = 0
+                    for key, size in existing_remote:
+                        remote_store.delete_object(key)
+                        reclaimed += size
+                    for key, size in existing_local:
+                        local_cache.delete_object(key)
+                        reclaimed += size
+                    self._empty_retired.add(("qc_failed", *scope, ident))
+                    newly_retired.add(ident)
                     if reclaimed > 0:
                         self.audit(
                             scope,
@@ -402,3 +513,7 @@ class ProcessingCacheLifecycle:
                 finally:
                     lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (token,))
 
+        next_idx = (start + batch_size) % len(rows)
+        self._qc_failed_cursor[scope] = sum(
+            1 for i in range(next_idx) if rows[i][1] not in newly_retired
+        )

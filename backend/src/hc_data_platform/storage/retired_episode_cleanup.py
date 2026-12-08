@@ -11,7 +11,7 @@ from hc_data_platform.episode_store.models import digest
 from hc_data_platform.object_storage.providers import OssObjectStorage, _not_found
 
 from .cache_policy import select_policy
-from .local_cache import CacheRoutingBucket
+from .local_cache import CacheRoutingBucket, unwrap_storage_target
 from .models import LifecycleAuditEvent, LifecyclePolicyAction
 
 logger = logging.getLogger(__name__)
@@ -164,12 +164,13 @@ class RetiredEpisodeCleanup:
     def _delete_prefix(self, prefix: str) -> tuple[int, int]:
         reclaimed_bytes = 0
         object_count = 0
-        bucket = getattr(self.storage, "_bucket", None)
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
         if isinstance(bucket, CacheRoutingBucket):
             stores = (OssObjectStorage(bucket.remote),)
             local_cache = bucket.cache
         else:
-            stores = (self.storage,)
+            stores = (target,)
             local_cache = None
 
         for store in stores:

@@ -74,7 +74,9 @@ export function RecordingListPage({
     queryFn: ({ signal }) => gateway.list(scope as RecordingScope, signal),
     enabled: scope !== null,
     retry: false,
+    staleTime: 10_000,
     refetchInterval: (q) => {
+      if (q.state.error) return false;
       const items = q.state.data?.items;
       if (!items) return 5_000;
       const hasActive = items.some(
@@ -82,10 +84,11 @@ export function RecordingListPage({
           item.status === "PENDING_QC" ||
           item.status === "QC_RUNNING" ||
           (item.ingest_mode === "WHOLE_RECORDING" &&
-            item.whole_episode_status !== "READY" &&
-            item.whole_episode_status !== "FAILED" &&
-            item.whole_episode_status !== "QC_FAILED" &&
-            item.whole_episode_status !== "DISCARDED"),
+            item.status === "SLICED" &&
+            item.whole_episode_status != null &&
+            !["READY", "FAILED", "QC_FAILED", "DISCARDED"].includes(
+              item.whole_episode_status,
+            )),
       );
       return hasActive ? 5_000 : 30_000;
     },

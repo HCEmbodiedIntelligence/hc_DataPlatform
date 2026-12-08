@@ -993,3 +993,89 @@ def test_postgres_task_status_timeout_override_and_cold_cache_singleflight(
     assert timeouts_seen == [("15000",), ("15000",)]
     assert ok_results[0] == ok_results[1]
     assert len(ok_results[0].tasks) == 1  # type: ignore[union-attr]
+
+
+def test_load_task_status_projection_skips_findings_and_workflows_when_tasks_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.dashboard import postgres as dashboard_pg
+    from hc_data_platform.dashboard.repository import DashboardScope
+
+    class _Cursor:
+        description: list[tuple[str]] | None = None
+
+        def execute(self, _query: str, _params: object = None) -> None:
+            return None
+
+        def fetchall(self) -> list[object]:
+            return []
+
+        def close(self) -> None:
+            return None
+
+    class _Conn:
+        def cursor(self) -> _Cursor:
+            return _Cursor()
+
+        def rollback(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    findings_calls = 0
+    workflows_calls = 0
+
+    def fail_findings(*_args: object, **_kwargs: object) -> dict[str, object]:
+        nonlocal findings_calls
+        findings_calls += 1
+        raise AssertionError("read_recording_findings must not run when visible_task_ids is empty")
+
+    def fail_workflows(*_args: object, **_kwargs: object) -> dict[str, object]:
+        nonlocal workflows_calls
+        workflows_calls += 1
+        raise AssertionError("read_recording_workflows must not run when visible_task_ids is empty")
+
+    monkeypatch.setattr(
+        "hc_data_platform.collection_tasks.captures.read_captures",
+        lambda *_args, **_kwargs: (),
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_preparation_problems",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_findings",
+        fail_findings,
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_workflows",
+        fail_workflows,
+    )
+
+    repo = dashboard_pg.PostgresDashboardRepository(lambda: _Conn())
+    token = bind_request_context(
+        RequestContext(
+            organization_id="org-a",
+            project_id="project-a",
+            region_code="cn-east",
+            subject_id="operator-a",
+        )
+    )
+    try:
+        projection = repo.task_status_projection(
+            auth=auth(),
+            scope=DashboardScope("operator-a", "project-a", "cn-east"),
+        )
+    finally:
+        reset_request_context(token)
+
+    assert findings_calls == 0
+    assert workflows_calls == 0
+    assert projection.tasks == ()
+    assert projection.packages == ()

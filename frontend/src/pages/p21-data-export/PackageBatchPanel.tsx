@@ -229,7 +229,7 @@ export function PackageBatchPanel({
     }
   } else {
     for (const page of candidates.data?.pages ?? []) {
-      for (const [id, name] of Object.entries(page.source_file_names as Record<string, string>)) {
+      for (const [id, name] of Object.entries(page.source_file_names ?? {})) {
         sourceFileNames.set(id, name);
       }
     }

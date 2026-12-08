@@ -14,7 +14,7 @@ from hc_data_platform.episode_store.service import EpisodePackageService
 from hc_data_platform.object_storage.providers import OssObjectStorage
 
 from .cache_policy import select_policy
-from .local_cache import CacheRoutingBucket, cleanup_cache_for
+from .local_cache import CacheRoutingBucket, cleanup_cache_for, unwrap_storage_target
 from .models import LifecycleAuditEvent, LifecyclePolicyAction
 from .superseded_batches import SupersededBatches
 
@@ -70,6 +70,7 @@ class CacheLifecycle:
         self._processing_lifecycle = ProcessingCacheLifecycle(
             connections, storage, repository, clock=clock
         )
+        self._cycle_recording_previews = None
 
     def __call__(self, raw_scope):
         scope = tuple(raw_scope.split("/"))
@@ -81,45 +82,49 @@ class CacheLifecycle:
             scope
         )
         self._processing_lifecycle(raw_scope)
-        cache = cleanup_cache_for(self.storage)
-        if cache is not None:
-            for kind, action in ACTIONS.items():
-                policy = select_policy(self.repository, scope[1], action)
-                if policy is None:
-                    continue
-                for path in (cache.root / kind).glob("*/meta.json"):
-                    try:
-                        meta = json.loads(path.read_text())
-                        if (
-                            not _owner_matches_scope(meta, scope)
-                            or cache.directory(meta["key"]) != path.parent
-                        ):
-                            continue
-                        cutoff = self.clock().timestamp() - policy.minimum_age_days * 86400
-                        if path.stat().st_mtime > cutoff:
-                            continue
-                        if not self.rebuildable(scope, kind, meta["key"]):
-                            continue
-                        with cache.lock(meta["key"]):
-                            current = select_policy(self.repository, scope[1], action)
+        self._cycle_recording_previews = {}
+        try:
+            cache = cleanup_cache_for(self.storage)
+            if cache is not None:
+                for kind, action in ACTIONS.items():
+                    policy = select_policy(self.repository, scope[1], action)
+                    if policy is None:
+                        continue
+                    for path in (cache.root / kind).glob("*/meta.json"):
+                        try:
+                            meta = json.loads(path.read_text())
                             if (
-                                current is None
-                                or path.stat().st_mtime
-                                > self.clock().timestamp() - current.minimum_age_days * 86400
+                                not _owner_matches_scope(meta, scope)
+                                or cache.directory(meta["key"]) != path.parent
                             ):
                                 continue
-                            last_use = path.stat().st_mtime
-                            if meta.get("remote"):
-                                self.storage.delete_object(meta["key"])
-                            cache.remove_directory(path.parent)
-                            self.audit(scope, current, meta["key"], meta["size"], last_use)
-                    except FileNotFoundError:
-                        continue
-                    except Exception:
-                        logger.exception("cache retained: lifecycle or rebuild guard failed")
-            self._sweep_orphans(scope, cache)
-        self._sweep_remote(scope)
-        self.test_copies(scope)
+                            cutoff = self.clock().timestamp() - policy.minimum_age_days * 86400
+                            if path.stat().st_mtime > cutoff:
+                                continue
+                            if not self.rebuildable(scope, kind, meta["key"]):
+                                continue
+                            with cache.lock(meta["key"]):
+                                current = select_policy(self.repository, scope[1], action)
+                                if (
+                                    current is None
+                                    or path.stat().st_mtime
+                                    > self.clock().timestamp() - current.minimum_age_days * 86400
+                                ):
+                                    continue
+                                last_use = path.stat().st_mtime
+                                if meta.get("remote"):
+                                    self.storage.delete_object(meta["key"])
+                                cache.remove_directory(path.parent)
+                                self.audit(scope, current, meta["key"], meta["size"], last_use)
+                        except FileNotFoundError:
+                            continue
+                        except Exception:
+                            logger.exception("cache retained: lifecycle or rebuild guard failed")
+                self._sweep_orphans(scope, cache)
+            self._sweep_remote(scope)
+            self.test_copies(scope)
+        finally:
+            self._cycle_recording_previews = None
 
     def _sweep_orphans(self, scope, cache) -> None:
         policy = next(
@@ -161,13 +166,14 @@ class CacheLifecycle:
             )
 
     def _remote_target(self):
-        bucket = getattr(self.storage, "_bucket", None)
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
         if isinstance(bucket, CacheRoutingBucket):
             if not bucket.remote_only:
                 return None, None
             return bucket.remote, OssObjectStorage(bucket.remote)
         if bucket is not None and hasattr(bucket, "list_objects_v2"):
-            return bucket, self.storage
+            return bucket, target
         return None, None
 
     def _list_remote(self, remote_bucket, prefix: str):
@@ -311,6 +317,8 @@ class CacheLifecycle:
         return row is not None
 
     def rebuildable(self, scope, kind, key):
+        if kind == "recording-previews":
+            return self.recording_rebuildable(scope, key)
         if kind == "episode-deliveries" and _is_delivery_part_key(key):
             if key.split("/")[1] != digest(scope):
                 return False
@@ -415,46 +423,230 @@ class CacheLifecycle:
                 )
             self.audit(scope, current, key, size, created.timestamp())
 
-    def recording_rebuildable(self, scope, key):
+    def _load_recording_preview_eligibility(self, scope):
+        from uuid import NAMESPACE_URL, uuid5
+
         from hc_data_platform.continuous_recordings.asset_models import (
             RecordingAsset,
             RecordingUpload,
         )
         from hc_data_platform.continuous_recordings.previews import preview_key
 
+        from .superseded_batches import batch_prefix, old_previews, receipt
+
+        if self.connections is None:
+            return {}, False
+
         with self.connections() as db:
-            rows = db.execute(
-                """SELECT p.source_document,u.upload_document,u.upload_id
-                FROM ingest.mcap_processing_files p JOIN ingest.continuous_recordings r
-                USING (organization_id,project_id,region_code,recording_id)
-                JOIN ingest.recording_uploads u ON u.organization_id=p.organization_id
-                  AND u.project_id=p.project_id AND u.region_code=p.region_code
-                  AND u.upload_id=r.recording_upload_id
-                WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
-                AND p.status='READY' AND p.config_reference IS NOT NULL""",
+            uploads_rows = db.execute(
+                """SELECT upload_id::text, upload_document
+                FROM ingest.recording_uploads
+                WHERE organization_id=%s AND project_id=%s AND region_code=%s""",
                 scope,
             ).fetchall()
-            for original, document, upload_id in rows:
-                assets = [
-                    RecordingAsset.model_validate(r[0])
-                    for r in db.execute(
-                        """SELECT asset_document FROM ingest.recording_upload_assets
-                    WHERE organization_id=%s AND project_id=%s AND region_code=%s AND upload_id=%s
-                    AND status='COMMITTED'""",
-                        (*scope, upload_id),
-                    ).fetchall()
+            asset_rows = db.execute(
+                """SELECT upload_id::text, asset_document
+                FROM ingest.recording_upload_assets
+                WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                  AND status='COMMITTED'""",
+                scope,
+            ).fetchall()
+            rec_rows = db.execute(
+                """SELECT recording_id, recording_upload_id::text, status,
+                       superseded_by_processing_id
+                FROM ingest.continuous_recordings
+                WHERE organization_id=%s AND project_id=%s AND region_code=%s""",
+                scope,
+            ).fetchall()
+            proc_rows = db.execute(
+                """SELECT processing_id, raw_source_id, recording_id, status,
+                       config_reference IS NOT NULL, source_document, created_at
+                FROM ingest.mcap_processing_files
+                WHERE organization_id=%s AND project_id=%s AND region_code=%s""",
+                scope,
+            ).fetchall()
+            ret_rows = db.execute(
+                """SELECT processing_id, plan, completed_at IS NOT NULL
+                FROM ingest.mcap_batch_retirements
+                WHERE organization_id=%s AND project_id=%s AND region_code=%s""",
+                scope,
+            ).fetchall()
+
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
+        batch_store = (
+            OssObjectStorage(bucket.remote)
+            if isinstance(bucket, CacheRoutingBucket)
+            else target
+        )
+        head_cache: dict[str, int | None] = {}
+        empty_cache: dict[str, bool] = {}
+
+        def _head_ok(object_key: str | None, expected_size: int | None) -> bool:
+            if not object_key or expected_size is None:
+                return False
+            if object_key not in head_cache:
+                head = self.storage.head(object_key)
+                head_cache[object_key] = None if head is None else int(head.size)
+            return head_cache[object_key] == int(expected_size)
+
+        def _raw_ok(source_doc: object) -> bool:
+            if not isinstance(source_doc, dict):
+                return False
+            return _head_ok(source_doc.get("object_key"), source_doc.get("size"))
+
+        retirements_by_id = {
+            pid: (plan, bool(completed)) for pid, plan, completed in ret_rows
+        }
+
+        def _batch_empty(pid: str) -> bool:
+            if pid in empty_cache:
+                return empty_cache[pid]
+            if retirements_by_id.get(pid, (None, False))[1]:
+                empty_cache[pid] = True
+                return True
+            prefix = batch_prefix(scope, pid)
+            empty_cache[pid] = not any(batch_store.list_object_keys(prefix))
+            return empty_cache[pid]
+
+        assets_by_upload: dict[str, list[RecordingAsset]] = {}
+        for upload_id, asset_doc in asset_rows:
+            assets_by_upload.setdefault(upload_id, []).append(
+                RecordingAsset.model_validate(asset_doc)
+            )
+
+        rec_by_upload: dict[str, tuple[str, str, str | None]] = {}
+        for rec_id, rec_upload_id, rec_status, superseded_by in rec_rows:
+            if rec_upload_id:
+                rec_by_upload[rec_upload_id] = (rec_id, rec_status, superseded_by)
+
+        latest_ready_by_raw: dict[str, tuple[object, str]] = {}
+        for pid, raw_id, _rec_id, p_status, _has_cfg, _src, created_at in proc_rows:
+            if raw_id and p_status == "READY":
+                rank = (created_at, pid)
+                if raw_id not in latest_ready_by_raw or rank > latest_ready_by_raw[raw_id]:
+                    latest_ready_by_raw[raw_id] = rank
+
+        superseded_pids: set[str] = set(retirements_by_id)
+        proc_by_rec: dict[str, list[tuple[str, str, bool, object, bool]]] = {}
+        proc_by_uid: dict[str, tuple[str, str, bool, object, bool]] = {}
+        for pid, raw_id, rec_id, p_status, has_cfg, src_doc, created_at in proc_rows:
+            is_superseded = pid in retirements_by_id
+            if raw_id and raw_id in latest_ready_by_raw:
+                best_created, best_pid = latest_ready_by_raw[raw_id]
+                if pid != best_pid and (created_at, pid) < (best_created, best_pid):
+                    is_superseded = True
+            if is_superseded:
+                superseded_pids.add(pid)
+            entry = (pid, p_status, bool(has_cfg), src_doc, is_superseded)
+            if rec_id:
+                proc_by_rec.setdefault(rec_id, []).append(entry)
+            uid_guess = str(uuid5(NAMESPACE_URL, "native-mcap:" + pid))
+            proc_by_uid[uid_guess] = entry
+
+        eligibility: dict[str, bool] = {}
+        seen_uploads: set[str] = set()
+        for uid_str, doc in uploads_rows:
+            seen_uploads.add(uid_str)
+            upload = RecordingUpload.model_validate(doc)
+            u_assets = assets_by_upload.get(uid_str, ())
+            rec_info = rec_by_upload.get(uid_str)
+            procs = list(proc_by_rec.get(rec_info[0], ())) if rec_info else []
+            if not procs and uid_str in proc_by_uid:
+                procs = [proc_by_uid[uid_str]]
+
+            is_dead = False
+            if rec_info is not None:
+                _, rec_status, superseded_by = rec_info
+                if rec_status == "QC_FAILED" or superseded_by is not None:
+                    is_dead = True
+            if any(p_status == "FAILED" or is_sup for _, p_status, _, _, is_sup in procs):
+                is_dead = True
+
+            if is_dead:
+                all_assets_ok = bool(u_assets) and all(
+                    _head_ok(a.object_key, a.manifest.size) for a in u_assets
+                )
+                eligible = (
+                    any(_raw_ok(src_doc) for _, _, _, src_doc, _ in procs)
+                    or all_assets_ok
+                    or any(_batch_empty(pid) for pid, _, _, _, _ in procs)
+                )
+            elif procs:
+                ready_cfgs = [
+                    src_doc
+                    for _, p_status, has_cfg, src_doc, is_sup in procs
+                    if p_status == "READY" and has_cfg and not is_sup
                 ]
-                upload = RecordingUpload.model_validate(document)
-                if any(
-                    key.removesuffix(".json")
-                    == preview_key(upload, asset, assets, selected=selected)
-                    for asset in assets
-                    if asset.manifest.role == "RAW_VIDEO"
-                    for selected in (True, False)
-                ):
-                    head = self.storage.head(original["object_key"])
-                    return head is not None and head.size == original["size"]
-        return self.upload_assets_available(scope, key)
+                if ready_cfgs:
+                    eligible = any(_raw_ok(src_doc) for src_doc in ready_cfgs)
+                elif all(p_status != "READY" for _, p_status, _, _, _ in procs):
+                    eligible = False
+                else:
+                    eligible = bool(u_assets) and all(
+                        _head_ok(a.object_key, a.manifest.size) for a in u_assets
+                    )
+            else:
+                eligible = bool(u_assets) and all(
+                    _head_ok(a.object_key, a.manifest.size) for a in u_assets
+                )
+
+            for asset in u_assets:
+                if asset.manifest.role != "RAW_VIDEO":
+                    continue
+                for selected in (True, False):
+                    base = preview_key(upload, asset, u_assets, selected=selected)
+                    eligibility[base] = eligible
+
+        src_by_pid = {p: s for p, _, _, _, _, s, _ in proc_rows}
+        for pid, plan, completed in ret_rows:
+            if not isinstance(plan, list):
+                continue
+            src_doc = src_by_pid.get(pid)
+            plan_ok = bool(completed) or _raw_ok(src_doc) or _batch_empty(pid)
+            for item in plan:
+                if isinstance(item, dict) and isinstance(item.get("key"), str):
+                    item_key = item["key"]
+                    if item_key.startswith("recording-previews/"):
+                        eligibility[item_key.removesuffix(".json")] = plan_ok
+
+        has_retired_receiptless_dead = False
+        has_unregistered_active = False
+        for pid, _raw_id, rec_id, p_status, _has_cfg, src_doc, _created in proc_rows:
+            uid_guess = str(uuid5(NAMESPACE_URL, "native-mcap:" + pid))
+            if uid_guess in seen_uploads and rec_id is not None:
+                continue
+            is_dead = p_status == "FAILED" or pid in superseded_pids
+            parsed_receipt = None
+            try:
+                parsed_receipt = receipt(target, batch_prefix(scope, pid))
+            except Exception:
+                parsed_receipt = None
+            if parsed_receipt is not None:
+                p_ok = (_raw_ok(src_doc) or _batch_empty(pid)) if is_dead else False
+                for pkey in old_previews(parsed_receipt):
+                    eligibility.setdefault(pkey.removesuffix(".json"), p_ok)
+            elif is_dead and _batch_empty(pid):
+                has_retired_receiptless_dead = True
+            elif not is_dead and p_status != "READY":
+                has_unregistered_active = True
+
+        allow_unmapped_dead = has_retired_receiptless_dead and not has_unregistered_active
+        return eligibility, allow_unmapped_dead
+
+    def recording_rebuildable(self, scope, key):
+        scope_key = tuple(scope)
+        cache = self._cycle_recording_previews
+        if cache is not None:
+            if scope_key not in cache:
+                cache[scope_key] = self._load_recording_preview_eligibility(scope_key)
+            eligibility, allow_unmapped_dead = cache[scope_key]
+        else:
+            eligibility, allow_unmapped_dead = self._load_recording_preview_eligibility(scope_key)
+        base = key.removesuffix(".json")
+        if base in eligibility:
+            return eligibility[base]
+        return allow_unmapped_dead
 
     def annotations_available(self, packages, plan):
         selections = [getattr(member, "annotation", None) for member in plan.members]

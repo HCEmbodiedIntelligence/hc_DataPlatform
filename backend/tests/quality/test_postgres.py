@@ -262,14 +262,211 @@ def test_problem_sources_resolve_native_episodes_within_the_report_scope(isolate
             )
         remaining = repository.list_problem_reports(project_id="project-a", region_code="cn-test")
         assert {row.rollout_id for row in remaining} == {"episode-7", "no-source"}
-        history = repository.list_problem_reports(project_id="project-a", region_code="cn-test", include_discarded=True)
+        history = repository.list_problem_reports(
+            project_id="project-a", region_code="cn-test", include_discarded=True
+        )
         assert [row.rollout_id for row in history if row.discarded] == ["episode-0"]
         archived = next(row for row in history if row.discarded)
-        locations = repository.problem_locations("project-a", "cn-test", archived.report_sha256,
-                                                  archived.finding_codes[0], None, archived.rollout_id)
-        assert [(item.topic, item.start_ns, item.end_ns) for item in locations] == [("camera/front", "0", "100")]
+        locations = repository.problem_locations(
+            "project-a",
+            "cn-test",
+            archived.report_sha256,
+            archived.finding_codes[0],
+            None,
+            archived.rollout_id,
+        )
+        assert [(item.topic, item.start_ns, item.end_ns) for item in locations] == [
+            ("camera/front", "0", "100")
+        ]
         assert repository.get_report(
             project_id="project-a", region_code="cn-test", rollout_id="episode-0"
         ) is not None
+    finally:
+        reset_request_context(token)
+
+
+
+def test_list_problem_reports_pk_sargable_suppression_handles_non_uuid_and_mcap_rollouts(
+    isolated_dsn: str,
+) -> None:
+    from dataclasses import replace
+    from datetime import datetime, timezone
+
+    from hc_data_platform.continuous_recordings.asset_models import (
+        RetryEpisodeCommand,
+    )
+    from hc_data_platform.continuous_recordings.models import RecordingScope
+    from hc_data_platform.continuous_recordings.repository import (
+        PostgresContinuousRecordingRepository,
+    )
+    from tests.continuous_recordings.test_continuous_recordings import (
+        _auth,
+        _committed_services,
+        _register,
+    )
+    from tests.continuous_recordings.test_problem_actions import finalized
+    from tests.dashboard.test_dashboard_postgres import seed_rollout
+
+    now = datetime(2026, 8, 26, tzinfo=timezone.utc)
+    with psycopg.connect(isolated_dsn) as connection:
+        connection.execute(
+            """INSERT INTO registry.organization_projects
+               (organization_id, project_id, display_name)
+               VALUES ('org-a', 'project-a', 'PK Sargable Test')"""
+        )
+
+    token = bind_request_context(
+        RequestContext(
+            organization_id="org-a",
+            project_id="project-a",
+            region_code="cn-test",
+            subject_id="quality-test",
+            request_id="quality-pk-sargable",
+        )
+    )
+    try:
+        connect = psycopg_connection_factory(isolated_dsn)
+        scope = RecordingScope(
+            organization_id="org-a",
+            project_id="project-a",
+            region_code="cn-test",
+        )
+        rec_repo = PostgresContinuousRecordingRepository(connect)
+        service, _, _, session_id = _committed_services()
+        template = _register(service, session_id).data
+        service._repository = rec_repo
+        actor = replace(
+            _auth(),
+            organization_ids=frozenset({"org-a"}),
+            region_codes=frozenset({"cn-test"}),
+            scope_pairs=frozenset({("project-a", "cn-test")}),
+            organization_scope_triples=frozenset({("org-a", "project-a", "cn-test")}),
+        )
+
+        rec_discarded_uuid = str(uuid4())
+        rec_dup_uuid = str(uuid4())
+        rec_active_uuid = str(uuid4())
+
+        finalized_by_rec: dict[str, tuple[dict[str, object], object]] = {}
+        for rec_id, suffix in (
+            (rec_discarded_uuid, "disc"),
+            (rec_dup_uuid, "dup"),
+            (rec_active_uuid, "act"),
+        ):
+            with connect() as connection:
+                _, upload_id = seed_rollout(
+                    connection,
+                    project_id="project-a",
+                    region_code="cn-test",
+                    suffix=f"sarg-{suffix}-{uuid4().hex[:6]}",
+                    at=now,
+                )
+            rec = template.model_copy(
+                update={
+                    "scope": scope,
+                    "upload_session_id": upload_id,
+                    "recording_id": rec_id,
+                    "rollout_id": f"rec-rollout-{suffix}",
+                    "data_package_id": f"rec-pkg-{suffix}",
+                }
+            )
+            rec_repo.create(rec, actor_id="operator-a", request_id=f"create-{suffix}")
+            finalized_by_rec[rec_id] = finalized(service, actor, rec)
+
+        # Mark episode_00 on rec_discarded_uuid as DISCARDED
+        disc_args, disc_failed = finalized_by_rec[rec_discarded_uuid]
+        service.retry_episode(
+            **disc_args,
+            episode_id="episode_00",
+            command=RetryEpisodeCommand(
+                request_id=uuid4(),
+                expected_workflow_id=disc_failed.workflow_id,  # type: ignore[attr-defined]
+            ),
+            discard=True,
+        )
+
+        # Mark rec_dup_uuid as duplicate MCAP in ingest.mcap_processing_files
+        raw_sources = PostgresRawSourceRepository(connect)
+        raw_sources.register_committed(
+            CommittedRawSourceGraph(
+                source=RawSource(
+                    organization_id="org-a",
+                    project_id="project-a",
+                    region_code="cn-test",
+                    raw_source_id="raw-dup-1",
+                    upload_id="upload-raw-dup-1",
+                    source_format=RawSourceFormat.MCAP,
+                    source_format_version="mcap/1",
+                    manifest_key="raw/raw-dup-1/manifest.json",
+                    storage_prefix="raw/raw-dup-1",
+                    content_hash="b" * 64,
+                    file_count=1,
+                    total_bytes=1024,
+                ),
+                episodes=(),
+                job=RawIngestJob(
+                    organization_id="org-a",
+                    project_id="project-a",
+                    region_code="cn-test",
+                    raw_source_id="raw-dup-1",
+                    job_id="job-raw-dup-1",
+                    job_type=RawIngestJobType.LEROBOT_IMPORT,
+                    adapter_name="mcap",
+                ),
+            )
+        )
+        with connect() as connection:
+            connection.execute(
+                """INSERT INTO ingest.mcap_processing_files
+                   (organization_id, project_id, region_code, raw_source_id, processing_id,
+                    source_path, source_document, configuration, collection_task_id, robot_id,
+                    dataset_id, status, recording_id, duplicate_of)
+                   VALUES ('org-a', 'project-a', 'cn-test', 'raw-dup-1', 'proc-dup-1',
+                           'dup.mcap', '{}'::jsonb, '{}'::jsonb, 'task-1', 'robot-1',
+                           'dataset-1', 'READY', %s, 'canonical-proc')""",
+                (rec_dup_uuid,),
+            )
+
+        repository = PostgresQualityRepository(connect)
+        profile = QualityProfileV1(profile_id="quality-pk", required_topics=frozenset())
+        repository.put_profile("project-a", profile)
+
+        rollout_native = "rollout-native-1"
+        rollout_discarded = f"{rec_discarded_uuid}:episode_00"
+        rollout_dup = f"{rec_dup_uuid}:episode_00"
+        rollout_active = f"{rec_active_uuid}:episode_00"
+        for rollout_id in (rollout_native, rollout_discarded, rollout_dup, rollout_active):
+            repository.put_report(
+                project_id="project-a",
+                region_code="cn-test",
+                report=QcReportV1.build(
+                    rollout_id=rollout_id,
+                    source_sha256="c" * 64,
+                    profile_id=profile.profile_id,
+                    profile_version=profile.profile_version,
+                    profile_sha256=profile.content_sha256(),
+                    engine_version=profile.engine_version,
+                    start_ns=0,
+                    end_ns=100,
+                    status=QualityStatus.REJECT,
+                    topic_metrics=(),
+                    findings=(
+                        QcFinding(
+                            code=QualityCode.CONSECUTIVE_FRAMES_MISSING,
+                            severity=FindingSeverity.ERROR,
+                            message="Missing frames",
+                            topic="camera/front",
+                            start_ns=0,
+                            end_ns=100,
+                            observed=12,
+                            threshold=2,
+                        ),
+                    ),
+                ),
+            )
+
+        items = repository.list_problem_reports(project_id="project-a", region_code="cn-test")
+        assert {item.rollout_id for item in items} == {rollout_native, rollout_active}
+        assert len(items) == 2
     finally:
         reset_request_context(token)

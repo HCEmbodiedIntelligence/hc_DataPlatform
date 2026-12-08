@@ -354,11 +354,7 @@ class PostgresQualityRepository:
                      WHERE summary.project_id = %s
                        AND summary.region_code = %s
                        AND summary.status IN ('RISK', 'REJECT')
-                       AND CASE
-                           WHEN jsonb_typeof(report.report_json->'findings') = 'array'
-                               THEN jsonb_array_length(report.report_json->'findings') > 0
-                           ELSE FALSE
-                       END
+                       AND report.has_findings IS TRUE
                        AND NOT (
                            COALESCE(native.status, '') <> 'DISCARDED'
                            AND COALESCE(resolution.status, '') = 'SUCCEEDED'
@@ -386,7 +382,11 @@ class PostgresQualityRepository:
                            SELECT 1 FROM ingest.recording_episode_processing p
                            WHERE (p.organization_id,p.project_id,p.region_code)
                              = (summary.organization_id,summary.project_id,summary.region_code)
-                             AND p.recording_id || ':' || p.episode_id = summary.rollout_id
+                             AND strpos(summary.rollout_id, ':') > 0
+                             AND p.recording_id = split_part(summary.rollout_id, ':', 1)
+                             AND p.episode_id = substr(
+                                 summary.rollout_id, strpos(summary.rollout_id, ':') + 1
+                             )
                              AND (p.status='DISCARDED' OR EXISTS (
                                  SELECT 1 FROM ingest.mcap_processing_files d
                                  WHERE (d.organization_id,d.project_id,d.region_code,d.recording_id)
@@ -454,7 +454,7 @@ class PostgresQualityRepository:
                     if include_discarded
                     else (
                         "\n                      AND "
-                        "r.recording_document->>'quality_discarded_at' IS NULL"
+                        "r.quality_discarded_at IS NULL"
                     )
                 )
                 cursor.execute(
@@ -477,21 +477,21 @@ class PostgresQualityRepository:
                       AND q.status='REJECT'
                       AND (
                           p.status <> 'READY'
-                          OR q.report_document->'finding_codes' ? 'MCAP_INTERIOR_ACTION_MISSING'
+                          OR q.finding_codes ? 'MCAP_INTERIOR_ACTION_MISSING'
                       )
                       AND p.finalized_revision=r.finalized_revision
                       AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_ep_filter}
                     UNION ALL
                     SELECT q.report_document, substr(q.report_id,14), r.recording_id,
                            r.data_package_id, r.updated_at, r.collection_task_id,
-                           r.recording_document->>'quality_discarded_at' IS NOT NULL,
+                           r.quality_discarded_at IS NOT NULL,
                            r.recording_upload_id, r.superseded_by_processing_id
                     FROM ingest.continuous_recordings r
                     JOIN ingest.recording_quality_reports q USING
                         (organization_id,project_id,region_code,recording_id)
                     WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
                       AND r.status='QC_FAILED'
-                      AND q.report_id=r.recording_document->'quality_summary'->>'report_id'
+                      AND q.report_id=r.quality_report_id
                       AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_rec_filter}
                     )
                     SELECT p.report_document, p.digest, p.recording_id, p.data_package_id,
@@ -508,8 +508,10 @@ class PostgresQualityRepository:
                     LEFT JOIN LATERAL (
                         SELECT asset_path FROM ingest.recording_upload_assets
                         WHERE organization_id=%s AND project_id=%s AND region_code=%s
-                          AND upload_id=p.recording_upload_id AND lower(asset_path) LIKE '%%.mcap'
-                        ORDER BY (asset_path LIKE 'source/original/%%') DESC, asset_path LIMIT 1
+                          AND upload_id=p.recording_upload_id
+                          AND right(lower(asset_path), 5) = '.mcap'
+                        ORDER BY (left(asset_path, 16) = 'source/original/') DESC, asset_path
+                        LIMIT 1
                     ) source ON TRUE
                     WHERE m.duplicate_of IS NULL
                       AND (p.superseded_by_processing_id IS NULL OR m.raw_source_id IS NOT NULL)
@@ -535,15 +537,27 @@ class PostgresQualityRepository:
                     ),
                 )
                 reports = cursor.fetchall()
+                capture_scope_kwargs: dict[str, Any]
+                if (
+                    collection_task_id is None
+                    and reports
+                    and all(row[5] for row in reports)
+                ):
+                    capture_scope_kwargs = {
+                        "task_ids": sorted({str(row[5]) for row in reports if row[5]})
+                    }
+                else:
+                    capture_scope_kwargs = {"task_id": collection_task_id}
                 captures = (
                     read_captures(
                         cursor,
                         org_id,
                         project_id,
                         region_code,
-                        task_id=collection_task_id,
+                        **capture_scope_kwargs,
                     )
-                    if any(row[-1] for row in reports) else ()
+                    if reports and any(row[-1] for row in reports)
+                    else ()
                 )
                 if any(capture.stage == "DISCARDED" for capture in captures):
                     cursor.execute("""

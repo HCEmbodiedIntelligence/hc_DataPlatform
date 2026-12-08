@@ -105,6 +105,7 @@ class PostgresStorageInventoryCatalog:
         object_store_bucket: str,
         object_store_scheme: str = "s3",
         artifact_prefix: str,
+        settings_resolver: Callable[[], Any] | None = None,
     ) -> None:
         self._connection_factory = connection_factory
         self._bucket = object_store_bucket
@@ -112,6 +113,20 @@ class PostgresStorageInventoryCatalog:
         if self._scheme not in {"s3", "oss"}:
             raise ValueError("object-store inventory scheme must be s3 or oss")
         self._artifact_prefix = artifact_prefix.strip("/")
+        self._settings_resolver = settings_resolver
+
+    def _active_target(self) -> tuple[str, str, str]:
+        if self._settings_resolver is None:
+            return self._bucket, self._scheme, self._artifact_prefix
+        resolved = self._settings_resolver()
+        scheme = str(resolved.object_store_provider)
+        if scheme not in {"s3", "oss"}:
+            raise ValueError("object-store inventory scheme must be s3 or oss")
+        return (
+            str(resolved.object_store_bucket),
+            scheme,
+            str(resolved.artifact_prefix).strip("/"),
+        )
 
     def entries(self, *, project_id: str) -> tuple[InventoryCatalogEntry, ...]:
         connection = self._connection_factory()
@@ -272,12 +287,13 @@ class PostgresStorageInventoryCatalog:
             """,
             (project_id,),
         )
+        _, _, artifact_prefix = self._active_target()
         return tuple(
             InventoryCatalogEntry(
                 identity=(
                     f"publication:{row['dataset_id']}:{row['dataset_version']}:{row['asset_kind']}"
                 ),
-                object_key=f"{self._artifact_prefix}/{str(row['artifact_uri']).lstrip('/')}",
+                object_key=f"{artifact_prefix}/{str(row['artifact_uri']).lstrip('/')}",
                 expected_bytes=int(cast(Any, row["size_bytes"])),
                 business_category=BusinessCapacityCategory.ANNOTATION_COMPLETE,
                 object_role=(
@@ -304,13 +320,14 @@ class PostgresStorageInventoryCatalog:
             """,
             (project_id,),
         )
+        _, _, artifact_prefix = self._active_target()
         return tuple(
             InventoryCatalogEntry(
                 identity=(
                     f"published-export:{row['dataset_id']}:{row['dataset_version']}:"
                     f"{row['export_format']}"
                 ),
-                object_key=f"{self._artifact_prefix}/{str(row['artifact_uri']).lstrip('/')}",
+                object_key=f"{artifact_prefix}/{str(row['artifact_uri']).lstrip('/')}",
                 business_category=BusinessCapacityCategory.ANNOTATION_COMPLETE,
                 object_role=ObjectRole.REBUILDABLE_DERIVATIVE,
                 observed_at=_aware(cast(datetime, row["published_at"])),
@@ -401,10 +418,11 @@ class PostgresStorageInventoryCatalog:
         return tuple(entries)
 
     def _lance_attempt_key(self, uri: str, *, project_id: str, dataset_id: str) -> str:
+        bucket, scheme, _ = self._active_target()
         parsed = urlparse(uri)
-        if parsed.scheme != self._scheme or parsed.netloc != self._bucket:
+        if parsed.scheme != scheme or parsed.netloc != bucket:
             raise InventoryUnavailable(
-                f"registered dataset URI is outside {self._scheme}://{self._bucket}: {uri}"
+                f"registered dataset URI is outside {scheme}://{bucket}: {uri}"
             )
         key = parsed.path.lstrip("/")
         marker = f"{quote(project_id, safe='')}/{quote(dataset_id, safe='')}/"
@@ -417,11 +435,12 @@ class PostgresStorageInventoryCatalog:
         return unquote(f"{root}_attempts/{marker}")
 
     def _object_key(self, uri: str) -> str:
+        bucket, scheme, _ = self._active_target()
         parsed = urlparse(uri)
         key = unquote(parsed.path.lstrip("/"))
-        if parsed.scheme != self._scheme or parsed.netloc != self._bucket or not key:
+        if parsed.scheme != scheme or parsed.netloc != bucket or not key:
             raise InventoryUnavailable(
-                f"registered dataset URI is outside {self._scheme}://{self._bucket}: {uri}"
+                f"registered dataset URI is outside {scheme}://{bucket}: {uri}"
             )
         return key.rstrip("/") + "/"
 
@@ -429,13 +448,42 @@ class PostgresStorageInventoryCatalog:
 class S3StorageInventoryProvider:
     """Provider-side byte evidence for MinIO and other S3-compatible stores."""
 
-    def __init__(self, client: Any, bucket: str) -> None:
+    def __init__(
+        self,
+        client: Any,
+        bucket: str,
+        *,
+        bucket_resolver: Callable[[], str] | None = None,
+        client_transform: Callable[[Any], Any] | None = None,
+    ) -> None:
         self._client = client
         self._bucket = bucket
+        self._bucket_resolver = bucket_resolver
+        self._client_transform = client_transform
+
+    def _active_client(self) -> Any:
+        return (
+            self._client_transform(self._client)
+            if self._client_transform is not None
+            else self._client
+        )
+
+    def _active_bucket(self) -> str:
+        if self._bucket_resolver is not None:
+            return str(self._bucket_resolver())
+        cls_settings = getattr(type(self._client), "current_settings", None)
+        if callable(cls_settings):
+            return str(cls_settings(self._client).object_store_bucket)
+        inst_dict = getattr(self._client, "__dict__", None)
+        if isinstance(inst_dict, dict) and callable(inst_dict.get("current_settings")):
+            return str(inst_dict["current_settings"]().object_store_bucket)
+        return self._bucket
 
     def head(self, object_key: str) -> ProviderInventoryObject | None:
         try:
-            response = self._client.head_object(Bucket=self._bucket, Key=object_key)
+            response = self._active_client().head_object(
+                Bucket=self._active_bucket(), Key=object_key
+            )
         except Exception as exc:
             response = getattr(exc, "response", {})
             status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
@@ -458,10 +506,10 @@ class S3StorageInventoryProvider:
         continuation: str | None = None
         found: list[ProviderInventoryObject] = []
         while True:
-            arguments: dict[str, object] = {"Bucket": self._bucket, "Prefix": prefix}
+            arguments: dict[str, object] = {"Bucket": self._active_bucket(), "Prefix": prefix}
             if continuation is not None:
                 arguments["ContinuationToken"] = continuation
-            response = self._client.list_objects_v2(**arguments)
+            response = self._active_client().list_objects_v2(**arguments)
             for item in response.get("Contents", ()):
                 key = str(item["Key"])
                 if key.endswith("/"):
@@ -493,6 +541,7 @@ class StorageInventorySnapshotProducer:
         service: StorageGovernanceService,
         *,
         provider_name: str = "s3",
+        provider_name_resolver: Callable[[], str] | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
         observation_interval_seconds: int = 3_600,
     ) -> None:
@@ -502,6 +551,7 @@ class StorageInventorySnapshotProducer:
         self._provider = provider
         self._service = service
         self._provider_name = provider_name
+        self._provider_name_resolver = provider_name_resolver
         self._clock = clock
         self._observation_interval_seconds = observation_interval_seconds
 
@@ -568,12 +618,17 @@ class StorageInventorySnapshotProducer:
         ]
         slot = observed_at.strftime("%Y%m%dT%H%M%SZ")
         snapshot_id = f"inventory-{slot}-{canonical_hash(digest_input)[:32]}"
+        provider_name = (
+            str(self._provider_name_resolver())
+            if self._provider_name_resolver is not None
+            else self._provider_name
+        )
         facts = tuple(
             CapacityInventoryFact(
                 snapshot_id=snapshot_id,
                 project_id=project_id,
                 physical_instance_id=(
-                    f"{self._provider_name}:{hashlib.sha256(key.encode()).hexdigest()}"
+                    f"{provider_name}:{hashlib.sha256(key.encode()).hexdigest()}"
                 ),
                 logical_object_id=(
                     f"{item.entry.identity}:{hashlib.sha256(key.encode()).hexdigest()[:24]}"

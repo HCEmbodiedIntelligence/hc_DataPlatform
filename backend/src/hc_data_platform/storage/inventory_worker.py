@@ -53,6 +53,7 @@ class StorageInventoryRuntime:
     cache_retention: Callable[[str], None] | None = None
     retired_episode_cleanup: Callable[[str], object] | None = None
     inventory_retention: Callable[[str], object] | None = None
+    usage_report_refresh: Callable[[str], object] | None = None
 
 
 def local_inventory_scopes(postgres_dsn: str) -> tuple[str, ...]:
@@ -92,6 +93,7 @@ def run_inventory_cycle(
     cache_retention: Callable[[str], None] | None = None,
     retired_episode_cleanup: Callable[[str], object] | None = None,
     inventory_retention: Callable[[str], object] | None = None,
+    usage_report_refresh: Callable[[str], object] | None = None,
 ) -> tuple[CapacitySnapshot, ...]:
     """Run one exact-scope cycle; deterministic snapshot IDs make retries idempotent."""
 
@@ -116,6 +118,15 @@ def run_inventory_cycle(
             published.append(snapshot)
             if inventory_retention is not None:
                 inventory_retention(raw_scope)
+            if usage_report_refresh is not None:
+                try:
+                    usage_report_refresh(raw_scope)
+                except Exception:
+                    logger.warning(
+                        "background storage usage report refresh failed",
+                        extra={"project_id": scope.project_id},
+                        exc_info=True,
+                    )
             logger.info(
                 "storage inventory snapshot published",
                 extra={
@@ -209,6 +220,11 @@ async def serve_inventory(
                     **(
                         {"retired_episode_cleanup": runtime.retired_episode_cleanup}
                         if runtime.retired_episode_cleanup is not None
+                        else {}
+                    ),
+                    **(
+                        {"usage_report_refresh": runtime.usage_report_refresh}
+                        if runtime.usage_report_refresh is not None
                         else {}
                     ),
                     inventory_retention=runtime.inventory_retention,
@@ -333,6 +349,11 @@ async def _serve_singleton_scope(
                         **(
                             {"retired_episode_cleanup": runtime.retired_episode_cleanup}
                             if runtime.retired_episode_cleanup is not None
+                            else {}
+                        ),
+                        **(
+                            {"usage_report_refresh": runtime.usage_report_refresh}
+                            if runtime.usage_report_refresh is not None
                             else {}
                         ),
                         inventory_retention=runtime.inventory_retention,

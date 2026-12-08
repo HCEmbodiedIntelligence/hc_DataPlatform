@@ -1069,19 +1069,27 @@ class PostgresDashboardRepository:
             problems = read_preparation_problems(
                 cursor, organization, scope.project_id, scope.region_code, captures, selected_id
             )
-            findings = read_recording_findings(
-                cursor,
-                organization,
-                scope.project_id,
-                scope.region_code,
-                task_id=selected_id,
+            findings = (
+                read_recording_findings(
+                    cursor,
+                    organization,
+                    scope.project_id,
+                    scope.region_code,
+                    task_id=selected_id,
+                )
+                if visible_task_ids
+                else {}
             )
-            workflows = read_recording_workflows(
-                cursor,
-                organization,
-                scope.project_id,
-                scope.region_code,
-                task_id=selected_id,
+            workflows = (
+                read_recording_workflows(
+                    cursor,
+                    organization,
+                    scope.project_id,
+                    scope.region_code,
+                    task_id=selected_id,
+                )
+                if visible_task_ids
+                else {}
             )
         finally:
             cursor.close()

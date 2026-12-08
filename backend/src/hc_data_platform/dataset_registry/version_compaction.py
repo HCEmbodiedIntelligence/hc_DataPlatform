@@ -245,7 +245,16 @@ def _build_optional_unions(
             SELECT organization_id, project_id, region_code, dataset_id, rel.version_id
               FROM episode_store.collection_releases
               CROSS JOIN LATERAL (
-                  VALUES (version_id), (collection_version_id)
+                  VALUES
+                      (version_id),
+                      (collection_version_id),
+                      (
+                          CASE
+                              WHEN collection_version_id IS NOT NULL
+                               AND collection_version_id <> ''
+                              THEN 'version_' || collection_version_id
+                          END
+                      )
               ) AS rel(version_id)
              WHERE {scope_filter}
                AND rel.version_id IS NOT NULL
@@ -276,7 +285,8 @@ def _build_optional_unions(
                    dv.version_id IN (
                        dj.plan ->> 'version_id',
                        dj.plan ->> 'dataset_version_id',
-                       dj.plan ->> 'collection_version_id'
+                       dj.plan ->> 'collection_version_id',
+                       'version_' || NULLIF(dj.plan ->> 'collection_version_id', '')
                    )
                    OR EXISTS (
                        SELECT 1
@@ -286,7 +296,8 @@ def _build_optional_unions(
                         WHERE dv.version_id IN (
                             member ->> 'version_id',
                             member ->> 'dataset_version_id',
-                            member ->> 'collection_version_id'
+                            member ->> 'collection_version_id',
+                            'version_' || NULLIF(member ->> 'collection_version_id', '')
                         )
                    )
                )

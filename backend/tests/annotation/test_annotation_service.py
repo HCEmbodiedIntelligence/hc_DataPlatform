@@ -608,10 +608,20 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
     from hc_data_platform.annotation.queue_sql import QUEUE_TASKS
 
+    assert "WITH scope AS NOT MATERIALIZED" in QUEUE_TASKS
     assert "matched_tasks AS" in QUEUE_TASKS
-    assert "latest_versions AS" in QUEUE_TASKS
-    assert "matched_task_processing AS" in QUEUE_TASKS
-    assert "matched_recording_keys AS" in QUEUE_TASKS
+    assert "latest_versions AS MATERIALIZED" in QUEUE_TASKS
+    assert "matched_task_processing AS MATERIALIZED" in QUEUE_TASKS
+    assert "task_recordings AS MATERIALIZED" in QUEUE_TASKS
+    assert "file_runs AS MATERIALIZED" in QUEUE_TASKS
+    assert "superseded_recordings AS MATERIALIZED" in QUEUE_TASKS
+    assert "recording_sources AS MATERIALIZED" in QUEUE_TASKS
+    assert "hidden_tasks AS MATERIALIZED" in QUEUE_TASKS
+    assert "matched_recording_keys" not in QUEUE_TASKS
+    assert "IS NOT DISTINCT FROM k." not in QUEUE_TASKS
+    assert "a.episode_id" in QUEUE_TASKS
+    assert "a.data_ref #>> '{{identity,episode_id}}'" not in QUEUE_TASKS
+    assert "right(lower(ua.asset_path), 5) = '.mcap'" in QUEUE_TASKS
     assert "SELECT v.version_id" not in QUEUE_TASKS
     assert "p.annotation_task_id IN (SELECT task_id FROM matched_tasks)" in QUEUE_TASKS
     assert "{columns}" not in _EPISODES and "{predicate}" not in _EPISODES
@@ -652,4 +662,85 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     assert "a.assignee_id = %s" in sql
     assert "WHERE q.collection_task_id = %s" in sql
     assert "LIMIT %s OFFSET %s" in sql
+    assert "page_q AS MATERIALIZED" in sql
+    assert "page_tag_labels AS MATERIALIZED" in sql
+    assert "GROUP BY rev.task_id, rev.revision" in sql
+    assert "ARRAY(" not in sql
+    assert "page_refs AS MATERIALIZED" in sql
+    assert "page_uploads AS MATERIALIZED" in sql
+    assert "FROM admitted a" not in sql
     assert params == ("project-a", "DRAFT", "DRAFT", "alice", "alice", "ct-9", 25, 50)
+
+
+def test_postgres_list_task_rows_hydrates_post_paginated_tags_and_uploads():
+    from datetime import datetime, timezone
+
+    from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
+
+    now = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
+    fake_row = {
+        "task_id": "task-101",
+        "project_id": "project-a",
+        "region_code": "cn-north",
+        "dataset_id": "ds-1",
+        "dataset_version": 1,
+        "rollout_id": "rollout-1",
+        "assignee_id": "alice",
+        "base_lance_version": 1,
+        "base_step_count": 100,
+        "tag_schema_id": "schema-1",
+        "tag_schema_version": 1,
+        "task_kind": "TAGGING",
+        "creation_source": "LEGACY",
+        "source_workflow_id": "wf-1",
+        "current_revision": 2,
+        "state_version": 3,
+        "status": "DRAFT",
+        "submitted_revision": None,
+        "submitted_by": None,
+        "current_submission_id": None,
+        "approved_revision": None,
+        "approved_review_id": None,
+        "etag": '"etag-1"',
+        "created_at": now,
+        "updated_at": now,
+        "data_ref": None,
+        "queue_ordinal": 4,
+        "queue_task_code": "00000012",
+        "collection_task_id": "ct-12",
+        "queue_source_path": "source/original/episode_04.mcap",
+        "current_tag_labels": ["抓取", "放置"],
+        "uploaded_at": now,
+        "upload_batches": [{"batch_number": 7, "uploaded_at": now.isoformat()}],
+    }
+
+    class FakeCursor:
+        description = []
+
+        def execute(self, query, params=()):
+            del query, params
+
+        def fetchall(self):
+            return [fake_row]
+
+        def close(self):
+            pass
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            pass
+
+    repo = PostgresAnnotationRepository(FakeConn)
+    tasks = repo.list_task_rows("project-a")
+    assert len(tasks) == 1
+    task = tasks[0]
+    assert task.task_id == "task-101"
+    assert task.current_tag_labels == ("抓取", "放置")
+    assert task.collection_task_id == "ct-12"
+    assert task.collection_task_code == "00000012"
+    assert task.uploaded_at == now
+    assert len(task.upload_batches) == 1
+    assert task.upload_batches[0].batch_number == 7

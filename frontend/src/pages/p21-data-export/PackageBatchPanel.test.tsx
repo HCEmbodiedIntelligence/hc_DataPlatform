@@ -817,3 +817,41 @@ it("displays source_file_names from package candidates and falls back when absen
   expect(screen.getByRole("checkbox", { name: /Episode 9/ })).toBeInTheDocument();
   expect(screen.getByText("Episode 9")).toBeVisible();
 });
+
+
+it("handles omitted source_file_names (undefined) without crashing", async () => {
+  const f = packageDeliveryFixture(true);
+  vi.mocked(loadPackageCandidates).mockResolvedValueOnce({
+    ...f.candidates,
+    source_file_names: undefined,
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  });
+  vi.mocked(listPackageJobs).mockResolvedValue([]);
+  vi.mocked(loadExportFormats).mockResolvedValue([]);
+  vi.mocked(loadExportAnnotationOptions).mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={client}>
+      <PackageBatchPanel
+        scope={f.scope}
+        datasets={[{ id: f.data.identity.dataset_id, name: "演示数据" }]}
+        annotated={true}
+        canReadAnnotations={true}
+        canCreate={true}
+        canDownload={true}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("episode-fixed")).toBeVisible();
+});

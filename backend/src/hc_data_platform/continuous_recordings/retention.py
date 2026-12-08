@@ -2,7 +2,7 @@
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from hc_data_platform.data_formats.feature_names import feature_names
@@ -93,6 +93,7 @@ def retirement_plan(
         and storage.head(a.object_key) is not None
     ]
     cameras = {camera.camera_id: camera for camera in upload.command.recording_config.cameras}
+    by_path = {item.manifest.path: item for item in assets}
     from .previews import is_depth
 
     has_local_cache = local_cache_for(storage) is not None
@@ -112,14 +113,24 @@ def retirement_plan(
                 preview = read_preview(storage, upload, asset, assets, selected=False)
             if preview is None:
                 if is_depth(camera):
-                    continue
-                if not has_local_cache:
-                    # Pure OSS without a local cache cannot transparently rehydrate an evicted RGB video;
-                    # allow retirement only when a single committed Episode holds the whole-recording video fallback.
+                    stem = PurePosixPath(asset.manifest.path).stem.removesuffix("_depth")
+                    profile_asset = by_path.get(f"hc/depth/{stem}/profile.json")
+                    masks_asset = by_path.get(f"hc/depth/{stem}/validity/flags.parquet")
+                    if (
+                        profile_asset is None
+                        or masks_asset is None
+                        or storage.head(profile_asset.object_key) is None
+                        or storage.head(masks_asset.object_key) is None
+                    ):
+                        continue
+                elif not has_local_cache:
+                    # Pure OSS without a local cache cannot transparently rehydrate an evicted RGB
+                    # video; allow retirement only when one Episode holds the whole-recording file.
                     feature = mapping.get(camera.modality_key)
                     if whole_episode_pkg is None or not feature:
                         continue
-                    video_key = f"{whole_episode_pkg.receipt.data.package_prefix}/{VIDEO_PATH.format(video_key=feature, chunk_index=0, file_index=0)}"
+                    rel_video = VIDEO_PATH.format(video_key=feature, chunk_index=0, file_index=0)
+                    video_key = f"{whole_episode_pkg.receipt.data.package_prefix}/{rel_video}"
                     info = whole_episode_pkg.document("meta/info.json")
                     if (
                         info.get("hc.media_frame_count") != info.get("total_frames")

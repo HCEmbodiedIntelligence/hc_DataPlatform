@@ -99,8 +99,8 @@ def _fetch_presentation_labels(
                SELECT asset_path FROM ingest.recording_upload_assets a
                WHERE a.organization_id=r.organization_id AND a.project_id=r.project_id
                  AND a.region_code=r.region_code AND a.upload_id=r.recording_upload_id
-                 AND lower(a.asset_path) LIKE '%%.mcap'
-               ORDER BY (a.asset_path LIKE 'source/original/%%') DESC,a.asset_path
+                 AND right(lower(a.asset_path), 5) = '.mcap'
+               ORDER BY (left(a.asset_path, 16) = 'source/original/') DESC, a.asset_path
                LIMIT 1
            ) source ON true
            LEFT JOIN ingest.recording_episode_processing p
@@ -108,7 +108,7 @@ def _fetch_presentation_labels(
               =(r.organization_id,r.project_id,r.region_code,r.recording_id)
             AND p.episode_id='episode_full_recording'
             AND p.finalized_revision=r.finalized_revision
-            AND r.recording_document->>'ingest_mode'='WHOLE_RECORDING'
+            AND r.ingest_mode='WHOLE_RECORDING'
            WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
              AND r.recording_id=ANY(%s)""",
         (

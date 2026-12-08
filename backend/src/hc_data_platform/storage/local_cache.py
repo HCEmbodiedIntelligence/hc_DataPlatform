@@ -666,30 +666,70 @@ class CacheRoutingBucket:
         return page
 
 
+def unwrap_storage_target(obj):
+    """Unwrap ScopedBotoClient or ScopedObjectStore to the active tenant's concrete target."""
+    current = obj
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        cls_unwrap = getattr(type(current), "unwrap_client", None)
+        if callable(cls_unwrap):
+            nxt = cls_unwrap(current)
+        else:
+            inst_dict = getattr(current, "__dict__", None)
+            if not isinstance(inst_dict, dict):
+                break
+            inst_unwrap = inst_dict.get("unwrap_client")
+            if callable(inst_unwrap):
+                nxt = inst_unwrap()
+            else:
+                directory = inst_dict.get("directory")
+                kind = inst_dict.get("kind")
+                if (
+                    directory is not None
+                    and kind is not None
+                    and hasattr(directory, "resolve")
+                ):
+                    nxt = directory.resolve(kind)[0]
+                else:
+                    break
+        if nxt is current:
+            break
+        current = nxt
+    return current
+
+
 def local_payload_cache_for(storage):
     """Only a routing bucket serves local payloads and signs their playback URLs."""
-    bucket = getattr(storage, "_bucket", None)
-    return bucket.cache if isinstance(bucket, CacheRoutingBucket) and not bucket.remote_only else None
+    target = unwrap_storage_target(storage)
+    bucket = getattr(target, "_bucket", None)
+    return (
+        bucket.cache
+        if isinstance(bucket, CacheRoutingBucket) and not bucket.remote_only
+        else None
+    )
 
 
 def local_cache_for(storage):
-    return local_payload_cache_for(storage) or getattr(
-        getattr(storage, "_client", None), "lifecycle_cache", None
-    )
+    target = unwrap_storage_target(storage)
+    client = unwrap_storage_target(getattr(target, "_client", None))
+    return local_payload_cache_for(target) or getattr(client, "lifecycle_cache", None)
 
 
 def cleanup_cache_for(storage):
     """Return backing LocalCacheBucket for lifecycle cleanup even when remote_only=True."""
-    bucket = getattr(storage, "_bucket", None)
+    target = unwrap_storage_target(storage)
+    bucket = getattr(target, "_bucket", None)
     if isinstance(bucket, CacheRoutingBucket):
         return bucket.cache
-    return local_cache_for(storage)
+    return local_cache_for(target)
 
 
 def remote_inventory_client(client):
-    bucket = getattr(client, "_bucket", None)
+    target = unwrap_storage_target(client)
+    bucket = getattr(target, "_bucket", None)
     if not isinstance(bucket, CacheRoutingBucket):
-        return client
+        return target
     from .oss_client import OssBotoCompatClient
 
     return OssBotoCompatClient(bucket.remote)

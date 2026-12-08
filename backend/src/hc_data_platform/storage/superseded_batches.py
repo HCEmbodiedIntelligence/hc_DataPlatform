@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+from contextlib import suppress
 from datetime import timedelta
 from uuid import NAMESPACE_URL, uuid5
 
@@ -13,7 +14,7 @@ from hc_data_platform.lerobot_imports.mcap_processing import lock_source
 from hc_data_platform.object_storage.immutable import verify_object
 from hc_data_platform.object_storage.providers import OssObjectStorage
 from hc_data_platform.storage.cache_policy import select_policy
-from hc_data_platform.storage.local_cache import CacheRoutingBucket
+from hc_data_platform.storage.local_cache import CacheRoutingBucket, unwrap_storage_target
 from hc_data_platform.storage.models import LifecyclePolicyAction
 
 logger = logging.getLogger(__name__)
@@ -122,12 +123,23 @@ class SupersededBatches:
         self.clock = clock
         self.stores = {"store": storage}
         self.local = None
-        bucket = getattr(storage, "_bucket", None)
+        with suppress(Exception):
+            self._configure_stores()
+
+    def _configure_stores(self):
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
+        self.local = None
         if isinstance(bucket, CacheRoutingBucket):
             self.local = bucket.cache
             # Inspect the real remote directory as well: older releases put some
             # now-local asset classes in OSS. The routing adapter hides those copies.
-            self.stores = {"oss": OssObjectStorage(bucket.remote), "local": OssObjectStorage(self.local)}
+            self.stores = {
+                "oss": OssObjectStorage(bucket.remote),
+                "local": OssObjectStorage(self.local),
+            }
+        else:
+            self.stores = {"store": target}
 
     def policy(self, scope, ready_at):
         current = select_policy(self.repository, scope[1], ACTION)
@@ -154,6 +166,7 @@ class SupersededBatches:
             raise PermissionError("exact project scope required")
         if select_policy(self.repository,scope[1],ACTION) is None:
             return
+        self._configure_stores()
         with self.connections() as db:
             candidates = db.execute(CANDIDATES + " ORDER BY old.created_at,old.processing_id",scope).fetchall()
         for row in candidates:

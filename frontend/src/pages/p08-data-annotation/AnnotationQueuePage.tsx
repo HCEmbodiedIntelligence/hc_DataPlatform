@@ -438,8 +438,17 @@ function RuntimeAnnotationQueuePage({
     queryFn: ({ signal }) => listRuntimeAnnotationTasks(scope!, signal),
     enabled:
       !!scope && canRead && !capabilities.loading && !capabilities.failed,
+    placeholderData: (previous, previousQuery) => {
+      const oldKey = previousQuery?.queryKey;
+      if (!scope || !oldKey || !canRead) return undefined;
+      const nextKey = annotationTaskListKey(scope, scopeRevision);
+      return [0, 1, 3, 4].every((index) => oldKey[index] === nextKey[index])
+        ? previous
+        : undefined;
+    },
     retry: false,
     staleTime: 15_000,
+    gcTime: 120_000,
   });
   const numericCollectionId = collectionIdForTaskNumber(tasks.data ?? [], queryText);
   const effectiveCollectionId = queueSearch.collectionTaskId ?? numericCollectionId;

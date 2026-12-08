@@ -275,6 +275,7 @@ EXPECTED_MANIFEST = (
     "annotation/0022_current_annotation_file.sql",
     "platform/012_hot_query_indexes.sql",
     "platform/013_hot_table_schema_optimization.sql",
+    "platform/014_p08_p09_p23_hot_table_optimization.sql",
 )
 
 
@@ -1032,6 +1033,31 @@ def test_hot_table_schema_optimization_migration_contains_generated_columns_and_
         "robot_ingest_uploads_job_recording_idx",
         "recording_upload_assets_org_project_object_key_idx",
         "collections_dataset_version_lookup_idx",
+    ):
+        assert token in sql
+    assert "DROP INDEX" not in sql.upper()
+
+
+def test_p08_p09_p23_hot_table_optimization_migration_has_columns_and_indexes() -> None:
+    migrations = {migration.version: migration for migration in load_migrations()}
+    sql = migrations["platform/014_p08_p09_p23_hot_table_optimization.sql"].path.read_text(
+        encoding="utf-8"
+    )
+    for token in (
+        "episode_id text",
+        "rollout_recording_id text",
+        "GENERATED ALWAYS AS",
+        "annotation_tasks_scope_updated_idx",
+        "annotation_tasks_scope_status_updated_idx",
+        "annotation_tasks_rollout_recording_idx",
+        "recording_episode_processing_annotation_task_idx",
+        "recording_episode_processing_ready_data_version_idx",
+        "recording_upload_assets_mcap_lookup_idx",
+        "recording_upload_assets_derived_committed_idx",
+        "ingest_mode text",
+        "continuous_recordings_active_page_idx",
+        "continuous_recordings_qc_failed_open_idx",
+        "has_findings boolean",
     ):
         assert token in sql
     assert "DROP INDEX" not in sql.upper()
