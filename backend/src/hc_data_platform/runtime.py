@@ -977,9 +977,19 @@ def build_runtime(
                  and resolved.storage_oss_usage_prefix else None,
             bucket_usage_provider=(
                 lambda: S3StorageInventoryProvider(
-                    remote_inventory_client(s3_client), resolved.object_store_bucket,
+                    remote_inventory_client(
+                        s3_client.unwrap_client()
+                        if hasattr(s3_client, "unwrap_client")
+                        else s3_client
+                    ),
+                    s3_client.current_settings().object_store_bucket
+                    if hasattr(s3_client, "current_settings")
+                    else resolved.object_store_bucket,
                 ).list_prefix("")
             ) if resolved.environment == "local" else None,
+            client=s3_client,
+            remote_inventory_client_fn=remote_inventory_client,
+            full_bucket_scan=resolved.environment == "local",
         ),
     )
     registry = RegistryService(

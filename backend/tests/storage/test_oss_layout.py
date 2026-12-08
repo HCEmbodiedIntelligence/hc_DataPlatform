@@ -207,3 +207,114 @@ def test_postgres_aliases_uses_pk_lookup_and_caches_all():
     second = aliases.all()
     assert first is second
     assert len(executed) == 2
+
+
+def test_postgres_aliases_share_process_cache_across_instances_and_isolate_scopes() -> None:
+    from hc_data_platform.storage.oss_layout import clear_prefix_alias_cache
+
+    clear_prefix_alias_cache()
+    executed = []
+
+    class FakeConn:
+        def __init__(self, store, inserts):
+            self._store = store
+            self._inserts = inserts
+            self._rows = []
+
+        def cursor(self):
+            return self
+
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+            if "INSERT INTO platform.object_store_prefix_aliases" in sql:
+                bucket, root, logical, physical = params
+                self._inserts[(bucket, root, logical)] = physical
+                return self
+            if "SELECT physical_prefix FROM platform.object_store_prefix_aliases" in sql:
+                bucket, root, logical = params
+                self._rows = [(self._inserts[(bucket, root, logical)],)]
+                return self
+            if "logical_prefix = ANY" in sql:
+                wanted = set(params[2])
+                self._rows = [(k, v) for k, v in self._store.items() if k in wanted]
+                return self
+            self._rows = list(self._store.items())
+            return self
+
+        def fetchone(self):
+            return self._rows[0]
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    inserts = {}
+    group = "episodes/id-org/id-proj/cn-hz/20260828/robot-1/task-1/ep-1/id-dv_" + "c" * 64
+    store_a = {group: "episodes/readable-task/rec/seg-shared"}
+    store_other = {group: "episodes/other-bucket/rec/seg-other"}
+
+    class StubSharedAliases(PostgresOssPrefixAliases):
+        def __init__(self, bucket, store):
+            super().__init__("postgresql://unused", bucket, "hc_root")
+            self._store = store
+
+        def _connect(self):
+            return FakeConn(self._store, inserts)
+
+    try:
+        first_inst = StubSharedAliases("shared-bucket", store_a)
+        second_inst = StubSharedAliases("shared-bucket", store_a)
+        other_bucket_inst = StubSharedAliases("other-bucket", store_other)
+
+        assert (
+            first_inst.physical(group + "/meta/info.json")
+            == "episodes/readable-task/rec/seg-shared/meta/info.json"
+        )
+        assert len(executed) == 1
+
+        # Second instance with same (dsn, bucket, root_prefix) reuses shared cache (0 SQL).
+        assert (
+            second_inst.physical(group + "/data/part.parquet")
+            == "episodes/readable-task/rec/seg-shared/data/part.parquet"
+        )
+        assert len(executed) == 1
+
+        # Distinct bucket must stay isolated and hit DB once.
+        assert (
+            other_bucket_inst.physical(group + "/meta/info.json")
+            == "episodes/other-bucket/rec/seg-other/meta/info.json"
+        )
+        assert len(executed) == 2
+
+        # Registering via first_inst updates shared cache for second_inst immediately.
+        raw_group = "raw/org/proj/1234567890abcdef1234567890abcdef"
+        first_inst.register(raw_group, "raw/1234567890abcdef1234567890abcdef")
+        queries_after_register = len(executed)
+        assert (
+            second_inst.physical(raw_group + "/clip.mcap")
+            == "raw/1234567890abcdef1234567890abcdef/clip.mcap"
+        )
+        assert len(executed) == queries_after_register
+
+        # all() warms process cache for second_inst within TTL.
+        all_first = first_inst.all()
+        queries_after_all = len(executed)
+        all_second = second_inst.all()
+        assert all_first is all_second
+        assert len(executed) == queries_after_all
+
+        # clear_prefix_alias_cache invalidates cleanly.
+        clear_prefix_alias_cache()
+        third_inst = StubSharedAliases("shared-bucket", store_a)
+        assert (
+            third_inst.physical(group + "/meta/info.json")
+            == "episodes/readable-task/rec/seg-shared/meta/info.json"
+        )
+        assert len(executed) == queries_after_all + 1
+    finally:
+        clear_prefix_alias_cache()

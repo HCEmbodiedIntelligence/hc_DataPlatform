@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
-from threading import RLock
+from threading import Event, RLock
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
@@ -696,27 +697,44 @@ def _row(cursor: DbApiCursor, raw: object) -> dict[str, object]:
     return dict(zip(names, values, strict=True))
 
 
+@dataclass(slots=True)
+class _TaskStatusInflight:
+    event: Event = field(default_factory=Event)
+    result: TaskStatusProjectionFacts | None = None
+    error: BaseException | None = None
+
+
 class PostgresDashboardRepository:
     def __init__(
         self,
         connection_factory: ConnectionFactory,
         *,
         statement_timeout_ms: int = 1500,
+        task_status_statement_timeout_ms: int = 15_000,
         task_status_cache_ttl_seconds: float = 10.0,
         monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if statement_timeout_ms < 100 or statement_timeout_ms > 30_000:
             raise ValueError("dashboard statement timeout must be between 100 and 30000 ms")
+        if (
+            task_status_statement_timeout_ms < 100
+            or task_status_statement_timeout_ms > 60_000
+        ):
+            raise ValueError(
+                "dashboard task status statement timeout must be between 100 and 60000 ms"
+            )
         if task_status_cache_ttl_seconds < 0:
             raise ValueError("dashboard task status cache TTL must be non-negative")
         self._connection_factory = connection_factory
         self._statement_timeout_ms = statement_timeout_ms
+        self._task_status_statement_timeout_ms = task_status_statement_timeout_ms
         self._task_status_cache_ttl_seconds = float(task_status_cache_ttl_seconds)
         self._monotonic_clock = monotonic_clock
         self._task_status_cache_lock = RLock()
         self._task_status_cache: dict[
             tuple[object, ...], tuple[float, TaskStatusProjectionFacts]
         ] = {}
+        self._task_status_inflight: dict[tuple[object, ...], _TaskStatusInflight] = {}
 
     def clear_task_status_cache(self) -> None:
         with self._task_status_cache_lock:
@@ -931,13 +949,59 @@ class PostgresDashboardRepository:
             task_id,
         )
         ttl = self._task_status_cache_ttl_seconds
+        inflight: _TaskStatusInflight | None = None
         if ttl > 0:
-            now_mono = self._monotonic_clock()
             with self._task_status_cache_lock:
+                now_mono = self._monotonic_clock()
                 cached = self._task_status_cache.get(cache_key)
                 if cached is not None and cached[0] > now_mono:
                     return cached[1]
+                existing = self._task_status_inflight.get(cache_key)
+                if existing is None:
+                    inflight = _TaskStatusInflight()
+                    self._task_status_inflight[cache_key] = inflight
+                    is_leader = True
+                else:
+                    inflight = existing
+                    is_leader = False
+            if not is_leader:
+                inflight.event.wait()
+                if inflight.error is not None:
+                    raise inflight.error
+                return cast(TaskStatusProjectionFacts, inflight.result)
 
+        try:
+            return self._load_task_status_projection(
+                auth=auth,
+                scope=scope,
+                organization=organization,
+                task_id=task_id,
+                cache_key=cache_key,
+                ttl=ttl,
+                inflight=inflight,
+            )
+        except BaseException as exc:
+            if inflight is not None:
+                inflight.error = exc
+            raise
+        finally:
+            if inflight is not None:
+                with self._task_status_cache_lock:
+                    if self._task_status_inflight.get(cache_key) is inflight:
+                        self._task_status_inflight.pop(cache_key, None)
+                inflight.event.set()
+
+    def _load_task_status_projection(
+        self,
+        *,
+        auth: AuthContext,
+        scope: DashboardScope,
+        organization: str | None,
+        task_id: str | None,
+        cache_key: tuple[object, ...],
+        ttl: float,
+        inflight: _TaskStatusInflight | None,
+    ) -> TaskStatusProjectionFacts:
         from hc_data_platform.collection_tasks.captures import read_captures
 
         from .recording_projection import (
@@ -952,7 +1016,7 @@ class PostgresDashboardRepository:
         try:
             cursor.execute(
                 "SELECT set_config('statement_timeout', %s, true)",
-                (str(self._statement_timeout_ms),),
+                (str(self._task_status_statement_timeout_ms),),
             )
             cursor.execute(
                 TASK_STATUS_TASKS_QUERY,
@@ -1141,8 +1205,8 @@ class PostgresDashboardRepository:
             unavailable_sources=unavailable,
         )
         if ttl > 0:
-            now_mono = self._monotonic_clock()
             with self._task_status_cache_lock:
+                now_mono = self._monotonic_clock()
                 expired = [
                     key
                     for key, (expires_at, _) in self._task_status_cache.items()
@@ -1154,6 +1218,8 @@ class PostgresDashboardRepository:
                     oldest = next(iter(self._task_status_cache))
                     self._task_status_cache.pop(oldest, None)
                 self._task_status_cache[cache_key] = (now_mono + ttl, facts)
+                if inflight is not None:
+                    inflight.result = facts
         return facts
 
     def committed_objects(

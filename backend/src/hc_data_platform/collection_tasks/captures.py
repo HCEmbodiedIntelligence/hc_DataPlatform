@@ -9,8 +9,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
-
 
 class CaptureProgress(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -109,23 +107,30 @@ def read_captures(
           SELECT %s::text AS organization_id, %s::text AS project_id,
                  %s::text AS region_code, %s::text[] AS task_ids
         ), uploads AS (
-          SELECT u.organization_id,u.project_id,u.region_code,u.upload_id,
-                 u.collection_task_id,u.authenticated_robot_id,u.dataset_id,
-                 u.state,u.committed_at,u.created_at,u.upload_document,
-                 u.capture_mode,u.collection_job_id,u.raw_source_id
+          SELECT u.organization_id, u.project_id, u.region_code, u.upload_id,
+                 u.collection_task_id, u.authenticated_robot_id, u.dataset_id,
+                 u.state, u.committed_at, u.created_at,
+                 u.manifest_recording_id, u.manifest_started_at,
+                 u.manifest_ended_at, u.primary_asset_path,
+                 u.capture_mode, u.collection_job_id, u.raw_source_id
           FROM ingest.robot_ingest_uploads u
-          JOIN scope USING (organization_id,project_id,region_code)
+          JOIN scope USING (organization_id, project_id, region_code)
           WHERE scope.task_ids IS NULL OR u.collection_task_id = ANY(scope.task_ids)
           UNION ALL
           -- A native web import has a committed Raw receipt but no robot upload
           -- or legacy rollout object. Count that receipt once across its Episodes.
-          SELECT s.organization_id,s.project_id,s.region_code,s.upload_id,
-                 s.collection_task_id,s.robot_id,s.dataset_id,
-                 s.raw_status,s.committed_at,s.created_at,'{}'::jsonb,
+          SELECT s.organization_id, s.project_id, s.region_code, s.upload_id,
+                 s.collection_task_id, s.robot_id, s.dataset_id,
+                 s.raw_status, s.committed_at, s.created_at,
+                 NULL::text AS manifest_recording_id,
+                 NULL::text AS manifest_started_at,
+                 NULL::text AS manifest_ended_at,
+                 NULL::text AS primary_asset_path,
                  CASE WHEN s.source_format='MCAP' THEN 'CONTINUOUS'
-                      ELSE 'PRESEGMENTED' END,s.raw_source_id,s.raw_source_id
+                      ELSE 'PRESEGMENTED' END,
+                 s.raw_source_id, s.raw_source_id
           FROM ingest.raw_sources s
-          JOIN scope USING (organization_id,project_id,region_code)
+          JOIN scope USING (organization_id, project_id, region_code)
           WHERE s.source_format IN ('LEROBOT_V3','MCAP') AND s.raw_status='COMMITTED'
             AND s.collection_task_id IS NOT NULL AND s.dataset_id IS NOT NULL
             AND s.robot_id IS NOT NULL
@@ -142,81 +147,164 @@ def read_captures(
                 AND legacy.project_id=s.project_id AND legacy.region_code=s.region_code
                 AND legacy.manifest_key=s.manifest_key
             )
-        )
-        SELECT u.upload_id,u.collection_task_id,u.authenticated_robot_id,u.dataset_id,
-               r.recording_id,u.state,u.committed_at,u.created_at,
-               COALESCE(r.capture_started_at::text,
-                        u.upload_document #>> '{manifest,capture_started_at}'),
-               COALESCE(r.capture_ended_at::text,
-                        u.upload_document #>> '{manifest,capture_ended_at}'),
-               r.status,COALESCE(m.status,j.status),
-               CASE WHEN m.processing_id IS NOT NULL THEN split_part(m.error,':',1)
-                    ELSE j.last_error_code END,
-               COALESCE(episodes.items,'[]'::jsonb), u.capture_mode,
-               COALESCE(r.rollout_id,m.processing_id,u.upload_id),
-               COALESCE(r.data_package_id,m.processing_id,u.upload_id),
-               u.raw_source_id,
-               COALESCE(m.source_path,u.upload_document #>> '{manifest,assets,0,path}'),
-               r.recording_document->'quality_summary',
-               r.recording_document->>'quality_error_code',
-               r.recording_document->>'quality_discarded_at'
-        FROM uploads u
-        LEFT JOIN LATERAL (
-          SELECT DISTINCT ON (source_path) processing_id, recording_id,
-                 status, error, source_path, duplicate_of
+        ), mcap_latest AS (
+          SELECT DISTINCT ON (m.raw_source_id, m.source_path)
+                 m.raw_source_id, m.processing_id, m.recording_id,
+                 m.status, m.error_code, m.source_path, m.duplicate_of
           FROM ingest.mcap_processing_files m
-          WHERE m.organization_id=u.organization_id AND m.project_id=u.project_id
-            AND m.region_code=u.region_code AND m.raw_source_id=u.raw_source_id
-            AND m.error IS DISTINCT FROM 'MCAP_REPROCESS_CANCELLED'
-          ORDER BY source_path,created_at DESC,processing_id
-        ) m ON true
-        LEFT JOIN ingest.continuous_recordings r
-          ON r.organization_id=u.organization_id AND r.project_id=u.project_id
-         AND r.region_code=u.region_code
-         AND ((m.processing_id IS NULL AND r.collection_job_id=u.collection_job_id
-           AND r.recording_id=u.upload_document #>> '{manifest,format_metadata,recording_id}')
-           OR r.recording_id=m.recording_id)
-        LEFT JOIN ingest.raw_ingest_jobs j
-          ON j.organization_id=u.organization_id AND j.project_id=u.project_id
-         AND j.region_code=u.region_code AND j.raw_source_id=u.raw_source_id
-        LEFT JOIN LATERAL (
-          SELECT jsonb_agg(item) AS items FROM (
-            SELECT jsonb_build_object('status', CASE WHEN dispatch.last_error_code IS NOT NULL
-              THEN 'DISPATCH_BLOCKED' ELSE COALESCE(p.status,'PENDING_QC') END,
-              'quality', CASE WHEN p.status='QC_FAILED' OR latest_qc.status='REJECT' THEN 'REJECT'
-                              WHEN p.qc_report_id IS NOT NULL
-                              AND p.status IN ('PENDING_ALIGNMENT','ALIGNING','READY','FAILED')
-                              THEN 'PASS' END,
-              'error',COALESCE(p.failure_code,dispatch.last_error_code)) AS item
-            FROM ingest.recording_episode_slices s
-            LEFT JOIN ingest.recording_episode_processing p
-              ON p.organization_id=s.organization_id AND p.project_id=s.project_id
-             AND p.region_code=s.region_code AND p.recording_id=s.recording_id
-             AND p.episode_id=s.episode_id AND p.finalized_revision=s.revision
-            LEFT JOIN """ + CURRENT_EPISODE_QC + """ latest_qc ON TRUE
-            LEFT JOIN core.outbox_events dispatch
-              ON dispatch.organization_id=p.organization_id AND dispatch.project_id=p.project_id
-             AND dispatch.region_code=p.region_code AND dispatch.event_id=p.event_id
-             AND dispatch.published_at IS NULL AND p.status='PENDING_QC'
-            WHERE s.organization_id=u.organization_id AND s.project_id=u.project_id
-              AND s.region_code=u.region_code AND s.recording_id=r.recording_id
-              AND s.revision=r.finalized_revision
-            UNION ALL
-            SELECT jsonb_build_object('status',e.status,
-                'quality',COALESCE(q.status,NULLIF(e.quality_status,'PENDING')),
-                'error',j.last_error_code)
-            FROM ingest.raw_source_episodes e
-            LEFT JOIN quality_rollout_summaries q
-              ON q.organization_id=e.organization_id AND q.project_id=e.project_id
-             AND q.region_code=e.region_code
-             AND q.rollout_id=COALESCE(e.data_ref #>> '{identity,rollout_id}',e.episode_id)
-            WHERE e.organization_id=u.organization_id AND e.project_id=u.project_id
-              AND e.region_code=u.region_code AND e.raw_source_id=u.raw_source_id
-              AND r.recording_id IS NULL
-          ) combined
-        ) episodes ON true
-        WHERE m.duplicate_of IS NULL
-        ORDER BY u.created_at DESC,u.upload_id
+          JOIN scope USING (organization_id, project_id, region_code)
+          WHERE m.error IS DISTINCT FROM 'MCAP_REPROCESS_CANCELLED'
+            AND m.raw_source_id IN (
+              SELECT raw_source_id FROM uploads WHERE raw_source_id IS NOT NULL
+            )
+          ORDER BY m.raw_source_id, m.source_path, m.created_at DESC, m.processing_id
+        ), matched_uploads AS (
+          SELECT u.upload_id, u.collection_task_id, u.authenticated_robot_id, u.dataset_id,
+                 u.state, u.committed_at, u.created_at,
+                 u.manifest_started_at, u.manifest_ended_at, u.primary_asset_path,
+                 u.capture_mode, u.raw_source_id,
+                 m.processing_id AS m_processing_id, m.status AS m_status,
+                 m.error_code AS m_error_code, m.source_path AS m_source_path,
+                 j.status AS j_status, j.last_error_code AS j_last_error_code,
+                 COALESCE(r_m.recording_id, r_u.recording_id) AS r_recording_id,
+                 COALESCE(r_m.finalized_revision, r_u.finalized_revision) AS r_finalized_revision,
+                 COALESCE(r_m.capture_started_at, r_u.capture_started_at) AS r_capture_started_at,
+                 COALESCE(r_m.capture_ended_at, r_u.capture_ended_at) AS r_capture_ended_at,
+                 COALESCE(r_m.status, r_u.status) AS r_status,
+                 COALESCE(r_m.rollout_id, r_u.rollout_id) AS r_rollout_id,
+                 COALESCE(r_m.data_package_id, r_u.data_package_id) AS r_data_package_id,
+                 COALESCE(r_m.quality_status, r_u.quality_status) AS r_quality_status,
+                 COALESCE(r_m.quality_error_code, r_u.quality_error_code) AS r_quality_error_code,
+                 COALESCE(
+                   r_m.quality_discarded_at, r_u.quality_discarded_at
+                 ) AS r_quality_discarded_at
+          FROM uploads u
+          LEFT JOIN mcap_latest m ON m.raw_source_id=u.raw_source_id
+          LEFT JOIN ingest.continuous_recordings r_m
+            ON r_m.organization_id=u.organization_id AND r_m.project_id=u.project_id
+           AND r_m.region_code=u.region_code
+           AND m.recording_id IS NOT NULL AND r_m.recording_id=m.recording_id
+          LEFT JOIN ingest.continuous_recordings r_u
+            ON r_u.organization_id=u.organization_id AND r_u.project_id=u.project_id
+           AND r_u.region_code=u.region_code
+           AND m.processing_id IS NULL AND r_u.collection_job_id=u.collection_job_id
+           AND r_u.recording_id=u.manifest_recording_id
+          LEFT JOIN ingest.raw_ingest_jobs j
+            ON j.organization_id=u.organization_id AND j.project_id=u.project_id
+           AND j.region_code=u.region_code AND j.raw_source_id=u.raw_source_id
+          WHERE m.duplicate_of IS NULL
+        ), active_recordings AS (
+          SELECT DISTINCT r_recording_id AS recording_id, r_finalized_revision AS revision
+          FROM matched_uploads
+          WHERE r_recording_id IS NOT NULL AND r_finalized_revision IS NOT NULL
+        ), slice_processing AS (
+          SELECT s.organization_id, s.project_id, s.region_code,
+                 s.recording_id, s.revision, s.episode_id,
+                 p.status AS p_status, p.qc_report_id, p.failure_code, p.event_id
+          FROM active_recordings ar
+          JOIN scope ON TRUE
+          JOIN ingest.recording_episode_slices s
+            ON s.organization_id=scope.organization_id AND s.project_id=scope.project_id
+           AND s.region_code=scope.region_code AND s.recording_id=ar.recording_id
+           AND s.revision=ar.revision
+          LEFT JOIN ingest.recording_episode_processing p
+            ON p.organization_id=s.organization_id AND p.project_id=s.project_id
+           AND p.region_code=s.region_code AND p.recording_id=s.recording_id
+           AND p.episode_id=s.episode_id AND p.finalized_revision=s.revision
+        ), qc_rechecked AS (
+          SELECT DISTINCT ON (sp.recording_id, sp.episode_id, sp.qc_report_id)
+                 sp.recording_id, sp.episode_id, sp.qc_report_id, report.status
+          FROM slice_processing sp
+          JOIN ingest.recording_episode_qc_reports report
+            ON (report.organization_id, report.project_id, report.region_code,
+                report.recording_id, report.episode_id) =
+               (sp.organization_id, sp.project_id, sp.region_code,
+                sp.recording_id, sp.episode_id)
+          WHERE sp.qc_report_id IS NOT NULL
+            AND report.rechecked_report_id = sp.qc_report_id
+          ORDER BY sp.recording_id, sp.episode_id, sp.qc_report_id,
+                   report.created_at DESC, report.report_id DESC
+        ), recording_episodes AS (
+          SELECT sp.recording_id, sp.revision,
+                 jsonb_agg(
+                   jsonb_build_object(
+                     'status',
+                     CASE WHEN dispatch.last_error_code IS NOT NULL THEN 'DISPATCH_BLOCKED'
+                          ELSE COALESCE(sp.p_status, 'PENDING_QC') END,
+                     'quality',
+                     CASE WHEN sp.p_status='QC_FAILED'
+                            OR COALESCE(qr.status, q_orig.status)='REJECT' THEN 'REJECT'
+                          WHEN sp.qc_report_id IS NOT NULL
+                            AND sp.p_status IN ('PENDING_ALIGNMENT','ALIGNING','READY','FAILED')
+                            THEN 'PASS' END,
+                     'error', COALESCE(sp.failure_code, dispatch.last_error_code)
+                   )
+                 ) AS items
+          FROM slice_processing sp
+          LEFT JOIN qc_rechecked qr
+            ON qr.recording_id=sp.recording_id AND qr.episode_id=sp.episode_id
+           AND qr.qc_report_id=sp.qc_report_id
+          LEFT JOIN ingest.recording_episode_qc_reports q_orig
+            ON sp.qc_report_id IS NOT NULL
+           AND (q_orig.organization_id, q_orig.project_id, q_orig.region_code,
+                q_orig.recording_id, q_orig.episode_id, q_orig.report_id) =
+               (sp.organization_id, sp.project_id, sp.region_code,
+                sp.recording_id, sp.episode_id, sp.qc_report_id)
+          LEFT JOIN core.outbox_events dispatch
+            ON dispatch.organization_id=sp.organization_id
+           AND dispatch.project_id=sp.project_id
+           AND dispatch.region_code=sp.region_code
+           AND dispatch.event_id=sp.event_id
+           AND dispatch.published_at IS NULL AND sp.p_status='PENDING_QC'
+          GROUP BY sp.recording_id, sp.revision
+        ), active_raw_sources AS (
+          SELECT DISTINCT raw_source_id, j_last_error_code
+          FROM matched_uploads
+          WHERE r_recording_id IS NULL AND raw_source_id IS NOT NULL
+        ), raw_episodes AS (
+          SELECT e.raw_source_id,
+                 jsonb_agg(
+                   jsonb_build_object(
+                     'status', e.status,
+                     'quality', COALESCE(q.status, NULLIF(e.quality_status, 'PENDING')),
+                     'error', ars.j_last_error_code
+                   )
+                 ) AS items
+          FROM active_raw_sources ars
+          JOIN scope ON TRUE
+          JOIN ingest.raw_source_episodes e
+            ON e.organization_id=scope.organization_id AND e.project_id=scope.project_id
+           AND e.region_code=scope.region_code AND e.raw_source_id=ars.raw_source_id
+          LEFT JOIN quality_rollout_summaries q
+            ON q.organization_id=e.organization_id AND q.project_id=e.project_id
+           AND q.region_code=e.region_code
+           AND q.rollout_id=COALESCE(e.data_ref #>> '{identity,rollout_id}', e.episode_id)
+          GROUP BY e.raw_source_id
+        )
+        SELECT mu.upload_id, mu.collection_task_id, mu.authenticated_robot_id, mu.dataset_id,
+               mu.r_recording_id, mu.state, mu.committed_at, mu.created_at,
+               COALESCE(mu.r_capture_started_at::text, mu.manifest_started_at),
+               COALESCE(mu.r_capture_ended_at::text, mu.manifest_ended_at),
+               mu.r_status, COALESCE(mu.m_status, mu.j_status),
+               CASE WHEN mu.m_processing_id IS NOT NULL THEN mu.m_error_code
+                    ELSE mu.j_last_error_code END,
+               CASE WHEN mu.r_recording_id IS NOT NULL THEN COALESCE(re.items, '[]'::jsonb)
+                    ELSE COALESCE(rwe.items, '[]'::jsonb) END,
+               mu.capture_mode,
+               COALESCE(mu.r_rollout_id, mu.m_processing_id, mu.upload_id),
+               COALESCE(mu.r_data_package_id, mu.m_processing_id, mu.upload_id),
+               mu.raw_source_id,
+               COALESCE(mu.m_source_path, mu.primary_asset_path),
+               CASE WHEN mu.r_quality_status IS NOT NULL
+                    THEN jsonb_build_object('status', mu.r_quality_status) END,
+               mu.r_quality_error_code,
+               mu.r_quality_discarded_at
+        FROM matched_uploads mu
+        LEFT JOIN recording_episodes re
+          ON re.recording_id=mu.r_recording_id AND re.revision=mu.r_finalized_revision
+        LEFT JOIN raw_episodes rwe
+          ON mu.r_recording_id IS NULL AND rwe.raw_source_id=mu.raw_source_id
+        ORDER BY mu.created_at DESC, mu.upload_id
         """,
         (organization_id, project_id, region_code, scoped_task_ids),
     )

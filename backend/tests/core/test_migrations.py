@@ -274,6 +274,7 @@ EXPECTED_MANIFEST = (
     "security/031_direct_member_permissions.sql",
     "annotation/0022_current_annotation_file.sql",
     "platform/012_hot_query_indexes.sql",
+    "platform/013_hot_table_schema_optimization.sql",
 )
 
 
@@ -1004,3 +1005,33 @@ def test_expected_migration_checksums_caches_and_tracks_dynamic_root(
     monkeypatch.setenv("HC_MIGRATIONS_DIR", str(second))
     c3 = migration_module.expected_migration_checksums()
     assert c3 != c1 and load_calls == 2
+
+
+def test_hot_table_schema_optimization_migration_contains_generated_columns_and_indexes() -> None:
+    migrations = {migration.version: migration for migration in load_migrations()}
+    sql = migrations["platform/013_hot_table_schema_optimization.sql"].path.read_text(
+        encoding="utf-8"
+    )
+    for token in (
+        "rechecked_report_id text",
+        "GENERATED ALWAYS AS",
+        "recording_episode_qc_reports_current_lookup_idx",
+        "recording_episode_qc_reports_rechecked_lookup_idx",
+        "qc_status text",
+        "quality_report_id text",
+        "continuous_recordings_task_status_idx",
+        "continuous_recordings_job_recording_idx",
+        "source_sha256 text",
+        "error_code text",
+        "mcap_processing_files_processing_id_lookup_idx",
+        "mcap_processing_files_active_queue_idx",
+        "mcap_processing_files_task_created_idx",
+        "manifest_recording_id text",
+        "robot_ingest_uploads_raw_source_idx",
+        "robot_ingest_uploads_scope_created_idx",
+        "robot_ingest_uploads_job_recording_idx",
+        "recording_upload_assets_org_project_object_key_idx",
+        "collections_dataset_version_lookup_idx",
+    ):
+        assert token in sql
+    assert "DROP INDEX" not in sql.upper()

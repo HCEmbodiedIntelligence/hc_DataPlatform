@@ -6,6 +6,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from urllib.request import urlopen
 from uuid import uuid4
 
@@ -81,6 +82,11 @@ def _prepare_role(dsn: str) -> None:
             )
         )
         cursor.execute("GRANT USAGE ON SCHEMA core TO " + APP_ROLE)
+        cursor.execute("GRANT USAGE ON SCHEMA access_control TO " + APP_ROLE)
+        cursor.execute(
+            "GRANT EXECUTE ON FUNCTION access_control.directory_retired(text, text) TO "
+            + APP_ROLE
+        )
         cursor.execute("GRANT SELECT ON core.audit_events TO " + APP_ROLE)
         cursor.execute("GRANT SELECT ON core.audit_integrity_heads TO " + APP_ROLE)
         cursor.execute("GRANT SELECT ON core.audit_integrity_entries TO " + APP_ROLE)
@@ -201,12 +207,13 @@ def _seed(dsn: str) -> None:
     )
     with psycopg.connect(dsn) as connection, connection.cursor() as cursor:
         cursor.executemany(
-            """INSERT INTO registry.organization_projects (organization_id, project_id)
-               VALUES (%s, %s) ON CONFLICT DO NOTHING""",
+            """INSERT INTO registry.organization_projects (
+                   organization_id, project_id, display_name
+               ) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING""",
             (
-                (ORGANIZATION_ID, PROJECT_ID),
-                (ORGANIZATION_ID, FOREIGN_PROJECT_ID),
-                (OTHER_ORGANIZATION_ID, PROJECT_ID),
+                (ORGANIZATION_ID, PROJECT_ID, PROJECT_ID),
+                (ORGANIZATION_ID, FOREIGN_PROJECT_ID, FOREIGN_PROJECT_ID),
+                (OTHER_ORGANIZATION_ID, PROJECT_ID, PROJECT_ID),
             ),
         )
         cursor.executemany(
@@ -576,3 +583,150 @@ def test_p19_integrity_verifier_detects_source_tampering(postgres_dsn: str) -> N
     assert result.data.status == "FAILED"
     assert result.data.checked_event_count == expected_checked_event_count
     assert result.data.checked_chain_count == 1
+
+
+def test_p19_integrity_verifier_accepts_mixed_utc_and_shanghai_chain(postgres_dsn: str) -> None:
+    mixed_region = "region-p19-mixed-tz"
+    utc_event_id = "00000000-0000-4000-8000-000000000901"
+    shanghai_event_id = "00000000-0000-4000-8000-000000000902"
+
+    with psycopg.connect(postgres_dsn) as connection, connection.cursor() as cursor:
+        cursor.execute("SET LOCAL TIME ZONE 'UTC'")
+        cursor.execute(
+            """
+            INSERT INTO core.audit_events (
+                audit_id, organization_id, project_id, region_code, actor_id,
+                action, resource_type, resource_id, request_id,
+                before_hash, after_hash, details, occurred_at
+            ) VALUES (
+                %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, '{}'::jsonb, %s
+            )
+            """,
+            (
+                utc_event_id,
+                ORGANIZATION_ID,
+                PROJECT_ID,
+                mixed_region,
+                "actor-p19-utc",
+                "dataset.viewed",
+                "DATASET",
+                "ds-mixed-01",
+                "req-mixed-01",
+                NOW - timedelta(minutes=2),
+            ),
+        )
+        connection.commit()
+
+        cursor.execute("SET LOCAL TIME ZONE 'Asia/Shanghai'")
+        cursor.execute(
+            """
+            INSERT INTO core.audit_events (
+                audit_id, organization_id, project_id, region_code, actor_id,
+                action, resource_type, resource_id, request_id,
+                before_hash, after_hash, details, occurred_at
+            ) VALUES (
+                %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, '{}'::jsonb, %s
+            )
+            """,
+            (
+                shanghai_event_id,
+                ORGANIZATION_ID,
+                PROJECT_ID,
+                mixed_region,
+                "actor-p19-shanghai",
+                "collection_task.viewed",
+                "collection_task",
+                "ct-mixed-01",
+                "req-mixed-02",
+                NOW - timedelta(minutes=1),
+            ),
+        )
+        connection.commit()
+
+    def _with_tz_factory(tz_name: str) -> Any:
+        base_factory = psycopg_connection_factory(_app_dsn(postgres_dsn))
+
+        def _connect() -> Any:
+            conn = base_factory()
+            conn.execute(f"SET TIME ZONE '{tz_name}'")
+            return conn
+
+        return _connect
+
+    mixed_auth = AuthContext(
+        subject_id="actor-p19-reader",
+        project_ids=frozenset({PROJECT_ID}),
+        region_codes=frozenset({mixed_region}),
+        capability_revision=7,
+        scope_pairs=frozenset({(PROJECT_ID, mixed_region)}),
+        scoped_capabilities=frozenset({(PROJECT_ID, "audit.read")}),
+        organization_ids=frozenset({ORGANIZATION_ID}),
+        organization_scope_triples=frozenset({(ORGANIZATION_ID, PROJECT_ID, mixed_region)}),
+        organization_scoped_capabilities=frozenset({(ORGANIZATION_ID, PROJECT_ID, "audit.read")}),
+    )
+
+    first_token = bind_request_context(
+        RequestContext(
+            request_id="request-p19-mixed-tz",
+            organization_id=ORGANIZATION_ID,
+            project_id=PROJECT_ID,
+            region_code=mixed_region,
+            subject_id="actor-p19-reader",
+        )
+    )
+    try:
+        for reader_tz in ("Asia/Shanghai", "UTC"):
+            svc = AuditProjectionService(
+                PostgresAuditProjectionRepository(_with_tz_factory(reader_tz)),
+                cursor_secret="p19-postgres-cursor-secret",
+                clock=lambda: NOW,
+            )
+            result = svc.integrity(
+                auth=mixed_auth,
+                organization_id=ORGANIZATION_ID,
+                project_id=PROJECT_ID,
+                region_code=mixed_region,
+                request_id=f"req-mixed-{reader_tz.replace('/', '-')}",
+            )
+            assert result.data.status == "PASSED"
+            assert result.data.checked_event_count == 2
+            assert result.data.checked_chain_count == 1
+    finally:
+        reset_request_context(first_token)
+
+    with psycopg.connect(postgres_dsn) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE core.audit_events
+               SET action = 'collection_task.viewed.tampered'
+             WHERE audit_id = %s::uuid
+               AND organization_id = %s
+            """,
+            (shanghai_event_id, ORGANIZATION_ID),
+        )
+
+    token = bind_request_context(
+        RequestContext(
+            request_id="request-p19-mixed-tz-tampered",
+            organization_id=ORGANIZATION_ID,
+            project_id=PROJECT_ID,
+            region_code=mixed_region,
+            subject_id="actor-p19-reader",
+        )
+    )
+    try:
+        svc = AuditProjectionService(
+            PostgresAuditProjectionRepository(_with_tz_factory("Asia/Shanghai")),
+            cursor_secret="p19-postgres-cursor-secret",
+            clock=lambda: NOW,
+        )
+        tampered = svc.integrity(
+            auth=mixed_auth,
+            organization_id=ORGANIZATION_ID,
+            project_id=PROJECT_ID,
+            region_code=mixed_region,
+            request_id="req-mixed-tampered",
+        )
+        assert tampered.data.status == "FAILED"
+    finally:
+        reset_request_context(token)

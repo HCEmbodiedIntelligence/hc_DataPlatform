@@ -635,4 +635,76 @@ describe("P22 platform operations production client path", () => {
       expect(requestBody).not.toContain(forbidden);
     }
   });
+
+  it("explains K8s/Helm cluster upgrade scope when release gate is BLOCKED", async () => {
+    const blockedOverview = {
+      ...overview,
+      upgrade_preflight: {
+        status: "BLOCKED",
+        checks: [
+          {
+            code: "RELEASE_IDENTITY",
+            status: "BLOCKED",
+            reason_code: "RELEASE_IDENTITY_UNVERIFIED",
+          },
+          {
+            code: "NODE_CONVERGENCE",
+            status: "BLOCKED",
+            reason_code: "REQUIRED_ROLES_NOT_CONVERGED",
+          },
+          {
+            code: "NODE_READINESS",
+            status: "PASS",
+            reason_code: "ACTIVE_NODES_READY",
+          },
+          {
+            code: "CONFIG_CONVERGENCE",
+            status: "PASS",
+            reason_code: "CONFIG_REVISION_CONVERGED",
+          },
+          {
+            code: "VERIFIED_BACKUP",
+            status: "BLOCKED",
+            reason_code: "CURRENT_RELEASE_BACKUP_MISSING",
+          },
+          {
+            code: "VERIFIED_RESTORE",
+            status: "BLOCKED",
+            reason_code: "CURRENT_RELEASE_RESTORE_EVIDENCE_MISSING",
+          },
+          {
+            code: "CENTRAL_LOG_SEARCH",
+            status: "BLOCKED",
+            reason_code: "CENTRAL_LOG_SEARCH_UNAVAILABLE",
+          },
+        ],
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/platform/overview")) return json(blockedOverview);
+      if (url.includes("/platform/logs?")) return json(logResponse(url));
+      if (url.includes("/platform/releases?")) return json(emptyReleaseHistory);
+      if (url.includes("/platform/object-store")) {
+        return json(unconfiguredObjectStore);
+      }
+      return json({}, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    expect(await screen.findByText("集群自动升级未就绪")).toBeVisible();
+    expect(
+      screen.getByText(/此门禁仅控制 K8s\/Helm 集群自动化滚动升级/),
+    ).toBeVisible();
+    expect(
+      screen.getByText("未检测到发布清单（单机 / DSW 运行模式正常现象）"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("集群角色心跳未齐（单机 / DSW 不要求多节点）"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("未接入集中日志索引（单机仍可查看本地日志）"),
+    ).toBeVisible();
+  });
 });

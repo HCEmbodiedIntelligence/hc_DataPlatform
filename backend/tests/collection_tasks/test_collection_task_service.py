@@ -952,5 +952,19 @@ def test_read_captures_passes_task_ids_array() -> None:
 
     read_captures(FakeCursor(), "org-a", "proj-a", "cn-hz", task_ids=("ct-1", "ct-2", "ct-1"))
     assert len(executed) == 2
-    assert "ANY(scope.task_ids)" in executed[0][0]
+    sql = executed[0][0]
+    assert "ANY(scope.task_ids)" in sql
+    assert "LATERAL" not in sql
+    assert "OR r.recording_id=m.recording_id" not in sql
+    assert "LEFT JOIN ingest.continuous_recordings r_m" in sql
+    assert "LEFT JOIN ingest.continuous_recordings r_u" in sql
+    assert "mcap_latest AS (" in sql
+    assert "recording_episodes AS (" in sql
+    assert "raw_episodes AS (" in sql
+    assert "u.manifest_recording_id" in sql
+    assert "m.error_code" in sql
+    assert "report.rechecked_report_id" in sql
+    assert "upload_document" not in sql
+    assert "recording_document" not in sql
+    assert "report_document" not in sql
     assert executed[0][1] == ("org-a", "proj-a", "cn-hz", ["ct-1", "ct-2"])

@@ -105,6 +105,9 @@ class TaskStorageUsageReader:
         local_usage_roots=None,
         extra_location_provider=None,
         clock=time.monotonic,
+        client=None,
+        remote_inventory_client_fn=None,
+        full_bucket_scan: bool = False,
     ):
         self.connections, self.catalog, self.provider = connections, catalog, provider
         self.clock = clock
@@ -115,6 +118,9 @@ class TaskStorageUsageReader:
         self.extra_location_provider = extra_location_provider
         self.local_usage_roots = local_usage_roots or {}
         self.inventory_snapshot = inventory_snapshot
+        self._client = client
+        self._remote_inventory_client = remote_inventory_client_fn or (lambda c: c)
+        self._full_bucket_scan = full_bucket_scan
         self.reports = None
         if report_root:
             from .usage_reports import UsageReports
@@ -135,16 +141,80 @@ class TaskStorageUsageReader:
             self.cache[key] = (self.clock(), value)
             return value
 
+    def _resolve_scan_target(self):
+        client = self._client
+        if client is None or not (
+            hasattr(client, "unwrap_client") and hasattr(client, "current_settings")
+        ):
+            return (
+                self.catalog,
+                self.provider,
+                self.inventory_snapshot,
+                self.bucket_usage_provider,
+                self.object_store_provider,
+                self.object_scope,
+            )
+        from .inventory import S3StorageInventoryProvider
+        from .usage_objects import oss_usage_objects
+
+        raw_client = client.unwrap_client()
+        settings = client.current_settings()
+        bucket = settings.object_store_bucket
+        scheme = settings.object_store_provider
+        prefix = settings.object_store_prefix.strip("/")
+        catalog = (
+            PostgresStorageInventoryCatalog(
+                self.connections,
+                object_store_bucket=bucket,
+                object_store_scheme=scheme,
+                artifact_prefix=settings.artifact_prefix,
+            )
+            if isinstance(self.catalog, PostgresStorageInventoryCatalog)
+            else self.catalog
+        )
+        base_provider = (
+            S3StorageInventoryProvider(raw_client, bucket)
+            if isinstance(self.provider, S3StorageInventoryProvider)
+            else self.provider
+        )
+        if self._full_bucket_scan and scheme == "oss":
+
+            def snapshot_fn():
+                return oss_usage_objects(
+                    raw_client, overflow_uri=settings.storage_usage_overflow_uri
+                )
+        else:
+            snapshot_fn = None if self._full_bucket_scan else self.inventory_snapshot
+        if self._full_bucket_scan:
+
+            def bucket_fn():
+                return S3StorageInventoryProvider(
+                    self._remote_inventory_client(raw_client), bucket
+                ).list_prefix("")
+        else:
+            bucket_fn = self.bucket_usage_provider
+        scope_prefix = f"{prefix}/" if prefix else ""
+        object_scope = f"{scheme}://{bucket}/{scope_prefix}"
+        return catalog, base_provider, snapshot_fn, bucket_fn, scheme, object_scope
+
     def _scan(self, project_id):
-        provider, bucket_objects = self.provider, None
+        (
+            catalog,
+            base_provider,
+            snapshot_fn,
+            bucket_fn,
+            object_store_provider,
+            object_scope,
+        ) = self._resolve_scan_target()
+        provider, bucket_objects = base_provider, None
         with ThreadPoolExecutor(max_workers=1) as pool:
             snapshot = (
-                pool.submit(copy_context().run, self.inventory_snapshot)
-                if self.inventory_snapshot
+                pool.submit(copy_context().run, snapshot_fn)
+                if snapshot_fn
                 else None
             )
             labels = load_task_inventory(self.connections, project_id)
-            entries = self.catalog.entries(project_id=project_id)
+            entries = catalog.entries(project_id=project_id)
             if snapshot is not None:
                 provider, bucket_objects = snapshot.result()
         entries = (*entries, *labels.extra_entries)
@@ -152,7 +222,7 @@ class TaskStorageUsageReader:
         missing = Counter()
         unknown_owner = FileOwner()
         for entry in entries:
-            lookup = self.provider if "://" in entry.object_key else provider
+            lookup = base_provider if "://" in entry.object_key else provider
             objects = (
                 lookup.list_prefix(entry.object_key)
                 if entry.prefix
@@ -182,8 +252,8 @@ class TaskStorageUsageReader:
                     selected[obj.object_key] = (entry, obj, owner, task_ids)
                 elif task_ids != previous[3]:
                     selected[obj.object_key] = (prev_entry, prev_obj, prev_owner, task_ids)
-        if bucket_objects is None and self.bucket_usage_provider:
-            bucket_objects = self.bucket_usage_provider()
+        if bucket_objects is None and bucket_fn:
+            bucket_objects = bucket_fn()
         grouped, related = defaultdict(list), defaultdict(list)
         for key, (entry, obj, owner, task_ids) in selected.items():
             group = (
@@ -290,8 +360,8 @@ class TaskStorageUsageReader:
             object_store_file_count=len(bucket_objects) if bucket_objects is not None else None,
             storage_locations=storage_locations(
                 objects=bucket_objects,
-                provider=self.object_store_provider,
-                object_scope=self.object_scope,
+                provider=object_store_provider,
+                object_scope=object_scope,
                 local_roots=self.local_usage_roots,
                 database_bytes=getattr(labels, "database_bytes", None),
             )

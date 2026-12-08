@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, cast
@@ -47,6 +47,7 @@ from .repository import (
     InMemoryAuditProjectionRepository,
     _outcome,
     _risk,
+    _short_id,
 )
 
 Clock = Callable[[], datetime]
@@ -60,6 +61,26 @@ _CURSOR_TTL = timedelta(minutes=15)
 _POLICY_VERSION = "audit-read-redaction-v1"
 _CATALOG_VERSION = "core-audit-catalog-v1"
 _INTEGRITY_VERSION = "core-audit-integrity-chain-v1"
+_DASHBOARD_ENDPOINT_LABELS: dict[str, str] = {
+    "analytics": "工作台 · 时段统计",
+    "coverage": "工作台 · 信号轨道",
+    "signal-tracks": "工作台 · 信号轨道",
+    "activity": "工作台 · 动态",
+    "pending-items": "工作台 · 待办",
+    "task-status": "工作台 · 任务状态",
+}
+_SIMPLE_RESOURCE_LABELS: dict[str, str] = {
+    "annotation_submission": "标注提交",
+    "annotation_review": "标注审核",
+    "annotation_delivery": "标注交付",
+    "episode_delivery": "数据导出包",
+    "annotation_task": "标注任务",
+    "continuous_recording": "连续录制",
+    "continuous_recording_episode": "成片数据",
+    "episode_data_version": "成片数据",
+    "manual_issue": "问题数据",
+    "account": "账户",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +321,9 @@ class AuditProjectionService:
         )
         retention_policy = self._retention_policy(query.scope)
         legal_holds = self._legal_holds(query.scope)
+        actor_visible, actor_names, resource_names = self._resolve_display_names(
+            items, scope=query.scope, auth=auth
+        )
         return AuditCursorEnvelope(
             items=tuple(
                 self._projection(
@@ -308,6 +332,9 @@ class AuditProjectionService:
                     auth,
                     retention_policy=retention_policy,
                     legal_holds=legal_holds,
+                    actor_visible=actor_visible,
+                    actor_names=actor_names,
+                    resource_names=resource_names,
                 )
                 for record in items
             ),
@@ -368,6 +395,9 @@ class AuditProjectionService:
                 title="Audit event not found",
                 detail="The audit event is not visible in this scope.",
             )
+        actor_visible, actor_names, resource_names = self._resolve_display_names(
+            (record,), scope=scope, auth=auth
+        )
         return AuditEventEnvelope(
             data=self._projection(
                 record,
@@ -375,6 +405,9 @@ class AuditProjectionService:
                 auth,
                 retention_policy=self._retention_policy(scope),
                 legal_holds=self._legal_holds(scope),
+                actor_visible=actor_visible,
+                actor_names=actor_names,
+                resource_names=resource_names,
             ),
             scope=scope,
             request_id=request_id,
@@ -426,6 +459,9 @@ class AuditProjectionService:
             )
             if not rows:
                 return
+            actor_visible, actor_names, resource_names = self._resolve_display_names(
+                rows, scope=query.scope, auth=auth
+            )
             yield tuple(
                 self._projection(
                     record,
@@ -433,6 +469,9 @@ class AuditProjectionService:
                     auth,
                     retention_policy=retention_policy,
                     legal_holds=legal_holds,
+                    actor_visible=actor_visible,
+                    actor_names=actor_names,
+                    resource_names=resource_names,
                 )
                 for record in rows
             )
@@ -564,6 +603,56 @@ class AuditProjectionService:
             )
         return snapshot_at, (occurred_at, event_id)
 
+    def _resolve_display_names(
+        self,
+        records: Sequence[AuditEventRecord],
+        *,
+        scope: AuditScope,
+        auth: AuthContext,
+    ) -> tuple[bool, dict[str, str], dict[tuple[str, str], str]]:
+        actor_visible = _has_scope_capability(
+            auth,
+            "access.read",
+            organization_id=scope.organization_id,
+            project_id=scope.project_id,
+        )
+        if not records:
+            return actor_visible, {}, {}
+        actor_names: dict[str, str] = {}
+        if actor_visible:
+            actor_ids = tuple(
+                dict.fromkeys(
+                    record.actor_id
+                    for record in records
+                    if record.actor_id and not record.actor_id.startswith("system")
+                )
+            )
+            if actor_ids:
+                actor_names = self._repository.resolve_actor_display_names(
+                    organization_id=scope.organization_id,
+                    project_id=scope.project_id,
+                    region_code=scope.region_code,
+                    actor_ids=actor_ids,
+                )
+        resources = tuple(
+            dict.fromkeys(
+                (record.resource_type.strip().lower(), record.resource_id)
+                for record in records
+                if record.resource_type and record.resource_id
+            )
+        )
+        resource_names = (
+            self._repository.resolve_resource_display_names(
+                organization_id=scope.organization_id,
+                project_id=scope.project_id,
+                region_code=scope.region_code,
+                resources=resources,
+            )
+            if resources
+            else {}
+        )
+        return actor_visible, actor_names, resource_names
+
     def _projection(
         self,
         record: AuditEventRecord,
@@ -572,15 +661,19 @@ class AuditProjectionService:
         *,
         retention_policy: AuditRetentionPolicy | None = None,
         legal_holds: tuple[AuditLegalHold, ...] | None = None,
+        actor_visible: bool | None = None,
+        actor_names: Mapping[str, str] | None = None,
+        resource_names: Mapping[tuple[str, str], str] | None = None,
     ) -> AuditReadProjection:
         outcome = cast(Literal["SUCCEEDED", "DENIED", "FAILED", "PARTIAL"], _outcome(record.action))
         risk, signals = _risk(record.action)
-        actor_visible = _has_scope_capability(
-            auth,
-            "access.read",
-            organization_id=scope.organization_id,
-            project_id=scope.project_id,
-        )
+        if actor_visible is None:
+            actor_visible = _has_scope_capability(
+                auth,
+                "access.read",
+                organization_id=scope.organization_id,
+                project_id=scope.project_id,
+            )
         actor_type: Literal["SYSTEM", "USER"] = (
             "SYSTEM" if record.actor_id.startswith("system") else "USER"
         )
@@ -608,13 +701,20 @@ class AuditProjectionService:
                 principal_id=record.actor_id
                 if actor_visible and _ID.fullmatch(record.actor_id)
                 else None,
-                display_name=("已授权主体" if actor_visible else "已脱敏主体"),
+                display_name=_format_actor_display_name(
+                    record,
+                    actor_visible=actor_visible,
+                    actor_names=actor_names or {},
+                ),
             ),
             scope=scope,
             resource=AuditResourceRef(
                 type=_resource_type(record.resource_type),
                 id=_safe_identifier(record.resource_id, fallback=record.audit_id),
-                display_name="已审计资源",
+                display_name=_format_resource_display_name(
+                    record,
+                    resource_names=resource_names or {},
+                ),
             ),
             request=AuditRequestContext(
                 request_id=_safe_identifier(record.request_id, fallback=record.audit_id),
@@ -838,3 +938,101 @@ def _parse_instant(value: object) -> datetime:
     if parsed.tzinfo is None:
         raise ValueError
     return parsed.astimezone(timezone.utc)
+
+def _clamp_display_name(value: str, *, fallback: str) -> str:
+    cleaned = " ".join(value.split()).strip()
+    if not cleaned:
+        return fallback
+    return cleaned[:256]
+
+
+def _format_actor_display_name(
+    record: AuditEventRecord,
+    *,
+    actor_visible: bool,
+    actor_names: Mapping[str, str],
+) -> str:
+    if not actor_visible:
+        return "已脱敏主体"
+    if record.actor_id.startswith("system"):
+        return "系统自动任务"
+    resolved = actor_names.get(record.actor_id)
+    if resolved:
+        return _clamp_display_name(resolved, fallback="已授权主体")
+    if record.actor_id.startswith("robot"):
+        return _clamp_display_name(f"机器人 · {_short_id(record.actor_id)}", fallback="已授权主体")
+    return _clamp_display_name(record.actor_id, fallback="已授权主体")
+
+
+def _format_resource_display_name(
+    record: AuditEventRecord,
+    *,
+    resource_names: Mapping[tuple[str, str], str],
+) -> str:
+    rtype = record.resource_type.strip().lower()
+    rid = record.resource_id
+    hints = dict(record.detail_hints)
+
+    if rtype == "dashboard":
+        endpoint = hints.get("endpoint") or rid
+        if endpoint in _DASHBOARD_ENDPOINT_LABELS:
+            return _DASHBOARD_ENDPOINT_LABELS[endpoint]
+        return _clamp_display_name(f"工作台 · {endpoint}", fallback="工作台")
+
+    resolved = resource_names.get((rtype, rid))
+    if resolved:
+        return _clamp_display_name(resolved, fallback=f"{_resource_type(rtype)} · {_short_id(rid)}")
+
+    short_rid = _short_id(rid)
+    if rtype in {"dataset", "datasets"}:
+        name = hints.get("dataset_name") or hints.get("name") or hints.get("display_name")
+        label = f"数据集 · {name}" if name else f"数据集 · {short_rid}"
+    elif rtype == "dataset_version":
+        dname = hints.get("dataset_name") or hints.get("name")
+        dver = hints.get("display_version") or short_rid
+        label = f"数据集版本 · {dname} ({dver})" if dname else f"数据集版本 · {dver}"
+    elif rtype == "collection_task":
+        tname = hints.get("task_name") or hints.get("name")
+        tcode = hints.get("task_code")
+        if tname and tcode:
+            label = f"采集任务 · {tname} ({tcode})"
+        else:
+            label = f"采集任务 · {tname or tcode or short_rid}"
+    elif rtype == "annotation_revision":
+        rev = hints.get("revision")
+        label = f"标注修订 · v{rev} ({short_rid})" if rev else f"标注修订 · {short_rid}"
+    elif rtype == "annotation_revision_file":
+        fname = hints.get("file_name") or hints.get("filename") or hints.get("source_path")
+        label = f"标注文件 · {fname}" if fname else f"标注文件 · {short_rid}"
+    elif rtype in {"raw_source", "upload_batch"}:
+        bnum = hints.get("batch_number")
+        fname = hints.get("file_name") or hints.get("filename") or hints.get("source_path")
+        if bnum:
+            label = f"原始上传 · 批次 #{bnum}"
+        elif fname:
+            label = f"原始上传 · {fname}"
+        else:
+            label = f"原始上传 · {short_rid}"
+    elif rtype in {"robot", "robot_asset"}:
+        rname = hints.get("display_name") or hints.get("name") or hints.get("robot_id") or short_rid
+        label = f"机器人 · {rname}"
+    elif rtype in {"project", "organization_project"}:
+        pname = hints.get("display_name") or hints.get("name") or short_rid
+        label = f"项目 · {pname}"
+    elif rtype in _SIMPLE_RESOURCE_LABELS:
+        prefix = _SIMPLE_RESOURCE_LABELS[rtype]
+        hint_suffix = (
+            hints.get("issue_type")
+            or hints.get("robot_id")
+            or hints.get("dataset_name")
+            or hints.get("display_name")
+        )
+        label = (
+            f"{prefix} · {hint_suffix} ({short_rid})"
+            if hint_suffix
+            else f"{prefix} · {short_rid}"
+        )
+    else:
+        label = f"{_resource_type(record.resource_type)} · {short_rid}"
+
+    return _clamp_display_name(label, fallback="已审计资源")

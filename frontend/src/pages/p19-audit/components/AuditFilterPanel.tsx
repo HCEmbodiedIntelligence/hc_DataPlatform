@@ -1,18 +1,40 @@
-import { Input, Select } from 'antd';
+import { Input, Select } from "antd";
+import { useMemo } from "react";
 import {
+  auditOutcomeLabel,
+  auditRiskLabel,
   canonicalAuditEventNames,
+  describeAuditEvent,
   type CanonicalAuditEventName,
-} from '../../../features/audit/event-catalog';
-import type { AuditSearch } from '../../../features/audit/routing';
-import styles from '../styles.module.css';
+} from "../../../features/audit/event-catalog";
+import type { AuditSearch } from "../../../features/audit/routing";
+import styles from "../styles.module.css";
+
+const outcomeFilterValues = ["SUCCEEDED", "DENIED", "FAILED", "PARTIAL"] as const;
+const riskFilterValues = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
 
 export function AuditFilterPanel({
   search,
+  availableEventNames,
   onChange,
 }: Readonly<{
   search: AuditSearch;
+  availableEventNames?: readonly string[];
   onChange: (patch: Partial<AuditSearch>) => void;
 }>) {
+  const eventOptions = useMemo(() => {
+    const names = availableEventNames?.length
+      ? [...new Set([...availableEventNames, ...canonicalAuditEventNames])]
+      : canonicalAuditEventNames;
+    return [
+      { label: "全部事件", value: "" },
+      ...names.map((name) => ({
+        label: `${describeAuditEvent(name).label} (${name})`,
+        value: name,
+      })),
+    ];
+  }, [availableEventNames]);
+
   return (
     <form
       className={styles.filterForm}
@@ -26,7 +48,8 @@ export function AuditFilterPanel({
           value={search.from.slice(0, 16)}
           onChange={(event) => {
             const value = new Date(event.target.value);
-            if (Number.isFinite(value.getTime())) onChange({ from: value.toISOString() });
+            if (Number.isFinite(value.getTime()))
+              onChange({ from: value.toISOString() });
           }}
         />
       </label>
@@ -37,81 +60,116 @@ export function AuditFilterPanel({
           value={search.to.slice(0, 16)}
           onChange={(event) => {
             const value = new Date(event.target.value);
-            if (Number.isFinite(value.getTime())) onChange({ to: value.toISOString() });
+            if (Number.isFinite(value.getTime()))
+              onChange({ to: value.toISOString() });
           }}
         />
       </label>
       <label className={styles.filterField}>
-        <span>事件名</span>
+        <span>事件类型</span>
         <Select
-          value={search.eventName[0] ?? ''}
-          options={[
-            { label: '全部事件', value: '' },
-            ...canonicalAuditEventNames.map((name) => ({ label: name, value: name })),
-          ]}
-          onChange={(eventName) => onChange({
-            eventName: eventName ? [eventName as CanonicalAuditEventName] : [],
-          })}
+          showSearch
+          allowClear
+          optionFilterProp="label"
+          value={search.eventName[0] ?? ""}
+          options={eventOptions}
+          onChange={(eventName) =>
+            onChange({
+              eventName: eventName
+                ? [eventName as CanonicalAuditEventName]
+                : [],
+            })
+          }
         />
       </label>
       <label className={styles.filterField}>
-        <span>Actor</span>
+        <span>操作人 ID</span>
         <Input
-          value={search.actorId[0] ?? ''}
-          onChange={(event) => onChange({ actorId: event.target.value ? [event.target.value] : [] })}
+          placeholder="输入操作人 ID"
+          value={search.actorId[0] ?? ""}
+          onChange={(event) =>
+            onChange({
+              actorId: event.target.value ? [event.target.value] : [],
+            })
+          }
         />
       </label>
       <label className={styles.filterField}>
         <span>目标类型</span>
         <Input
-          value={search.resourceType[0] ?? ''}
-          onChange={(event) => onChange({
-            resourceType: event.target.value ? [event.target.value.toUpperCase()] : [],
-          })}
+          placeholder="如 DATASET"
+          value={search.resourceType[0] ?? ""}
+          onChange={(event) =>
+            onChange({
+              resourceType: event.target.value
+                ? [event.target.value.toUpperCase()]
+                : [],
+            })
+          }
         />
       </label>
       <label className={styles.filterField}>
         <span>目标 ID</span>
         <Input
-          value={search.resourceId ?? ''}
-          onChange={(event) => onChange(
-            event.target.value ? { resourceId: event.target.value } : { resourceId: undefined },
-          )}
+          value={search.resourceId ?? ""}
+          onChange={(event) =>
+            onChange(
+              event.target.value
+                ? { resourceId: event.target.value }
+                : { resourceId: undefined },
+            )
+          }
         />
       </label>
       <label className={styles.filterField}>
         <span>结果</span>
         <Select
-          value={search.result[0] ?? ''}
-          options={['', 'SUCCEEDED', 'DENIED', 'FAILED', 'PARTIAL'].map((value) => ({
-            label: value || '全部结果',
-            value,
-          }))}
-          onChange={(result) => onChange({
-            result: result ? [result as AuditSearch['result'][number]] : [],
-          })}
+          value={search.result[0] ?? ""}
+          options={[
+            { label: "全部结果", value: "" },
+            ...outcomeFilterValues.map((value) => ({
+              label: auditOutcomeLabel(value),
+              value,
+            })),
+          ]}
+          onChange={(result) =>
+            onChange({
+              result: result ? [result as AuditSearch["result"][number]] : [],
+            })
+          }
         />
       </label>
       <label className={styles.filterField}>
         <span>风险</span>
         <Select
-          value={search.riskLevel[0] ?? ''}
-          options={['', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((value) => ({
-            label: value || '全部风险',
-            value,
-          }))}
-          onChange={(riskLevel) => onChange({
-            riskLevel: riskLevel ? [riskLevel as AuditSearch['riskLevel'][number]] : [],
-          })}
+          value={search.riskLevel[0] ?? ""}
+          options={[
+            { label: "全部风险", value: "" },
+            ...riskFilterValues.map((value) => ({
+              label: auditRiskLabel(value),
+              value,
+            })),
+          ]}
+          onChange={(riskLevel) =>
+            onChange({
+              riskLevel: riskLevel
+                ? [riskLevel as AuditSearch["riskLevel"][number]]
+                : [],
+            })
+          }
         />
       </label>
       <label className={styles.filterField}>
         <span>请求 ID</span>
         <Input
-          value={search.requestId ?? ''}
-          onChange={(event) => onChange(
-            event.target.value ? { requestId: event.target.value } : { requestId: undefined },
-          )}
+          value={search.requestId ?? ""}
+          onChange={(event) =>
+            onChange(
+              event.target.value
+                ? { requestId: event.target.value }
+                : { requestId: undefined },
+            )
+          }
         />
       </label>
     </form>

@@ -20,6 +20,7 @@ import {
   useRetryAuditExport,
   useUpdateAuditRetentionPolicy,
 } from "../../../features/audit/api/queries";
+import { formatAuditTime } from "../../../features/audit/event-catalog";
 import type { AuditScope } from "../../../features/audit/types";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { PageState, StatusTag } from "../../../shared/ui";
@@ -158,7 +159,21 @@ export function AuditGovernancePanel({
             </label>
           </div>
           <div className={styles.governanceActions}>
-            <span>更新于 {policy.data.updatedAt}</span>
+            <span>
+              {policy.data.updatedAt.startsWith("1970-01-01") ? (
+                "默认留存策略（尚未自定义修改）"
+              ) : (
+                <>
+                  更新于{" "}
+                  <time
+                    dateTime={policy.data.updatedAt}
+                    title={policy.data.updatedAt}
+                  >
+                    {formatAuditTime(policy.data.updatedAt)}
+                  </time>
+                </>
+              )}
+            </span>
             {canManage ? (
               <Button
                 size="small"
@@ -192,8 +207,9 @@ export function AuditGovernancePanel({
                 <li key={hold.holdId}>
                   <div>
                     <strong>{hold.reason}</strong>
-                    <span>
-                      {hold.occurredFrom} → {hold.occurredTo}
+                    <span title={`${hold.occurredFrom} → ${hold.occurredTo}`}>
+                      {formatAuditTime(hold.occurredFrom)} →{" "}
+                      {formatAuditTime(hold.occurredTo)}
                     </span>
                   </div>
                   {canManage ? (

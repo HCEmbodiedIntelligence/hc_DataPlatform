@@ -15,6 +15,7 @@ import type {
 import { PageState, StatusTag } from "../../shared/ui";
 import {
   formatInstant,
+  formatPreflightReason,
   preflightLabels,
   releaseTone,
   roleLabels,
@@ -142,12 +143,19 @@ export function ReleaseGateRail({
         <StatusTag
           known
           label={
-            preflight.status === "READY" ? "允许进入升级窗口" : "升级被阻断"
+            preflight.status === "READY"
+              ? "允许进入升级窗口"
+              : "集群自动升级未就绪"
           }
           status={preflight.status}
-          tone={preflight.status === "READY" ? "success" : "danger"}
+          tone={preflight.status === "READY" ? "success" : "warning"}
         />
       </div>
+      <p style={{ margin: "0 0 14px", color: "#525d73", fontSize: 13 }}>
+        {preflight.status === "READY"
+          ? "面向 K8s/Helm 集群自动化滚动升级的前置检查已全部通过。"
+          : "此门禁仅控制 K8s/Helm 集群自动化滚动升级；在单机或 PAI-DSW 运行模式下部分检查未就绪，不影响日常数据接入、标注、导出及平台业务运行。"}
+      </p>
       <ol className={styles.gateRail}>
         {preflight.checks.map((check, index) => (
           <li
@@ -167,7 +175,9 @@ export function ReleaseGateRail({
             </span>
             <span className={styles.stepCopy}>
               <strong>{preflightLabels[check.code]}</strong>
-              <small>{check.reason_code.replaceAll("_", " ")}</small>
+              <small title={check.reason_code}>
+                {formatPreflightReason(check.reason_code)}
+              </small>
             </span>
           </li>
         ))}

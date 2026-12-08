@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from threading import RLock
-from typing import Any
+
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
 from hc_data_platform.platform_ops.object_store_config import (
@@ -108,6 +108,12 @@ class ScopedBotoClient:
     def __init__(self, directory, kind):
         self.directory = directory
         self.kind = kind
+
+    def unwrap_client(self):
+        return self.directory.resolve(self.kind)[0]
+
+    def current_settings(self):
+        return self.directory.resolve(self.kind)[1]
 
     def __getattr__(self, name):
         if name.startswith("_"):

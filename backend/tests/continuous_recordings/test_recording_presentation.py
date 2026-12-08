@@ -193,3 +193,11 @@ def test_service_list_filters_paginates_and_preserves_default_contract() -> None
     )
     assert filtered.total == 1
     assert [item.recording_id for item in filtered.items] == ["rec-second"]
+
+
+
+def test_current_episode_qc_uses_stored_rechecked_report_id_without_report_document() -> None:
+    from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
+
+    assert "report.rechecked_report_id=p.qc_report_id" in CURRENT_EPISODE_QC
+    assert "report_document" not in CURRENT_EPISODE_QC

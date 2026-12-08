@@ -5,8 +5,38 @@ from __future__ import annotations
 import hashlib
 import re
 import time
+from dataclasses import dataclass, field
+from threading import RLock
 
 from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
+
+
+@dataclass
+class _SharedAliasEntry:
+    known: dict[str, str] = field(default_factory=dict)
+    all_loaded_at: float | None = None
+    ordered_forward: tuple[tuple[str, str], ...] | None = None
+    ordered_reverse: tuple[tuple[str, str], ...] | None = None
+
+
+_SHARED_ALIAS_LOCK = RLock()
+_SHARED_ALIAS_CACHE: dict[tuple[str, str, str], _SharedAliasEntry] = {}
+
+
+def clear_prefix_alias_cache() -> None:
+    """Clear process-wide shared OSS prefix alias caches (intended for test isolation)."""
+    with _SHARED_ALIAS_LOCK:
+        _SHARED_ALIAS_CACHE.clear()
+
+
+def _shared_entry(dsn: str, bucket: str, root_prefix: str) -> _SharedAliasEntry:
+    key = (dsn, bucket, root_prefix)
+    with _SHARED_ALIAS_LOCK:
+        entry = _SHARED_ALIAS_CACHE.get(key)
+        if entry is None:
+            entry = _SharedAliasEntry()
+            _SHARED_ALIAS_CACHE[key] = entry
+        return entry
 
 
 def compact_alias(key: str) -> tuple[str, str] | None:
@@ -66,11 +96,31 @@ class PostgresOssPrefixAliases:
     ):
         self.dsn = normalize_postgres_dsn(dsn)
         self.bucket, self.root_prefix = bucket, root_prefix.rstrip("/")
-        self._known = {}
         self._cache_ttl_seconds = cache_ttl_seconds
-        self._all_loaded_at = None
+        entry = _shared_entry(self.dsn, self.bucket, self.root_prefix)
+        with _SHARED_ALIAS_LOCK:
+            self._known = entry.known
+            self._all_loaded_at = entry.all_loaded_at
         self._ordered_forward = None
         self._ordered_reverse = None
+
+    def _entry(self) -> _SharedAliasEntry | None:
+        if (
+            type(self).all is PostgresOssPrefixAliases.all
+            and hasattr(self, "dsn")
+            and hasattr(self, "bucket")
+            and hasattr(self, "root_prefix")
+        ):
+            return _shared_entry(self.dsn, self.bucket, self.root_prefix)
+        return None
+
+    def _current_known(self) -> dict[str, str]:
+        entry = self._entry()
+        if entry is None:
+            return getattr(self, "_known", {})
+        with _SHARED_ALIAS_LOCK:
+            self._known = entry.known
+            return entry.known
 
     def _connect(self):
         return pooled_psycopg_connect(self.dsn)
@@ -78,8 +128,25 @@ class PostgresOssPrefixAliases:
     def _invalidate_order_cache(self) -> None:
         self._ordered_forward = None
         self._ordered_reverse = None
+        entry = self._entry()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                entry.ordered_forward = None
+                entry.ordered_reverse = None
 
     def _replace_with_cache(self, key: str, aliases, *, reverse: bool = False) -> str:
+        entry = self._entry()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                if aliases is entry.known:
+                    attr = "ordered_reverse" if reverse else "ordered_forward"
+                    ordered = getattr(entry, attr)
+                    if ordered is None:
+                        ordered = tuple(
+                            sorted(aliases.items(), key=lambda p: -len(p[1 if reverse else 0]))
+                        )
+                        setattr(entry, attr, ordered)
+                    return replace_prefix(key, aliases, reverse=reverse, ordered=ordered)
         known = getattr(self, "_known", None)
         if aliases is not known:
             return replace_prefix(key, aliases, reverse=reverse)
@@ -103,15 +170,34 @@ class PostgresOssPrefixAliases:
             )
             found = dict(cursor.fetchall())
         if found:
-            self._known.update(found)
-            self._invalidate_order_cache()
+            entry = self._entry()
+            if entry is not None:
+                with _SHARED_ALIAS_LOCK:
+                    entry.known = {**entry.known, **found}
+                    entry.ordered_forward = None
+                    entry.ordered_reverse = None
+                    self._known = entry.known
+            else:
+                self._known.update(found)
+                self._invalidate_order_cache()
         return found
 
     def all(self):
         ttl = getattr(self, "_cache_ttl_seconds", 30.0)
-        loaded_at = getattr(self, "_all_loaded_at", None)
-        if loaded_at is not None and (time.monotonic() - loaded_at) < ttl:
-            return self._known
+        entry = self._entry()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                if (
+                    entry.all_loaded_at is not None
+                    and (time.monotonic() - entry.all_loaded_at) < ttl
+                ):
+                    self._known = entry.known
+                    self._all_loaded_at = entry.all_loaded_at
+                    return entry.known
+        else:
+            loaded_at = getattr(self, "_all_loaded_at", None)
+            if loaded_at is not None and (time.monotonic() - loaded_at) < ttl:
+                return self._known
         with self._connect() as connection, connection.cursor() as cursor:
             cursor.execute(
                 """SELECT logical_prefix,physical_prefix
@@ -119,10 +205,21 @@ class PostgresOssPrefixAliases:
                 WHERE bucket=%s AND root_prefix=%s""",
                 (self.bucket, self.root_prefix),
             )
-            self._known = dict(cursor.fetchall())
-            self._all_loaded_at = time.monotonic()
-            self._invalidate_order_cache()
-            return self._known
+            fresh = dict(cursor.fetchall())
+        now_mono = time.monotonic()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                entry.known = fresh
+                entry.all_loaded_at = now_mono
+                entry.ordered_forward = None
+                entry.ordered_reverse = None
+                self._known = entry.known
+                self._all_loaded_at = now_mono
+                return entry.known
+        self._known = fresh
+        self._all_loaded_at = now_mono
+        self._invalidate_order_cache()
+        return self._known
 
     def register(self, logical, physical):
         # A distinct logical owner can never overwrite another owner's short prefix.
@@ -140,14 +237,22 @@ class PostgresOssPrefixAliases:
             )
             if cursor.fetchone()[0] != physical:
                 raise ValueError("OSS prefix alias conflicts with existing location")
-        self._known[logical] = physical
-        self._invalidate_order_cache()
+        entry = self._entry()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                entry.known = {**entry.known, logical: physical}
+                entry.ordered_forward = None
+                entry.ordered_reverse = None
+                self._known = entry.known
+        else:
+            self._known[logical] = physical
+            self._invalidate_order_cache()
 
     def physical(self, key, *, create=False):
         from .oss_readable import MARKER, asset_subfolder, readable_prefixes, scoped_group
 
         prefixes = readable_prefixes(key)
-        known = self._known
+        known = self._current_known()
         if prefixes and MARKER in known and prefixes[-1] in known:
             return known[prefixes[-1]] + key[len(prefixes[-1]):]
         result = self._replace_with_cache(key, known)
@@ -156,20 +261,18 @@ class PostgresOssPrefixAliases:
         if type(self).all is PostgresOssPrefixAliases.all and hasattr(self, "dsn"):
             candidates = [MARKER, *prefixes, *_candidate_logical_prefixes(key)]
             self._lookup_logical(candidates)
-            known = self._known
+            known = self._current_known()
             if prefixes and MARKER in known:
                 if create:
                     group = prefixes[0]
                     if group not in known:
-                        known[group] = self._register_readable(
-                            group, scoped_group(self.dsn, group)
-                        )
-                        self._invalidate_order_cache()
+                        self._register_readable(group, scoped_group(self.dsn, group))
+                        known = self._current_known()
                     if len(prefixes) == 2 and prefixes[1] not in known:
                         child = prefixes[1]
                         path = asset_subfolder(known[group], child, key)
-                        known[child] = self._register_readable(child, path)
-                        self._invalidate_order_cache()
+                        self._register_readable(child, path)
+                        known = self._current_known()
                 return self._replace_with_cache(key, known)
             result = self._replace_with_cache(key, known)
             if result != key or not create:
@@ -203,7 +306,7 @@ class PostgresOssPrefixAliases:
     def _register_readable(self, logical, physical):
         # First committed label owns the directory, even if metadata changes later.
         with self._connect() as db:
-            args = (self.bucket,self.root_prefix,logical)
+            args = (self.bucket, self.root_prefix, logical)
             db.execute(
                 """INSERT INTO platform.object_store_prefix_aliases
                 (bucket,root_prefix,logical_prefix,physical_prefix) VALUES (%s,%s,%s,%s)
@@ -215,8 +318,16 @@ class PostgresOssPrefixAliases:
                 WHERE bucket=%s AND root_prefix=%s AND logical_prefix=%s""",
                 args,
             ).fetchone()[0]
-        self._known[logical] = resolved
-        self._invalidate_order_cache()
+        entry = self._entry()
+        if entry is not None:
+            with _SHARED_ALIAS_LOCK:
+                entry.known = {**entry.known, logical: resolved}
+                entry.ordered_forward = None
+                entry.ordered_reverse = None
+                self._known = entry.known
+        else:
+            self._known[logical] = resolved
+            self._invalidate_order_cache()
         return resolved
 
     def logical(self, key, aliases=None):

@@ -1,4 +1,4 @@
-import { Button } from "antd";
+import { Alert, Button, Checkbox } from "antd";
 import { RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   useCallback,
@@ -17,6 +17,7 @@ import {
   useAuditFacets,
   useAuditIntegrity,
 } from "../../features/audit/api/queries";
+import { describeAuditEvent, formatAuditTime } from "../../features/audit/event-catalog";
 import { resolveAuditFieldVisibility } from "../../features/audit/field-visibility";
 import {
   patchAuditSearch,
@@ -170,6 +171,7 @@ export function AuditPage() {
   const desktopInspector = useDesktopInspector();
   const queryClient = useQueryClient();
   const inspectorTriggerId = useRef<string | null>(null);
+  const [hideReadViews, setHideReadViews] = useState(true);
   const [params, setParams] = useSearchParams();
   const parsedSearch = useMemo(() => auditQueryCodec.parse(params), [params]);
   const previousScopeKey = useRef(scopeKey);
@@ -263,16 +265,54 @@ export function AuditPage() {
         ? "ready"
         : "unknown";
   const resolvedEventsState = eventsState(events, hasFilters(search));
+  const rawItems = events.data?.items ?? [];
+  const hasEventFilter = search.eventName.length > 0;
+  const effectiveHideReadViews = hideReadViews && !hasEventFilter;
+  const readViewCount = rawItems.filter(
+    (item) => describeAuditEvent(item.eventName).isReadView,
+  ).length;
+  const visibleEvents = effectiveHideReadViews
+    ? rawItems.filter((item) => !describeAuditEvent(item.eventName).isReadView)
+    : rawItems;
+
   const eventTable = events.data ? (
     <div className={styles.contentStack}>
-      {events.data.hasUnknownEnum ? (
-        <PageState state="unknown" label="审计事件未知枚举" />
-      ) : null}
-      <AuditEventTable
-        events={events.data.items}
-        selectedEventId={search.eventId}
-        onOpen={openInspector}
-      />
+      <div className={styles.tableToolbar}>
+        <Checkbox
+          checked={effectiveHideReadViews}
+          disabled={hasEventFilter}
+          onChange={(event) => setHideReadViews(event.target.checked)}
+        >
+          仅看关键业务操作（隐藏高频浏览）
+        </Checkbox>
+        <span className={styles.tableToolbarMeta}>
+          当前页 {rawItems.length} 条 · 显示 {visibleEvents.length} 条
+          {effectiveHideReadViews && readViewCount > 0
+            ? `（已隐藏 ${readViewCount} 条高频浏览记录）`
+            : hasEventFilter
+              ? "（已按选定事件显示）"
+              : ""}
+        </span>
+      </div>
+      {effectiveHideReadViews && rawItems.length > 0 && visibleEvents.length === 0 ? (
+        <Alert
+          type="info"
+          showIcon
+          title={`当前分页全部 ${rawItems.length} 条均为高频浏览或查询记录`}
+          description="可取消勾选“仅看关键业务操作”，或在上方按事件类型筛选指定业务动作。"
+          action={
+            <Button size="small" onClick={() => setHideReadViews(false)}>
+              显示全部记录
+            </Button>
+          }
+        />
+      ) : (
+        <AuditEventTable
+          events={visibleEvents}
+          selectedEventId={search.eventId}
+          onOpen={openInspector}
+        />
+      )}
     </div>
   ) : null;
   const listContent = renderRegion(
@@ -312,10 +352,11 @@ export function AuditPage() {
     />
   ) : (
     <div className={styles.contentStack}>
-      {facets.data?.hasUnknownEventName ? (
-        <PageState state="unknown" label="审计 Facet 未登记事件" />
-      ) : null}
-      <AuditFilterPanel search={search} onChange={change} />
+      <AuditFilterPanel
+        search={search}
+        availableEventNames={facets.data?.eventNames}
+        onChange={change}
+      />
     </div>
   );
 
@@ -359,8 +400,11 @@ export function AuditPage() {
             <>
               {" "}
               · 截至{" "}
-              <time dateTime={integrity.data.verifiedThrough}>
-                {integrity.data.verifiedThrough}
+              <time
+                dateTime={integrity.data.verifiedThrough}
+                title={integrity.data.verifiedThrough}
+              >
+                {formatAuditTime(integrity.data.verifiedThrough)}
               </time>
             </>
           ) : null}

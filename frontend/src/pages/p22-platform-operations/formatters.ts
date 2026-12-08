@@ -155,3 +155,26 @@ export function releaseTone(
     return "warning";
   return "info";
 }
+
+export const preflightReasonLabels: Readonly<Record<string, string>> = {
+  RELEASE_IDENTITY_VERIFIED: "版本清单与镜像签名已校验",
+  RELEASE_IDENTITY_UNVERIFIED: "未检测到发布清单（单机 / DSW 运行模式正常现象）",
+  REQUIRED_ROLES_CONVERGED: "核心角色进程已收敛至同一版本",
+  REQUIRED_ROLES_NOT_CONVERGED: "集群角色心跳未齐（单机 / DSW 不要求多节点）",
+  ACTIVE_NODES_READY: "在线服务节点均就绪",
+  ACTIVE_NODES_NOT_READY: "部分实例未就绪或心跳过期",
+  CONFIG_REVISION_CONVERGED: "运行时配置修订已同步一致",
+  CONFIG_REVISION_DIVERGED: "部分节点配置修订尚未同步",
+  CURRENT_RELEASE_BACKUP_VERIFIED: "当前版本已完成校验备份",
+  CURRENT_RELEASE_BACKUP_MISSING: "暂无当前版本自动集群备份（单机仅影响自动升级）",
+  CURRENT_RELEASE_RESTORE_VERIFIED: "当前版本已通过恢复演练验证",
+  CURRENT_RELEASE_RESTORE_EVIDENCE_MISSING: "暂无当前版本自动恢复演练凭证（单机可忽略）",
+  CENTRAL_LOG_SEARCH_CONFIGURED: "集中日志检索已接入",
+  CENTRAL_LOG_SEARCH_UNAVAILABLE: "未接入集中日志索引（单机仍可查看本地日志）",
+};
+
+export function formatPreflightReason(reasonCode: string): string {
+  return (
+    preflightReasonLabels[reasonCode] ?? reasonCode.replaceAll("_", " ")
+  );
+}

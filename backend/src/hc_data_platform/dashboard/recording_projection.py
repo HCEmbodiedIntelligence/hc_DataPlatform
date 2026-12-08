@@ -120,23 +120,79 @@ def read_preparation_problems(
 
 
 def read_recording_findings(cursor, organization_id, project_id, region_code, task_id=None):
+    projected_doc = """
+        jsonb_build_object(
+          'quality_report',
+          jsonb_build_object(
+            'findings',
+            CASE
+              WHEN jsonb_typeof({findings}) = 'array' THEN {findings}
+              ELSE '[]'::jsonb
+            END
+          ),
+          'finding_codes',
+          CASE
+            WHEN jsonb_typeof({codes}) = 'array' THEN {codes}
+            ELSE '[]'::jsonb
+          END
+        )
+    """.strip()
+    ep_doc = projected_doc.format(
+        findings="COALESCE(qr.findings_summary, q_orig.findings_summary)",
+        codes="COALESCE(qr.finding_codes, q_orig.finding_codes)",
+    )
+    rec_doc = projected_doc.format(
+        findings="q.findings_summary",
+        codes="q.finding_codes",
+    )
     cursor.execute(
-        """
-        SELECT p.recording_id, q.report_document
-        FROM ingest.recording_episode_processing p
-        JOIN ingest.continuous_recordings r
-          ON (r.organization_id,r.project_id,r.region_code,r.recording_id)=
-             (p.organization_id,p.project_id,p.region_code,p.recording_id)
-        JOIN """ + CURRENT_EPISODE_QC + """ q ON TRUE
-        WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
-          AND (%s::text IS NULL OR r.collection_task_id=%s)
-          AND (p.status='QC_FAILED' OR (p.status='READY' AND q.status='REJECT'))
+        f"""
+        WITH candidate_p AS (
+          SELECT p.organization_id, p.project_id, p.region_code,
+                 p.recording_id, p.episode_id, p.status, p.qc_report_id
+          FROM ingest.recording_episode_processing p
+          JOIN ingest.continuous_recordings r
+            ON (r.organization_id, r.project_id, r.region_code, r.recording_id) =
+               (p.organization_id, p.project_id, p.region_code, p.recording_id)
+          WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
+            AND (%s::text IS NULL OR r.collection_task_id=%s)
+            AND p.status IN ('QC_FAILED', 'READY')
+            AND p.qc_report_id IS NOT NULL
+        ), qc_rechecked AS (
+          SELECT DISTINCT ON (cp.recording_id, cp.episode_id, cp.qc_report_id)
+                 cp.recording_id, cp.episode_id, cp.qc_report_id,
+                 report.status, report.findings_summary, report.finding_codes
+          FROM candidate_p cp
+          JOIN ingest.recording_episode_qc_reports report
+            ON (report.organization_id, report.project_id, report.region_code,
+                report.recording_id, report.episode_id) =
+               (cp.organization_id, cp.project_id, cp.region_code,
+                cp.recording_id, cp.episode_id)
+          WHERE report.rechecked_report_id = cp.qc_report_id
+          ORDER BY cp.recording_id, cp.episode_id, cp.qc_report_id,
+                   report.created_at DESC, report.report_id DESC
+        )
+        SELECT cp.recording_id,
+               {ep_doc}
+        FROM candidate_p cp
+        LEFT JOIN qc_rechecked qr
+          ON qr.recording_id=cp.recording_id AND qr.episode_id=cp.episode_id
+         AND qr.qc_report_id=cp.qc_report_id
+        LEFT JOIN ingest.recording_episode_qc_reports q_orig
+          ON (q_orig.organization_id, q_orig.project_id, q_orig.region_code,
+              q_orig.recording_id, q_orig.episode_id, q_orig.report_id) =
+             (cp.organization_id, cp.project_id, cp.region_code,
+              cp.recording_id, cp.episode_id, cp.qc_report_id)
+        WHERE COALESCE(qr.status, q_orig.status) IS NOT NULL
+          AND (cp.status='QC_FAILED' OR COALESCE(qr.status, q_orig.status)='REJECT')
         UNION ALL
-        SELECT r.recording_id, q.report_document
-        FROM ingest.continuous_recordings r JOIN ingest.recording_quality_reports q
-          ON (q.organization_id,q.project_id,q.region_code,q.recording_id,q.report_id)=
-             (r.organization_id,r.project_id,r.region_code,r.recording_id,
-              r.recording_document->'quality_summary'->>'report_id')
+        SELECT r.recording_id,
+               {rec_doc}
+        FROM ingest.continuous_recordings r
+        JOIN ingest.recording_quality_reports q
+          ON (q.organization_id, q.project_id, q.region_code, q.recording_id, q.report_id) =
+             (r.organization_id, r.project_id, r.region_code, r.recording_id,
+              r.quality_report_id)
         WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
           AND (%s::text IS NULL OR r.collection_task_id=%s)
           AND r.status='QC_FAILED'

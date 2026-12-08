@@ -81,7 +81,7 @@ def iter_oss_objects(bucket, prefix, physical_prefixes=()):
             parts = min(6, max(1, len(hints) // 512))
             cuts = [hints[len(hints) * i // parts] for i in range(1, parts)]
             jobs[directory] = [pool.submit(list_interval, directory, lo, hi)
-                               for lo, hi in zip(["", *cuts], [*cuts, ""])]
+                               for lo, hi in zip(["", *cuts], [*cuts, ""], strict=True)]
         for child in children:
             if not child.is_prefix():
                 yield child
@@ -105,7 +105,9 @@ def _cloud_objects(remote, bucket, overflow):
         if overflow and item.key.startswith(overflow):
             overflow_sizes[item.key[len(overflow):]] = item.size
         key = logical_name(item.key[len(remote.key_prefix):], reverse)
-        obj = ProviderInventoryObject(key, item.size, datetime.fromtimestamp(item.last_modified, timezone.utc))
+        obj = ProviderInventoryObject(
+            key, item.size, datetime.fromtimestamp(item.last_modified, timezone.utc)
+        )
         cloud.append(obj)
         if bucket is None or not bucket.local_key(key):
             accessible.append(obj)
@@ -136,6 +138,7 @@ def _cache_objects(bucket, overflow):
 
 
 def oss_usage_objects(client, *, overflow_uri=None):
+    client = client.unwrap_client() if hasattr(client, "unwrap_client") else client
     bucket = client._bucket
     if not isinstance(bucket, CacheRoutingBucket):
         accessible, cloud, _ = _cloud_objects(bucket, None, None)

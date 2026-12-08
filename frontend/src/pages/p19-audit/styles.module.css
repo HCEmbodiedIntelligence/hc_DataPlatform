@@ -482,3 +482,31 @@
     border-inline-start: 0;
   }
 }
+
+.occurredAt {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.eventCode {
+  color: var(--hc-color-text-muted, #64736f);
+  font-size: 0.72rem;
+}
+
+.tableToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hc-color-border, #d7e2df);
+  border-radius: var(--hc-radius-sm, 4px);
+  background: var(--hc-color-surface, #fff);
+  font-size: 0.8125rem;
+}
+
+.tableToolbarMeta {
+  color: var(--hc-color-text-muted, #64736f);
+  font-size: 0.75rem;
+}

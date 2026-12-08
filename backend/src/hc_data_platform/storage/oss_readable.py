@@ -159,7 +159,9 @@ def describe_group(db, group, hint=None):
         task,filename,rec = row or (hint.get("collection_task_id"),hint.get("filename"),hint.get("recording_id"))
         folders = [recording_label(filename,rec,hint.get("capture_started_at")), "解析批次-"+tag]
     elif kind == "annotation-files":
-        row = db.execute("SELECT dataset_id,rollout_id FROM annotation.annotation_tasks WHERE task_id::text=%s LIMIT 1",
+        row = db.execute(
+            "SELECT dataset_id,rollout_id FROM annotation.annotation_tasks "
+            "WHERE task_id=%s LIMIT 1",
                          (p[-1],)).fetchone()
         dataset,rollout = row or (hint.get("dataset_id"),hint.get("rollout_id"))
         recording,segment = recording_details(db,rollout)

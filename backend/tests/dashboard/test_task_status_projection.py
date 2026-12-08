@@ -631,7 +631,59 @@ def test_recording_queries_push_collection_task_id_filter_when_selected() -> Non
     rf_sql, rf_params = executed[1]
     assert rf_sql.count("r.collection_task_id=%s") == 2
     assert "JOIN ingest.continuous_recordings r" in rf_sql
+    assert "p.status IN ('QC_FAILED', 'READY')" in rf_sql
+    assert "jsonb_build_object" in rf_sql
+    assert "findings_summary" in rf_sql
+    assert "r.quality_report_id" in rf_sql
+    assert "rechecked_report_id" in rf_sql
+    assert "report_document" not in rf_sql
+    assert "recording_document" not in rf_sql
     assert rf_params == ("org-a", "project-a", "cn-east", "task-9", "task-9") * 2
+
+
+def test_read_recording_findings_decodes_projected_json_object() -> None:
+    from hc_data_platform.dashboard.recording_projection import read_recording_findings
+
+    class _Cursor:
+        def execute(self, _query: str, _params: tuple[object, ...] = ()) -> None:
+            return None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return [
+                (
+                    "rec-1",
+                    {
+                        "quality_report": {
+                            "findings": [
+                                {
+                                    "code": "CONSECUTIVE_FRAMES_MISSING",
+                                    "severity": "ERROR",
+                                    "message": "missing frames",
+                                    "topic": "/camera/front",
+                                    "start_ns": 10,
+                                    "end_ns": 20,
+                                    "observed": 5,
+                                    "threshold": 2,
+                                },
+                                {
+                                    "code": "INFO_ONLY",
+                                    "severity": "INFO",
+                                    "message": "ignored",
+                                },
+                            ]
+                        },
+                        "finding_codes": ["CONSECUTIVE_FRAMES_MISSING", "QUALITY_RISK"],
+                    },
+                )
+            ]
+
+    findings = read_recording_findings(_Cursor(), "org-a", "project-a", "cn-east")
+    assert list(findings) == ["rec-1"]
+    assert [item.code for item in findings["rec-1"]] == [
+        "CONSECUTIVE_FRAMES_MISSING",
+        "QUALITY_RISK",
+    ]
+    assert findings["rec-1"][1].message == "自动检查存在风险项"
 
 
 def test_postgres_task_status_projection_reuses_connection_caches_ttl_and_audits(
@@ -725,6 +777,23 @@ def test_postgres_task_status_projection_reuses_connection_caches_ttl_and_audits
         lambda *_args, **_kwargs: {},
     )
 
+    monkeypatch.setattr(
+        "hc_data_platform.collection_tasks.captures.read_captures",
+        lambda *_args, **_kwargs: (),
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_preparation_problems",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_findings",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_workflows",
+        lambda *_args, **_kwargs: {},
+    )
+
     repo = dashboard_pg.PostgresDashboardRepository(
         factory,
         task_status_cache_ttl_seconds=10.0,
@@ -784,3 +853,143 @@ def test_postgres_task_status_projection_reuses_connection_caches_ttl_and_audits
         assert connect_calls == 6
     finally:
         reset_request_context(token)
+
+
+
+def test_postgres_task_status_timeout_override_and_cold_cache_singleflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.dashboard import postgres as dashboard_pg
+    from hc_data_platform.dashboard.repository import DashboardScope
+
+    connect_calls = 0
+    timeouts_seen: list[tuple[object, ...]] = []
+    entered_query = threading.Event()
+    release_query = threading.Event()
+    should_fail = [True]
+
+    class _Cursor:
+        description: list[tuple[str]] | None = None
+
+        def __init__(self) -> None:
+            self._rows: list[tuple[object, ...]] = []
+
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            if "set_config('statement_timeout'" in query:
+                timeouts_seen.append(params)
+                self._rows = []
+                return
+            if "confirmed_duration_seconds" in query:
+                entered_query.set()
+                assert release_query.wait(timeout=5.0)
+                if should_fail[0]:
+                    raise RuntimeError("boom during cold load")
+                self.description = [
+                    ("task_id",),
+                    ("task_code",),
+                    ("name",),
+                    ("lifecycle",),
+                    ("target_package_count",),
+                    ("target_duration_seconds",),
+                    ("registered_count",),
+                    ("received_count",),
+                    ("device_captured_count",),
+                    ("device_saved_count",),
+                    ("confirmed_duration_seconds",),
+                ]
+                self._rows = [
+                    ("task-a", "00000001", "Task A", "ACTIVE", 1, None, 0, 0, 0, 0, 0.0)
+                ]
+                return
+            self.description = []
+            self._rows = []
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
+
+        def close(self) -> None:
+            return None
+
+    class _Conn:
+        def cursor(self) -> _Cursor:
+            return _Cursor()
+
+        def close(self) -> None:
+            return None
+
+    def factory() -> _Conn:
+        nonlocal connect_calls
+        connect_calls += 1
+        return _Conn()
+
+    with pytest.raises(ValueError, match="between 100 and 60000"):
+        dashboard_pg.PostgresDashboardRepository(
+            factory, task_status_statement_timeout_ms=50
+        )
+
+    repo = dashboard_pg.PostgresDashboardRepository(
+        factory,
+        statement_timeout_ms=1500,
+        task_status_cache_ttl_seconds=10.0,
+    )
+    actor_a = auth()
+    scope = DashboardScope("operator-a", "project-a", "cn-east")
+
+    def call_projection(results: list[object], idx: int) -> None:
+        token = bind_request_context(
+            RequestContext(
+                organization_id="org-a",
+                project_id="project-a",
+                region_code="cn-east",
+                subject_id="operator-a",
+            )
+        )
+        try:
+            results[idx] = repo.task_status_projection(auth=actor_a, scope=scope)
+        except BaseException as exc:  # noqa: BLE001
+            results[idx] = exc
+        finally:
+            reset_request_context(token)
+
+    # Leader failure wakes concurrent waiter and cleans inflight map
+    failed_results: list[object] = [None, None]
+    t1 = threading.Thread(target=call_projection, args=(failed_results, 0))
+    t2 = threading.Thread(target=call_projection, args=(failed_results, 1))
+    t1.start()
+    assert entered_query.wait(timeout=5.0)
+    t2.start()
+    time.sleep(0.02)
+    release_query.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+    assert connect_calls == 1
+    assert isinstance(failed_results[0], RuntimeError)
+    assert failed_results[1] is failed_results[0]
+    assert repo._task_status_inflight == {}
+
+    # Retry succeeds and coalesces 2 concurrent cold-cache callers onto 1 DB connection
+    should_fail[0] = False
+    entered_query.clear()
+    release_query.clear()
+    ok_results: list[object] = [None, None]
+    t3 = threading.Thread(target=call_projection, args=(ok_results, 0))
+    t4 = threading.Thread(target=call_projection, args=(ok_results, 1))
+    t3.start()
+    assert entered_query.wait(timeout=5.0)
+    t4.start()
+    time.sleep(0.02)
+    release_query.set()
+    t3.join(timeout=5.0)
+    t4.join(timeout=5.0)
+    assert connect_calls == 2
+    assert timeouts_seen == [("15000",), ("15000",)]
+    assert ok_results[0] == ok_results[1]
+    assert len(ok_results[0].tasks) == 1  # type: ignore[union-attr]
