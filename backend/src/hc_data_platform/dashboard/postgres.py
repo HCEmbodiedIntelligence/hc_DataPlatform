@@ -1048,12 +1048,23 @@ class PostgresDashboardRepository:
                 ),
             )
             package_rows = tuple(_row(cursor, raw) for raw in cursor.fetchall())
-            captures = read_captures(
-                cursor,
-                organization,
-                scope.project_id,
-                scope.region_code,
-                task_id=selected_id if len(task_rows) <= 1 else None,
+            visible_task_ids = [str(row["task_id"]) for row in task_rows]
+            captures = (
+                read_captures(
+                    cursor,
+                    organization,
+                    scope.project_id,
+                    scope.region_code,
+                    task_id=selected_id,
+                )
+                if len(task_rows) == 1 and selected_id is not None
+                else read_captures(
+                    cursor,
+                    organization,
+                    scope.project_id,
+                    scope.region_code,
+                    task_ids=visible_task_ids,
+                )
             )
             problems = read_preparation_problems(
                 cursor, organization, scope.project_id, scope.region_code, captures, selected_id

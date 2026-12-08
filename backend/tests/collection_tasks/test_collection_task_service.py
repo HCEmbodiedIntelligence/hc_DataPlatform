@@ -958,9 +958,11 @@ def test_read_captures_passes_task_ids_array() -> None:
     assert "OR r.recording_id=m.recording_id" not in sql
     assert "LEFT JOIN ingest.continuous_recordings r_m" in sql
     assert "LEFT JOIN ingest.continuous_recordings r_u" in sql
-    assert "mcap_latest AS (" in sql
-    assert "recording_episodes AS (" in sql
-    assert "raw_episodes AS (" in sql
+    assert "scope AS NOT MATERIALIZED (" in sql
+    assert "mcap_latest AS MATERIALIZED (" in sql
+    assert "pending_outbox AS MATERIALIZED (" in sql
+    assert "recording_episodes AS MATERIALIZED (" in sql
+    assert "raw_episodes AS MATERIALIZED (" in sql
     assert "u.manifest_recording_id" in sql
     assert "m.error_code" in sql
     assert "report.rechecked_report_id" in sql

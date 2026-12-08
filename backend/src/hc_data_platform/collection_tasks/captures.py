@@ -103,10 +103,10 @@ def read_captures(
         scoped_task_ids = None
     cursor.execute(
         """
-        WITH scope AS (
+        WITH scope AS NOT MATERIALIZED (
           SELECT %s::text AS organization_id, %s::text AS project_id,
                  %s::text AS region_code, %s::text[] AS task_ids
-        ), uploads AS (
+        ), uploads AS MATERIALIZED (
           SELECT u.organization_id, u.project_id, u.region_code, u.upload_id,
                  u.collection_task_id, u.authenticated_robot_id, u.dataset_id,
                  u.state, u.committed_at, u.created_at,
@@ -147,7 +147,7 @@ def read_captures(
                 AND legacy.project_id=s.project_id AND legacy.region_code=s.region_code
                 AND legacy.manifest_key=s.manifest_key
             )
-        ), mcap_latest AS (
+        ), mcap_latest AS MATERIALIZED (
           SELECT DISTINCT ON (m.raw_source_id, m.source_path)
                  m.raw_source_id, m.processing_id, m.recording_id,
                  m.status, m.error_code, m.source_path, m.duplicate_of
@@ -158,7 +158,7 @@ def read_captures(
               SELECT raw_source_id FROM uploads WHERE raw_source_id IS NOT NULL
             )
           ORDER BY m.raw_source_id, m.source_path, m.created_at DESC, m.processing_id
-        ), matched_uploads AS (
+        ), matched_uploads AS MATERIALIZED (
           SELECT u.upload_id, u.collection_task_id, u.authenticated_robot_id, u.dataset_id,
                  u.state, u.committed_at, u.created_at,
                  u.manifest_started_at, u.manifest_ended_at, u.primary_asset_path,
@@ -193,11 +193,11 @@ def read_captures(
             ON j.organization_id=u.organization_id AND j.project_id=u.project_id
            AND j.region_code=u.region_code AND j.raw_source_id=u.raw_source_id
           WHERE m.duplicate_of IS NULL
-        ), active_recordings AS (
+        ), active_recordings AS MATERIALIZED (
           SELECT DISTINCT r_recording_id AS recording_id, r_finalized_revision AS revision
           FROM matched_uploads
           WHERE r_recording_id IS NOT NULL AND r_finalized_revision IS NOT NULL
-        ), slice_processing AS (
+        ), slice_processing AS MATERIALIZED (
           SELECT s.organization_id, s.project_id, s.region_code,
                  s.recording_id, s.revision, s.episode_id,
                  p.status AS p_status, p.qc_report_id, p.failure_code, p.event_id
@@ -211,7 +211,7 @@ def read_captures(
             ON p.organization_id=s.organization_id AND p.project_id=s.project_id
            AND p.region_code=s.region_code AND p.recording_id=s.recording_id
            AND p.episode_id=s.episode_id AND p.finalized_revision=s.revision
-        ), qc_rechecked AS (
+        ), qc_rechecked AS MATERIALIZED (
           SELECT DISTINCT ON (sp.recording_id, sp.episode_id, sp.qc_report_id)
                  sp.recording_id, sp.episode_id, sp.qc_report_id, report.status
           FROM slice_processing sp
@@ -224,7 +224,12 @@ def read_captures(
             AND report.rechecked_report_id = sp.qc_report_id
           ORDER BY sp.recording_id, sp.episode_id, sp.qc_report_id,
                    report.created_at DESC, report.report_id DESC
-        ), recording_episodes AS (
+        ), pending_outbox AS MATERIALIZED (
+          SELECT d.event_id, d.last_error_code
+          FROM core.outbox_events d
+          JOIN scope USING (organization_id, project_id, region_code)
+          WHERE d.published_at IS NULL
+        ), recording_episodes AS MATERIALIZED (
           SELECT sp.recording_id, sp.revision,
                  jsonb_agg(
                    jsonb_build_object(
@@ -250,18 +255,14 @@ def read_captures(
                 q_orig.recording_id, q_orig.episode_id, q_orig.report_id) =
                (sp.organization_id, sp.project_id, sp.region_code,
                 sp.recording_id, sp.episode_id, sp.qc_report_id)
-          LEFT JOIN core.outbox_events dispatch
-            ON dispatch.organization_id=sp.organization_id
-           AND dispatch.project_id=sp.project_id
-           AND dispatch.region_code=sp.region_code
-           AND dispatch.event_id=sp.event_id
-           AND dispatch.published_at IS NULL AND sp.p_status='PENDING_QC'
+          LEFT JOIN pending_outbox dispatch
+            ON sp.p_status='PENDING_QC' AND dispatch.event_id=sp.event_id
           GROUP BY sp.recording_id, sp.revision
-        ), active_raw_sources AS (
+        ), active_raw_sources AS MATERIALIZED (
           SELECT DISTINCT raw_source_id, j_last_error_code
           FROM matched_uploads
           WHERE r_recording_id IS NULL AND raw_source_id IS NOT NULL
-        ), raw_episodes AS (
+        ), raw_episodes AS MATERIALIZED (
           SELECT e.raw_source_id,
                  jsonb_agg(
                    jsonb_build_object(
