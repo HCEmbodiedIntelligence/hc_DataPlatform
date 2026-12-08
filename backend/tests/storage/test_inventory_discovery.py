@@ -53,7 +53,7 @@ async def test_discovery_merges_fixed_scopes_without_duplicate_scans(monkeypatch
     scope = "org/project/global"
     scanned = []
 
-    def cycle(_producer, *, scopes, cache_retention=None):
+    def cycle(_producer, *, scopes, cache_retention=None, inventory_retention=None):
         scanned.extend(scopes)
         return ()
 

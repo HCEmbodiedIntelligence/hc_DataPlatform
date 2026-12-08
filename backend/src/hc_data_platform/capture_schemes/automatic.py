@@ -7,6 +7,7 @@ never recorded as if files of the other formats had also been inspected.
 
 import copy
 
+from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERAS
 from hc_data_platform.continuous_recordings.mcap_contracts import McapDraftConfig
 
 FORMATS = {"MCAP", "CAPTURE_BUNDLE", "LEROBOT_V3"}
@@ -20,10 +21,14 @@ GENERATED = {
 POSES = {
     "observation.left_arm.ee_pose",
     "observation.right_arm.ee_pose",
+    "observation.left_arm.pose",
+    "observation.right_arm.pose",
     "observation.headset.pose",
     "observation.base.pose",
     "action.left_arm.ee_pose",
     "action.right_arm.ee_pose",
+    "action.left_arm.pose",
+    "action.right_arm.pose",
 }
 
 
@@ -57,7 +62,11 @@ def complete_adapters(document):
         elif role in {"rgb", "depth"}:
             camera_id = name.removeprefix("observation.images.")
             old = cameras.get(camera_id, {})
-            if camera_id.startswith("observation_cameras_") and camera_id.endswith("_color"):
+            if camera_id in X1_CAMERAS:
+                topic = X1_CAMERAS[camera_id]["color"]
+            elif camera_id.endswith("_depth") and camera_id[:-6] in X1_CAMERAS:
+                topic = X1_CAMERAS[camera_id[:-6]]["depth"]
+            elif camera_id.startswith("observation_cameras_") and camera_id.endswith("_color"):
                 device = camera_id.removeprefix("observation_cameras_").removesuffix("_color")
                 topic = f"/observation/cameras/{device}/color/compressed"
             else:
@@ -82,11 +91,19 @@ def complete_adapters(document):
                 fields = [f"pose.position.{x}" for x in "xyz"] + [
                     f"pose.orientation.{x}" for x in "xyzw"
                 ]
-            elif name == "action.base.velocity":
+            elif name == "action.base.velocity" or name.endswith(".twist"):
                 kind = "geometry_msgs/msg/TwistStamped"
                 fields = [
                     f"twist.{part}.{axis}" for part in ("linear", "angular") for axis in "xyz"
                 ]
+            elif name in {"action.hand.right", "action.hand.left"}:
+                side = "right" if name.endswith("right") else "left"
+                cfg["numeric_sources"][name] = numeric.get(name) or {
+                    "topic": f"/action/{side}_hand/joint_states",
+                    "message_type": "sensor_msgs/msg/JointState",
+                    "fields": ["position.gripper_bin"],
+                }
+                continue
             else:
                 kind = "std_msgs/msg/Float64MultiArray"
                 fields = [f"data.{i}" for i in range(feature["shape"][0])]
@@ -95,6 +112,11 @@ def complete_adapters(document):
                 "message_type": kind,
                 "fields": fields,
             }
+    prev_meta = previous.get("metadata_sources", {})
+    cfg["metadata_sources"] = {
+        field: prev_meta.get(field) or X1_CAMERAS[field.split(".", 1)[0]][field.split(".", 1)[1]]
+        for field in output.get("metadata_features", ())
+    }
     cfg["collection_mode"] = "RGB" if cfg["cameras"] else "JOINT_ONLY"
     configuration = McapDraftConfig.model_validate(cfg).model_dump(mode="json")
     lerobot = adapters.get("LEROBOT_V3", {"source_format": "LEROBOT_V3"})

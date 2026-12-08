@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import threading
+import time
+import weakref
+from collections import OrderedDict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
@@ -38,9 +43,91 @@ def failure(code: str, detail: str, status: int = 422):
     return problem(status=status, code=code, title="OSS 导入未完成", detail=detail)
 
 
+_BATCH_INSPECT_CACHE_MAXSIZE = 32
+_BATCH_INSPECT_CACHE_TTL_SECONDS = 120.0
+_BATCH_INSPECT_CACHE_LOCK = threading.Lock()
+_BATCH_INSPECT_CACHE: OrderedDict[tuple[Any, ...], tuple[float, Any, dict[str, Any]]] = OrderedDict()
+
+
+def _storage_cache_scope(storage) -> tuple[Any, ...]:
+    bucket = getattr(storage, "_bucket", None)
+    bucket_name = getattr(bucket, "bucket_name", None)
+    key_prefix = getattr(bucket, "key_prefix", "")
+    endpoint = getattr(bucket, "endpoint", None) or getattr(
+        getattr(bucket, "_bucket", None), "endpoint", None
+    )
+    return (id(storage), bucket_name, endpoint, key_prefix)
+
+
+def _storage_ref(storage):
+    try:
+        return weakref.ref(storage)
+    except TypeError:
+        return lambda: storage
+
+
+def _cacheable_inventory(inventory: dict[str, Any]) -> bool:
+    return "archive" not in inventory or bool(inventory.get("archive_members"))
+
+
+def _batch_inspect_cache_key(storage, source_uri: str) -> tuple[Any, ...]:
+    return (*_storage_cache_scope(storage), source_uri.strip())
+
+
+def _prune_expired_cache(now: float) -> None:
+    expired = [k for k, (expires_at, _, _) in _BATCH_INSPECT_CACHE.items() if expires_at <= now]
+    for k in expired:
+        _BATCH_INSPECT_CACHE.pop(k, None)
+
+
+def _get_cached_inspect(
+    storage, source_uri: str, *, expected_sha256: str | None = None
+) -> dict[str, Any] | None:
+    key = _batch_inspect_cache_key(storage, source_uri)
+    now = time.monotonic()
+    with _BATCH_INSPECT_CACHE_LOCK:
+        _prune_expired_cache(now)
+        entry = _BATCH_INSPECT_CACHE.get(key)
+        if entry is None:
+            return None
+        expires_at, ref, cached_inventory = entry
+        if expires_at <= now or ref() is not storage:
+            _BATCH_INSPECT_CACHE.pop(key, None)
+            return None
+        if expected_sha256 is not None and cached_inventory.get("inventory_sha256") != expected_sha256:
+            return None
+        _BATCH_INSPECT_CACHE.move_to_end(key)
+        return copy.deepcopy(cached_inventory)
+
+
+def _put_cached_inspect(storage, source_uri: str, inventory: dict[str, Any]) -> None:
+    if not _cacheable_inventory(inventory):
+        return
+    key = _batch_inspect_cache_key(storage, source_uri)
+    now = time.monotonic()
+    snapshot = copy.deepcopy(inventory)
+    with _BATCH_INSPECT_CACHE_LOCK:
+        _prune_expired_cache(now)
+        _BATCH_INSPECT_CACHE[key] = (
+            now + _BATCH_INSPECT_CACHE_TTL_SECONDS,
+            _storage_ref(storage),
+            snapshot,
+        )
+        _BATCH_INSPECT_CACHE.move_to_end(key)
+        while len(_BATCH_INSPECT_CACHE) > _BATCH_INSPECT_CACHE_MAXSIZE:
+            _BATCH_INSPECT_CACHE.popitem(last=False)
+
+
+def _clear_batch_inspect_cache() -> None:
+    with _BATCH_INSPECT_CACHE_LOCK:
+        _BATCH_INSPECT_CACHE.clear()
+
+
 def inspect_source(storage, source_uri: str) -> dict[str, Any]:
     with TemporaryDirectory(prefix="oss-inspect-") as directory:
-        return _inspect_source(storage, source_uri, Path(directory))
+        inventory = _inspect_source(storage, source_uri, Path(directory))
+        _put_cached_inspect(storage, source_uri, inventory)
+        return inventory
 
 
 def _inspect_source(storage, source_uri: str, directory: Path, *, mcap_references_only=False):
@@ -110,21 +197,42 @@ def _inspect_source(storage, source_uri: str, directory: Path, *, mcap_reference
 
 
 def commit_source(
-    service, *, auth, organization_id, project_id, region_code, command: CommitOssImport
+    service,
+    *,
+    auth,
+    organization_id,
+    project_id,
+    region_code,
+    command: CommitOssImport,
+    reuse_inspected: bool = False,
 ):
     scope = dict(organization_id=organization_id, project_id=project_id, region_code=region_code)
     service._authorize(auth, **scope, task_id=command.collection_task_id)
     with TemporaryDirectory(prefix="oss-import-") as directory:
-        return _commit_source(service, auth, scope, command, Path(directory))
+        return _commit_source(
+            service, auth, scope, command, Path(directory), reuse_inspected=reuse_inspected
+        )
 
 
-def _commit_source(service, auth, scope, command, directory, *, inspected=None):
+def _commit_source(
+    service, auth, scope, command, directory, *, inspected=None, reuse_inspected: bool = False
+):
     organization_id, project_id, region_code = (
         scope["organization_id"],
         scope["project_id"],
         scope["region_code"],
     )
-    inventory = dict(inspected) if inspected is not None else _inspect_source(service.storage, command.source_uri, directory)
+    if inspected is not None:
+        inventory = copy.deepcopy(inspected)
+    elif reuse_inspected:
+        inventory = _get_cached_inspect(
+            service.storage, command.source_uri, expected_sha256=command.inventory_sha256
+        )
+        if inventory is None:
+            inventory = _inspect_source(service.storage, command.source_uri, directory)
+            _put_cached_inspect(service.storage, command.source_uri, inventory)
+    else:
+        inventory = _inspect_source(service.storage, command.source_uri, directory)
     if inventory["inventory_sha256"] != command.inventory_sha256:
         raise failure(
             "OSS_IMPORT_SOURCE_CHANGED", "OSS 文件在检查后发生变化，请重新检查并确认。", 409

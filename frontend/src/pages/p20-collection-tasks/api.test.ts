@@ -121,7 +121,7 @@ describe("P20 generated-contract gateway", () => {
       vi.stubGlobal(
         "fetch",
         vi.fn(
-          async () =>
+          async (_input: RequestInfo | URL, _init?: RequestInit) =>
             new Response(
               JSON.stringify({
                 type: "about:blank",
@@ -167,7 +167,7 @@ describe("P20 generated-contract gateway", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
-        async () =>
+        async (_input: RequestInfo | URL, _init?: RequestInit) =>
           new Response(JSON.stringify(taskResponse), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -182,6 +182,58 @@ describe("P20 generated-contract gateway", () => {
       blockedReasons: [
         { code: "ETAG_MISSING", message: "服务端未返回 ETag。" },
       ],
+    });
+  });
+
+  it("fetches batch progress once with deduplicated task ids and checks scope", async () => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            schema_version: "1",
+            items: {
+              "task-a": {
+                schema_version: "1",
+                collection_task_id: "task-a",
+                organization_id: scope.organizationId,
+                project_id: scope.projectId,
+                status: "ACTIVE",
+                as_of: "2026-06-01T00:00:00Z",
+                received_package_count: 1,
+                captured_duration_seconds: 10,
+                duration_observed_package_count: 1,
+                duration_unknown_package_count: 0,
+                qc: {
+                  evaluated_count: 1,
+                  pass_count: 1,
+                  risk_count: 0,
+                  reject_count: 0,
+                  pending_count: 0,
+                  pass_rate: { numerator: 1, denominator: 1, value: 1 },
+                },
+                attainment: {
+                  status: "IN_PROGRESS",
+                  quality_status: "NOT_CONFIGURED",
+                },
+                observed_sources: { device_ids: [], camera_ids: [], topic_names: [] },
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await collectionTaskGateway.batchProgress!(scope, ["task-a", "task-a"]);
+    expect(Object.keys(res.items)).toEqual(["task-a"]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe(
+      `/api/v1/projects/${scope.projectId}/regions/${scope.regionCode}/collection-tasks:batch-progress`,
+    );
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      collection_task_ids: ["task-a"],
     });
   });
 

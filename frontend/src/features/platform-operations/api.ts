@@ -139,8 +139,7 @@ export const platformObjectStoreConfigWireSchema = z
     access_key_hint: z.string().max(64).nullable(),
     activation_required: z.boolean(),
     updated_at: instant.nullable(),
-  })
-  .strict();
+  });
 
 export const platformObjectStoreLocationWireSchema: z.ZodType<PlatformObjectStoreLocation> =
   z
@@ -152,7 +151,6 @@ export const platformObjectStoreLocationWireSchema: z.ZodType<PlatformObjectStor
       region: z.string().max(63),
       local_path: z.string().max(4096).nullable().optional(),
     })
-    .strict()
     .superRefine((value, context) => {
       if (
         value.configured !==
@@ -178,16 +176,14 @@ export const platformProjectWireSchema: z.ZodType<PlatformProject> = z
     organization_name: z.string().min(1).max(256),
     project_id: stableScopeId,
     project_name: z.string().min(1).max(256),
-  })
-  .strict();
+  });
 
 export const platformOrganizationWireSchema: z.ZodType<PlatformOrganization> = z
   .object({
     join_code: z.string().nullable().optional(),
     organization_id: stableScopeId,
     organization_name: z.string().min(1).max(256),
-  })
-  .strict();
+  });
 
 export const platformOrganizationPageWireSchema: z.ZodType<PlatformOrganizationPage> =
   z
@@ -196,7 +192,6 @@ export const platformOrganizationPageWireSchema: z.ZodType<PlatformOrganizationP
       count: z.number().int().nonnegative(),
       items: z.array(platformOrganizationWireSchema),
     })
-    .strict()
     .superRefine((value, context) => {
       if (value.count !== value.items.length) {
         context.addIssue({
@@ -213,7 +208,6 @@ export const platformProjectPageWireSchema: z.ZodType<PlatformProjectPage> = z
     count: z.number().int().nonnegative(),
     items: z.array(platformProjectWireSchema),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.count !== value.items.length) {
       context.addIssue({
@@ -250,8 +244,7 @@ const releaseSchema = z
       "frontend",
     ]),
     component_image_digest: digest,
-  })
-  .strict();
+  });
 
 const nodeSchema = z
   .object({
@@ -271,8 +264,7 @@ const nodeSchema = z
     failed_checks: z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/u)),
     applied_config_revision: z.number().int().nonnegative(),
     stale: z.boolean(),
-  })
-  .strict();
+  });
 
 const backupSchema = z
   .object({
@@ -292,8 +284,7 @@ const backupSchema = z
     backup_created_at: instant,
     backup_completed_at: instant,
     status_occurred_at: instant,
-  })
-  .strict();
+  });
 
 const preflightCheckSchema = z
   .object({
@@ -308,8 +299,7 @@ const preflightCheckSchema = z
     ]),
     status: z.enum(["PASS", "BLOCKED"]),
     reason_code: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),
-  })
-  .strict();
+  });
 
 export const platformOperationsOverviewWireSchema = z
   .object({
@@ -325,10 +315,8 @@ export const platformOperationsOverviewWireSchema = z
       .object({
         status: z.enum(["READY", "BLOCKED"]),
         checks: z.array(preflightCheckSchema).length(7),
-      })
-      .strict(),
+      }),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.node_count !== value.nodes.length)
       context.addIssue({
@@ -405,12 +393,10 @@ export const platformLogPageWireSchema = z
               .max(599)
               .nullable()
               .optional(),
-          })
-          .strict(),
+          }),
       )
       .max(200),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.count !== value.items.length)
       context.addIssue({
@@ -440,8 +426,7 @@ const releaseEventSchema = z
     actor_ref: reference,
     reason_code: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),
     occurred_at: instant,
-  })
-  .strict();
+  });
 export const platformReleaseRunWireSchema = z
   .object({
     format_version: z.literal("hc-platform-release-run/v1"),
@@ -458,15 +443,13 @@ export const platformReleaseRunWireSchema = z
     created_at: instant,
     updated_at: instant,
     events: z.array(releaseEventSchema),
-  })
-  .strict();
+  });
 export const platformReleaseHistoryWireSchema = z
   .object({
     format_version: z.literal("hc-platform-release-history/v1"),
     count: z.number().int().min(0).max(50),
     items: z.array(platformReleaseRunWireSchema).max(50),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.count !== value.items.length)
       context.addIssue({

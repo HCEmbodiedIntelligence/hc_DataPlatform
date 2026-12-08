@@ -16,6 +16,7 @@ def test_worker_uses_page_configuration_before_building_adapters(monkeypatch, fa
         _env_file=None,
         object_store_provider="oss",
         object_store_endpoint="",
+        object_store_public_endpoint="",
         object_store_bucket="",
         object_store_access_key="",
         object_store_secret_key="",
@@ -50,3 +51,15 @@ def test_lance_root_stays_inside_oss_prefix():
         object_store_prefix="hc_dataplatform",
     )
     assert runtime._lance_root(settings) == "oss://test/hc_dataplatform/lance"
+
+
+def test_oss_settings_without_explicit_public_endpoint_uses_object_store_endpoint():
+    settings = Settings(
+        _env_file=None,
+        object_store_provider="oss",
+        object_store_endpoint="https://oss-cn-beijing.aliyuncs.com",
+        object_store_bucket="page-configured-bucket",
+        object_store_access_key="ak",
+        object_store_secret_key="sk",
+    )
+    assert settings.object_store_public_endpoint == "https://oss-cn-beijing.aliyuncs.com"

@@ -1,14 +1,12 @@
 import {
   Alert,
   Button,
-  Descriptions,
   Flex,
   Input,
   Select,
-  Space,
   Typography,
 } from "antd";
-import { Database, Plus, Radio, TriangleAlert, Upload } from "lucide-react";
+import { Database, Plus, Radio, RefreshCw, TriangleAlert, Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -18,7 +16,6 @@ import {
   type ReactNode,
 } from "react";
 import { useSearchParams } from "react-router-dom";
-import { canMutateDataSource, isUnknownEnum } from "../../entities/data-source";
 import {
   useDataSource,
   useDataSourceMutation,
@@ -40,22 +37,17 @@ import {
   useScopedCreateRobot,
   useScopedRobotBootstrap,
 } from "../../features/robots/api/hooks";
-import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
-import { useAsyncJob } from "../../shared/jobs/use-async-job";
 import { useShellStore } from "../../shared/scope/shell-store";
 import {
   CursorPager,
-  EntityDrawer,
   FilterToolbar,
   PageState,
   StandardPageScaffold,
-  StatusTag,
-  type DangerConflict,
   type DangerPreflightEvidence,
-  type PageStateKind,
 } from "../../shared/ui";
 import { DataSourceTable } from "./components/DataSourceTable";
+import { ExternalSourceInspector } from "./components/ExternalSourceInspector";
 import {
   ConfirmSourceStateDialog,
   ConnectorDeleteConfirmDialog,
@@ -72,219 +64,20 @@ import {
   updateDataSourcesSearch,
   type DataSourcesSearch,
 } from "./query-codec";
+import {
+  compactFilterSummary,
+  conflictFrom,
+  filterDraft,
+  listState,
+  provisioningErrorMessage,
+  requestId,
+  safeOperationError,
+  sourceSummaryValue,
+  stateFromError,
+  type FilterDraft,
+  type ProvisionedRobotAttempt,
+} from "./external-helpers";
 import styles from "./styles.module.css";
-
-interface FilterDraft {
-  readonly q: string;
-  readonly sourceType: string;
-  readonly administrativeState: string;
-  readonly connectivity: string;
-  readonly credentialState: string;
-  readonly sort: DataSourcesSearch["sort"];
-  readonly limit: DataSourcesSearch["limit"];
-}
-
-interface ProvisionedRobotAttempt {
-  readonly signature: string;
-  readonly robotId: string;
-  readonly robotEtag: string;
-  readonly boundModelVersionId: string | null;
-}
-
-function filterDraft(search: DataSourcesSearch): FilterDraft {
-  return {
-    q: search.q ?? "",
-    sourceType: search.sourceType[0] ?? "",
-    administrativeState: search.administrativeState[0] ?? "",
-    connectivity: search.connectivity[0] ?? "",
-    credentialState: search.credentialState[0] ?? "",
-    sort: search.sort,
-    limit: search.limit,
-  };
-}
-
-function stateFromError(error: unknown): PageStateKind {
-  if (!isDomainError(error)) return "contract-mismatch";
-  switch (error.code) {
-    case "FORBIDDEN":
-    case "UNAUTHENTICATED":
-      return "forbidden";
-    case "NOT_FOUND":
-      return "not-found";
-    case "GONE":
-      return "gone";
-    case "VERSION_CONFLICT":
-    case "PRECONDITION_FAILED":
-      return "conflict";
-    case "RATE_LIMITED":
-      return "rate-limited";
-    case "NETWORK_ERROR":
-      return "offline";
-    case "CONTRACT_MISMATCH":
-      return "contract-mismatch";
-    default:
-      return "error";
-  }
-}
-
-function listState(
-  query: {
-    readonly isPending: boolean;
-    readonly isError: boolean;
-    readonly isFetching: boolean;
-    readonly error: unknown;
-    readonly data?: { readonly items: readonly unknown[] };
-  },
-  filtered: boolean,
-): PageStateKind | "ready" {
-  if (query.isPending) return "loading";
-  if (query.isError) return stateFromError(query.error);
-  if (query.data?.items.length === 0)
-    return filtered ? "filtered-empty" : "empty";
-  return query.isFetching ? "refreshing" : "ready";
-}
-
-function requestId(error: unknown): string | null {
-  return isDomainError(error) ? error.requestId : null;
-}
-
-function safeOperationError(error: unknown): string | null {
-  if (!error) return null;
-  if (!isDomainError(error)) return "操作未完成；服务端事实没有被乐观推进。";
-  const message =
-    error.code === "VERSION_CONFLICT" || error.code === "PRECONDITION_FAILED"
-      ? "资源版本已变化，请重新加载后再提交。"
-      : error.code === "FORBIDDEN" || error.code === "UNAUTHENTICATED"
-        ? "当前授权不允许执行此操作。"
-        : error.code === "VALIDATION_ERROR"
-          ? "输入未通过服务端校验，请核对后重试。"
-          : "操作未完成；服务端事实没有被乐观推进。";
-  return error.requestId ? `${message} 请求 ID：${error.requestId}` : message;
-}
-
-function provisioningErrorMessage(
-  error: unknown,
-  phase: RobotProvisioningPhase,
-  robotId?: string,
-): string {
-  const phaseLabel =
-    phase === "instance"
-      ? "创建机器人实例"
-      : phase === "model"
-        ? "绑定机器人模型"
-        : "创建机器人数据源";
-  const detail = isDomainError(error)
-    ? error.problemCode === "ROBOT_SERIAL_CONFLICT"
-      ? "该真实机器人序列号已存在，请选择并关联已有实例。"
-      : error.message
-    : error instanceof Error && error.message.trim()
-      ? error.message
-      : "服务暂时不可用。";
-  const request =
-    isDomainError(error) && error.requestId
-      ? ` 请求 ID：${error.requestId}`
-      : "";
-  const recovery = robotId
-    ? `机器人实例 ${robotId} 已保留；再次提交会继续使用该实例，也可以改为“选择已有实例”后重试。`
-    : "请检查输入后重试，系统没有创建数据源。";
-  return `${phaseLabel}未完成：${detail}${request} ${recovery}`;
-}
-
-function conflictFrom(error: unknown): DangerConflict | null {
-  if (!isDomainError(error)) return null;
-  if (error.httpStatus === 409 || error.code === "VERSION_CONFLICT") {
-    return { status: 409, code: error.code };
-  }
-  if (error.httpStatus === 412 || error.code === "PRECONDITION_FAILED") {
-    return { status: 412, code: error.code };
-  }
-  return null;
-}
-
-function ConnectionJob({
-  jobId,
-  error,
-}: {
-  readonly jobId: string;
-  readonly error: unknown;
-}) {
-  const job = useAsyncJob(jobId);
-  if (error)
-    return <Alert type="error" showIcon title={safeOperationError(error)} />;
-  if (!jobId) return null;
-  return (
-    <Alert
-      type="info"
-      showIcon
-      title={
-        <span role="status">
-          连接测试：{job.data?.status ?? "QUEUED"}
-          {job.connectionStatus !== "connected"
-            ? `（${job.connectionStatus}）`
-            : ""}
-        </span>
-      }
-    />
-  );
-}
-
-function sourceSummaryValue(
-  value: string | undefined,
-  state: "ready" | "loading" | "error" | "unknown",
-) {
-  if (state === "loading") return "加载中";
-  if (state === "error") return "暂不可用";
-  if (state === "unknown") return "未知";
-  return value ?? "—";
-}
-
-const sourceTypeLabels: Readonly<Record<string, string>> = {
-  ROBOT: "机器人",
-  EDGE_AGENT: "边缘代理",
-  OSS_IMPORT: "OSS 导入",
-};
-
-const administrativeStateLabels: Readonly<Record<string, string>> = {
-  ENABLED: "已启用",
-  DISABLED: "已停用",
-};
-
-const connectivityLabels: Readonly<Record<string, string>> = {
-  ONLINE: "在线",
-  DEGRADED: "降级",
-  OFFLINE: "离线",
-  AUTH_FAILED: "认证失败",
-  CONFIG_ERROR: "配置错误",
-};
-
-const credentialStateLabels: Readonly<Record<string, string>> = {
-  CONFIGURED: "凭据已配置",
-  MISSING: "凭据缺失",
-  ROTATION_DUE: "凭据待轮换",
-  EXPIRED: "凭据已过期",
-  REVOKED: "凭据已撤销",
-  INVALID: "凭据无效",
-};
-
-const sortLabels: Readonly<Record<DataSourcesSearch["sort"], string>> = {
-  "updatedAt:desc": "最近更新",
-  "name:asc": "按名称",
-  "lastTestAt:desc": "最近测试",
-};
-
-function compactFilterSummary(search: DataSourcesSearch): string {
-  const parts = [
-    search.q ? `关键词“${search.q}”` : null,
-    sourceTypeLabels[search.sourceType[0] ?? ""],
-    administrativeStateLabels[search.administrativeState[0] ?? ""],
-    connectivityLabels[search.connectivity[0] ?? ""],
-    credentialStateLabels[search.credentialState[0] ?? ""],
-  ].filter((part): part is string => Boolean(part));
-
-  if (parts.length === 0) parts.push("全部数据源");
-  parts.push(sortLabels[search.sort], `${search.limit} 条/页`);
-  return parts.join(" · ");
-}
 
 function SourceMetricTile({
   eyebrow,
@@ -353,12 +146,18 @@ export default function ExternalDataSourcesPage() {
     return dataSourcesQueryCodec.parse(external);
   }, [params]);
   const [draft, setDraft] = useState<FilterDraft>(() => filterDraft(search));
+  const committedFilterKey = JSON.stringify(filterDraft(search));
+  const previousFilterKey = useRef(committedFilterKey);
   const scopeKey = scope
     ? `${scope.organizationId}/${scope.projectId}/${scope.regionCode}`
     : null;
   const previousScopeKey = useRef<string | null | undefined>(undefined);
 
-  useEffect(() => setDraft(filterDraft(search)), [search]);
+  useEffect(() => {
+    if (previousFilterKey.current === committedFilterKey) return;
+    previousFilterKey.current = committedFilterKey;
+    setDraft(filterDraft(search));
+  }, [committedFilterKey, search]);
   useEffect(() => {
     if (
       previousScopeKey.current !== undefined &&
@@ -385,9 +184,14 @@ export default function ExternalDataSourcesPage() {
   const listFilters = useMemo(
     () => ({
       q: search.q,
-      sourceType: search.sourceType.filter((type) => type !== "ROBOT").length
-        ? search.sourceType.filter((type) => type !== "ROBOT")
-        : ["EDGE_AGENT", "OSS_IMPORT"],
+      sourceType: (() => {
+        const externalTypes = search.sourceType.filter(
+          (type) => type !== "ROBOT",
+        );
+        return externalTypes.length
+          ? externalTypes
+          : ["EDGE_AGENT", "OSS_IMPORT"];
+      })(),
       administrativeState: search.administrativeState,
       connectivity: search.connectivity,
       credentialState: search.credentialState,
@@ -652,13 +456,6 @@ export default function ExternalDataSourcesPage() {
     return <PageState state="forbidden" label="数据源" />;
   }
 
-  const hasActiveFilters = Boolean(
-    search.q ||
-      search.sourceType.length ||
-      search.administrativeState.length ||
-      search.connectivity.length ||
-      search.credentialState.length,
-  );
   const activeFilterCount = [
     search.q,
     search.sourceType.length,
@@ -666,6 +463,7 @@ export default function ExternalDataSourcesPage() {
     search.connectivity.length,
     search.credentialState.length,
   ].filter(Boolean).length;
+  const hasActiveFilters = activeFilterCount > 0;
   const resolvedListState = unscopedAccount
     ? "ready"
     : listState(page, hasActiveFilters);
@@ -767,6 +565,17 @@ export default function ExternalDataSourcesPage() {
     actions: (
       <>
         <Button
+          icon={<RefreshCw aria-hidden="true" size={16} />}
+          loading={Boolean(page.isFetching)}
+          disabled={unscopedAccount || !canRead}
+          onClick={() => {
+            void page.refetch();
+            if (search.sourceId) void detail.refetch();
+          }}
+        >
+          刷新
+        </Button>
+        <Button
           href={routes.uploadJobs.build()}
           icon={<Upload aria-hidden="true" size={16} />}
         >
@@ -861,7 +670,6 @@ export default function ExternalDataSourcesPage() {
               })
             }
             onReset={resetFilters}
-            disabled={!unscopedAccount && page.isPending}
           >
             <label className={styles.filterField}>
               <span>搜索</span>
@@ -976,11 +784,20 @@ export default function ExternalDataSourcesPage() {
         }
       />
 
-      <EntityDrawer
+      <ExternalSourceInspector
         open={Boolean(search.sourceId)}
-        title={detail.data?.name ?? "数据源详情"}
         loading={detail.isPending && Boolean(search.sourceId)}
-        width={330}
+        detailState={detailState}
+        detailError={detail.error}
+        isFetching={detail.isFetching}
+        source={detail.data}
+        robotPending={detailRobot.isPending}
+        robot={detailRobot.data}
+        canManage={canManage}
+        canEdit={Boolean(editorInitial?.binding)}
+        connectionJobId={connectionJobId}
+        testConnectionPending={testMutation.isPending}
+        testConnectionError={testMutation.error}
         onClose={() => {
           setStateDialog(false);
           setDeleteDialog(false);
@@ -988,213 +805,44 @@ export default function ExternalDataSourcesPage() {
           setRotateDialog(false);
           applySearch({ sourceId: undefined });
         }}
-      >
-        <aside className={styles.inspector} aria-label="数据源详情">
-          {detailState ? (
-            <PageState
-              state={detailState}
-              label="数据源详情"
-              requestId={requestId(detail.error)}
-              onRetry={() => void detail.refetch()}
-            />
-          ) : detail.data ? (
-            <Space
-              orientation="vertical"
-              size="middle"
-              className={styles.inspectorStack}
-            >
-              <Typography.Text code>{detail.data.id}</Typography.Text>
-              <Descriptions bordered column={1} size="small">
-                <Descriptions.Item label="连接状态">
-                  <StatusTag
-                    status={
-                      typeof detail.data.connectivity.state === "string"
-                        ? detail.data.connectivity.state
-                        : detail.data.connectivity.state.raw
-                    }
-                    known={
-                      typeof detail.data.connectivity.state === "string" &&
-                      detail.data.connectivity.state !== "UNKNOWN"
-                    }
-                    tone={
-                      detail.data.connectivity.state === "ONLINE"
-                        ? "success"
-                        : "warning"
-                    }
-                  />
-                </Descriptions.Item>
-                <Descriptions.Item label="来源类型">
-                  {typeof detail.data.sourceType === "string"
-                    ? detail.data.sourceType
-                    : detail.data.sourceType.raw}
-                </Descriptions.Item>
-                <Descriptions.Item label="数据格式">
-                  {detail.data.sourceFormat}
-                </Descriptions.Item>
-                <Descriptions.Item label="绑定对象">
-                  {detail.data.binding.kind === "ROBOT"
-                    ? detailRobot.data
-                      ? `${detailRobot.data.displayName} · ${detailRobot.data.id}`
-                      : `机器人 ${detail.data.binding.robotId}`
-                    : detail.data.binding.kind === "EDGE_AGENT"
-                      ? `边缘代理 ${detail.data.binding.agentId}`
-                      : detail.data.binding.kind === "OSS_IMPORT"
-                        ? `OSS 导入 ${detail.data.binding.sourceAlias}`
-                        : "未提供"}
-                </Descriptions.Item>
-                {detail.data.binding.kind === "ROBOT" ? (
-                  <Descriptions.Item label="机器人模型">
-                    {detailRobot.isPending
-                      ? "加载中"
-                      : (detailRobot.data?.effectiveModelBinding
-                          ?.robotModelVersionId ?? "尚未绑定模型")}
-                  </Descriptions.Item>
-                ) : null}
-                <Descriptions.Item label="配置版本">
-                  {detail.data.configVersion}
-                </Descriptions.Item>
-                <Descriptions.Item label="凭据">
-                  {detail.data.credential.configured ? "已配置" : "未配置"}{" "}
-                  {detail.data.credential.maskedHint}
-                </Descriptions.Item>
-                <Descriptions.Item label="更新时间">
-                  <time dateTime={detail.data.updatedAt}>
-                    {detail.data.updatedAt}
-                  </time>
-                </Descriptions.Item>
-                <Descriptions.Item label="最近心跳">
-                  {detail.data.heartbeat?.lastSeenAt ? (
-                    <time dateTime={detail.data.heartbeat.lastSeenAt}>
-                      {detail.data.heartbeat.lastSeenAt}
-                    </time>
-                  ) : (
-                    "暂无心跳"
-                  )}
-                </Descriptions.Item>
-                <Descriptions.Item label="最近上传">
-                  {detail.data.lastUpload ? (
-                    <time dateTime={detail.data.lastUpload.completedAt}>
-                      {detail.data.lastUpload.completedAt}
-                    </time>
-                  ) : (
-                    "暂无上传"
-                  )}
-                </Descriptions.Item>
-              </Descriptions>
-              {isUnknownEnum(detail.data.sourceType) ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title="未知连接器类型"
-                  description="当前仅支持只读查看；编辑、凭据轮换、测试与启停全部禁用。"
-                />
-              ) : null}
-              {detail.data.binding.kind === "ROBOT" ? (
-                <Alert
-                  type="info"
-                  showIcon
-                  title="下一步：绑定真实机器人"
-                  description={`在上方“机器人上传身份”中为 ${detail.data.binding.robotId} 创建身份并签发一次性凭据，然后把凭据配置到真实机器人。`}
-                />
-              ) : null}
-              <Flex gap="small" wrap="wrap">
-                <Button
-                  disabled={
-                    !canManage ||
-                    !editorInitial?.binding ||
-                    detail.isFetching ||
-                    !detail.data.allowedActions.includes("EDIT_CONFIGURATION")
-                  }
-                  onClick={() => {
-                    updateMutation.reset();
-                    setEditDialog(true);
-                  }}
-                >
-                  编辑
-                </Button>
-                <Button
-                  disabled={
-                    !canManage ||
-                    !canMutateDataSource(detail.data) ||
-                    detail.isFetching ||
-                    !detail.data.allowedActions.includes("ROTATE_CREDENTIAL")
-                  }
-                  onClick={() => {
-                    rotateMutation.reset();
-                    setRotateDialog(true);
-                  }}
-                >
-                  轮换凭据
-                </Button>
-                <Button
-                  disabled={
-                    !canManage ||
-                    !canMutateDataSource(detail.data) ||
-                    !detail.data.allowedActions.includes("TEST_CONNECTION") ||
-                    testMutation.isPending
-                  }
-                  loading={testMutation.isPending}
-                  onClick={() => {
-                    if (!scope) return;
-                    testMutation.reset();
-                    setConnectionJobId("");
-                    testMutation.mutate(
-                      {
-                        scope,
-                        sourceId: detail.data.id,
-                        etag: detail.data.etag,
-                        idempotencyKey: createMutationIntentKey(),
-                        body: {
-                          observed_config_version: detail.data.configVersion,
-                          observed_credential_version:
-                            detail.data.credentialVersion,
-                        },
-                      },
-                      {
-                        onSuccess: (wire) => {
-                          setConnectionJobId(wire.job.job_id);
-                          void detail.refetch();
-                        },
-                      },
-                    );
-                  }}
-                >
-                  测试连接
-                </Button>
-                <Button
-                  disabled={
-                    !canManage ||
-                    !canMutateDataSource(detail.data) ||
-                    detail.isFetching ||
-                    !detail.data.allowedActions.includes(
-                      detail.data.administrativeState === "ENABLED"
-                        ? "DISABLE"
-                        : "ENABLE",
-                    )
-                  }
-                  onClick={() => {
-                    stateMutation.reset();
-                    setStateDialog(true);
-                  }}
-                >
-                  {detail.data.administrativeState === "ENABLED"
-                    ? "停用"
-                    : "启用"}
-                </Button>
-                {detail.data.allowedActions.includes("DELETE") ? (
-                  <Button danger onClick={() => setDeleteDialog(true)}>
-                    删除
-                  </Button>
-                ) : null}
-              </Flex>
-              <ConnectionJob
-                jobId={connectionJobId}
-                error={testMutation.error}
-              />
-            </Space>
-          ) : null}
-        </aside>
-      </EntityDrawer>
+        onRefetch={() => void detail.refetch()}
+        onOpenEdit={() => {
+          updateMutation.reset();
+          setEditDialog(true);
+        }}
+        onOpenRotate={() => {
+          rotateMutation.reset();
+          setRotateDialog(true);
+        }}
+        onTestConnection={() => {
+          if (!scope || !detail.data) return;
+          testMutation.reset();
+          setConnectionJobId("");
+          testMutation.mutate(
+            {
+              scope,
+              sourceId: detail.data.id,
+              etag: detail.data.etag,
+              idempotencyKey: createMutationIntentKey(),
+              body: {
+                observed_config_version: detail.data.configVersion,
+                observed_credential_version: detail.data.credentialVersion,
+              },
+            },
+            {
+              onSuccess: (wire) => {
+                setConnectionJobId(wire.job.job_id);
+                void detail.refetch();
+              },
+            },
+          );
+        }}
+        onOpenState={() => {
+          stateMutation.reset();
+          setStateDialog(true);
+        }}
+        onOpenDelete={() => setDeleteDialog(true)}
+      />
 
       <SourceEditorDialog
         organizationId={scope?.organizationId ?? null}

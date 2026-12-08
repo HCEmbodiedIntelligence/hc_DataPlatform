@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
+
 from .models import DatasetPageScope
 
 LabelKind = Literal["dataset", "collection_task", "robot", "episode", "annotation_task", "rollout"]
@@ -53,8 +55,12 @@ DisplayLabelReader = Callable[
 ]
 
 
-def annotation_task_label(ordinal: int | None, task_code: str | None) -> str:
-    episode = f"Episode {ordinal + 1}" if ordinal is not None else "待关联片段"
+def annotation_task_label(
+    ordinal: int | None,
+    task_code: str | None,
+    source_name: str | None = None,
+) -> str:
+    episode = source_name or (f"Episode {ordinal + 1}" if ordinal is not None else "待关联片段")
     task = (
         f"任务 {int(task_code) if task_code.isdecimal() else task_code}"
         if task_code else "未关联采集任务"
@@ -135,7 +141,8 @@ class PostgresDisplayLabels:
                     elif kind == "annotation_task":
                         cursor.execute(
                             """SELECT a.task_id,e.ordinal,
-                              COALESCE(episode_task.task_code,dataset_task.task_code)
+                              COALESCE(episode_task.task_code,dataset_task.task_code),
+                              COALESCE(m.source_path,ua.asset_path)
                             FROM annotation.annotation_tasks a
                             LEFT JOIN LATERAL (
                               SELECT e.ordinal,e.task
@@ -160,13 +167,43 @@ class PostgresDisplayLabels:
                               ON dataset_task.organization_id=a.organization_id
                              AND dataset_task.project_id=a.project_id
                              AND dataset_task.collection_task_id=d.collection_task_id
+                            LEFT JOIN LATERAL (
+                              SELECT p.recording_id
+                              FROM ingest.recording_episode_processing p
+                              WHERE p.organization_id=a.organization_id AND p.project_id=a.project_id
+                                AND p.region_code=a.region_code AND p.annotation_task_id=a.task_id
+                              ORDER BY p.updated_at DESC,p.episode_id DESC LIMIT 1
+                            ) p ON true
+                            LEFT JOIN ingest.continuous_recordings r
+                              ON r.organization_id=a.organization_id AND r.project_id=a.project_id
+                             AND r.region_code=a.region_code AND r.recording_id=p.recording_id
+                            LEFT JOIN LATERAL (
+                              SELECT m.source_path
+                              FROM ingest.mcap_processing_files m
+                              WHERE m.organization_id=r.organization_id AND m.project_id=r.project_id
+                                AND m.region_code=r.region_code AND m.recording_id=r.recording_id
+                              ORDER BY m.created_at DESC,m.processing_id DESC LIMIT 1
+                            ) m ON true
+                            LEFT JOIN LATERAL (
+                              SELECT ua.asset_path
+                              FROM ingest.recording_upload_assets ua
+                              WHERE m.source_path IS NULL
+                                AND ua.organization_id=r.organization_id AND ua.project_id=r.project_id
+                                AND ua.region_code=r.region_code AND ua.upload_id=r.recording_upload_id
+                                AND right(lower(ua.asset_path), 5) = '.mcap'
+                              ORDER BY (left(ua.asset_path, 16) = 'source/original/') DESC,ua.asset_path
+                              LIMIT 1
+                            ) ua ON true
                             WHERE a.organization_id=%s AND a.project_id=%s AND a.region_code=%s
                               AND a.task_id=ANY(%s)""",
                             (*params, ids),
                         )
-                        for identity, ordinal, task_code in cursor.fetchall():
+                        for identity, ordinal, task_code, source_path in cursor.fetchall():
                             labels[(kind, identity, None)] = (
-                                annotation_task_label(ordinal, task_code), None
+                                annotation_task_label(
+                                    ordinal, task_code, decoded_source_name(source_path)
+                                ),
+                                None,
                             )
                     elif kind == "rollout":
                         cursor.execute(

@@ -102,7 +102,17 @@ export function Component() {
   const canRead = capabilities.has("robot.read");
   const canManage = capabilities.has("robot.manage");
   const canBindModel = capabilities.has("robot_model.manage");
+  const [queryDraft, setQueryDraft] = useState("");
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const trimmed = queryDraft.trim();
+    if (!trimmed) {
+      setQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setQuery(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [queryDraft]);
   const [lifecycle, setLifecycle] = useState("");
   const robots = useScopedRobots(organizationId, {
     ...(query.trim() ? { q: query.trim() } : {}),
@@ -110,17 +120,27 @@ export function Component() {
   });
   const models = useScopedRobotModels(organizationId);
   const items = robots.data?.items ?? [];
+  const missingBindingRobotIds = useMemo(
+    () =>
+      items
+        .filter((robot) => robot.effectiveModelBinding === undefined)
+        .map((robot) => robot.id),
+    [items],
+  );
   const bootstraps = useScopedRobotBootstraps(
     organizationId,
-    items.map((robot) => robot.id),
+    missingBindingRobotIds,
   );
   const bootstrapById = new Map(
-    bootstraps.flatMap((result, index) =>
-      result.data && items[index]
-        ? [[items[index]!.id, result.data] as const]
-        : [],
-    ),
+    bootstraps.flatMap((result, index) => {
+      const robotId = missingBindingRobotIds[index];
+      return result.data && robotId ? [[robotId, result.data] as const] : [];
+    }),
   );
+  const bindingFor = (robot: (typeof items)[number]) =>
+    robot.effectiveModelBinding !== undefined
+      ? robot.effectiveModelBinding
+      : (bootstrapById.get(robot.id)?.effectiveModelBinding ?? null);
   const versionLabels = useMemo(
     () =>
       new Map(
@@ -256,12 +276,25 @@ export function Component() {
   const [bindVersion, setBindVersion] = useState("");
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const deleteTarget = items.find((item) => item.id === deleteTargetId) ?? null;
+  const activeActionRobotId = renameTargetId ?? bindTargetId;
+  const activeActionBootstrap = useScopedRobotBootstrap(
+    organizationId,
+    activeActionRobotId && activeActionRobotId !== selectedId
+      ? activeActionRobotId
+      : null,
+  );
   const renameTarget =
     (selected?.id === renameTargetId ? selected : null) ??
+    (activeActionBootstrap.data?.id === renameTargetId
+      ? activeActionBootstrap.data
+      : null) ??
     (renameTargetId ? bootstrapById.get(renameTargetId) : null) ??
     null;
   const bindTarget =
     (selected?.id === bindTargetId ? selected : null) ??
+    (activeActionBootstrap.data?.id === bindTargetId
+      ? activeActionBootstrap.data
+      : null) ??
     (bindTargetId ? bootstrapById.get(bindTargetId) : null) ??
     null;
 
@@ -350,8 +383,7 @@ export function Component() {
           width: 260,
           render: (_value, robot) => {
             const label = modelLabel(
-              bootstrapById.get(robot.id)?.effectiveModelBinding
-                ?.robotModelVersionId ?? null,
+              bindingFor(robot)?.robotModelVersionId ?? null,
               versionLabels,
             );
             return (
@@ -526,9 +558,7 @@ export function Component() {
                 <strong>
                   {bootstraps.some((item) => item.isPending)
                     ? "—"
-                    : [...bootstrapById.values()].filter(
-                        (item) => item.effectiveModelBinding,
-                      ).length}
+                    : items.filter((robot) => Boolean(bindingFor(robot))).length}
                 </strong>
               </div>
             </div>
@@ -544,7 +574,12 @@ export function Component() {
               allowClear
               aria-label="搜索机器人实例"
               placeholder="搜索名称或序列号"
-              onSearch={setQuery}
+              value={queryDraft}
+              onChange={(event) => setQueryDraft(event.target.value)}
+              onSearch={(value) => {
+                setQueryDraft(value);
+                setQuery(value.trim());
+              }}
             />
             <Select
               aria-label="生命周期筛选"

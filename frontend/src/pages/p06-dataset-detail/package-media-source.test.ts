@@ -6,7 +6,6 @@ import {
 } from "../../shared/config/runtime";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { createDatasetPackageMediaSource } from "../../features/datasets/episodes/package-media-source";
-import { adaptP06ViewerStreams } from "./viewer-stream-adapter";
 
 const scope = {
   organizationId: "org-a",
@@ -148,42 +147,4 @@ describe("fixed Episode RGB-D preview authorization", () => {
     ).rejects.toMatchObject({ problemCode: "P06_MEDIA_IDENTITY_MISMATCH" });
   });
 
-  it("routes both RGB and official depth through the actual viewer adapter without Lance IDs", () => {
-    const streams = adaptP06ViewerStreams(
-      {
-        scope: {
-          organization_id: "org-a",
-          project_id: "project-a",
-          region_code: "region-a",
-        },
-        dataset_id: "dataset_test",
-        version_id: "version_collection",
-        episode_id: "episode_test",
-        revision_id: "revision_test",
-        ordinal: 0,
-        content_sha256: "a".repeat(64),
-        started_at_ns: "0",
-        duration_ns: "1000000000",
-        streams: ["RGB_VIDEO", "DEPTH"].map((kind, index) => ({
-          episode_stream_id: `stream_${index}`,
-          kind,
-          channel_path: `camera-${index}`,
-          t_start_ns: "0",
-          t_end_ns: "1000000000",
-          aligned_media_binding: null,
-          data_binding: null,
-          package_binding: binding,
-        })),
-      },
-      "dataset_test",
-    );
-    expect(streams.map((s) => s.modality)).toEqual(["rgb", "depth"]);
-    expect(
-      streams.every(
-        (s) => s.mediaSource !== undefined && s.windowSource === undefined,
-      ),
-    ).toBe(true);
-    expect(streams[1]!.accessibleSummary).toContain("RealSense 官方动态着色");
-    expect(streams[1]!.accessibleSummary).toContain("颜色不是固定距离刻度");
-  });
 });

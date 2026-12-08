@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from threading import RLock
 from typing import Annotated, Any, Protocol
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 
 StableScopeId = Annotated[
     str,
@@ -205,10 +204,9 @@ class PostgresPlatformProjectRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> DbApiConnection:
-            import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
 
         return cls(connect)
 

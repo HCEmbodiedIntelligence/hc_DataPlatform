@@ -14,7 +14,7 @@ from hc_data_platform.lerobot_imports.source_archive import ArchiveFile
 def prepared(name, kind, files):
     payload = io.BytesIO()
     with ZipFile(payload, "w") as archive:
-        if kind == "mcap_collection_zip/7":
+        if kind in {"mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10"}:
             archive.comment = kind.encode("ascii")
         else:
             archive.writestr("delivery.json", json.dumps({"plan": {"archive_format": kind}}))
@@ -72,7 +72,7 @@ def test_mcap_bundle_rejects_damaged_part(tmp_path):
         b"".join(stream_episode_bundle(storage, [part], {}, tmp_path))
 
 
-@pytest.mark.parametrize("kind", ["mcap_collection_zip/6", "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9"])
+@pytest.mark.parametrize("kind", ["mcap_collection_zip/6", "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10"])
 def test_mcap_only_bundle_has_no_platform_files(kind, tmp_path):
     payload = {
         "collection/upload_hash.mcap": b"capture",
@@ -123,3 +123,85 @@ def test_verified_sources_are_bounded_ordered_and_closed_on_cancel(monkeypatch, 
     finally:
         sources.close()
     assert sorted(closed) == sorted(opened)
+
+
+def test_bundle_files_reads_parts_concurrently_and_preserves_order(monkeypatch):
+    from threading import Barrier, Lock
+    from types import SimpleNamespace
+    from hc_data_platform.episode_store import delivery_repository, episode_bundle
+    from hc_data_platform.episode_store.models import canonical, digest
+
+    scope = ("org-1", "proj-1", "cn-hz")
+    monkeypatch.setattr(episode_bundle, "scope_key", lambda: scope)
+    monkeypatch.setattr(delivery_repository, "scope_key", lambda: scope)
+
+    part_ids = [f"part-{i}" for i in range(4)]
+    records_by_key = {}
+    info_by_id = {}
+    for i, pid in enumerate(part_ids):
+        rec = {"collection_task_id": None, "collection_description": f"desc-{i}", "uploads": []}
+        rec_bytes = canonical(rec)
+        rec_hash = digest(rec)
+        records_by_key[f"{episode_bundle.prefix()}/{pid}.record.json"] = rec_bytes
+        info_by_id[pid] = {
+            "part_id": pid,
+            "key": f"episode-deliveries/{digest(scope)}/parts/{pid}.zip",
+            "size": 100 + i,
+            "sha256": f"{i}" * 64,
+            "record_sha256": rec_hash,
+            "data": {
+                "identity": {
+                    "organization_id": scope[0],
+                    "project_id": scope[1],
+                    "region_code": scope[2],
+                    "dataset_id": "ds-1",
+                    "episode_id": f"ep-{3 - i}",
+                    "rollout_id": f"r-{i}",
+                },
+                "data_version_id": f"dv-{i}",
+                "version": 1,
+                "package_prefix": f"packages/dv-{i}",
+                "schema_snapshot_id": "schema-1",
+                "frame_count": 10,
+                "content_hash": "a" * 64,
+            },
+        }
+
+    barrier = Barrier(3, timeout=3)
+    lock = Lock()
+    active = peak = 0
+
+    def fake_read_part(service, pid):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            if pid in part_ids[:3]:
+                barrier.wait()
+            return info_by_id[pid]
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(episode_bundle, "read_part", fake_read_part)
+    service = SimpleNamespace(
+        storage=SimpleNamespace(read_chunks=lambda key: [records_by_key[key]]),
+        require_download=lambda auth, data: None,
+        verify_export_filter=lambda flt, refs, auth: None,
+    )
+    body = SimpleNamespace(part_ids=tuple(part_ids), export_filter=SimpleNamespace(stage="qc_passed"))
+    out_records, out_versions = {}, {}
+    parts = episode_bundle.bundle_files(service, body, None, records=out_records, versions=out_versions)
+
+    assert peak >= 2
+    assert [p.path for p in parts] == [
+        "000001-ep-3.zip",
+        "000002-ep-2.zip",
+        "000003-ep-1.zip",
+        "000004-ep-0.zip",
+    ]
+    assert [out_versions[p.path] for p in parts] == ["dv-0", "dv-1", "dv-2", "dv-3"]
+    assert [out_records[p.path].collection_description for p in parts] == [
+        "desc-0", "desc-1", "desc-2", "desc-3"
+    ]

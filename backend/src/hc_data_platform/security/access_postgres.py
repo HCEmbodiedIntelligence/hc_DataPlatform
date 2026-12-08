@@ -523,6 +523,22 @@ class PostgresAccessRepository(PostgresGovernance):
             raise RuntimeError("PostgreSQL did not return a lifecycle timestamp")
         return cast(datetime, _row(cursor, raw)["checked_at"])
 
+    def _session_invalid_reason(
+        self,
+        row: Mapping[str, object],
+        *,
+        timestamp: datetime,
+        session_revision_key: str = "credential_revision",
+        account_revision_key: str = "account_credential_revision",
+    ) -> str | None:
+        if self._session_expired_at(row, timestamp):
+            return "EXPIRED"
+        if str(row["status"]) != AccountStatus.ACTIVE.value:
+            return "ACCOUNT_DISABLED"
+        if int(cast(Any, row[session_revision_key])) != int(cast(Any, row[account_revision_key])):
+            return "PASSWORD_CHANGED"
+        return None
+
     def _session_expired_at(
         self,
         session: Mapping[str, object],
@@ -1659,80 +1675,106 @@ class PostgresAccessRepository(PostgresGovernance):
         try:
             cursor.execute(
                 """
-                SELECT principal_id::text AS principal_id
-                FROM access_control.sessions
-                WHERE token_hash = %s
+                SELECT s.session_id::text AS session_id,
+                       s.principal_id::text AS principal_id,
+                       s.token_hash,
+                       s.credential_revision AS session_credential_revision,
+                       s.issued_at,
+                       s.last_seen_at,
+                       s.revoked_at,
+                       s.revocation_reason,
+                       a.display_username AS username,
+                       a.display_name,
+                       a.status,
+                       a.created_at,
+                       a.capability_revision,
+                       a.credential_revision AS account_credential_revision,
+                       clock_timestamp() AS checked_at
+                FROM access_control.sessions AS s
+                JOIN access_control.accounts AS a
+                  ON a.principal_id = s.principal_id
+                WHERE s.token_hash = %s
                 """,
                 (token_hash,),
-            )
-            raw_principal = cursor.fetchone()
-            if raw_principal is None:
-                return None
-            principal_id = str(_row(cursor, raw_principal)["principal_id"])
-            cursor.execute(
-                f"""
-                SELECT {_ACCOUNT_PROFILE_COLUMNS}, capability_revision,
-                       credential_revision
-                FROM access_control.accounts
-                WHERE principal_id = %s::uuid
-                FOR SHARE
-                """,
-                (principal_id,),
-            )
-            raw_account = cursor.fetchone()
-            if raw_account is None:
-                return None
-            account = _row(cursor, raw_account)
-            session_lock = "FOR UPDATE" if allow_session_mutation else "FOR SHARE"
-            cursor.execute(
-                f"""
-                SELECT session_id::text AS session_id,
-                       principal_id::text AS principal_id,
-                       token_hash, credential_revision, issued_at, last_seen_at,
-                       revoked_at, revocation_reason
-                FROM access_control.sessions
-                WHERE token_hash = %s AND principal_id = %s::uuid
-                {session_lock}
-                """,
-                (token_hash, principal_id),
             )
             raw_session = cursor.fetchone()
             if raw_session is None:
                 return None
-            session = _row(cursor, raw_session)
-            timestamp = self._database_timestamp(cursor)
-            if session["revoked_at"] is not None:
+            row = _row(cursor, raw_session)
+            if row["revoked_at"] is not None:
                 return None
-            reason: str | None = None
-            if self._session_expired_at(session, timestamp):
-                reason = "EXPIRED"
-            elif str(account["status"]) != AccountStatus.ACTIVE.value:
-                reason = "ACCOUNT_DISABLED"
-            elif int(cast(Any, session["credential_revision"])) != int(
-                cast(Any, account["credential_revision"])
-            ):
-                reason = "PASSWORD_CHANGED"
+            principal_id = str(row["principal_id"])
+            session_id = str(row["session_id"])
+            timestamp = cast(datetime, row["checked_at"])
+            reason = self._session_invalid_reason(
+                row,
+                timestamp=timestamp,
+                session_revision_key="session_credential_revision",
+                account_revision_key="account_credential_revision",
+            )
             if reason is not None:
                 if allow_session_mutation:
-                    self._mark_locked_session_invalid(
-                        cursor,
-                        session,
-                        reason=reason,
-                        timestamp=timestamp,
-                        request_id=audit_request_id,
+                    cursor.execute(
+                        """
+                        SELECT s.session_id::text AS session_id,
+                               s.principal_id::text AS principal_id,
+                               s.credential_revision AS session_credential_revision,
+                               s.issued_at,
+                               s.last_seen_at,
+                               s.revoked_at,
+                               a.status,
+                               a.credential_revision AS account_credential_revision,
+                               clock_timestamp() AS checked_at
+                        FROM access_control.accounts AS a
+                        JOIN access_control.sessions AS s
+                          ON s.principal_id = a.principal_id
+                        WHERE a.principal_id = %s::uuid
+                          AND s.session_id = %s::uuid
+                        FOR SHARE OF a
+                        FOR UPDATE OF s
+                        """,
+                        (principal_id, session_id),
                     )
-                    connection.commit()
+                    raw_locked = cursor.fetchone()
+                    if raw_locked is not None:
+                        locked = _row(cursor, raw_locked)
+                        locked_ts = cast(datetime, locked["checked_at"])
+                        locked_reason = self._session_invalid_reason(
+                            locked,
+                            timestamp=locked_ts,
+                            session_revision_key="session_credential_revision",
+                            account_revision_key="account_credential_revision",
+                        )
+                        if locked["revoked_at"] is None and locked_reason is not None:
+                            self._mark_locked_session_invalid(
+                                cursor,
+                                locked,
+                                reason=locked_reason,
+                                timestamp=locked_ts,
+                                request_id=audit_request_id,
+                            )
+                            connection.commit()
                 return None
             if allow_session_mutation and timestamp >= cast(
-                datetime, session["last_seen_at"]
+                datetime, row["last_seen_at"]
             ) + timedelta(seconds=self._session_touch_interval_seconds):
+                touch_cutoff = timestamp - timedelta(
+                    seconds=self._session_touch_interval_seconds
+                )
                 cursor.execute(
                     """
                     UPDATE access_control.sessions
                     SET last_seen_at = %s
-                    WHERE session_id = %s::uuid AND revoked_at IS NULL
+                    WHERE session_id = (
+                        SELECT session_id
+                        FROM access_control.sessions
+                        WHERE session_id = %s::uuid
+                          AND revoked_at IS NULL
+                          AND last_seen_at <= %s
+                        FOR UPDATE SKIP LOCKED
+                    )
                     """,
-                    (timestamp, str(session["session_id"])),
+                    (timestamp, session_id, touch_cutoff),
                 )
             cursor.execute(
                 """
@@ -1748,11 +1790,17 @@ class PostgresAccessRepository(PostgresGovernance):
             )
             is_platform_admin = CAPABILITY_PLATFORM_ADMIN in platform_capabilities
             cursor.execute(
-                "SELECT set_config('app.platform_admin', %s, true)",
-                ("true" if is_platform_admin else "false",),
+                """SELECT organization_id,is_administrator FROM access_control.organization_memberships
+                   WHERE principal_id=%s::uuid AND active""",
+                (principal_id,),
             )
+            memberships = [_row(cursor, r) for r in cursor.fetchall()]
+            organization_ids = frozenset(str(r["organization_id"]) for r in memberships)
+            managed = [str(r["organization_id"]) for r in memberships if r["is_administrator"]]
             project_names: dict[tuple[str, str], str]
+            leads: set[tuple[str, str]] = set()
             if is_platform_admin:
+                cursor.execute("SELECT set_config('app.platform_admin', 'true', true)")
                 cursor.execute(
                     """
                     SELECT project.organization_id,
@@ -1775,86 +1823,92 @@ class PostgresAccessRepository(PostgresGovernance):
                     for scope in raw_scopes
                 }
             else:
-                cursor.execute(
-                    """
-                    SELECT membership.organization_id,
-                           COALESCE(organization.display_name, membership.organization_id)
-                               AS organization_name,
-                           membership.project_id,
-                           membership.assigned_roles || membership.assigned_permissions || COALESCE(array_agg(DISTINCT capability_grant.capability_key)
-                               FILTER (WHERE capability_grant.capability_key IS NOT NULL),
-                               ARRAY[]::text[])
-                               AS capability_keys
-                    FROM access_control.memberships membership
-                    LEFT JOIN access_control.capability_grants capability_grant
-                      ON capability_grant.principal_id = membership.principal_id
-                     AND capability_grant.organization_id = membership.organization_id
-                     AND capability_grant.project_id = membership.project_id
-                     AND capability_grant.active
-                     AND (capability_grant.expires_at IS NULL OR capability_grant.expires_at > now())
-                    LEFT JOIN access_control.organization_join_codes organization
-                      ON organization.organization_id = membership.organization_id
-                    WHERE membership.principal_id = %s::uuid AND membership.active
-                    GROUP BY membership.organization_id,
-                             organization.display_name,
-                             membership.project_id, membership.assigned_roles, membership.assigned_permissions
-                    ORDER BY membership.organization_id, membership.project_id
-                    """,
-                    (principal_id,),
-                )
-                raw_scopes = tuple(_row(cursor, item) for item in cursor.fetchall())
-                project_names = {}
-                for scope in raw_scopes:
-                    organization_id = str(scope["organization_id"])
-                    project_id = str(scope["project_id"])
+                # registry.organization_projects enforces project RLS; read joined
+                # authorized memberships under transaction-local admin scope and clear in finally.
+                reset_admin = True
+                cursor.execute("SELECT set_config('app.platform_admin', 'true', true)")
+                try:
                     cursor.execute(
                         """
-                        SELECT set_config('app.organization_id', %s, true),
-                               set_config('app.project_id', %s, true)
+                        SELECT membership.organization_id,
+                               COALESCE(organization.display_name, membership.organization_id)
+                                   AS organization_name,
+                               membership.project_id,
+                               COALESCE(project.display_name, membership.project_id)
+                                   AS project_name,
+                               BOOL_OR(membership.is_administrator) AS is_project_admin,
+                               membership.assigned_roles || membership.assigned_permissions || COALESCE(array_agg(DISTINCT capability_grant.capability_key)
+                                   FILTER (WHERE capability_grant.capability_key IS NOT NULL),
+                                   ARRAY[]::text[])
+                                   AS capability_keys
+                        FROM access_control.memberships membership
+                        LEFT JOIN access_control.capability_grants capability_grant
+                          ON capability_grant.principal_id = membership.principal_id
+                         AND capability_grant.organization_id = membership.organization_id
+                         AND capability_grant.project_id = membership.project_id
+                         AND capability_grant.active
+                         AND (capability_grant.expires_at IS NULL OR capability_grant.expires_at > now())
+                        LEFT JOIN access_control.organization_join_codes organization
+                          ON organization.organization_id = membership.organization_id
+                        LEFT JOIN registry.organization_projects project
+                          ON project.organization_id = membership.organization_id
+                         AND project.project_id = membership.project_id
+                        WHERE membership.principal_id = %s::uuid AND membership.active
+                        GROUP BY membership.organization_id,
+                                 organization.display_name,
+                                 membership.project_id,
+                                 project.display_name,
+                                 membership.assigned_roles,
+                                 membership.assigned_permissions
+                        ORDER BY membership.organization_id, membership.project_id
                         """,
-                        (organization_id, project_id),
+                        (principal_id,),
                     )
-                    cursor.execute(
-                        """
-                        SELECT display_name
-                        FROM registry.organization_projects
-                        WHERE organization_id = %s AND project_id = %s
-                        """,
-                        (organization_id, project_id),
-                    )
-                    raw_project = cursor.fetchone()
-                    project_names[(organization_id, project_id)] = (
-                        project_id
-                        if raw_project is None
-                        else str(_row(cursor, raw_project)["display_name"])
-                    )
-            cursor.execute("""SELECT organization_id,is_administrator FROM access_control.organization_memberships
-                              WHERE principal_id=%s::uuid AND active""", (principal_id,))
-            memberships = [_row(cursor,r) for r in cursor.fetchall()]
-            organization_ids = frozenset(str(r["organization_id"]) for r in memberships)
-            managed = [str(r["organization_id"]) for r in memberships if r["is_administrator"]]
-            if not is_platform_admin:
-                cursor.execute("""SELECT organization_id,project_id FROM access_control.memberships
-                    WHERE principal_id=%s::uuid AND active AND is_administrator""",(principal_id,))
-                leads = {(r["organization_id"],r["project_id"]) for r in (_row(cursor,v) for v in cursor.fetchall())}
-                scopes_by_key = {(r["organization_id"],r["project_id"]):r for r in raw_scopes}
-                if managed:
-                    cursor.execute("SELECT set_config('app.platform_admin','true',true)")
-                    cursor.execute("""SELECT p.organization_id,p.project_id,p.display_name AS project_name,
-                        COALESCE(o.display_name,p.organization_id) AS organization_name FROM access_control.active_projects p
-                        LEFT JOIN access_control.organization_join_codes o USING(organization_id)
-                        WHERE p.organization_id=ANY(%s::text[])""",(managed,))
-                    for row in (_row(cursor,r) for r in cursor.fetchall()):
-                        key=(row["organization_id"],row["project_id"])
-                        existing=scopes_by_key.setdefault(key,dict(**row,capability_keys=[]))
-                        existing["capability_keys"]=[*existing["capability_keys"],*ORGANIZATION_ADMIN_PROJECT_CAPABILITIES]
-                        project_names[key]=str(row["project_name"])
-                    cursor.execute("SELECT set_config('app.platform_admin','false',true)")
+                    raw_scopes = tuple(_row(cursor, item) for item in cursor.fetchall())
+                    project_names = {
+                        (str(scope["organization_id"]), str(scope["project_id"])): str(
+                            scope["project_name"]
+                        )
+                        for scope in raw_scopes
+                    }
+                    leads = {
+                        (str(scope["organization_id"]), str(scope["project_id"]))
+                        for scope in raw_scopes
+                        if scope.get("is_project_admin")
+                    }
+                    scopes_by_key = {(r["organization_id"], r["project_id"]): r for r in raw_scopes}
+                    if managed:
+                        cursor.execute(
+                            """SELECT p.organization_id,p.project_id,p.display_name AS project_name,
+                               COALESCE(o.display_name,p.organization_id) AS organization_name FROM access_control.active_projects p
+                               LEFT JOIN access_control.organization_join_codes o USING(organization_id)
+                               WHERE p.organization_id=ANY(%s::text[])""",
+                            (managed,),
+                        )
+                        for row_managed in (_row(cursor, r) for r in cursor.fetchall()):
+                            key = (row_managed["organization_id"], row_managed["project_id"])
+                            existing = scopes_by_key.setdefault(
+                                key, dict(**row_managed, capability_keys=[])
+                            )
+                            existing["capability_keys"] = [
+                                *existing["capability_keys"],
+                                *ORGANIZATION_ADMIN_PROJECT_CAPABILITIES,
+                            ]
+                            project_names[key] = str(row_managed["project_name"])
+                except BaseException:
+                    reset_admin = False
+                    raise
+                finally:
+                    if reset_admin:
+                        cursor.execute("SELECT set_config('app.platform_admin', 'false', true)")
                 for key in leads:
                     if key in scopes_by_key:
-                        row=scopes_by_key[key]
-                        row["capability_keys"]=[*row["capability_keys"],"role.project_admin"]
-                raw_scopes=tuple(scopes_by_key[k] for k in sorted(scopes_by_key))
+                        scope_row = scopes_by_key[key]
+                        scope_row["capability_keys"] = [
+                            *scope_row["capability_keys"],
+                            "role.project_admin",
+                        ]
+                raw_scopes = tuple(scopes_by_key[k] for k in sorted(scopes_by_key))
             scopes = tuple(
                 AvailableScope(
                     organization_id=str(scope["organization_id"]),
@@ -1870,15 +1924,15 @@ class PostgresAccessRepository(PostgresGovernance):
                 for scope in raw_scopes
             )
             resolved = ResolvedSession(
-                session_id=str(session["session_id"]),
+                session_id=session_id,
                 principal=AccountPrincipal(
                     principal_id=principal_id,
-                    username=str(account["username"]),
-                    display_name=str(account["display_name"]),
-                    status=AccountStatus(str(account["status"])),
-                    created_at=cast(datetime, account["created_at"]),
+                    username=str(row["username"]),
+                    display_name=str(row["display_name"]),
+                    status=AccountStatus(str(row["status"])),
+                    created_at=cast(datetime, row["created_at"]),
                 ),
-                capability_revision=int(cast(Any, account["capability_revision"])),
+                capability_revision=int(cast(Any, row["capability_revision"])),
                 scopes=scopes,
                 organization_ids=organization_ids,
                 managed_organization_ids=frozenset(managed),

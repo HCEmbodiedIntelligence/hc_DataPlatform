@@ -164,3 +164,183 @@ def test_parallel_failure_aborts_upload_after_workers_exit(monkeypatch):
     events = list(export_archive.upload_events(storage, "failed.zip", "unused", chunks(b"12345678"), item_count=51))
     assert "error" in json.loads(events[-1])
     assert not storage.objects and not storage._uploads
+
+
+def test_copy_archive_uses_server_copy_and_skips_read_chunks(monkeypatch):
+    class CopyBucket(ExportBucket):
+        def __init__(self):
+            super().__init__()
+            self.copy_calls = []
+            self.upload_part_copy_calls = []
+
+        def copy_object(self, source_bucket, source_key, target_key, headers=None):
+            self.copy_calls.append((source_bucket, source_key, target_key, headers))
+            self.objects[target_key] = self.objects[source_key]
+            return SimpleNamespace(etag=hashlib.md5(self.objects[target_key], usedforsecurity=False).hexdigest())
+
+        def upload_part_copy(
+            self,
+            source_bucket,
+            source_key,
+            byte_range,
+            target_key,
+            upload_id,
+            part_number,
+            headers=None,
+        ):
+            self.upload_part_copy_calls.append((source_bucket, source_key, byte_range, target_key, upload_id, part_number))
+            start, end = byte_range
+            chunk = self.objects[source_key][start : end + 1]
+            self.uploads[target_key, upload_id][part_number] = chunk
+            return OssPart(part_number, chunk)
+
+    from types import SimpleNamespace
+
+    bucket = CopyBucket()
+    storage = OssObjectStorage(
+        CacheRoutingBucket(PrefixedOssBucket(bucket, "managed"), None, remote_only=True),
+        part_info_factory=lambda number, etag, size: (number, etag, size),
+    )
+    payload = b"server-copied-zip-payload"
+    src_key = "episode-deliveries/scope/job-1.zip"
+    bucket.objects["managed/" + src_key] = payload
+    read_calls = []
+    orig_get = bucket.get_object
+    bucket.get_object = lambda k: read_calls.append(k) or orig_get(k)
+
+    completed = []
+    resp = export_archive.copy_archive(
+        storage,
+        ("org", "project", "cn"),
+        "dataset.zip",
+        src_key,
+        size=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        on_complete=lambda: completed.append(True),
+    )
+    events = asyncio.run(consume(resp))
+    assert len(events) == 1
+    assert events[0]["uploaded_bytes"] == len(payload)
+    uri = events[0]["oss_uri"]
+    assert uri.startswith("oss://managed-datasets/managed/exports/org/project/cn/")
+    assert uri.endswith("/dataset.zip")
+    assert completed == [True]
+    assert read_calls == []
+    assert len(bucket.copy_calls) == 1
+    assert b"".join(storage.read_chunks(uri)) == payload
+
+
+def test_copy_archive_multipart_upload_part_copy_and_abort_on_failure(monkeypatch):
+    from types import SimpleNamespace
+    from hc_data_platform.object_storage import providers
+
+    class CopyBucket(ExportBucket):
+        def __init__(self):
+            super().__init__()
+            self.upload_part_copy_calls = []
+            self.fail_part = None
+
+        def copy_object(self, source_bucket, source_key, target_key, headers=None):
+            raise AssertionError("single copy_object should not be used above limit")
+
+        def upload_part_copy(
+            self,
+            source_bucket,
+            source_key,
+            byte_range,
+            target_key,
+            upload_id,
+            part_number,
+            headers=None,
+        ):
+            self.upload_part_copy_calls.append((byte_range, part_number))
+            if self.fail_part == part_number:
+                raise OSError("copy part failed")
+            start, end = byte_range
+            chunk = self.objects[source_key][start : end + 1]
+            self.uploads[target_key, upload_id][part_number] = chunk
+            return OssPart(part_number, chunk)
+
+    monkeypatch.setattr(providers, "OSS_SINGLE_COPY_LIMIT", 4)
+    monkeypatch.setattr(providers, "OSS_COPY_PART_SIZE", 4)
+
+    bucket = CopyBucket()
+    storage = OssObjectStorage(
+        CacheRoutingBucket(PrefixedOssBucket(bucket, "managed"), None, remote_only=True),
+        part_info_factory=lambda number, etag, size: (number, etag, size),
+    )
+    payload = b"0123456789"
+    src_key = "episode-deliveries/scope/big.zip"
+    bucket.objects["managed/" + src_key] = payload
+
+    resp = export_archive.copy_archive(
+        storage, ("org", "project", "cn"), "big.zip", src_key, size=len(payload)
+    )
+    events = asyncio.run(consume(resp))
+    assert events[-1]["uploaded_bytes"] == 10
+    assert bucket.upload_part_copy_calls == [((0, 3), 1), ((4, 7), 2), ((8, 9), 3)]
+    assert b"".join(storage.read_chunks(events[-1]["oss_uri"])) == payload
+    assert not bucket.uploads
+
+    bucket.fail_part = 2
+    resp_fail = export_archive.copy_archive(
+        storage, ("org", "project", "cn"), "fail.zip", src_key, size=len(payload)
+    )
+    fail_events = asyncio.run(consume(resp_fail))
+    assert "error" in fail_events[-1]
+    assert not bucket.uploads
+
+
+def test_copy_archive_falls_back_when_read_chunks_monkeypatched_or_local_cache_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from hc_data_platform.storage.local_cache import LocalCacheBucket
+
+    class CopyBucket(ExportBucket):
+        def __init__(self):
+            super().__init__()
+            self.copy_calls = 0
+
+        def copy_object(self, source_bucket, source_key, target_key, headers=None):
+            self.copy_calls += 1
+            self.objects[target_key] = self.objects[source_key]
+            return SimpleNamespace(etag=hashlib.md5(self.objects[target_key], usedforsecurity=False).hexdigest())
+
+        def upload_part_copy(self, *args, **kwargs):
+            raise AssertionError("not expected")
+
+    payload = b"fallback-payload"
+    sha = hashlib.sha256(payload).hexdigest()
+
+    # Case 1: monkeypatched read_chunks on storage instance disables can_server_copy
+    bucket1 = CopyBucket()
+    storage1 = OssObjectStorage(
+        PrefixedOssBucket(bucket1, "managed"),
+        part_info_factory=lambda number, etag, size: (number, etag, size),
+    )
+    src_key = "episode-deliveries/scope/job.zip"
+    bucket1.objects["managed/" + src_key] = payload
+    patched_reads = []
+    monkeypatch.setattr(storage1, "read_chunks", lambda k: patched_reads.append(k) or (b for b in (payload,)))
+    resp1 = export_archive.copy_archive(
+        storage1, ("org", "project", "cn"), "patched.zip", src_key, size=len(payload), sha256=sha
+    )
+    events1 = asyncio.run(consume(resp1))
+    assert events1[-1]["uploaded_bytes"] == len(payload)
+    assert patched_reads == [src_key]
+    assert bucket1.copy_calls == 0
+
+    # Case 2: CacheRoutingBucket holding key in local cache (local_key != None)
+    bucket2 = CopyBucket()
+    cache = LocalCacheBucket(tmp_path / "cache", "test-signing-key")
+    routing = CacheRoutingBucket(PrefixedOssBucket(bucket2, "managed"), cache, local_processing=True)
+    storage2 = OssObjectStorage(routing, part_info_factory=lambda number, etag, size: (number, etag, size))
+    local_key = "episode-previews/local-only.zip"
+    routing.put_object(local_key, payload)
+    assert not storage2.can_server_copy(local_key)
+    resp2 = export_archive.copy_archive(
+        storage2, ("org", "project", "cn"), "local.zip", local_key, size=len(payload), sha256=sha
+    )
+    events2 = asyncio.run(consume(resp2))
+    assert events2[-1]["uploaded_bytes"] == len(payload)
+    assert bucket2.copy_calls == 0
+    assert b"".join(storage2.read_chunks(events2[-1]["oss_uri"])) == payload

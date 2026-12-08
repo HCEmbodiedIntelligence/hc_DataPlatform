@@ -93,7 +93,6 @@ from hc_data_platform.quality.models import (
 )
 from hc_data_platform.quality.ports import QualityEvaluationPort
 from hc_data_platform.robot_ingest.worker_components import RobotWorkerComponents
-from hc_data_platform.storage.temporal import LifecycleBatchExecutor
 from hc_data_platform.verification.models import RawVerificationReportV1, VerificationStatus
 from hc_data_platform.verification.ports import (
     RawStreamVerificationPort,
@@ -424,7 +423,6 @@ class ActivityDependencies:
     quality_reports: QualityReportPersistencePort | None = None
     alignment_manifests: AlignmentManifestPersistencePort | None = None
     annotation_tasks: AutomaticAnnotationTaskPort | None = None
-    storage_lifecycle: LifecycleBatchExecutor | None = None
     workflow_jobs: WorkflowJobPersistencePort | None = None
     continuous_episode_processing: ContinuousEpisodeProcessingPort | None = None
     recording_quality: Any | None = None
@@ -456,10 +454,6 @@ def configure_activity_dependencies(dependencies: ActivityDependencies) -> None:
 
     global _dependencies
     _dependencies = dependencies
-    if dependencies.storage_lifecycle is not None:
-        from hc_data_platform.storage.temporal import configure_lifecycle_batch_executor
-
-        configure_lifecycle_batch_executor(dependencies.storage_lifecycle)
 
 
 def current_activity_dependencies() -> ActivityDependencies:

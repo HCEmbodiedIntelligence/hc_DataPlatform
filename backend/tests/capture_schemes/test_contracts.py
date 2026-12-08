@@ -151,3 +151,124 @@ def test_automatic_inputs_share_one_definition_and_one_ros_mapping():
             "MCAP",
             DeviceMapping(sources={"MCAP": {"state": "/one"}, "CAPTURE_BUNDLE": {"state": "/two"}}),
         )
+
+
+def test_v2_non_17dof_scheme_allows_metadata_features_and_device_mapping_override():
+    value = draft(fps=None).model_dump(mode="json")
+    value["input_mode"] = "AUTO"
+    value["output"]["algorithm"] = "capture-structure/v2"
+    value["output"]["metadata_features"] = ["head.camera_info", "left_wrist.extrinsics"]
+    auto = SchemeDraft.model_validate(value).model_dump(mode="json")
+    mcap_cfg = auto["adapters"][1]["configuration"]
+    assert mcap_cfg["metadata_sources"] == {
+        "head.camera_info": "/observation/cameras/head/camera_info",
+        "left_wrist.extrinsics": "/observation/cameras/left_wrist/extrinsics",
+    }
+    overridden = effective_adapter(
+        auto,
+        "MCAP",
+        DeviceMapping(sources={"MCAP": {"head.camera_info": "/custom/head/camera_info"}}),
+    )
+    assert overridden["configuration"]["metadata_sources"]["head.camera_info"] == "/custom/head/camera_info"
+
+    v1 = copy.deepcopy(value)
+    v1["output"]["algorithm"] = "capture-structure/v1"
+    with pytest.raises(ValidationError, match="capture-structure/v2 or capture-structure/v3"):
+        SchemeDraft.model_validate(v1)
+
+
+def test_automatic_22_topic_defaults_cover_cameras_pose_twist_hand_and_metadata():
+    from hc_data_platform.continuous_recordings.joint_normalization import X1_METADATA_FEATURES
+
+    value = draft(fps=None).model_dump(mode="json")
+    value["input_mode"] = "AUTO"
+    value["output"]["algorithm"] = "capture-structure/v2"
+    value["output"]["metadata_features"] = list(X1_METADATA_FEATURES)
+    features = value["output"]["features"]
+    for cam in ("head", "left_wrist", "right_wrist"):
+        features[f"observation.images.{cam}"] = {
+            "dtype": "video", "shape": [400 if cam == "head" else 480, 640, 3],
+            "names": ["height", "width", "channels"], "role": "rgb", "required": cam == "head",
+        }
+        features[f"observation.images.{cam}_depth"] = {
+            "dtype": "video", "shape": [400 if cam == "head" else 480, 640, 1],
+            "names": ["height", "width", "channels"], "role": "depth", "required": cam == "head",
+        }
+    for pose in ("observation.left_arm.pose", "observation.right_arm.pose", "action.left_arm.pose", "action.right_arm.pose"):
+        features[pose] = {
+            "dtype": "float64", "shape": [7], "names": ["x", "y", "z", "qx", "qy", "qz", "qw"],
+            "units": ["m", "m", "m", "1", "1", "1", "1"], "role": "numeric", "required": False,
+        }
+    for twist in ("observation.left_arm.twist", "observation.right_arm.twist"):
+        features[twist] = {
+            "dtype": "float64", "shape": [6], "names": ["vx", "vy", "vz", "wx", "wy", "wz"],
+            "units": ["m/s", "m/s", "m/s", "rad/s", "rad/s", "rad/s"], "role": "numeric", "required": False,
+        }
+    for side in ("left", "right"):
+        features[f"action.hand.{side}"] = {
+            "dtype": "float64", "shape": [1], "names": [f"{side}_gripper"], "units": ["command"], "role": "numeric",
+        }
+
+    auto = SchemeDraft.model_validate(value).model_dump(mode="json")
+    cfg = auto["adapters"][1]["configuration"]
+    cams = {c["camera_id"]: c for c in cfg["cameras"]}
+    assert cams["head"]["topic"] == "/observation/cameras/head/color/compressed"
+    assert cams["left_wrist_depth"]["topic"] == "/observation/cameras/left_wrist/depth/compressed"
+    assert cams["left_wrist_depth"]["message_type"] == "sensor_msgs/msg/CompressedImage"
+    assert cams["left_wrist"]["required"] is False
+    assert cfg["numeric_sources"]["observation.left_arm.pose"]["message_type"] == "geometry_msgs/msg/PoseStamped"
+    assert cfg["numeric_sources"]["action.right_arm.pose"]["topic"] == "/action/right_arm/pose"
+    assert cfg["numeric_sources"]["observation.left_arm.twist"]["message_type"] == "geometry_msgs/msg/TwistStamped"
+    assert cfg["numeric_sources"]["action.hand.right"] == {
+        "topic": "/action/right_hand/joint_states",
+        "message_type": "sensor_msgs/msg/JointState",
+        "fields": ["position.gripper_bin"],
+    }
+    assert set(cfg["metadata_sources"]) == set(X1_METADATA_FEATURES)
+
+
+def test_legacy_hc_tj_ban_and_head_calibration_remain_valid():
+    from hc_data_platform.continuous_recordings.joint_normalization import JOINTS
+    from hc_data_platform.continuous_recordings.mcap_contracts import JointNormalization, McapDraftConfig
+
+    policy = JointNormalization(
+        clock_domain="ros_system_time",
+        clock_evidence="legacy",
+        camera_mode="legacy_reference",
+        hand_encoding="independent_ban_command",
+    )
+    cfg = McapDraftConfig(
+        state_topic="/observation/joints",
+        action_topic="/action/joints",
+        joint_names=JOINTS,
+        joint_units=("rad",) * 17,
+        cameras=(
+            {
+                "camera_id": "head",
+                "topic": "/observation/cameras/head/color/compressed",
+                "message_type": "sensor_msgs/msg/CompressedImage",
+                "kind": "rgb",
+            },
+        ),
+        primary_camera="/observation/cameras/head/color/compressed",
+        time_source="RGB_LOG_TIME",
+        normalization=policy,
+        numeric_sources={
+            "action.hand.right": {
+                "topic": "/action/right_hand/joint_states",
+                "message_type": "sensor_msgs/msg/JointState",
+                "fields": ("position.R_ban",),
+            },
+            "action.hand.left": {
+                "topic": "/action/left_hand/joint_states",
+                "message_type": "sensor_msgs/msg/JointState",
+                "fields": ("position.L_ban",),
+            },
+        },
+        metadata_sources={
+            "head.calibration": "/observation/cameras/head/calibration",
+            "head.extrinsics": "/observation/cameras/head/extrinsics",
+        },
+    )
+    assert cfg.normalization.hand_encoding == "independent_ban_command"
+    assert "head.calibration" in cfg.metadata_sources

@@ -11,13 +11,18 @@ from fastapi.testclient import TestClient
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.dataset_registry.models import (
     DatasetPageActor,
+    DatasetPageContentReference,
+    DatasetPageContentSnapshot,
     DatasetPageEpisodeRecord,
+    DatasetPageManifestSummary,
     DatasetPageMetadata,
+    DatasetPageReadyVersion,
     DatasetPageRecord,
     DatasetPageRevisionSnapshotReference,
     DatasetPageScope,
 )
 from hc_data_platform.dataset_registry.repository import (
+    DatasetPageEpisodeFilters,
     DatasetPageFilters,
     InMemoryDatasetPageRepository,
 )
@@ -670,3 +675,177 @@ def test_p05_rejects_an_unknown_workflow_state() -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_p05_list_datasets_and_episodes_fetch_documents_only_for_visible_page() -> None:
+    now = datetime(2026, 8, 25, 10, 0, tzinfo=timezone.utc)
+    records = tuple(
+        _record(
+            dataset_id=f"dataset_page_{index:02d}",
+            name=f"Dataset Page {index:02d}",
+            created_at=now - timedelta(minutes=index),
+            robot_id=f"robot-{index % 3}",
+            task="pick",
+        )
+        for index in range(25)
+    )
+    scope = records[0].scope
+    version = DatasetPageReadyVersion(
+        scope=scope,
+        dataset_id=records[0].dataset_id,
+        version_id="version_page_test",
+        display_version="v1",
+        kind="RAW",
+        created_at=now,
+        etag='"v-page-1"',
+        version_token="version-page-test-token-00001",
+        published_at=now,
+        content_snapshot=DatasetPageContentSnapshot(
+            content_snapshot_id="content_page_test",
+            content_snapshot_hash="a" * 64,
+            revision_refs=(),
+            schema_ref=DatasetPageContentReference(
+                reference_type="DATASET_SCHEMA",
+                reference_id="schema_page_test",
+                reference_version="v1",
+                sha256="b" * 64,
+            ),
+        ),
+        manifest=DatasetPageManifestSummary(
+            manifest_id="manifest_page_test",
+            format_version="v1",
+            canonicalization="rfc8785",
+            sha256="c" * 64,
+            entry_count="15",
+        ),
+        allowed_actions=(),
+    )
+    episodes = tuple(
+        DatasetPageEpisodeRecord(
+            scope=scope,
+            dataset_id=records[0].dataset_id,
+            version_id=version.version_id,
+            episode_id=f"episode_page_{index:02d}",
+            selected_revision=DatasetPageRevisionSnapshotReference(
+                episode_id=f"episode_page_{index:02d}",
+                revision_id=f"revision_page_{index:02d}",
+                ordinal=index,
+                content_sha256="d" * 64,
+            ),
+            included=True,
+            success_state="SUCCEEDED",
+            task="pick",
+            started_at_ns=str(1_000_000 + index),
+        )
+        for index in range(15)
+    )
+
+    class _TrackingRepo(InMemoryDatasetPageRepository):
+        def __init__(self) -> None:
+            super().__init__(records=records, versions=(version,), episodes=episodes)
+            self.fetched_dataset_ids: list[tuple[str, ...]] = []
+            self.fetched_episode_ids: list[tuple[str, ...]] = []
+
+        def get_records_by_ids(self, *, scope, dataset_ids):  # type: ignore[override]
+            self.fetched_dataset_ids.append(tuple(dataset_ids))
+            return super().get_records_by_ids(scope=scope, dataset_ids=dataset_ids)
+
+        def get_episodes_by_ids(self, *, scope, dataset_id, version_id, episode_ids):  # type: ignore[override]
+            self.fetched_episode_ids.append(tuple(episode_ids))
+            return super().get_episodes_by_ids(
+                scope=scope,
+                dataset_id=dataset_id,
+                version_id=version_id,
+                episode_ids=episode_ids,
+            )
+
+    repo = _TrackingRepo()
+    baseline_repo = InMemoryDatasetPageRepository(
+        records=records, versions=(version,), episodes=episodes
+    )
+    baseline = DatasetPageService(
+        baseline_repo, cursor_secret="p05-pushdown-test", clock=lambda: now
+    )
+    service = DatasetPageService(repo, cursor_secret="p05-pushdown-test", clock=lambda: now)
+    auth = AuthContext(
+        subject_id="p05-operator",
+        project_ids=frozenset({PROJECT_ID}),
+        region_codes=frozenset({REGION_CODE}),
+        scope_pairs=frozenset({(PROJECT_ID, REGION_CODE)}),
+        scoped_capabilities=frozenset(
+            {
+                (PROJECT_ID, "dataset.read"),
+                (PROJECT_ID, "dataset_version.read"),
+                (PROJECT_ID, "episode.read"),
+            }
+        ),
+        capability_revision=7,
+    )
+
+    summary = service.summary(
+        auth=auth,
+        organization_id=scope.organization_id,
+        project_id=scope.project_id,
+        region_code=scope.region_code,
+        filters=DatasetPageFilters(),
+        request_id="req-summary",
+    )
+    facets = service.facets(
+        auth=auth,
+        organization_id=scope.organization_id,
+        project_id=scope.project_id,
+        region_code=scope.region_code,
+        filters=DatasetPageFilters(),
+        request_id="req-facets",
+    )
+    listed = service.list_datasets(
+        auth=auth,
+        organization_id=scope.organization_id,
+        project_id=scope.project_id,
+        region_code=scope.region_code,
+        filters=DatasetPageFilters(),
+        sort="created_at:desc,dataset_id:desc",
+        after=None,
+        before=None,
+        limit=20,
+        request_id="req-list",
+    )
+    ep_page = service.list_episodes(
+        auth=auth,
+        organization_id=scope.organization_id,
+        project_id=scope.project_id,
+        region_code=scope.region_code,
+        dataset_id=records[0].dataset_id,
+        version_id=version.version_id,
+        filters=DatasetPageEpisodeFilters(),
+        sort="ordinal:asc,episode_id:asc",
+        after=None,
+        before=None,
+        limit=10,
+        request_id="req-episodes",
+    )
+
+    assert summary.data.dataset_count == "25"
+    assert summary.data.episode_count == "75"
+    assert sum(int(item.count) for item in facets.data.robots) == 25
+    assert len(listed.items) == 20
+    assert listed.page_info.total_count == "25"
+    assert repo.fetched_dataset_ids == [tuple(item.dataset_id for item in listed.items)]
+    assert len(ep_page.items) == 10
+    assert ep_page.page_info.total_count == "15"
+    assert repo.fetched_episode_ids == [tuple(item.episode_id for item in ep_page.items)]
+    assert (
+        baseline.list_datasets(
+            auth=auth,
+            organization_id=scope.organization_id,
+            project_id=scope.project_id,
+            region_code=scope.region_code,
+            filters=DatasetPageFilters(),
+            sort="created_at:desc,dataset_id:desc",
+            after=None,
+            before=None,
+            limit=20,
+            request_id="req-baseline",
+        ).snapshot_id
+        == listed.snapshot_id
+    )

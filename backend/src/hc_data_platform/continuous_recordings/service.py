@@ -162,7 +162,9 @@ class ContinuousRecordingService:
         upload = self._require_asset_repository().get_upload(scope, upload_id)
         if upload is None:
             self._upload_not_found()
-        action = auth.resource_action("upload.manage", (upload.command.collection_task_id,), project, org)
+        action = auth.resource_action(
+            "upload.manage", (upload.command.collection_task_id,), project, org
+        )
         auth.require_capability(action, project, org)
         return scope
 
@@ -482,10 +484,14 @@ class ContinuousRecordingService:
         )
         return self._envelope(persisted)
 
-    def discard_quality(self, *, auth, organization_id, project_id, region_code, recording_id, report_sha256):
+    def discard_quality(
+        self, *, auth, organization_id, project_id, region_code, recording_id, report_sha256
+    ):
         scope = self._authorize(auth, organization_id=organization_id, project_id=project_id,
                                 region_code=region_code, capabilities=("quality.discard",))
-        return self._envelope(self._repository.discard_quality(scope, recording_id, report_sha256, auth.subject_id))
+        return self._envelope(
+            self._repository.discard_quality(scope, recording_id, report_sha256, auth.subject_id)
+        )
 
     def retry_quality(self, *, auth, organization_id, project_id, region_code,
                       recording_id, request_id):
@@ -515,7 +521,9 @@ class ContinuousRecordingService:
         )
         existing = self._repository.get_by_upload_session(scope, upload_session_id)
         if existing is not None:
-            action = auth.resource_action("upload.manage", (existing.collection_task_id,), project_id, organization_id)
+            action = auth.resource_action(
+                "upload.manage", (existing.collection_task_id,), project_id, organization_id
+            )
             auth.require_capability(action, project_id, organization_id)
             return self._envelope(existing)
         session = self._ingest.get_session(upload_session_id)
@@ -530,7 +538,9 @@ class ContinuousRecordingService:
             )
         preflight = self._ingest.get_manifest_preflight(upload_session_id)
         manifest = preflight.manifest
-        action = auth.resource_action("upload.manage", (manifest.task_id,), project_id, organization_id)
+        action = auth.resource_action(
+            "upload.manage", (manifest.task_id,), project_id, organization_id
+        )
         auth.require_capability(action, project_id, organization_id)
         source = manifest.source_recording
         if (
@@ -580,6 +590,11 @@ class ContinuousRecordingService:
         organization_id: str,
         project_id: str,
         region_code: str,
+        status: RecordingStatus | None = None,
+        collection_task_id: str | None = None,
+        q: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> ContinuousRecordingPage:
         scope = self._authorize(
             auth,
@@ -588,11 +603,48 @@ class ContinuousRecordingService:
             region_code=region_code,
             capabilities=("upload.read", "role.collector"),
         )
-        items = self._repository.list(scope)
         tasks = auth.readable_upload_tasks(project_id, organization_id)
+        if hasattr(self._repository, "list_presented"):
+            items, total = self._repository.list_presented(
+                scope,
+                allowed_tasks=tasks,
+                status=status,
+                collection_task_id=collection_task_id,
+                q=q,
+                limit=limit,
+                offset=offset,
+            )
+            return ContinuousRecordingPage(items=items, total=total)
+        items = self._repository.list(scope)
         if tasks is not None:
-            items = [item for item in items if item.collection_task_id in tasks]
-        return ContinuousRecordingPage(items=self._repository.present(items), total=len(items))
+            items = tuple(item for item in items if item.collection_task_id in tasks)
+        if status is not None:
+            items = tuple(item for item in items if item.status == status)
+        if collection_task_id is not None:
+            items = tuple(item for item in items if item.collection_task_id == collection_task_id)
+        needle = q.strip().lower() if q else ""
+        if needle:
+            items = tuple(
+                item
+                for item in items
+                if any(
+                    needle in value.lower()
+                    for value in (
+                        item.recording_id,
+                        item.rollout_id,
+                        item.data_package_id,
+                        item.collection_task_id,
+                        item.robot_id,
+                    )
+                    if value
+                )
+            )
+        total = len(items)
+        end = None if limit is None else offset + limit
+        return ContinuousRecordingPage(
+            items=self._repository.present(items[offset:end]),
+            total=total,
+        )
 
     def get(
         self,
@@ -762,14 +814,21 @@ class ContinuousRecordingService:
         self._require_etag(recording, if_match)
         if expected_draft_revision == 0:
             reused = self._repository.reuse_slices(
-                scope, recording_id, self._storage, if_match, actor_id=actor_id, request_id=request_id,
+                scope,
+                recording_id,
+                self._storage,
+                if_match,
+                actor_id=actor_id,
+                request_id=request_id,
             )
             if reused is None:
                 raise problem(status=409, code="RECORDING_CONFIRMED_SLICES_UNAVAILABLE",
                               title="没有可沿用的已确认切片",
                               detail="当前录制已有草稿，或没有同一原件和时间轴的已确认切片。")
             updated, revision = reused
-            return SliceRevisionEnvelope(recording=self._repository.present((updated,))[0], revision=revision)
+            return SliceRevisionEnvelope(
+                recording=self._repository.present((updated,))[0], revision=revision
+            )
         if expected_draft_revision != recording.current_revision:
             raise problem(
                 status=409,
@@ -977,7 +1036,13 @@ class ContinuousRecordingService:
                 recording_id=recording_id,
                 asset_id=asset.asset_id,
                 camera_id=asset.manifest.camera_id or "missing-camera",
-                **self._video_media(upload, asset, assets, cameras[asset.manifest.camera_id or ""], original_rgb=original_rgb),
+                **self._video_media(
+                    upload,
+                    asset,
+                    assets,
+                    cameras[asset.manifest.camera_id or ""],
+                    original_rgb=original_rgb,
+                ),
                 duration_ns=recording.duration_ns,
                 fps=cameras[asset.manifest.camera_id or ""].fps,
                 expires_at=expires_at,
@@ -987,7 +1052,11 @@ class ContinuousRecordingService:
             and asset.status is RecordingAssetStatus.COMMITTED
             and (not original_rgb or not is_depth(cameras[asset.manifest.camera_id or ""]))
         )
-        if not original_rgb and not sources and upload.command.recording_config.collection_mode != "JOINT_ONLY":
+        if (
+            not original_rgb
+            and not sources
+            and upload.command.recording_config.collection_mode != "JOINT_ONLY"
+        ):
             raise problem(
                 status=409,
                 code="RECORDING_VIDEO_ASSETS_MISSING",
@@ -1030,8 +1099,14 @@ class ContinuousRecordingService:
 
     def _video_media(self, upload, asset, assets, camera, *, episode=False, original_rgb=False):
         depth = is_depth(camera)
-        selected_preview = not original_rgb and any(a.manifest.path == "source/frames.jsonl" for a in assets)
-        preview = read_preview(self._storage, upload, asset, assets) if depth or selected_preview else None
+        selected_preview = not original_rgb and any(
+            a.manifest.path == "source/frames.jsonl" for a in assets
+        )
+        preview = (
+            read_preview(self._storage, upload, asset, assets)
+            if depth or selected_preview
+            else None
+        )
         if (depth or selected_preview) and preview is None:
             from .preview_cache import restore_preview
             restore_preview(self._storage, upload, asset, assets,
@@ -1045,7 +1120,13 @@ class ContinuousRecordingService:
         playback = preview
         if playback is None and not depth:
             from .preview_cache import cache_original_video
-            playback = cache_original_video(self._storage, upload, asset, assets, getattr(self._assets, "_connection_factory", None))
+            playback = cache_original_video(
+                self._storage,
+                upload,
+                asset,
+                assets,
+                getattr(self._assets, "_connection_factory", None),
+            )
             if playback is None and self._storage.head(asset.object_key) is None:
                 playback = self._committed_episode_video_fallback(upload, camera)
         return {
@@ -1056,8 +1137,11 @@ class ContinuousRecordingService:
                 playback or asset.object_key, self._preview_ttl
             ),
             "codec": "h264" if preview else camera.codec,
-            "materialization": (("PROCESSED_PREVIEW_TIME_WINDOW" if episode else "PROCESSED_PREVIEW")
-                                if selected_preview else ("DEPTH_PREVIEW_TIME_WINDOW" if episode else "DEPTH_PREVIEW"))
+            "materialization": (
+                ("PROCESSED_PREVIEW_TIME_WINDOW" if episode else "PROCESSED_PREVIEW")
+                if selected_preview
+                else ("DEPTH_PREVIEW_TIME_WINDOW" if episode else "DEPTH_PREVIEW")
+            )
             if preview
             else ("ORIGINAL_VIDEO_TIME_WINDOW" if episode else "ORIGINAL_RECORDING"),
         }

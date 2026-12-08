@@ -675,3 +675,111 @@ def test_batch_registers_raw_without_temporal_or_reading_the_mcap(monkeypatch):
             row = db.execute("select status,result from workflow.jobs where workflow_id=%s",
                              (first.json()["batch_id"],)).fetchone()
             assert row[0] == "SUCCEEDED" and row[1]["submitted"] == 1
+
+
+def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
+    from hc_data_platform.lerobot_imports import oss_imports
+
+    oss_imports._clear_batch_inspect_cache()
+    bucket, storage, service = setup({"one.mcap": b"v1"})
+    inspect_calls = 0
+    orig_inspect = storage.inspect_reference
+
+    def counted_inspect(uri):
+        nonlocal inspect_calls
+        inspect_calls += 1
+        return orig_inspect(uri)
+
+    monkeypatch.setattr(storage, "inspect_reference", counted_inspect)
+    preview = inspect_source(storage, "oss://bucket/root/input/")
+    assert inspect_calls == 1
+
+    # Mutate OSS behind the scenes; default reuse_inspected=False MUST live-inspect and reject 409!
+    bucket.objects["root/input/one.mcap"] = b"v2-changed"
+    command = CommitOssImport(
+        source_uri="oss://bucket/root/input/",
+        inventory_sha256=preview["inventory_sha256"],
+        dataset_id="dataset",
+        collection_task_id="task",
+        robot_id="robot",
+        processing_mode="STORE_ONLY",
+    )
+    with pytest.raises(ProblemException) as exc:
+        commit_source(service, auth=AUTH, **SCOPE, command=command)
+    assert exc.value.problem.code == "OSS_IMPORT_SOURCE_CHANGED"
+    assert inspect_calls == 2
+
+    # When reuse_inspected=True (batch path), matching inventory hits the TTL cache without OSS call.
+    bucket.objects["root/input/one.mcap"] = b"v1"
+    fresh = inspect_source(storage, "oss://bucket/root/input/")
+    assert inspect_calls == 3
+    commit_cmd = CommitOssImport(
+        source_uri="oss://bucket/root/input/",
+        inventory_sha256=fresh["inventory_sha256"],
+        dataset_id="dataset",
+        collection_task_id="task",
+        robot_id="robot",
+        processing_mode="STORE_ONLY",
+    )
+    receipt = commit_source(service, auth=AUTH, **SCOPE, command=commit_cmd, reuse_inspected=True)
+    assert receipt.import_id
+    assert inspect_calls == 3
+
+    # Cached dict is deep-copied so nested mutations never pollute cached entries.
+    cached = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/")
+    assert cached is not None
+    cached["files"][0]["path"] = "mutated.mcap"
+    cached_again = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/")
+    assert cached_again is not None
+    assert cached_again["files"][0]["path"] == "one.mcap"
+
+    # Non-archive_members ZIPs must never be cached because TemporaryDirectory is ephemeral.
+    assert not oss_imports._cacheable_inventory({"archive": {"sha256": "a" * 64}, "files": []})
+    assert oss_imports._cacheable_inventory({"archive": {"sha256": "a" * 64}, "archive_members": True, "files": []})
+
+    # _commit_source(..., inspected=...) deep-copies nested structures so caller's dict is untouched.
+    from pathlib import Path as _Path
+    from tempfile import TemporaryDirectory as _TmpDir
+
+    bucket.objects["root/input/a.mcap"] = b"aa"
+    bucket.objects["root/input/b.mcap"] = b"bb"
+    archive_inv = {
+        "source_uri": "oss://bucket/root/input/bundle.zip",
+        "source_prefix": "root/input",
+        "source_format": "MCAP",
+        "info": {},
+        "archive": {"sha256": "b" * 64},
+        "archive_members": True,
+        "files": [
+            {"path": "a.mcap", "size": 2, "sha256": "c" * 64, "object_key": "root/input/a.mcap", "etag": "e1"},
+            {"path": "b.mcap", "size": 2, "sha256": "d" * 64, "object_key": "root/input/b.mcap", "etag": "e2"},
+        ],
+        "total_bytes": 4,
+    }
+    archive_inv["inventory_sha256"] = hashlib.sha256(
+        json.dumps(
+            {k: v for k, v in archive_inv.items() if k != "total_bytes"},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+    snapshot_before = json.dumps(archive_inv, sort_keys=True)
+    with _TmpDir() as td:
+        oss_imports._commit_source(
+            service,
+            AUTH,
+            SCOPE,
+            CommitOssImport(
+                source_uri=archive_inv["source_uri"],
+                recording_path="a.mcap",
+                inventory_sha256=archive_inv["inventory_sha256"],
+                dataset_id="dataset",
+                collection_task_id="task",
+                robot_id="robot",
+                processing_mode="STORE_ONLY",
+            ),
+            _Path(td),
+            inspected=archive_inv,
+        )
+    assert json.dumps(archive_inv, sort_keys=True) == snapshot_before
+    oss_imports._clear_batch_inspect_cache()

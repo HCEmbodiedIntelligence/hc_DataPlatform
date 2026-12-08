@@ -200,3 +200,107 @@ def test_disk_usage_counts_each_device_once(monkeypatch):
     assert list(disks) == ["平台工作盘", "系统盘（/）"]
     assert disks["平台工作盘"] == primary
     assert disks["系统盘（/）"].reserved_bytes == "5"
+
+
+def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(
+    monkeypatch, tmp_path
+):
+    from hc_data_platform.episode_store.models import digest
+    from hc_data_platform.storage.task_inventory import TaskInventoryLabels
+
+    rows = {
+        "tasks": [
+            {
+                "collection_task_id": "t1",
+                "dataset_id": "ds1",
+                "task_code": "00000001",
+                "name": "采集任务",
+            }
+        ],
+        "raw": [],
+        "recordings": [],
+        "uploads": [],
+        "assets": [],
+        "processing": [],
+        "versions": [],
+        "retired_versions": [
+            {
+                "data_version_id": "dv_retired_1",
+                "version": 1,
+                "package_prefix": "episodes/org/project-inventory/global/dv_retired_1/",
+                "input_document": {
+                    "task_id": "t1",
+                    "robot_id": "r1",
+                    "identity": {
+                        "organization_id": "organization-a",
+                        "project_id": "project-inventory",
+                        "region_code": "global",
+                        "dataset_id": "ds1",
+                        "episode_id": "ep1",
+                    },
+                },
+            }
+        ],
+        "bindings": [],
+        "previews": [],
+        "collections": [],
+        "annotations": [],
+        "annotation_files": [],
+        "exports": [],
+        "annotation_exports": [],
+        "robots": [{"robot_id": "r1", "display_name": "R1"}],
+    }
+    labels = TaskInventoryLabels(rows)
+    labels.database_bytes = 100
+    monkeypatch.setattr(task_usage, "load_task_inventory", lambda *_: labels)
+
+    scope_digest = digest(("organization-a", "project-inventory", "global"))
+    parts_key = f"episode-deliveries/{scope_digest}/parts/part-1.zip"
+    retired_pkg_key = "episodes/org/project-inventory/global/dv_retired_1/data.parquet"
+    orphan_key = "exports/acceptance/orphan.zip"
+    overflow_alias_key = "runtime-cache-overflow/abc123"
+
+    prefix_objects = {
+        parts_key: ProviderInventoryObject(parts_key, 300, OBSERVED_AT),
+        retired_pkg_key: ProviderInventoryObject(retired_pkg_key, 400, OBSERVED_AT),
+    }
+    bucket_objects = (
+        prefix_objects[parts_key],
+        prefix_objects[retired_pkg_key],
+        ProviderInventoryObject(orphan_key, 500, OBSERVED_AT),
+        ProviderInventoryObject(overflow_alias_key, 999, OBSERVED_AT),
+    )
+    provider = SimpleNamespace(
+        head=lambda key: prefix_objects.get(key),
+        list_prefix=lambda prefix: tuple(
+            obj for key, obj in prefix_objects.items() if key.startswith(prefix)
+        ),
+    )
+    reader_obj = task_usage.TaskStorageUsageReader(
+        None,
+        SimpleNamespace(entries=lambda **_: ()),
+        provider,
+        bucket_usage_provider=lambda: bucket_objects,
+        report_root=tmp_path / "reports",
+        report_namespace="test",
+    )
+    overview = reader_obj.overview("project-inventory")
+    assert overview.total_bytes == "1200"
+    task_row = next(t for t in overview.tasks if t.group_id == "task:t1")
+    assert task_row.total_bytes == "400"
+    assert task_row.episode_count == 0
+    assert task_row.annotation_complete_count == 0
+
+    task_files = reader_obj.files("project-inventory", group_id="task:t1")
+    assert [f.status for f in task_files.items] == ["已丢弃待回收"]
+
+    unassigned_files = reader_obj.files("project-inventory", group_id="unassigned")
+    statuses = {f.relative_path: (f.category, f.status, f.bytes) for f in unassigned_files.items}
+    assert statuses["part-1.zip"] == ("EXPORT", "导出分片缓存", "300")
+    assert statuses[orphan_key] == ("OTHER", "未归属", "500")
+    assert overflow_alias_key not in str(unassigned_files.items)
+
+    report_file = reader_obj.reports.path("project-inventory")
+    assert report_file.is_file()
+    reader_obj.invalidate("project-inventory")
+    assert not report_file.exists()

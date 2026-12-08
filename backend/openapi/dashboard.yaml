@@ -754,6 +754,11 @@ components:
           - type: integer
           - type: 'null'
           title: Source Episode Index
+        source_file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source File Name
         source_import_id:
           anyOf:
           - type: string

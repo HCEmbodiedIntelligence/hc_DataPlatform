@@ -286,7 +286,7 @@ function QueueRow(props: {
       <th scope="row">
         <span
           className="p08-cell-primary p08-truncate"
-          title={props.task.rollout_id}
+          title={props.label ? `${props.label} (${props.task.rollout_id})` : props.task.rollout_id}
         >
           {props.label ?? readableFallback("rollout", props.task.rollout_id)}
         </span>

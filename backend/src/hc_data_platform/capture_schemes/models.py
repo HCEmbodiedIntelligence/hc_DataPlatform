@@ -9,6 +9,7 @@ from typing_extensions import Self
 
 from hc_data_platform.continuous_recordings.mcap_contracts import (
     McapDraftConfig,
+    MetadataFeatureKey,
     JointNormalization,
 )
 
@@ -68,7 +69,7 @@ class Feature(Strict):
 class DraftOutputContract(Strict):
     algorithm: Literal["capture-structure/v1", "capture-structure/v2", "capture-structure/v3"] = "capture-structure/v1"
     normalization: JointNormalization | None = None
-    metadata_features: tuple[Literal["head.calibration", "head.extrinsics"], ...] = ()
+    metadata_features: tuple[MetadataFeatureKey, ...] = ()
     frequency_hz: float | None = Field(default=None, gt=0, le=1000, allow_inf_nan=False)
     frequency_policy: Literal["PRESERVE"] = "PRESERVE"
     time_source: Literal["FRAME_TIMESTAMP", "STATE_LOG_TIME", "RGB_LOG_TIME"]
@@ -96,8 +97,11 @@ class DraftOutputContract(Strict):
                 feature = self.features.get(name)
                 if feature is None or feature.names != JOINTS or feature.dtype != "float64" or feature.units != ("rad",) * 17 or feature.required_axes is not None:
                     raise ValueError("capture-structure/v3 requires complete float64 17-axis positions in rad")
-        elif self.normalization is not None or self.metadata_features:
-            raise ValueError("normalization and selected metadata require capture-structure/v3")
+        else:
+            if self.normalization is not None:
+                raise ValueError("normalization requires capture-structure/v3")
+            if self.algorithm != "capture-structure/v2" and self.metadata_features:
+                raise ValueError("selected metadata requires capture-structure/v2 or capture-structure/v3")
         for name, feature in self.features.items():
             if not name.strip() or name.startswith("__hc_"):
                 raise ValueError("invalid feature name")
@@ -207,7 +211,14 @@ class CaptureDraftDefinition(Strict):
                     adapter.configuration.semantic_output is None or adapter.configuration.time_source != self.output.time_source
                 ):
                     raise ValueError("normalized capture bundles must preserve the output contract and clock")
-                if adapter.configuration.normalization != self.output.normalization or set(adapter.configuration.metadata_sources) != set(self.output.metadata_features):
+                if adapter.configuration.normalization != self.output.normalization:
+                    raise ValueError("normalization/metadata selection must match the frozen output")
+            if not isinstance(adapter, LeRobotAdapter) and (
+                self.output.algorithm == "capture-structure/v3"
+                or self.output.metadata_features
+                or adapter.configuration.metadata_sources
+            ):
+                if set(adapter.configuration.metadata_sources) != set(self.output.metadata_features):
                     raise ValueError("normalization/metadata selection must match the frozen output")
             if self.output.algorithm == "capture-structure/v2" and isinstance(adapter, DraftMcapAdapter) and adapter.parser_version != "native-mcap-recording/3":
                 raise ValueError("capture-structure/v2 requires native-mcap-recording/3")

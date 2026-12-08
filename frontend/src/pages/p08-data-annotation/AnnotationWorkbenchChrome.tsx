@@ -111,6 +111,7 @@ function WorkspaceToolbarInner(props: {
   readonly onCreate: () => void;
   readonly onReopen: () => void;
   readonly onSave: () => void;
+  readonly onSaveAndSubmit?: () => void;
   readonly onOpenSubmit: () => void;
   readonly onOpenReview: (decision: RuntimeReviewDecision) => void;
   readonly onRestoreTargetChange: (revision: number | null) => void;
@@ -399,8 +400,8 @@ function WorkspaceToolbarInner(props: {
                   label="保存修改"
                   tooltip={
                     !props.dirty
-                      ? "暂无需要保存的修改"
-                      : "保存当前修改为草稿，不会进入审核。"
+                      ? "暂无需要保存的修改（Ctrl+S / ⌘S）"
+                      : "保存当前修改为草稿，不会进入审核（Ctrl+S / ⌘S）。"
                   }
                   onClick={props.onSave}
                 >
@@ -415,6 +416,26 @@ function WorkspaceToolbarInner(props: {
                   )}
                   保存修改
                 </TooltipAction>
+                {props.dirty &&
+                props.permissions.canSave &&
+                props.permissions.canSubmit &&
+                props.onSaveAndSubmit ? (
+                  <TooltipAction
+                    busy={
+                      props.pending === "save" ||
+                      props.pending === "precheck" ||
+                      props.pending === "submit"
+                    }
+                    className={styles.submitAction}
+                    disabled={busy}
+                    label="保存并提交"
+                    tooltip="先保存当前修改，再执行提交前检查并提交审核。"
+                    onClick={props.onSaveAndSubmit}
+                  >
+                    <Send aria-hidden="true" size={15} />
+                    保存并提交
+                  </TooltipAction>
+                ) : null}
                 <TooltipAction
                   busy={
                     props.pending === "precheck" || props.pending === "submit"

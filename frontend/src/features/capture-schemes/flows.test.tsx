@@ -1102,7 +1102,7 @@ it.each([false, true])("saves three formats with the native v3 source mapping (r
   doc.output.normalization = {
     profile: "hc_tj_17dof/v1", capture_clock: "header_stamp", clock_domain: "ros",
     clock_evidence: "recording", waist_fallback_ms: 25, invalid_action: "drop",
-    camera_mode: "legacy_reference", hand_encoding: "independent_ban_command",
+    camera_mode: "calibrated", hand_encoding: "independent_gripper_command",
   };
   const axes = [...["R", "L"].flatMap((side) => Array.from({length: 7}, (_, i) => `Joint${i + 1}_${side}`)), "leg_1", "leg_2", "zhi"];
   for (const role of ["action", "state"] as const) {
@@ -1110,8 +1110,8 @@ it.each([false, true])("saves three formats with the native v3 source mapping (r
       ...newFeature(role), dtype: "float64", shape: [17], names: axes, units: axes.map(() => "rad"),
     };
   }
-  doc.output.metadata_features = ["head.calibration"];
-  doc.output.features["action.hand.left"] = { ...newFeature("numeric"), names: ["L_ban"], units: ["command"] };
+  doc.output.metadata_features = ["head.camera_info"];
+  doc.output.features["action.hand.left"] = { ...newFeature("numeric"), names: ["left_gripper"], units: ["command"] };
   for (const [name, role] of [["head", "rgb"], ["head_depth", "depth"]] as const) {
     doc.output.features["observation.images." + name] = {
       ...newFeature(role), shape: [400, 640, role === "rgb" ? 3 : 1], dtype: "video",
@@ -1125,8 +1125,8 @@ it.each([false, true])("saves three formats with the native v3 source mapping (r
     cameras: blank.cameras.map((c) => ({...c, message_type: "sensor_msgs/msg/CompressedImage",
       topic: `/observation/cameras/head/${c.kind === "rgb" ? "color" : "depth"}/compressed`})),
     numeric_sources: {"action.hand.left": {topic: "/action/left_hand/joint_states",
-      fields: ["position.L_ban"], message_type: "sensor_msgs/msg/JointState"}},
-    metadata_sources: {"head.calibration": "/head/calibration"}, depth_scale_m_per_unit: 0.001,
+      fields: ["position.gripper"], message_type: "sensor_msgs/msg/JointState"}},
+    metadata_sources: {"head.camera_info": "/head/camera_info"}, depth_scale_m_per_unit: 0.001,
     depth_unit_evidence: "millimetres", topic_aliases: {}, postprocessing_rules: {version: 2 as const, rules: []},
   };
   const lerobot = doc.adapters[0]!;

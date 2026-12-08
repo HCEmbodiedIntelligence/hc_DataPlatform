@@ -21,8 +21,7 @@ const finding = z
     end_ns: z.number(),
     observed: scalar,
     threshold: scalar,
-  })
-  .strict();
+  });
 const rule = z
   .object({
     code: z.string().startsWith("QC_"),
@@ -36,8 +35,7 @@ const rule = z
     thresholds: z.record(z.string(), scalar),
     detector_findings: z.array(finding),
     report_finding_indexes: z.array(z.number().int().nonnegative()),
-  })
-  .strict();
+  });
 const report = z.object({
   schema_version: z.literal("qc-report/v1"),
   rollout_id: z.string(),
@@ -66,8 +64,7 @@ const wire = z
     evidence: evidence.nullable(),
     rules: z.array(rule),
     additional_finding_codes: z.array(z.string()),
-  })
-  .strict();
+  });
 export type EpisodeQuality = z.infer<typeof wire>;
 
 export async function loadEpisodeQuality(

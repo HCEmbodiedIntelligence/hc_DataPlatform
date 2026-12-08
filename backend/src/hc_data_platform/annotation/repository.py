@@ -140,6 +140,11 @@ class InMemoryAnnotationRepository:
         with self._lock:
             return self._aggregates.get(task_id)
 
+    def get_task(self, task_id: str) -> AnnotationTask | None:
+        with self._lock:
+            aggregate = self._aggregates.get(task_id)
+            return None if aggregate is None else aggregate.task
+
     def find_by_rollout(self, *, project_id: str, rollout_id: str) -> AnnotationAggregate | None:
         with self._lock:
             matches = [
@@ -151,12 +156,30 @@ class InMemoryAnnotationRepository:
             return None if not matches else sorted(matches, key=lambda item: item.task.task_id)[0]
 
     def list_task_rows(
-        self, project_id: str, status: AnnotationStatus | None = None
+        self,
+        project_id: str,
+        status: AnnotationStatus | None = None,
+        *,
+        assignee_id: str | None = None,
+        collection_task_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[AnnotationTask, ...]:
-        return tuple(
-            aggregate.task for aggregate in self.list_for_project(project_id)
-            if status is None or aggregate.task.status is status
-        )
+        rows = [
+            aggregate.task
+            for aggregate in self.list_for_project(project_id)
+            if (status is None or aggregate.task.status is status)
+            and (assignee_id is None or aggregate.task.assignee_id == assignee_id)
+            and (
+                collection_task_id is None
+                or aggregate.task.collection_task_id == collection_task_id
+            )
+        ]
+        if offset > 0:
+            rows = rows[offset:]
+        if limit is not None:
+            rows = rows[:limit]
+        return tuple(rows)
 
     def list_for_project(self, project_id: str) -> tuple[AnnotationAggregate, ...]:
         with self._lock:

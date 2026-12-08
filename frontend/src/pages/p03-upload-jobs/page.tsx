@@ -121,7 +121,18 @@ export default function UploadJobsPage() {
 
   const [flow, setFlow] = useState<UploadFlowState>({ phase: "idle" });
   const [packageFilter, setPackageFilter] = useState("");
+  const [debouncedPackageFilter, setDebouncedPackageFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<UploadStatus>();
+
+  useEffect(() => {
+    const trimmed = packageFilter.trim();
+    if (!trimmed) {
+      setDebouncedPackageFilter("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedPackageFilter(trimmed), 300);
+    return () => window.clearTimeout(timer);
+  }, [packageFilter]);
   const [scopeRequiredOpen, setScopeRequiredOpen] = useState(false);
 
   const queueItems = useUploadQueueStore((state) => state.items);
@@ -186,7 +197,7 @@ export default function UploadJobsPage() {
       "p03-formal-upload-sessions",
       scope?.projectId,
       scope?.regionCode,
-      packageFilter.trim(),
+      debouncedPackageFilter,
       statusFilter,
     ],
     enabled:
@@ -203,7 +214,7 @@ export default function UploadJobsPage() {
         {
           limit: 100,
           status: statusFilter,
-          data_package_id: packageFilter.trim() || undefined,
+          data_package_id: debouncedPackageFilter || undefined,
         },
         signal,
       );

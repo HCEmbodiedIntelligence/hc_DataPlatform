@@ -137,7 +137,7 @@ export function UploadRecordsPanel(props: {
             allowClear
             value={props.packageFilter}
             prefix={<Search size={14} />}
-            placeholder="精确查询 data_package_id"
+            placeholder="搜索数据包 ID 关键字"
             onChange={(event) =>
               props.onPackageFilterChange(event.target.value)
             }
@@ -187,7 +187,12 @@ export function UploadRecordsPanel(props: {
           columns={columns}
           dataSource={[...props.items]}
           loading={props.loading}
-          pagination={false}
+          pagination={{
+            defaultPageSize: 20,
+            showSizeChanger: true,
+            pageSizeOptions: [10, 20, 50, 100],
+            showTotal: (total) => `本窗口共 ${total} 条`,
+          }}
           scroll={{ x: 1090 }}
           locale={{
             emptyText: (

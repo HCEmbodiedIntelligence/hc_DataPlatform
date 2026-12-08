@@ -1004,17 +1004,17 @@ class AnnotationService:
                 return self._approval_from(replacement, review)
 
     def read_task(self, task_id: str, actor: ActorContext) -> AnnotationTask:
-        aggregate = self._required_aggregate(task_id)
-        self._authorize(aggregate.task, actor, capability=self._READ_CAPABILITY)
-        return aggregate.task
+        task = self._required_task(task_id)
+        self._authorize(task, actor, capability=self._READ_CAPABILITY)
+        return task
 
     def get_task(self, task_id: str, actor: ActorContext | None = None) -> AnnotationTask:
         """Read a task; passing an actor enforces the public read authorization contract."""
 
-        aggregate = self._required_aggregate(task_id)
+        task = self._required_task(task_id)
         if actor is not None:
-            self._authorize(aggregate.task, actor, capability=self._READ_CAPABILITY)
-        return aggregate.task
+            self._authorize(task, actor, capability=self._READ_CAPABILITY)
+        return task
 
     def get_current(self, task_id: str, actor: ActorContext) -> AnnotationCurrent:
         task = self.read_task(task_id, actor)
@@ -1127,9 +1127,20 @@ class AnnotationService:
         project_id: str,
         actor: ActorContext,
         status: AnnotationStatus | None = None,
+        assignee_id: str | None = None,
+        collection_task_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[AnnotationTask, ...]:
         self._authorize_project(project_id, actor, capability=self._READ_CAPABILITY)
-        return self._repository.list_task_rows(project_id, status)
+        return self._repository.list_task_rows(
+            project_id,
+            status,
+            assignee_id=assignee_id,
+            collection_task_id=collection_task_id,
+            limit=limit,
+            offset=offset,
+        )
 
     def list_revision_threads(
         self,
@@ -1252,16 +1263,6 @@ class AnnotationService:
             self._authorize(aggregate.task, actor, capability=self._READ_CAPABILITY)
         selected = aggregate.task.current_revision if revision is None else revision
         return normalize_operations(aggregate.revisions, selected)
-
-    def effective_ranges(
-        self, *, project_id: str, rollout_id: str, annotation_revision: int
-    ) -> tuple[ExclusionRange, ...]:
-        """Internal project-scoped port consumed by preview for an exact revision."""
-
-        aggregate = self._repository.find_by_rollout(project_id=project_id, rollout_id=rollout_id)
-        if aggregate is None:
-            raise AnnotationNotFoundError("annotation task does not exist in this project")
-        return normalize_operations(aggregate.revisions, annotation_revision)
 
     def approved_snapshot(
         self, *, project_id: str, rollout_id: str, actor: ActorContext
@@ -1386,6 +1387,15 @@ class AnnotationService:
                 details={"check": ReviewCheckKind.SCHEMA_VERSION.value},
             )
         return checks
+
+    def _required_task(self, task_id: str) -> AnnotationTask:
+        get_task = getattr(self._repository, 'get_task', None)
+        if callable(get_task):
+            task = get_task(task_id)
+            if task is None:
+                raise AnnotationNotFoundError("annotation task does not exist")
+            return task
+        return self._required_aggregate(task_id).task
 
     def _required_aggregate(self, task_id: str) -> AnnotationAggregate:
         aggregate = self._repository.get(task_id)

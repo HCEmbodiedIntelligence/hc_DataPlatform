@@ -12,6 +12,7 @@ import {
   Table,
   Tag,
 } from "antd";
+import { RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
@@ -151,6 +152,19 @@ export function Component() {
           { key: "production", label: "数据生产" },
           { key: "trace", label: "数据回溯" },
         ],
+        actions: (
+          <Button
+            icon={<RefreshCw aria-hidden="true" size={16} />}
+            loading={origins.isFetching || list.isFetching}
+            disabled={!enabled}
+            onClick={() => {
+              void origins.refetch();
+              if (batch) void list.refetch();
+            }}
+          >
+            刷新
+          </Button>
+        ),
       }}
       state={
         <div className={styles.workspace}>

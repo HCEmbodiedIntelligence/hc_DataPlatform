@@ -119,6 +119,7 @@ class LeRobotArchive:
         trim_boundaries: bool = True,
     ) -> None:
         self.manifest, self.assets = manifest, assets
+        self._built_media: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {}
         frequencies = {rollout.alignment_frequency_hz for rollout in manifest.rollouts}
         if len(frequencies) != 1:
             raise export_error(
@@ -306,6 +307,7 @@ class LeRobotArchive:
         files: dict[str, bytes] = {}
         video_statistics: dict[str, list[dict[str, Any]]] = {}
         media_receipts: list[dict[str, Any]] = []
+        self._built_media = {}
         offset = 0
         with tempfile.TemporaryDirectory(prefix="hc-lerobot-export-") as directory:
             root = Path(directory)
@@ -392,7 +394,13 @@ class LeRobotArchive:
                         )
                     features[target] = feature
                     video_statistics.setdefault(target, []).append(stats)
-                    files[relative] = output.read_bytes()
+                    video_bytes = output.read_bytes()
+                    files[relative] = video_bytes
+                    self._built_media[relative] = (
+                        hashlib.sha256(video_bytes).hexdigest(),
+                        feature,
+                        stats,
+                    )
                     media_receipts.append(
                         {
                             "episode_index": index,
@@ -481,7 +489,16 @@ class LeRobotArchive:
         )
         return _zip_files(files)
 
-    def validate(self, content: bytes) -> None:
+    @property
+    def built_media(self) -> frozenset[str]:
+        return frozenset(self._built_media)
+
+    def validate(
+        self,
+        content: bytes,
+        *,
+        validated_media: set[str] | frozenset[str] | bool = False,
+    ) -> None:
         import io
 
         pa, pq = _require_arrow()
@@ -584,24 +601,39 @@ class LeRobotArchive:
                             chunk_index=episode[f"videos/{target}/chunk_index"],
                             file_index=episode[f"videos/{target}/file_index"],
                         )
-                        path = Path(directory) / "camera.mp4"
-                        path.write_bytes(archive.read(relative))
-                        source_info = (
-                            self.metadata[index]
-                            .get("source_features", {})
-                            .get(target, {})
-                            .get("info", {})
+                        built = self._built_media.get(relative)
+                        skip_probe = (
+                            built is not None
+                            and (
+                                validated_media is True
+                                or (
+                                    isinstance(validated_media, (set, frozenset))
+                                    and relative in validated_media
+                                )
+                            )
+                            and receipt["files"][relative]["sha256"] == built[0]
                         )
-                        if not source_info.get("is_depth_map"):
-                            source_info = info["features"][target].get("info", {})
-                        if source_info.get("is_depth_map"):
-                            feature, video_stats = inspect_depth_video(
-                                path, len(selected), self.fps, source_info
-                            )
+                        if skip_probe:
+                            _, feature, video_stats = built
                         else:
-                            feature, video_stats = inspect_video(
-                                path, frame_count=len(selected), fps=self.fps
+                            path = Path(directory) / "camera.mp4"
+                            path.write_bytes(archive.read(relative))
+                            source_info = (
+                                self.metadata[index]
+                                .get("source_features", {})
+                                .get(target, {})
+                                .get("info", {})
                             )
+                            if not source_info.get("is_depth_map"):
+                                source_info = info["features"][target].get("info", {})
+                            if source_info.get("is_depth_map"):
+                                feature, video_stats = inspect_depth_video(
+                                    path, len(selected), self.fps, source_info
+                                )
+                            else:
+                                feature, video_stats = inspect_video(
+                                    path, frame_count=len(selected), fps=self.fps
+                                )
                         if (
                             feature != info["features"][target]
                             or episode[f"videos/{target}/from_timestamp"] != 0

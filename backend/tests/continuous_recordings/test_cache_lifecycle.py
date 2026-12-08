@@ -116,3 +116,108 @@ def test_retire_failed_pushes_cutoff_to_sql_and_does_not_log_for_recent_rows(cap
     assert "LIMIT 50" in select_sql
     assert select_params == ("o", "p", "r", now - timedelta(days=7))
     assert not caplog.records
+
+
+
+def test_retire_failed_batches_multiple_and_retire_qc_failed_preserves_raw():
+    from contextlib import contextmanager
+    from hc_data_platform.continuous_recordings.cache_lifecycle import ProcessingCacheLifecycle
+    from hc_data_platform.object_storage.memory import InMemoryObjectStorage
+
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    ident_f1, ident_f2 = "1" * 64, "2" * 64
+    ident_qc = "3" * 64
+    ident_qc_recent = "4" * 64
+    store = InMemoryObjectStorage()
+    store.objects = {
+        "raw/orig1": b"raw1",
+        "raw/orig2": b"raw2",
+        "raw/orig3": b"raw3",
+        f"derived-mcap/o/p/r/{ident_f1}/a.mp4": b"fail1",
+        f"derived-mcap/o/p/r/{ident_f2}/a.mp4": b"fail2",
+        f"derived-mcap/o/p/r/{ident_qc}/videos/head.mp4": b"qcold",
+        f"derived-mcap/o/p/r/{ident_qc}/restored.mcap": b"qcold2",
+        f"derived-mcap/o/p/r/{ident_qc_recent}/videos/head.mp4": b"qcfresh",
+    }
+    audits = []
+    updated_map = {
+        ident_f1: (now - timedelta(days=10), {"object_key": "raw/orig1", "size": 4, "sha256": "0" * 64}),
+        ident_f2: (now - timedelta(days=10), {"object_key": "raw/orig2", "size": 4, "sha256": "0" * 64}),
+        "rec-qc-old": (now - timedelta(days=10), {"object_key": "raw/orig3", "size": 4, "sha256": "0" * 64}),
+        "rec-qc-fresh": (now - timedelta(days=1), {"object_key": "raw/orig3", "size": 4, "sha256": "0" * 64}),
+    }
+
+    def execute(sql, params=()):
+        if "pg_try_advisory_lock" in sql:
+            return SimpleNamespace(fetchone=lambda: (True,))
+        if "SELECT processing_id FROM ingest.mcap_processing_files" in sql:
+            return SimpleNamespace(fetchall=lambda: [(ident_f1,), (ident_f2,)])
+        if "SELECT updated_at, source_document" in sql:
+            return SimpleNamespace(fetchone=lambda: updated_map[params[3]])
+        if "SELECT status,recording_id FROM ingest.mcap_processing_files" in sql:
+            return SimpleNamespace(fetchone=lambda: ("FAILED", None))
+        if "SELECT r.recording_id, m.processing_id, m.source_document" in sql:
+            return SimpleNamespace(
+                fetchall=lambda: [
+                    ("rec-qc-old", ident_qc, updated_map["rec-qc-old"][1]),
+                    ("rec-qc-fresh", ident_qc_recent, updated_map["rec-qc-fresh"][1]),
+                ]
+            )
+        if "FROM ingest.continuous_recordings" in sql and "status='QC_FAILED'" in sql:
+            rec_id = params[3]
+            return SimpleNamespace(fetchone=lambda: (updated_map[rec_id][0],))
+        return SimpleNamespace(fetchone=lambda: None, fetchall=lambda: [])
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(execute=execute)
+
+    repository = SimpleNamespace(all_policies=lambda **kw: [policy(7)], append_audit=audits.append)
+    lifecycle = ProcessingCacheLifecycle(connections, store, repository, clock=lambda: now)
+    lifecycle.retire_failed(("o", "p", "r"))
+    lifecycle.retire_qc_failed(("o", "p", "r"))
+
+    # Both failed batches and expired QC_FAILED derived-mcap were purged; raw/ and recent QC_FAILED remain
+    assert f"derived-mcap/o/p/r/{ident_f1}/a.mp4" not in store.objects
+    assert f"derived-mcap/o/p/r/{ident_f2}/a.mp4" not in store.objects
+    assert f"derived-mcap/o/p/r/{ident_qc}/videos/head.mp4" not in store.objects
+    assert f"derived-mcap/o/p/r/{ident_qc}/restored.mcap" not in store.objects
+    assert f"derived-mcap/o/p/r/{ident_qc_recent}/videos/head.mp4" in store.objects
+    assert {"raw/orig1", "raw/orig2", "raw/orig3"} <= set(store.objects)
+    assert any(a.action == "storage.qc_failed_cache.expired" and a.details["reclaimed_bytes"] == 11 for a in audits)
+    assert sum(1 for a in audits if a.action == "storage.failed_processing_cache.expired") == 2
+
+
+def test_cache_lifecycle_preserves_processing_cursor_across_runs(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.storage.cache_lifecycle import CacheLifecycle
+
+    seen_calls = []
+
+    class FakeProcessing:
+        def __init__(self, connections, storage, repository, *, clock=None):
+            self.cursor = 0
+
+        def __call__(self, raw_scope):
+            self.cursor += 1
+            seen_calls.append((id(self), self.cursor, raw_scope))
+
+    import hc_data_platform.storage.cache_lifecycle as cl_mod
+    monkeypatch.setattr(cl_mod, "ProcessingCacheLifecycle", FakeProcessing)
+    monkeypatch.setattr(cl_mod, "SupersededBatches", lambda *a, **kw: SimpleNamespace(sweep=lambda s: None))
+    monkeypatch.setattr(cl_mod, "cleanup_cache_for", lambda s: None)
+    monkeypatch.setattr(cl_mod.CacheLifecycle, "_sweep_remote", lambda self, s: None)
+    monkeypatch.setattr(cl_mod.CacheLifecycle, "test_copies", lambda self, s: None)
+
+    lc = CacheLifecycle(None, SimpleNamespace(), SimpleNamespace(), clock=lambda: datetime.now(timezone.utc))
+    tok = bind_request_context(RequestContext(organization_id="o", project_id="p", region_code="r"))
+    try:
+        lc("o/p/r")
+        lc("o/p/r")
+    finally:
+        reset_request_context(tok)
+    assert len(seen_calls) == 2
+    assert seen_calls[0][0] == seen_calls[1][0]
+    assert seen_calls[1][1] == 2

@@ -24,16 +24,24 @@ if role == "script":
     commands[role] = [python, *sys.argv[2:]]
 if role in ("api","worker","verify","script"):
     env.update(json.loads((run/("worker.json" if role=="worker" else "api.json")).read_text()))
+    owner_file = base / "config/object-store-owner-organization"
+    if owner_file.is_file():
+        env["HC_OBJECT_STORE_OWNER_ORGANIZATION_ID"] = owner_file.read_text().strip()
 if role == "worker":
     # DSW mounts /tmp on the persistent PostgreSQL volume. Keep disposable MCAP
     # files and SQLite sorting on the separate container disk.
     env.setdefault("TMPDIR", "/var/tmp")
     env["HC_WORKER_READINESS_FILE"] = str(base/"cache/service-home"/f"{service_name}-ready")
+    env.setdefault("HC_STORAGE_INVENTORY_INTERVAL_SECONDS", "3600")
     if service_name == "worker":
         env["HC_DIRECTORY_CLEANUP_WORKER"] = "primary"
     if replica:
-        env.update(HC_WORKER_ROLE="main", HC_WORKER_BACKGROUND_SERVICES="false",
-                   HC_WORKFLOW_ACTIVITY_FACTORY="hc_data_platform.runtime:activity_dependencies")
+        env.update(
+            HC_WORKER_ROLE="combined",
+            HC_WORKER_BACKGROUND_SERVICES="false",
+            HC_WORKER_OUTBOX_ENABLED="true",
+            HC_WORKFLOW_ACTIVITY_FACTORY="hc_data_platform.runtime:media_activity_dependencies",
+        )
         env.pop("HC_INSTANCE_ID", None)
 account=pwd.getpwnam("hcplatform")
 os.setgroups([])

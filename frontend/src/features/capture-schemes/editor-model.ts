@@ -3,8 +3,134 @@ import {
   featureSchema,
   type Feature,
   type McapConfig,
+  type MetadataFeatureKey,
   type SchemeDocument,
 } from "./contracts";
+
+export const METADATA_FEATURE_OPTIONS: readonly MetadataFeatureKey[] = [
+  "head.camera_info",
+  "head.extrinsics",
+  "left_wrist.camera_info",
+  "left_wrist.extrinsics",
+  "right_wrist.camera_info",
+  "right_wrist.extrinsics",
+];
+const STANDARD_CAMERAS = new Set(["head", "left_wrist", "right_wrist"]);
+const STANDARD_JOINTS = [
+  ...["R", "L"].flatMap((side) => Array.from({ length: 7 }, (_, i) => `Joint${i + 1}_${side}`)),
+  "leg_1",
+  "leg_2",
+  "zhi",
+];
+
+function defaultCameraSource(id: string): { topic: string; message_type: string } {
+  if (STANDARD_CAMERAS.has(id)) {
+    return {
+      topic: `/observation/cameras/${id}/color/compressed`,
+      message_type: "sensor_msgs/msg/CompressedImage",
+    };
+  }
+  if (id.endsWith("_depth") && STANDARD_CAMERAS.has(id.slice(0, -6))) {
+    return {
+      topic: `/observation/cameras/${id.slice(0, -6)}/depth/compressed`,
+      message_type: "sensor_msgs/msg/CompressedImage",
+    };
+  }
+  if (id.startsWith("observation_cameras_") && id.endsWith("_color")) {
+    return {
+      topic: `/observation/cameras/${id.slice(20, -6)}/color/compressed`,
+      message_type: "sensor_msgs/msg/CompressedImage",
+    };
+  }
+  return { topic: `/camera/${id}/image`, message_type: "sensor_msgs/msg/Image" };
+}
+
+function defaultMetadataTopic(field: MetadataFeatureKey): string {
+  const [cam, kind] = field.split(".") as [string, string];
+  return `/observation/cameras/${cam}/${kind}`;
+}
+
+export function standard22TopicPreset(): {
+  features: Record<string, Feature>;
+  metadata_features: MetadataFeatureKey[];
+} {
+  const features: Record<string, Feature> = {
+    "observation.state": {
+      ...newFeature("state"),
+      dtype: "float64",
+      shape: [17],
+      names: [...STANDARD_JOINTS],
+      units: STANDARD_JOINTS.map(() => "rad"),
+    },
+    action: {
+      ...newFeature("action"),
+      dtype: "float64",
+      shape: [17],
+      names: [...STANDARD_JOINTS],
+      units: STANDARD_JOINTS.map(() => "rad"),
+    },
+    "action.hand.right": {
+      ...newFeature("numeric"),
+      dtype: "float64",
+      shape: [1],
+      names: ["right_gripper"],
+      units: ["command"],
+    },
+    "action.hand.left": {
+      ...newFeature("numeric"),
+      dtype: "float64",
+      shape: [1],
+      names: ["left_gripper"],
+      units: ["command"],
+    },
+  };
+  for (const cam of ["head", "left_wrist", "right_wrist"] as const) {
+    const required = cam === "head";
+    const height = cam === "head" ? 400 : 480;
+    features[`observation.images.${cam}`] = {
+      ...newFeature("rgb"),
+      shape: [height, 640, 3],
+      names: ["height", "width", "channels"],
+      required,
+    };
+    features[`observation.images.${cam}_depth`] = {
+      ...newFeature("depth"),
+      dtype: "video",
+      shape: [height, 640, 1],
+      names: ["height", "width", "channels"],
+      required,
+    };
+  }
+  for (const name of [
+    "observation.left_arm.pose",
+    "observation.right_arm.pose",
+    "action.left_arm.pose",
+    "action.right_arm.pose",
+  ]) {
+    features[name] = {
+      ...newFeature("numeric"),
+      dtype: "float64",
+      shape: [7],
+      names: ["x", "y", "z", "qx", "qy", "qz", "qw"],
+      units: ["m", "m", "m", "1", "1", "1", "1"],
+      required: false,
+    };
+  }
+  for (const name of ["observation.left_arm.twist", "observation.right_arm.twist"]) {
+    features[name] = {
+      ...newFeature("numeric"),
+      dtype: "float64",
+      shape: [6],
+      names: ["vx", "vy", "vz", "wx", "wy", "wz"],
+      units: ["m/s", "m/s", "m/s", "rad/s", "rad/s", "rad/s"],
+      required: false,
+    };
+  }
+  return {
+    features,
+    metadata_features: [...METADATA_FEATURE_OPTIONS],
+  };
+}
 import { qualityPolicySchema } from "./quality-contract";
 export function newFeature(role: Feature["role"]): Feature {
   return {
@@ -98,22 +224,11 @@ export function mcapConfiguration(
       const mapping = previous?.cameras.find(
         (camera) => camera.camera_id === id,
       );
+      const autoSource = defaultCameraSource(id);
       return {
         camera_id: id,
-        topic:
-          mapping?.topic ??
-          (automatic
-            ? id.startsWith("observation_cameras_") && id.endsWith("_color")
-              ? `/observation/cameras/${id.slice(20, -6)}/color/compressed`
-              : `/camera/${id}/image`
-            : ""),
-        message_type:
-          mapping?.message_type ??
-          (automatic
-            ? id.startsWith("observation_cameras_") && id.endsWith("_color")
-              ? "sensor_msgs/msg/CompressedImage"
-              : "sensor_msgs/msg/Image"
-            : ""),
+        topic: mapping?.topic ?? (automatic ? autoSource.topic : ""),
+        message_type: mapping?.message_type ?? (automatic ? autoSource.message_type : ""),
         kind: feature.role as "rgb" | "depth",
         required: feature.required,
       };
@@ -124,9 +239,13 @@ export function mcapConfiguration(
   const action = Object.values(doc.output.features).find(
     (f) => f.role === "action",
   );
-  return {
-    ...(old && old.source_format !== "LEROBOT_V3"
-      ? old.configuration
+  const baseConfig =
+    old && old.source_format !== "LEROBOT_V3"
+      ? (() => {
+          const copy = { ...old.configuration };
+          delete copy.metadata_sources;
+          return copy;
+        })()
       : {
           collection_mode: "JOINT_ONLY" as const,
           time_source: "STATE_LOG_TIME" as const,
@@ -139,7 +258,18 @@ export function mcapConfiguration(
           derive_action_from_next_state: false,
           maximum_time_error_ms: 50,
           alignment_policy: "PRESERVE" as const,
-        }),
+        };
+  const metadataSources = doc.output.metadata_features.length
+    ? Object.fromEntries(
+        doc.output.metadata_features.map((field) => [
+          field,
+          previous?.metadata_sources?.[field] ?? defaultMetadataTopic(field),
+        ]),
+      )
+    : undefined;
+  return {
+    ...baseConfig,
+    ...(metadataSources ? { metadata_sources: metadataSources } : {}),
     ...(previous?.semantic_output || automatic || ["capture-structure/v2", "capture-structure/v3"].includes(doc.output.algorithm)
       ? {
           semantic_output: doc.output,
@@ -192,36 +322,43 @@ export function mcapConfiguration(
               )
               .map(([name, f]) => [
                 name,
-                previous?.numeric_sources?.[name] ?? {
-                  topic: "/" + name.replaceAll(".", "/"),
-                  message_type:
-                    name === "action.base.velocity"
-                      ? "geometry_msgs/msg/TwistStamped"
-                      : name.endsWith(".pose") || name.endsWith(".ee_pose")
-                        ? "geometry_msgs/msg/PoseStamped"
-                        : "std_msgs/msg/Float64MultiArray",
-                  fields:
-                    name === "action.base.velocity"
-                      ? ["linear", "angular"].flatMap((part) =>
-                          ["x", "y", "z"].map(
-                            (axis) => `twist.${part}.${axis}`,
-                          ),
-                        )
-                      : name.endsWith(".pose") || name.endsWith(".ee_pose")
-                        ? [
-                            "pose.position.x",
-                            "pose.position.y",
-                            "pose.position.z",
-                            "pose.orientation.x",
-                            "pose.orientation.y",
-                            "pose.orientation.z",
-                            "pose.orientation.w",
-                          ]
-                        : Array.from(
-                            { length: f.shape[0] ?? 1 },
-                            (_, i) => `data.${i}`,
-                          ),
-                },
+                previous?.numeric_sources?.[name] ??
+                (name === "action.hand.right" || name === "action.hand.left"
+                  ? {
+                      topic: `/action/${name.endsWith("right") ? "right" : "left"}_hand/joint_states`,
+                      message_type: "sensor_msgs/msg/JointState",
+                      fields: ["position.gripper_bin"],
+                    }
+                  : {
+                      topic: "/" + name.replaceAll(".", "/"),
+                      message_type:
+                        name === "action.base.velocity" || name.endsWith(".twist")
+                          ? "geometry_msgs/msg/TwistStamped"
+                          : name.endsWith(".pose") || name.endsWith(".ee_pose")
+                            ? "geometry_msgs/msg/PoseStamped"
+                            : "std_msgs/msg/Float64MultiArray",
+                      fields:
+                        name === "action.base.velocity" || name.endsWith(".twist")
+                          ? ["linear", "angular"].flatMap((part) =>
+                              ["x", "y", "z"].map(
+                                (axis) => `twist.${part}.${axis}`,
+                              ),
+                            )
+                          : name.endsWith(".pose") || name.endsWith(".ee_pose")
+                            ? [
+                                "pose.position.x",
+                                "pose.position.y",
+                                "pose.position.z",
+                                "pose.orientation.x",
+                                "pose.orientation.y",
+                                "pose.orientation.z",
+                                "pose.orientation.w",
+                              ]
+                            : Array.from(
+                                { length: f.shape[0] ?? 1 },
+                                (_, i) => `data.${i}`,
+                              ),
+                    }),
               ]),
           ),
         }
@@ -236,8 +373,18 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
     features[name] = { ...feature, validity_feature: mask };
     features[mask] = { ...newFeature("validity"), dtype: "bool", shape: feature.shape, names: feature.names };
   }
-  doc = { ...doc, output: { ...doc.output, features,
-    algorithm: Object.values(features).some((f) => f.required_axes != null) ? "capture-structure/v2" : doc.output.algorithm } };
+  doc = {
+    ...doc,
+    output: {
+      ...doc.output,
+      features,
+      algorithm:
+        Object.values(features).some((f) => f.required_axes != null) ||
+        (doc.output.algorithm === "capture-structure/v1" && doc.output.metadata_features.length > 0)
+          ? "capture-structure/v2"
+          : doc.output.algorithm,
+    },
+  };
 
   if (doc.input_mode === "AUTO") {
     const configuration = mcapConfiguration(doc);

@@ -57,6 +57,7 @@ def effective_adapter(document: Document, source_format: str, mapping: DeviceMap
             {"state", "action"}
             | {c["camera_id"] for c in cfg["cameras"]}
             | set(cfg.get("numeric_sources", {}))
+            | set(cfg.get("metadata_sources", {}))
         )
         if set(sources_map) - allowed:
             reject("CAPTURE_MAPPING_INVALID", "设备映射只能修改状态、动作或已声明相机的话题")
@@ -69,6 +70,8 @@ def effective_adapter(document: Document, source_format: str, mapping: DeviceMap
                 cfg["primary_camera"] = camera["topic"]
         for name, signal in cfg.get("numeric_sources", {}).items():
             signal["topic"] = sources_map.get(name, signal["topic"])
+        for key in list(cfg.get("metadata_sources", {})):
+            cfg["metadata_sources"][key] = sources_map.get(key, cfg["metadata_sources"][key])
     return adapter
 
 

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DatasetId } from "../../../entities/dataset";
 import type { DatasetVersionId } from "../../../entities/dataset-version";
 import type { EpisodeId, EpisodeRevisionId } from "../../../entities/episode";
@@ -71,8 +71,8 @@ export function useDatasetsQuery(
     queryFn: ({ signal }) => fetchDatasets(filters, signal),
     enabled,
     staleTime: 30_000,
-    refetchInterval: filters.collectionTaskId ? 5_000 : 30_000,
-    refetchOnWindowFocus: true,
+    placeholderData: keepPreviousData,
+    refetchInterval: filters.collectionTaskId ? 15_000 : false,
   });
 }
 
@@ -125,8 +125,15 @@ export function useDatasetBootstrapQuery(datasetId: DatasetId, enabled = true) {
     queryKey: key,
     queryFn: ({ signal }) => fetchDatasetBootstrap(datasetId, signal),
     enabled,
-    refetchInterval: 5_000,
-    refetchOnWindowFocus: true,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      const data = query.state.data;
+      if (!data) return false;
+      return data.workingVersionId === null ||
+        data.summary.calculationState === "CALCULATING"
+        ? 5_000
+        : false;
+    },
   });
 }
 
@@ -143,6 +150,7 @@ export function useDatasetVersionsQuery(
     queryKey: key,
     queryFn: ({ signal }) => fetchDatasetVersions(datasetId, filters, signal),
     enabled,
+    placeholderData: keepPreviousData,
   });
 }
 
@@ -250,6 +258,7 @@ export function useVersionEpisodesQuery(
       fetchVersionEpisodes(datasetId, versionId, filters, signal),
     enabled,
     staleTime: 15_000,
+    placeholderData: keepPreviousData,
   });
 }
 

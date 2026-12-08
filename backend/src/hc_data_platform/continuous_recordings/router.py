@@ -26,11 +26,12 @@ from .asset_repository import InMemoryRecordingAssetRepository
 from .models import (
     ContinuousRecordingEnvelope,
     ContinuousRecordingPage,
+    DiscardRecordingQualityCommand,
     FinalizeSliceCommand,
     ProposeModelSlicesCommand,
+    RecordingStatus,
     RegisterContinuousRecordingCommand,
     RetryRecordingQualityCommand,
-    DiscardRecordingQualityCommand,
     SaveSliceDraftCommand,
     SliceRevisionEnvelope,
 )
@@ -262,7 +263,8 @@ def register_continuous_recording(
 def discard_recording_quality(project_id: str, region_code: str, recording_id: str,
                               command: DiscardRecordingQualityCommand, auth: VerifiedAuth,
                               organization_id: OrganizationHeader, service: Service):
-    return service.discard_quality(auth=auth, organization_id=organization_id, project_id=project_id,
+    return service.discard_quality(
+        auth=auth, organization_id=organization_id, project_id=project_id,
                                    region_code=region_code, recording_id=recording_id,
                                    report_sha256=command.report_sha256)
 
@@ -297,6 +299,11 @@ def list_continuous_recordings(
     auth: VerifiedAuth,
     organization_id: OrganizationHeader,
     service: Service,
+    status: RecordingStatus | None = None,
+    collection_task_id: str | None = Query(default=None, min_length=1, max_length=128),
+    q: str | None = Query(default=None, max_length=256),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> ContinuousRecordingPage:
     response.headers["Cache-Control"] = "no-store"
     return service.list(
@@ -304,6 +311,11 @@ def list_continuous_recordings(
         organization_id=organization_id,
         project_id=project_id,
         region_code=region_code,
+        status=status,
+        collection_task_id=collection_task_id,
+        q=q,
+        limit=limit,
+        offset=offset,
     )
 
 

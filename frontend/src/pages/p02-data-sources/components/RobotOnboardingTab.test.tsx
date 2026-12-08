@@ -114,6 +114,8 @@ function query() {
   );
 }
 beforeEach(() => {
+  // Prevent @rc-component/util useId() from returning constant "test-id" across simultaneous Drawer + Modal dialogs.
+  vi.stubEnv("NODE_ENV", "development");
   state.error = false;
   state.canDelete = true;
   state.deleteError = null;
@@ -139,7 +141,10 @@ beforeEach(() => {
     })),
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 function seedRobot() {
   state.robots = [
     {

@@ -25,8 +25,8 @@ class ExportFormat:
     supports_annotations: bool = True
 
 
-MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/9"
-MCAP_PAYLOAD_ARCHIVES = {"mcap_collection_zip/7", "mcap_collection_zip/8", MCAP_PAYLOAD_ARCHIVE}
+MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/10"
+MCAP_PAYLOAD_ARCHIVES = {"mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", MCAP_PAYLOAD_ARCHIVE}
 
 
 _FORMATS: dict[str, ExportFormat] = {}
@@ -81,6 +81,14 @@ def from_archive(archive):
         return ExportFormat("mcap", archive, "MCAP", False,
                             partial(mcap, committed_rows=True, upload_names=True, legacy_sync=False),
                             reader_version="hc-selected-mcap/3")
+    if archive == "mcap_collection_zip/9":
+        return ExportFormat("mcap", archive, "MCAP", False,
+                            partial(mcap, committed_rows=True, upload_names=True, legacy_sync=False, fast_png=True),
+                            reader_version="hc-selected-mcap/3")
+    if archive == "holobrain_collection_zip/8":
+        return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
+                            partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True),
+                            reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True)
     if archive == "holobrain_collection_zip/7":
         return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
                             partial(holobrain, use_committed_actions=True, legacy_sync=False),
@@ -145,11 +153,11 @@ def committed_lerobot(root, selections, *, storage, modalities, checkpoint):
     return write_committed_collection(root, selections, checkpoint=checkpoint)
 
 
-def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=True, fast_png=False, hash_files=True):
+def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=True, fast_png=False, hash_files=True, aligned_x1=False):
     from .normalized_export import write_mcap_collection
 
     return write_mcap_collection(root, selections, storage=storage, checkpoint=checkpoint,
-                                 split_annotations=split_annotations, committed_rows=committed_rows, upload_names=upload_names, legacy_sync=legacy_sync, fast_png=fast_png, hash_files=hash_files)
+                                 split_annotations=split_annotations, committed_rows=committed_rows, upload_names=upload_names, legacy_sync=legacy_sync, fast_png=fast_png, hash_files=hash_files, aligned_x1=aligned_x1)
 
 
 def legacy_mcap(root, selections, *, storage, modalities, checkpoint):
@@ -164,7 +172,8 @@ def legacy_selected_mcap(root, selections, *, storage, modalities, checkpoint):
 
 
 def holobrain(root, selections, *, storage, modalities, checkpoint, reference_layout=True,
-              split_annotations=True, config_name="16dof", use_committed_actions=False, legacy_sync=True, single_arrow=False):
+              split_annotations=True, config_name="16dof", use_committed_actions=False, legacy_sync=True, single_arrow=False,
+              include_conversion_report=True):
     from .holobrain_export import write_collection
     manifest, _ = write_collection(
         root, selections, storage=storage, modalities=modalities, checkpoint=checkpoint,
@@ -173,11 +182,16 @@ def holobrain(root, selections, *, storage, modalities, checkpoint, reference_la
     )
     if reference_layout:
         state = json.loads((root / "state.json").read_bytes())
-        required = {"dataset_info.json", "state.json", "meta_db.duckdb", "conversion_report.json"}
+        required = {"dataset_info.json", "state.json", "meta_db.duckdb"}
+        if include_conversion_report:
+            required.add("conversion_report.json")
         required.update(entry["filename"] for entry in state["_data_files"])
         manifest = {**manifest, "files": [f for f in manifest["files"] if f["path"] in required]}
         if {f["path"] for f in manifest["files"]} != required:
             raise ValueError("HOLOBRAIN_DATASET_FILES_MISSING")
+        if not include_conversion_report:
+            for extra in ("conversion_report.json", "validation_report.json", "alignment_provenance.jsonl"):
+                (root / extra).unlink(missing_ok=True)
     return manifest, None
 
 
@@ -210,14 +224,15 @@ register(
         MCAP_PAYLOAD_ARCHIVE,
         "MCAP",
         False,
-        partial(mcap, committed_rows=True, upload_names=True, legacy_sync=False, fast_png=True),
-        reader_version="hc-selected-mcap/3",
+        partial(mcap, aligned_x1=True, committed_rows=True, upload_names=True, legacy_sync=False),
+        reader_version="hc-x1-aligned-mcap/1",
     )
 )
 register(ExportFormat("original", "original_collection_zip/1", "原始文件", False, original, True))
-register(ExportFormat("holobrain", "holobrain_collection_zip/8", "HoloBrain（16维，双臂和夹爪）", False,
-                      partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True),
-                      reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True))
+register(ExportFormat("holobrain", "holobrain_collection_zip/9", "HoloBrain（16维，双臂和夹爪）", False,
+                      partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True,
+                              include_conversion_report=False),
+                      reader_version="hc_tj_16dof_robo_orchard_0.1.0/v2", standalone_dataset=True))
 
 
 def hc_lerobot(root, selections, **kwargs):

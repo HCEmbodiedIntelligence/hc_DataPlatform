@@ -84,7 +84,18 @@ export function LeRobotProcessingRecords({
         signal,
         query: { limit: 20, offset, dataset_id: datasetId },
       }),
-    refetchInterval: 5_000,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      const items = query.state.data;
+      if (!items?.length) return false;
+      const terminal = new Set([
+        "SUCCEEDED",
+        "PARTIALLY_FAILED",
+        "FAILED",
+        "CANCELLED",
+      ]);
+      return items.some((item) => !terminal.has(item.status)) ? 10_000 : false;
+    },
     retry: false,
   });
   const mcapItems = (records.data ?? []).filter(

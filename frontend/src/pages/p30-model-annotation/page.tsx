@@ -11,7 +11,7 @@ import {
   Tag,
 } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { BookOpenText, ListChecks, Play, X } from "lucide-react";
+import { BookOpenText, ListChecks, Play, RefreshCw, X } from "lucide-react";
 import { EpisodePicker, type Episode } from "./EpisodePicker";
 import styles from "./styles.module.css";
 import { Link } from "react-router-dom";
@@ -47,28 +47,26 @@ const newGuide: Guide = {
     "根据画面和标注规范，从本任务的候选标签中选择动作，标出每个动作的起止帧。无法判断的片段留空。",
 };
 
+const pageHeader = {
+  title: "模型标注",
+  breadcrumbs: [
+    { key: "production", label: "数据生产" },
+    { key: "model", label: "模型标注" },
+  ],
+};
+
 export function Component() {
   const scope = useModelScope();
   const session = useScopeQueryRevision();
-  return (
-    <StandardPageScaffold
-      header={{
-        title: "模型标注",
-        breadcrumbs: [
-          { key: "production", label: "数据生产" },
-          { key: "model", label: "模型标注" },
-        ],
-      }}
-    >
-      {scope ? (
-        <Workspace
-          key={JSON.stringify([scope, session])}
-          scope={scope}
-          session={session}
-        />
-      ) : (
-        <Alert type="info" title="请先选择项目和区域" />
-      )}
+  return scope ? (
+    <Workspace
+      key={JSON.stringify([scope, session])}
+      scope={scope}
+      session={session}
+    />
+  ) : (
+    <StandardPageScaffold header={pageHeader}>
+      <Alert type="info" title="请先选择项目和区域" />
     </StandardPageScaffold>
   );
 }
@@ -234,6 +232,24 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
   };
   const failed = results.filter((row) => row.error).length;
   return (
+    <StandardPageScaffold
+      header={{
+        ...pageHeader,
+        actions: (
+          <Button
+            icon={<RefreshCw aria-hidden="true" size={16} />}
+            loading={list.isFetching || guides.isFetching}
+            disabled={run.isPending}
+            onClick={() => {
+              void list.refetch();
+              void guides.refetch();
+            }}
+          >
+            刷新
+          </Button>
+        ),
+      }}
+    >
     <div className={styles.workspace}>
       <div className={styles.main}>
         {list.error && (
@@ -505,5 +521,6 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
         )}
       </Modal>
     </div>
+    </StandardPageScaffold>
   );
 }

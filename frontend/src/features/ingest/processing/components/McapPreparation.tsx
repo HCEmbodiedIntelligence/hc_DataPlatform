@@ -352,7 +352,22 @@ export function mcapPreparationQuery(scope: IngestScope, importId: string) {
         signal,
         path: `${nativeRoot(scope)}/${encodeURIComponent(importId)}/mcap-processing`,
       }),
-    refetchInterval: 3000,
+    refetchInterval: (query: {
+      state: { data?: Progress; error: Error | null };
+    }) => {
+      if (query.state.error) return false;
+      const files = query.state.data?.files;
+      if (!files?.length) return false;
+      const terminal = new Set([
+        "READY",
+        "SUCCEEDED",
+        "COMPLETED",
+        "FAILED",
+        "DISCARDED",
+        "CANCELLED",
+      ]);
+      return files.some((file) => !terminal.has(file.status)) ? 5_000 : false;
+    },
     staleTime: 2000,
   };
 }

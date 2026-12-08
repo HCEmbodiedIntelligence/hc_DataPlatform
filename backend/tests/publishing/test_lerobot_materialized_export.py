@@ -500,3 +500,47 @@ def test_frozen_v4_export_keeps_frames_while_new_v5_trims_boundaries(portable_so
     with zipfile.ZipFile(io.BytesIO(sink.artifacts[current.artifact_uri])) as archive:
         rows = pq.read_table(pa.BufferReader(archive.read(DATA_PATH))).to_pylist()
         assert [row["hc.source_step_index"] for row in rows] == [1, 4]
+
+
+def test_lerobot_exporter_skips_duplicate_ffprobe_while_standalone_validate_reprobes(portable_source, monkeypatch):
+    from hc_data_platform.publishing import lerobot_export
+    from hc_data_platform.publishing.contracts import LEROBOT_EXPORT_REVISION
+
+    assets, steps = portable_source
+    inspect_calls = []
+    orig_inspect = lerobot_export.inspect_video
+
+    def spy_inspect(*args, **kwargs):
+        inspect_calls.append(args[0])
+        return orig_inspect(*args, **kwargs)
+
+    monkeypatch.setattr(lerobot_export, "inspect_video", spy_inspect)
+
+    sink = InMemoryArtifactSink()
+    coordinator = ExportCoordinator(
+        source=InMemoryExportSource(steps),
+        sink=sink,
+        exporters=[LeRobotV3Exporter(assets)],
+        defaults={"lerobot_v3": LEROBOT_EXPORT_REVISION},
+    )
+    manifest = export_manifest()
+    result = coordinator.export(manifest, format=ExportFormat.LEROBOT_V3, attempt_id="dedup-probe")
+    assert result.row_count == 4
+    # During LeRobotV3Exporter.export(), staged validation skips re-probing built videos.
+    assert inspect_calls == []
+
+    # Standalone archive.validate(content) (validated_media=False by default) still runs inspect_video.
+    from hc_data_platform.publishing.exporters import collect_and_validate_export_steps
+
+    validated_steps = collect_and_validate_export_steps(manifest, InMemoryExportSource(steps))
+    archive = LeRobotArchive(manifest, validated_steps, assets)
+    archive.validate(sink.artifacts[result.artifact_uri])
+    assert len(inspect_calls) == 1
+
+    # Tampered staged video bytes are still caught even when validated_media=archive.built_media.
+    built_bytes = archive.build()
+    with zipfile.ZipFile(io.BytesIO(built_bytes)) as zf:
+        files = {name: zf.read(name) for name in zf.namelist()}
+    files["videos/observation.images.front/chunk-000/file-000.mp4"] = b"corrupted"
+    with pytest.raises(ProblemException, match="LEROBOT_VALIDATION_FAILED"):
+        archive.validate(_zip_files(files), validated_media=archive.built_media)

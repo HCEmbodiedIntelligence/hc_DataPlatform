@@ -1177,4 +1177,81 @@ describe("P20 collection tasks", () => {
     ).not.toBeInTheDocument();
     expect(gateway.list).toHaveBeenCalledTimes(1);
   });
+
+  it("forwards search q and notes filters to gateway.list", async () => {
+    const user = userEvent.setup();
+    const gateway = makeGateway();
+    renderPage(gateway);
+
+    await screen.findByText(task.name);
+    await user.type(
+      screen.getByRole("textbox", {
+        name: "当前窗口搜索任务名称或编号",
+      }),
+      "透明",
+    );
+    await waitFor(() =>
+      expect(gateway.list).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ q: "透明", limit: 20 }),
+        expect.anything(),
+      ),
+    );
+
+    await user.type(
+      screen.getByRole("textbox", { name: "当前窗口筛选采集描述" }),
+      "抓取",
+    );
+    await waitFor(() =>
+      expect(gateway.list).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ q: "透明", notes: "抓取", limit: 20 }),
+        expect.anything(),
+      ),
+    );
+  });
+});
+
+it("uses batchProgress in one request for visible tasks when supported by gateway", async () => {
+  const secondTask: CollectionTask = {
+    ...task,
+    collection_task_id: "task-second",
+    task_code: "00000002",
+    name: "第二批采集",
+  };
+  const gateway = makeGateway();
+  gateway.list.mockResolvedValue({
+    items: [task, secondTask],
+    next_cursor: null,
+  });
+  const batchProgress = vi.fn(async () => ({
+    schema_version: "1" as const,
+    items: {
+      [task.collection_task_id]: progress,
+      [secondTask.collection_task_id]: {
+        ...progress,
+        collection_task_id: secondTask.collection_task_id,
+        received_package_count: 12,
+        attainment: {
+          ...progress.attainment,
+          package_count: {
+            actual: 12,
+            target: 20,
+            progress: 0.6,
+            status: "IN_PROGRESS" as const,
+          },
+        },
+      },
+    },
+  }));
+  renderPage({ ...gateway, batchProgress });
+  expect((await screen.findAllByText("8 包 / 20 包")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("12 包 / 20 包")).length).toBeGreaterThan(0);
+  expect(batchProgress).toHaveBeenCalledTimes(1);
+  expect(batchProgress).toHaveBeenCalledWith(
+    scope,
+    [task.collection_task_id, secondTask.collection_task_id],
+    expect.any(AbortSignal),
+  );
+  expect(gateway.progress).not.toHaveBeenCalled();
 });

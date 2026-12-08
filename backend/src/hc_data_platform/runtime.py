@@ -110,6 +110,7 @@ from hc_data_platform.continuous_recordings.router import configure_continuous_r
 from hc_data_platform.continuous_recordings.service import ContinuousRecordingService
 from hc_data_platform.core.config import Settings, get_settings
 from hc_data_platform.core.dbapi import psycopg_connection_factory
+from hc_data_platform.core.ingest_timing import configure_ingest_timing_hooks
 from hc_data_platform.dashboard.postgres import PostgresDashboardRepository
 from hc_data_platform.dashboard.router import configure_dashboard
 from hc_data_platform.dashboard.service import DashboardService
@@ -258,14 +259,6 @@ from hc_data_platform.security.recovery import (
     AccountRecoveryService,
     recovery_delivery_from_settings,
 )
-from hc_data_platform.storage.dispatch import (
-    RepositoryStorageExecutionInputResolver,
-    RepositoryStorageScheduleEnqueuer,
-    StorageLifecycleOutboxHandler,
-    StorageLifecycleScheduleOutboxHandler,
-    StorageScheduleEnqueuer,
-)
-from hc_data_platform.storage.executor import PostgresLifecycleBatchExecutor
 from hc_data_platform.storage.inventory import (
     PostgresStorageInventoryCatalog,
     S3StorageInventoryProvider,
@@ -277,17 +270,17 @@ from hc_data_platform.storage.inventory_worker import (
 )
 from hc_data_platform.storage.local_cache import remote_inventory_client
 from hc_data_platform.storage.location_usage import saved_oss_location
-from hc_data_platform.storage.object_store import S3StorageObjectOperator
 from hc_data_platform.storage.oss_client import OssBotoCompatClient, build_oss_bucket
 from hc_data_platform.storage.postgres import (
     PostgresStorageIdempotencyStore,
     PostgresStorageRepository,
     StorageTransactionConnectionFactory,
 )
-from hc_data_platform.storage.usage_objects import oss_usage_objects
+from hc_data_platform.storage.retired_episode_cleanup import RetiredEpisodeCleanup
 from hc_data_platform.storage.router import configure_storage_governance
-from hc_data_platform.storage.service import StorageGovernanceService
+from hc_data_platform.storage.service import S3PersistentExportStore, StorageGovernanceService
 from hc_data_platform.storage.task_usage import TaskStorageUsageReader
+from hc_data_platform.storage.usage_objects import oss_usage_objects
 from hc_data_platform.verification.engine import McapVerifier
 from hc_data_platform.verification.ports import (
     ChunkedObjectStorageReader,
@@ -611,7 +604,6 @@ class WorkerOutboxRuntime:
     scopes: tuple[str, ...]
     poll_interval_seconds: float
     batch_size: int
-    schedule_enqueuer: StorageScheduleEnqueuer
     maintenance_gate: MaintenanceWriteGate
     environment_id: str
     writer_id: str
@@ -728,8 +720,14 @@ def _physical_object_store_clients(settings: Settings):
 def _object_store_clients(settings: Settings) -> tuple[Any, Any, Any]:
     if not settings.object_store_owner_organization_id:
         return _physical_object_store_clients(settings)
-    from hc_data_platform.platform_ops.object_store_config import PostgresObjectStoreConfigurationRepository
-    from hc_data_platform.storage.organization_storage import OrganizationStorage, ScopedBotoClient, ScopedObjectStore
+    from hc_data_platform.platform_ops.object_store_config import (
+        PostgresObjectStoreConfigurationRepository,
+    )
+    from hc_data_platform.storage.organization_storage import (
+        OrganizationStorage,
+        ScopedBotoClient,
+        ScopedObjectStore,
+    )
 
     factory=psycopg_connection_factory(settings.postgres_dsn)
     repository=PostgresObjectStoreConfigurationRepository.from_dsn(settings.postgres_dsn,
@@ -810,6 +808,7 @@ def _decoder(settings: Settings) -> DecoderProbe:
 def build_runtime(
     settings: Settings | None = None, *, include_media: bool = False
 ) -> RuntimeComponents:
+    configure_ingest_timing_hooks()
     if settings is None:
         from hc_data_platform.platform_ops.object_store_config import (
             load_persisted_object_store_settings,
@@ -937,11 +936,6 @@ def build_runtime(
         ),
     )
     storage_connection_factory = StorageTransactionConnectionFactory(connection_factory)
-    storage_object_operator = S3StorageObjectOperator(
-        s3_client,
-        resolved.object_store_bucket,
-        presign_client=s3_presign_client,
-    )
     storage = StorageGovernanceService(
         PostgresStorageRepository(storage_connection_factory),
         cursor_secret=resolved.cursor_secret,
@@ -949,7 +943,16 @@ def build_runtime(
             connection_factory,
             storage_connection_factory,
         ),
-        object_operator=storage_object_operator,
+        persistent_export_store=S3PersistentExportStore(
+            S3StorageInventoryProvider(
+                remote_inventory_client(s3_client),
+                resolved.object_store_bucket,
+            ),
+            object_storage,
+            bucket=resolved.object_store_bucket,
+            scheme=resolved.object_store_provider,
+            prefix=resolved.object_store_prefix,
+        ),
         task_usage_reader=TaskStorageUsageReader(
             connection_factory,
             PostgresStorageInventoryCatalog(
@@ -1304,10 +1307,6 @@ def build_runtime(
         quality_reports=quality_repository,
         alignment_manifests=alignment_repository,
         annotation_tasks=automatic_annotation,
-        storage_lifecycle=PostgresLifecycleBatchExecutor(
-            connection_factory,
-            storage_object_operator,
-        ),
         workflow_jobs=PostgresWorkflowJobRepository(connection_factory),
         continuous_episode_processing=continuous_episode_processing,
         recording_quality=recording_quality,
@@ -1580,10 +1579,14 @@ def build_storage_inventory(
         PostgresStorageRepository(connection_factory),
         cursor_secret=resolved.cursor_secret,
     )
+    storage_repository = PostgresStorageRepository(connection_factory)
     return StorageInventoryRuntime(
         inventory_retention=InventoryRetention(connection_factory),
         cache_retention=CacheLifecycle(
-            connection_factory, object_storage, PostgresStorageRepository(connection_factory)
+            connection_factory, object_storage, storage_repository
+        ),
+        retired_episode_cleanup=RetiredEpisodeCleanup(
+            connection_factory, object_storage, storage_repository
         ),
         producer=StorageInventorySnapshotProducer(
             PostgresStorageInventoryCatalog(
@@ -1667,23 +1670,6 @@ def build_worker_outbox(
     from hc_data_platform.continuous_recordings.quality import RecordingQualityOutboxHandler
 
     recording_quality_handler = RecordingQualityOutboxHandler(launcher)
-    storage_repository = PostgresStorageRepository(connection_factory)
-    storage_handler = StorageLifecycleOutboxHandler(
-        launcher,
-        RepositoryStorageExecutionInputResolver(storage_repository),
-    )
-    storage_transaction_factory = StorageTransactionConnectionFactory(connection_factory)
-    storage_schedule_repository = PostgresStorageRepository(storage_transaction_factory)
-    storage_schedule_service = StorageGovernanceService(
-        storage_schedule_repository,
-        cursor_secret=resolved.cursor_secret,
-        idempotency=PostgresStorageIdempotencyStore(
-            connection_factory,
-            storage_transaction_factory,
-        ),
-    )
-    schedule_handler = StorageLifecycleScheduleOutboxHandler(storage_schedule_service)
-    schedule_enqueuer = RepositoryStorageScheduleEnqueuer(storage_repository)
     audit_repository = PostgresAuditGovernanceRepository(connection_factory)
     audit_projection = AuditProjectionService(
         PostgresAuditProjectionRepository(connection_factory),
@@ -1763,8 +1749,6 @@ def build_worker_outbox(
             handler.EVENT_TYPE: handler,
             continuous_episode_handler.EVENT_TYPE: continuous_episode_handler,
             recording_quality_handler.EVENT_TYPE: recording_quality_handler,
-            storage_handler.EVENT_TYPE: storage_handler,
-            schedule_handler.EVENT_TYPE: schedule_handler,
             AuditExportOutboxHandler.EVENT_TYPE: AuditExportOutboxHandler(audit_governance),
             AutoAnnotationOutboxHandler.EVENT_TYPE: AutoAnnotationOutboxHandler(
                 auto_annotation_jobs
@@ -1789,7 +1773,6 @@ def build_worker_outbox(
         scopes=resolved.outbox_scopes,
         poll_interval_seconds=resolved.outbox_poll_interval_seconds,
         batch_size=resolved.outbox_batch_size,
-        schedule_enqueuer=schedule_enqueuer,
         maintenance_gate=PostgresMaintenanceRepository.from_dsn(resolved.postgres_dsn),
         environment_id=resolved.platform_environment_id,
         writer_id=f"outbox:{worker_instance_id or resolved.instance_id or socket.gethostname()}",

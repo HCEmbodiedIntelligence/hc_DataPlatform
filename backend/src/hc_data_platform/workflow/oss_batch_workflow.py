@@ -44,6 +44,7 @@ async def commit_oss_batch_item(item: BatchItem) -> None:
                 project_id=project,
                 region_code=region,
                 command=command,
+                reuse_inspected=bool(item.batch_id),
             ),
         )
 

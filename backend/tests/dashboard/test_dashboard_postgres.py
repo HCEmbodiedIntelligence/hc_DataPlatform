@@ -913,9 +913,8 @@ def test_native_receipt_and_issue_details_use_committed_source_in_exact_scope(
                     NOW,
                 ),
             )
-    service = DashboardService(
-        PostgresDashboardRepository(psycopg_connection_factory(isolated_dsn)), clock=lambda: NOW
-    )
+    repository = PostgresDashboardRepository(psycopg_connection_factory(isolated_dsn))
+    service = DashboardService(repository, clock=lambda: NOW)
     query = dict(
         auth=actor(project, region),
         project_id=project,
@@ -955,6 +954,7 @@ def test_native_receipt_and_issue_details_use_committed_source_in_exact_scope(
             """,
             (project, region),
         )
+    repository.clear_task_status_cache()
     with request_scope(project, region):
         after = service.task_status(**query)
         assert after.selected.task.received_count == 1

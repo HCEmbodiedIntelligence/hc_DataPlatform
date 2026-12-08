@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -294,7 +294,10 @@ class LifecyclePolicy(BaseModel):
     def protect_immutable_roles(self) -> LifecyclePolicy:
         if (
             self.action.automatic_cache
-            and self.action not in {LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS, LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES}
+            and self.action not in {
+                LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS,
+                LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES,
+            }
             and self.minimum_age_days < 1
         ):
             raise ValueError("automatic cache retention must be at least one day")
@@ -355,7 +358,10 @@ class CreateLifecyclePolicy(BaseModel):
     def validate_cleanup_target(self) -> CreateLifecyclePolicy:
         if (
             self.action.automatic_cache
-            and self.action not in {LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS, LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES}
+            and self.action not in {
+                LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS,
+                LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES,
+            }
             and self.minimum_age_days < 1
         ):
             raise ValueError("automatic cache retention must be at least one day")
@@ -383,7 +389,10 @@ class UpdateLifecyclePolicy(BaseModel):
     def validate_cleanup_target(self) -> UpdateLifecyclePolicy:
         if (
             self.action.automatic_cache
-            and self.action not in {LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS, LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES}
+            and self.action not in {
+                LifecyclePolicyAction.CLEAN_INVENTORY_DETAILS,
+                LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES,
+            }
             and self.minimum_age_days < 1
         ):
             raise ValueError("automatic cache retention must be at least one day")
@@ -395,498 +404,6 @@ class UpdateLifecyclePolicy(BaseModel):
         if self.action.dangerous and self.object_role is not ObjectRole.REBUILDABLE_DERIVATIVE:
             raise ValueError("cache cleanup is limited to rebuildable derivatives")
         return self
-
-
-class LifecycleExecutionCandidate(BaseModel):
-    """Internal Worker input; it is intentionally absent from the public HTTP router."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    physical_instance_id: str
-    logical_object_id: str
-    object_role: ObjectRole
-    rebuild_source_id: str | None = None
-    active_reference_count: int = Field(default=0, ge=0)
-    protection_verified: bool
-    retention_active: bool = False
-    legal_hold: bool = False
-    governance_hold: bool = False
-
-
-class LifecycleExecutionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    organization_id: str | None = Field(default=None, min_length=1, max_length=256)
-    project_id: str
-    region_code: str | None = Field(default=None, min_length=1, max_length=256)
-    policy_id: str
-    policy_version: int = Field(ge=1)
-    action: LifecyclePolicyAction
-    production: bool = True
-    production_execution_approved: bool = False
-    approval_id: str | None = Field(default=None, min_length=1, max_length=256)
-    plan_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    batch_size: int = Field(default=100, ge=1, le=1000)
-    candidates: tuple[LifecycleExecutionCandidate, ...]
-
-
-class LifecycleExecutionResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    status: str
-    processed_instance_ids: tuple[str, ...] = ()
-    blocked_reasons: tuple[str, ...] = ()
-    replayed_batches: int = Field(default=0, ge=0)
-
-
-def evaluate_execution_protection(
-    request: LifecycleExecutionRequest,
-) -> LifecycleExecutionResult:
-    """Pure, deterministic protection gate shared by HTTP services and Workers."""
-
-    blocked: list[str] = []
-    if request.production and (
-        not request.production_execution_approved
-        or request.approval_id is None
-        or request.plan_hash is None
-    ):
-        blocked.append("LIFECYCLE_APPROVAL_REQUIRED")
-    if not request.action.physical:
-        blocked.append("NO_PHYSICAL_ACTION_FOR_POLICY")
-    for candidate in request.candidates:
-        if (
-            request.action is LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE
-            and candidate.object_role.protected
-        ):
-            blocked.append(f"PROTECTED_OBJECT:{candidate.physical_instance_id}")
-        if (
-            request.action is LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE
-            and candidate.object_role is not ObjectRole.REBUILDABLE_DERIVATIVE
-        ):
-            blocked.append(f"NOT_REBUILDABLE:{candidate.physical_instance_id}")
-        if (
-            request.action is LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE
-            and candidate.rebuild_source_id is None
-        ):
-            blocked.append(f"REBUILD_SOURCE_MISSING:{candidate.physical_instance_id}")
-        if candidate.active_reference_count:
-            blocked.append(f"ACTIVE_REFERENCE:{candidate.physical_instance_id}")
-        if candidate.retention_active:
-            blocked.append(f"RETENTION_ACTIVE:{candidate.physical_instance_id}")
-        if candidate.legal_hold:
-            blocked.append(f"LEGAL_HOLD:{candidate.physical_instance_id}")
-        if candidate.governance_hold:
-            blocked.append(f"GOVERNANCE_HOLD:{candidate.physical_instance_id}")
-        if not candidate.protection_verified:
-            blocked.append(f"PROTECTION_UNVERIFIED:{candidate.physical_instance_id}")
-    if blocked:
-        return LifecycleExecutionResult(
-            execution_id=request.execution_id,
-            status="BLOCKED",
-            blocked_reasons=tuple(dict.fromkeys(blocked)),
-        )
-    return LifecycleExecutionResult(
-        execution_id=request.execution_id,
-        status="VALIDATED",
-        processed_instance_ids=tuple(
-            candidate.physical_instance_id for candidate in request.candidates
-        ),
-    )
-
-
-class LifecycleBatchCommand(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    organization_id: str | None = None
-    project_id: str
-    region_code: str | None = None
-    policy_id: str
-    policy_version: int = Field(ge=1)
-    action: LifecyclePolicyAction
-    production: bool
-    production_execution_approved: bool
-    approval_id: str | None = None
-    plan_hash: str | None = None
-    batch_index: int = Field(ge=0)
-    final_batch: bool = False
-    candidates: tuple[LifecycleExecutionCandidate, ...]
-
-
-class LifecycleBatchResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    batch_index: int = Field(ge=0)
-    processed_instance_ids: tuple[str, ...]
-    replayed: bool = False
-
-
-class StorageObjectStatus(str, Enum):
-    ACTIVE = "ACTIVE"
-    TRASHED = "TRASHED"
-    ARCHIVED = "ARCHIVED"
-    TRANSITIONING = "TRANSITIONING"
-    FAILED = "FAILED"
-
-
-class StorageTier(str, Enum):
-    HOT = "HOT"
-    COLD = "COLD"
-    ARCHIVE = "ARCHIVE"
-
-
-class StorageObjectAction(str, Enum):
-    DOWNLOAD = "DOWNLOAD"
-    TRASH = "TRASH"
-    RESTORE = "RESTORE"
-    ARCHIVE = "ARCHIVE"
-    TRANSITION_TO_COLD = "TRANSITION_TO_COLD"
-    PURGE = "PURGE"
-
-
-class StorageObjectOperation(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    operation_id: str
-    project_id: str
-    object_id: str | None = None
-    multipart_id: str | None = None
-    action: str
-    status: str = Field(pattern=r"^(PENDING|RUNNING|SUCCEEDED|FAILED)$")
-    idempotency_key: str
-    request_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    actor_id: str
-    request_id: str
-    attempt: int = Field(ge=0)
-    error_code: str | None = None
-    created_at: datetime
-    completed_at: datetime | None = None
-
-
-class ManagedStorageObject(BaseModel):
-    """Public object fact. Physical bucket/key locators never cross this boundary."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    object_id: str = Field(min_length=1, max_length=256)
-    project_id: str = Field(min_length=1, max_length=256)
-    display_key: str = Field(min_length=1, max_length=512)
-    physical_bytes: ByteString
-    checksum_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    business_category: BusinessCapacityCategory
-    object_role: ObjectRole
-    storage_tier: StorageTier
-    status: StorageObjectStatus
-    active_reference_count: int = Field(ge=0)
-    retention_until: datetime | None = None
-    legal_hold: bool = False
-    governance_hold: bool = False
-    rebuild_source_id: str | None = Field(default=None, max_length=1024)
-    recoverable_until: datetime | None = None
-    version: int = Field(ge=1)
-    etag: str = Field(min_length=1, max_length=256)
-    allowed_actions: tuple[StorageObjectAction, ...] = ()
-    created_at: datetime
-    updated_at: datetime
-
-    @model_validator(mode="after")
-    def validate_times(self) -> ManagedStorageObject:
-        values = (self.created_at, self.updated_at, self.retention_until, self.recoverable_until)
-        if any(value is not None and value.tzinfo is None for value in values):
-            raise ValueError("storage object timestamps must include a timezone")
-        if self.status is StorageObjectStatus.TRASHED and self.recoverable_until is None:
-            raise ValueError("trashed objects require a recoverable-until timestamp")
-        if self.status is not StorageObjectStatus.TRASHED and self.recoverable_until is not None:
-            raise ValueError("only trashed objects expose a recoverable-until timestamp")
-        return self
-
-
-class ManagedStorageObjectRecord(ManagedStorageObject):
-    """Internal durable object identity including the provider locator."""
-
-    object_key: str = Field(min_length=1, max_length=2048)
-    original_object_key: str = Field(min_length=1, max_length=2048)
-
-    def public(self, *, now: datetime) -> ManagedStorageObject:
-        actions: list[StorageObjectAction] = []
-        protected = (
-            self.active_reference_count > 0
-            or self.legal_hold
-            or self.governance_hold
-            or (self.retention_until is not None and self.retention_until > now)
-        )
-        if self.status is StorageObjectStatus.ACTIVE:
-            actions.append(StorageObjectAction.DOWNLOAD)
-            if not protected:
-                actions.extend(
-                    (
-                        StorageObjectAction.ARCHIVE,
-                        StorageObjectAction.TRANSITION_TO_COLD,
-                    )
-                )
-                if not self.object_role.protected:
-                    actions.append(StorageObjectAction.TRASH)
-        elif self.status in {StorageObjectStatus.TRASHED, StorageObjectStatus.ARCHIVED}:
-            actions.append(StorageObjectAction.RESTORE)
-        return ManagedStorageObject.model_validate(
-            {
-                **self.model_dump(exclude={"object_key", "original_object_key"}),
-                "allowed_actions": actions,
-            }
-        )
-
-
-class ManagedStorageObjectPage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    project_id: str
-    items: tuple[ManagedStorageObject, ...]
-    page_info: PageInfo
-
-
-class StorageObjectDownloadGrant(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    object_id: str
-    url: str = Field(min_length=1, max_length=8192)
-    expires_at: datetime
-    physical_bytes: ByteString
-    checksum_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class TrashStorageObjectRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: str = Field(min_length=3, max_length=512)
-    recoverable_days: int = Field(default=30, ge=1, le=365)
-
-
-class RestoreStorageObjectRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: str = Field(min_length=3, max_length=512)
-
-
-class TransitionStorageObjectRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    action: LifecyclePolicyAction
-    reason: str = Field(min_length=3, max_length=512)
-
-    @model_validator(mode="after")
-    def validate_action(self) -> TransitionStorageObjectRequest:
-        if self.action not in {
-            LifecyclePolicyAction.ARCHIVE,
-            LifecyclePolicyAction.TRANSITION_TO_COLD,
-        }:
-            raise ValueError("object transition must archive or move to the cold tier")
-        return self
-
-
-class ManagedMultipartUpload(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    multipart_id: str = Field(min_length=1, max_length=256)
-    project_id: str = Field(min_length=1, max_length=256)
-    display_key: str = Field(min_length=1, max_length=512)
-    received_bytes: ByteString
-    part_count: int = Field(ge=0)
-    status: str = Field(pattern=r"^(ACTIVE|ABORTING|ABORTED|COMPLETED|FAILED)$")
-    started_at: datetime
-    updated_at: datetime
-    version: int = Field(ge=1)
-    etag: str
-
-
-class ManagedMultipartUploadRecord(ManagedMultipartUpload):
-    object_key: str = Field(min_length=1, max_length=2048)
-    upload_id: str = Field(min_length=1, max_length=1024)
-
-    def public(self) -> ManagedMultipartUpload:
-        return ManagedMultipartUpload.model_validate(
-            self.model_dump(exclude={"object_key", "upload_id"})
-        )
-
-
-class AbortMultipartUploadRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: str = Field(min_length=3, max_length=512)
-
-
-class LifecycleExecutionStatus(str, Enum):
-    DRY_RUN = "DRY_RUN"
-    AWAITING_APPROVAL = "AWAITING_APPROVAL"
-    APPROVED = "APPROVED"
-    QUEUED = "QUEUED"
-    RUNNING = "RUNNING"
-    BLOCKED = "BLOCKED"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
-
-
-class LifecycleExecutionItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    object_id: str
-    physical_instance_id: str
-    status: str = Field(pattern=r"^(PENDING|PROCESSED|BLOCKED|FAILED)$")
-    attempt: int = Field(ge=0)
-    blocked_reasons: tuple[str, ...] = ()
-    last_error_code: str | None = None
-
-
-class LifecycleExecution(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    execution_id: str
-    project_id: str
-    policy_id: str
-    policy_version: int = Field(ge=1)
-    action: LifecyclePolicyAction
-    status: LifecycleExecutionStatus
-    dry_run: bool
-    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    approval_id: str | None = None
-    requested_by: str
-    approved_by: str | None = None
-    total_items: int = Field(ge=0)
-    processed_items: int = Field(ge=0)
-    blocked_items: int = Field(ge=0)
-    failed_items: int = Field(ge=0)
-    next_batch: int = Field(ge=0)
-    items: tuple[LifecycleExecutionItem, ...] = ()
-    created_at: datetime
-    updated_at: datetime
-
-
-class LifecycleDryRunRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    policy_id: str = Field(min_length=1, max_length=256)
-    policy_etag: str = Field(min_length=1, max_length=256)
-    limit: int = Field(default=1000, ge=1, le=1000)
-
-
-class ApproveLifecycleExecutionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    justification: str = Field(min_length=8, max_length=1024)
-
-
-class StartLifecycleExecutionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    approval_id: str = Field(min_length=1, max_length=256)
-    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class CancelLifecycleExecutionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    reason: str = Field(min_length=8, max_length=1024)
-
-
-class RetryLifecycleExecutionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    plan_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    reason: str = Field(min_length=8, max_length=1024)
-
-
-class LifecycleExecutionLog(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    sequence: int = Field(ge=1)
-    project_id: str
-    execution_id: str
-    level: str = Field(pattern=r"^(INFO|WARNING|ERROR)$")
-    event: str
-    details: dict[str, str | int | bool | None] = Field(default_factory=dict)
-    occurred_at: datetime
-
-
-class LifecycleExecutionLogPage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    project_id: str
-    execution_id: str
-    items: tuple[LifecycleExecutionLog, ...]
-    page_info: PageInfo
-
-
-class LifecycleSchedule(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schedule_id: str = Field(min_length=1, max_length=256)
-    project_id: str = Field(min_length=1, max_length=256)
-    policy_id: str = Field(min_length=1, max_length=256)
-    interval_seconds: int = Field(ge=300, le=2_678_400)
-    enabled: bool
-    next_run_at: datetime
-    last_execution_id: str | None = None
-    version: int = Field(ge=1)
-    etag: str
-    created_at: datetime
-    updated_at: datetime
-
-    @model_validator(mode="after")
-    def validate_timestamps(self) -> LifecycleSchedule:
-        if any(
-            value.tzinfo is None for value in (self.next_run_at, self.created_at, self.updated_at)
-        ):
-            raise ValueError("lifecycle schedule timestamps must include a timezone")
-        return self
-
-
-class CreateLifecycleScheduleRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    policy_id: str = Field(min_length=1, max_length=256)
-    interval_seconds: int = Field(ge=300, le=2_678_400)
-    first_run_at: datetime | None = None
-
-    @model_validator(mode="after")
-    def validate_first_run(self) -> CreateLifecycleScheduleRequest:
-        if self.first_run_at is not None and self.first_run_at.tzinfo is None:
-            raise ValueError("first_run_at must include a timezone")
-        return self
-
-
-class UpdateLifecycleScheduleRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    interval_seconds: int | None = Field(default=None, ge=300, le=2_678_400)
-    next_run_at: datetime | None = None
-
-    @model_validator(mode="after")
-    def validate_update(self) -> UpdateLifecycleScheduleRequest:
-        if self.interval_seconds is None and self.next_run_at is None:
-            raise ValueError("at least one lifecycle schedule field is required")
-        if self.next_run_at is not None and self.next_run_at.tzinfo is None:
-            raise ValueError("next_run_at must include a timezone")
-        return self
-
-
-class LifecycleSchedulePage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    project_id: str
-    items: tuple[LifecycleSchedule, ...]
-    page_info: PageInfo
-
-
-class LifecycleExecutionPage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    project_id: str
-    items: tuple[LifecycleExecution, ...]
-    page_info: PageInfo
 
 
 class ProjectCapacitySummary(BaseModel):
@@ -909,3 +426,73 @@ class CapacityPortfolio(BaseModel):
     candidate_business_total_bytes: ByteString
     categories: tuple[CapacityCategoryTotal, ...]
     items: tuple[ProjectCapacitySummary, ...]
+
+
+class PersistentExportItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    object_key: str
+    filename: str
+    size_bytes: int = Field(ge=0)
+    last_modified: datetime
+    oss_uri: str
+
+
+class PersistentExportList(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    items: tuple[PersistentExportItem, ...]
+
+
+class DeletePersistentExportResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    object_key: str
+    reclaimed_bytes: int = Field(ge=0)
+
+
+CacheCleanupCategoryKey = Literal[
+    "qc_failed",
+    "retired_episodes",
+    "preview_and_deliveries",
+    "processing",
+    "superseded_batches",
+]
+
+
+class CacheCleanupCategoryPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    category: CacheCleanupCategoryKey
+    label: str
+    reclaimable_bytes: int = Field(ge=0)
+    object_count: int = Field(ge=0)
+    item_count: int = Field(ge=0)
+    policy_enabled: bool
+    minimum_age_days: int | None = Field(default=None, ge=0)
+    description: str
+
+
+class CacheCleanupPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    generated_at: datetime
+    total_reclaimable_bytes: int = Field(ge=0)
+    total_object_count: int = Field(ge=0)
+    categories: tuple[CacheCleanupCategoryPreview, ...]
+
+
+class CacheCleanupRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_id: str
+    executed_at: datetime
+    reclaimed_bytes: int = Field(ge=0)
+    deleted_objects: int = Field(ge=0)
+    retired_episodes_cleaned: int = Field(ge=0)
+    audit_events_recorded: int = Field(ge=0)
+    duration_ms: int = Field(ge=0)
+    summary: str

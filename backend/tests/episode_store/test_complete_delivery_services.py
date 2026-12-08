@@ -37,7 +37,7 @@ def complete(target):
         packages.deliveries,
         source,
         request.data_ref,
-        replace(auth, capabilities=auth.capabilities | {"export.create"}),
+        replace(auth, capabilities=auth.capabilities | {"export.create", "export.read"}),
     )
 
 
@@ -298,7 +298,7 @@ def test_normal_http_worker_download_and_revocation(complete, tmp_path):
             client,
             service.repository,
             ident,
-            capabilities=["dataset_version.read", "export.create", "export.download"],
+            capabilities=["dataset_version.read", "export.create", "export.read", "export.download"],
         )
         base = f"/api/v1/projects/{ident.project_id}/regions/{ident.region_code}/episode-deliveries"
         try:
@@ -360,3 +360,40 @@ def test_normal_http_worker_download_and_revocation(complete, tmp_path):
             )
         finally:
             assert client.post("/api/v1/auth/session:logout", headers=headers).status_code == 204
+
+
+def test_verify_artifact_uses_local_cache_metadata_without_readback(tmp_path):
+    from types import SimpleNamespace
+    from hc_data_platform.episode_store.delivery import EpisodeDeliveryService
+    from hc_data_platform.storage.local_cache import CacheRoutingBucket, LocalCacheBucket
+
+    cache = LocalCacheBucket(tmp_path, "secret")
+    key = "episode-deliveries/org/job/abc.zip"
+    payload = b"PK\x03\x04cached-zip-bytes"
+    sha = hashlib.sha256(payload).hexdigest()
+    cache.put_object(
+        key,
+        payload,
+        headers={"content-length": str(len(payload)), "x-oss-meta-sha256": sha},
+    )
+
+    class FailReadStorage:
+        _bucket = CacheRoutingBucket(SimpleNamespace(bucket_name="b", key_prefix=""), cache)
+
+        def read_chunks(self, _key):
+            raise AssertionError("read_chunks must not be called on local cache fast path")
+
+    service = EpisodeDeliveryService.__new__(EpisodeDeliveryService)
+    service.storage = FailReadStorage()
+    row = {"artifact_key": key, "size_bytes": len(payload), "artifact_sha256": sha}
+    service._verify_artifact(row)
+
+    with pytest.raises(PackageConflict, match="wrong size"):
+        service._verify_artifact({**row, "size_bytes": len(payload) + 1})
+
+    with pytest.raises(PackageConflict, match="hash mismatch"):
+        service._verify_artifact({**row, "artifact_sha256": "0" * 64})
+
+    (cache.directory(key) / "payload").unlink()
+    with pytest.raises(PackageConflict, match="missing or wrong size"):
+        service._verify_artifact(row)

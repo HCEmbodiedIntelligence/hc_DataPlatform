@@ -1,4 +1,4 @@
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQueryClient } from "@tanstack/react-query";
 import {
   explicitScopeQueryMeta,
   useScopeQueryRevision,
@@ -29,6 +29,7 @@ export function useScopedRobots(
     {
       enabled: Boolean(organizationId),
       staleTime: 30_000,
+      placeholderData: keepPreviousData,
       queryFn: ({ signal }) => api.listRobots(organizationId!, filters, signal),
     },
   );

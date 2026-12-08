@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: 3b88f1cbc68da457b6599124b278974775dd950517a3d83c2464cfc51e6b3956
+// Runtime-OpenAPI-SHA256: 8670e0a114beeac6efdcd9b7ef4903d3b79789603cdce1d0676279dab4e987b3
 // Response projections: unknown object fields are stripped; defaults are not filled.
 import { z } from "zod";
 import type { components } from "./platform";

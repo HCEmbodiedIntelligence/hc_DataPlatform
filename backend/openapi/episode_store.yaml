@@ -962,6 +962,11 @@ components:
           - type: integer
           - type: 'null'
           title: Next Offset
+        source_file_names:
+          additionalProperties:
+            type: string
+          title: Source File Names
+          type: object
         total:
           minimum: 0.0
           title: Total
@@ -2485,6 +2490,11 @@ components:
           type: array
         data:
           $ref: '#/components/schemas/DataVersionRef'
+        source_file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source File Name
       required:
       - data
       - batch_numbers

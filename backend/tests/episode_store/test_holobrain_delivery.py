@@ -30,7 +30,7 @@ def selected_sources(tmp_path):
     return [a, b]
 
 
-@pytest.mark.parametrize("version", range(1, 9))
+@pytest.mark.parametrize("version", range(1, 10))
 @pytest.mark.parametrize("outcome", ["success", "fail"])
 def test_download_arrow_layout_and_episode_boundaries_by_version(
     tmp_path, monkeypatch, version, outcome
@@ -63,7 +63,7 @@ def test_download_arrow_layout_and_episode_boundaries_by_version(
     expected = rows(tmp_path / "collection")
     assert len(expected) == 6
     names = [f"Joint{i}_{side}" for side in ("R", "L") for i in range(1, 8)]
-    names = [*names[:7], "R_ban", *names[7:], "L_ban"]
+    names = [*names[:7], "right_gripper", *names[7:], "left_gripper"]
     if version < 5:
         names.extend(["leg_1", "leg_2", "zhi"])
     for row in expected:
@@ -84,7 +84,11 @@ def test_download_arrow_layout_and_episode_boundaries_by_version(
             assert len(shards) == 3
         info = json.loads(archive.read(prefix + "dataset_info.json"))
         assert info["splits"]["train"]["shard_lengths"] == ([6] if version >= 8 else [2, 1, 3])
-        if version >= 3:
+        if version >= 9:
+            assert set(archive.namelist()) == shards | {
+                "state.json", "dataset_info.json", "meta_db.duckdb",
+            }
+        elif version >= 3:
             assert set(archive.namelist()) == shards | {
                 "state.json", "dataset_info.json", "meta_db.duckdb", "conversion_report.json",
             }
@@ -104,11 +108,11 @@ def test_download_arrow_layout_and_episode_boundaries_by_version(
         assert db.execute('SELECT success FROM episode ORDER BY "index"').fetchall() == [(None,)] * 3
         assert all(json.loads(row[0])["episode_outcome"] == outcome
                    for row in db.execute('SELECT info FROM episode').fetchall())
-    if version >= 3:
+    if 3 <= version < 9:
         report = json.loads((downloaded / "conversion_report.json").read_bytes())
         assert all(row["episode_outcome"] == outcome and "success" not in row
                    for row in report["episodes"])
-    assert get_format("holobrain").archive == "holobrain_collection_zip/8"
+    assert get_format("holobrain").archive == "holobrain_collection_zip/9"
     assert from_archive(archive_format).standalone_dataset == (version >= 3)
 
 

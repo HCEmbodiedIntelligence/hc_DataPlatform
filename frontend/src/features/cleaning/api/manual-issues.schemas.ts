@@ -52,8 +52,7 @@ export const relatedDraftRefWireSchema = z
     draft_id: idWireSchema,
     status: z.enum(["EDITING", "COMMITTED"]),
     updated_at: instantWireSchema,
-  })
-  .strict();
+  });
 
 export const resolutionVersionRefWireSchema = z
   .object({
@@ -62,8 +61,7 @@ export const resolutionVersionRefWireSchema = z
     root_issue_draft_id: idWireSchema,
     lineage_depth: int64WireSchema,
     resolved_at: instantWireSchema,
-  })
-  .strict();
+  });
 
 const manualIssueCoreShape = {
   id: idWireSchema,
@@ -100,7 +98,6 @@ const manualIssueCoreShape = {
 
 export const manualIssueWireSchema = z
   .object(manualIssueCoreShape)
-  .strict()
   .superRefine((issue, ctx) => {
     if (BigInt(issue.start_ns) >= BigInt(issue.end_ns)) {
       ctx.addIssue({
@@ -151,8 +148,7 @@ export const manualIssuesPageEnvelopeWireSchema = scopeEnvelopeWireSchema(
           open: int64WireSchema,
           in_progress: int64WireSchema,
           resolved: int64WireSchema,
-        })
-        .strict(),
+        }),
       facets: z
         .object({
           issue_types: z.array(manualIssueTypeWireSchema),
@@ -160,12 +156,10 @@ export const manualIssuesPageEnvelopeWireSchema = scopeEnvelopeWireSchema(
           statuses: z.array(z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "DISCARDED"])),
           discovery_sources: z.array(manualIssueDiscoverySourceWireSchema),
           assignees: z.array(principalSummaryWireSchema),
-        })
-        .strict(),
+        }),
       allowed_actions: z.array(manualIssueActionWireSchema),
       snapshot_at: instantWireSchema,
-    })
-    .strict(),
+    }),
 );
 
 export const manualIssueListItemWireSchema = z
@@ -194,8 +188,7 @@ export const manualIssueListItemWireSchema = z
     resolved_by: principalSummaryWireSchema.nullable(),
     allowed_actions: z.array(manualIssueActionWireSchema),
     updated_at: instantWireSchema,
-  })
-  .strict();
+  });
 
 export const manualIssueListEnvelopeWireSchema = z
   .object({
@@ -205,8 +198,7 @@ export const manualIssueListEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.literal("manual-cleaning.v1"),
-  })
-  .strict();
+  });
 
 export const createManualIssueRequestWireSchema = z
   .object({
@@ -227,7 +219,6 @@ export const createManualIssueRequestWireSchema = z
     severity: manualIssueSeverityWireSchema,
     note: z.string().max(8192),
   })
-  .strict()
   .superRefine((request, ctx) => {
     const datasetFields = [
       request.origin_dataset_version_id,
@@ -289,7 +280,6 @@ export const triageManualIssueRequestWireSchema = z
     assignee_id: idWireSchema.nullable(),
     reason: z.string().trim().min(1).max(4096),
   })
-  .strict()
   .superRefine((request, ctx) => {
     if (
       request.target_status === "IN_PROGRESS" &&
@@ -306,8 +296,7 @@ export const resolveManualIssueRequestWireSchema = z
   .object({
     resolution_version_id: idWireSchema,
     resolution_note: z.string().trim().min(1).max(4096),
-  })
-  .strict();
+  });
 
 export const issueDerivedContextWireSchema = z
   .object({
@@ -321,8 +310,7 @@ export const issueDerivedContextWireSchema = z
     start_ns: decimalNsWireSchema,
     end_ns: decimalNsWireSchema,
     manual_issue_ids: z.tuple([idWireSchema]),
-  })
-  .strict();
+  });
 
 const draftCandidateWireSchema = z
   .object({
@@ -332,8 +320,7 @@ const draftCandidateWireSchema = z
     base_revision_id: idWireSchema,
     manual_issue_ids: z.tuple([idWireSchema]),
     updated_at: instantWireSchema,
-  })
-  .strict();
+  });
 
 export const createDraftFromIssueResultWireSchema = z.discriminatedUnion(
   "disposition",
@@ -346,8 +333,7 @@ export const createDraftFromIssueResultWireSchema = z.discriminatedUnion(
         selection_token: z.null(),
         expires_at: z.null(),
         candidates: z.tuple([]),
-      })
-      .strict(),
+      }),
     z
       .object({
         disposition: z.literal("SELECTION_REQUIRED"),
@@ -356,8 +342,7 @@ export const createDraftFromIssueResultWireSchema = z.discriminatedUnion(
         selection_token: idWireSchema,
         expires_at: instantWireSchema,
         candidates: z.array(draftCandidateWireSchema).min(2),
-      })
-      .strict(),
+      }),
   ],
 );
 

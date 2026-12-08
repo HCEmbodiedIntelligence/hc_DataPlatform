@@ -262,7 +262,7 @@ class PostgresIngestPersistence:
             clauses.append("status = %s")
             params.append(status)
         if data_package_id is not None:
-            clauses.append("data_package_id = %s")
+            clauses.append("strpos(lower(data_package_id), lower(%s)) > 0")
             params.append(data_package_id)
         if task_ids is not None:
             clauses.append("""EXISTS (SELECT FROM ingest.manifest_discoveries d

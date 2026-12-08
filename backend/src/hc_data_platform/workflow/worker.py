@@ -195,11 +195,6 @@ def discover_temporal_registrations(
 ) -> tuple[list[type[Any]], list[Any]]:
     """Return every concrete workflow and activity registered by the worker."""
 
-    from hc_data_platform.storage.temporal import (
-        ALL_STORAGE_ACTIVITIES,
-        ALL_STORAGE_WORKFLOWS,
-    )
-
     from .activities import ALL_ACTIVITIES, create_aligned_media, prepare_aligned_media
     from .lerobot_workflow import (
         LeRobotImportWorkflow,
@@ -230,7 +225,6 @@ def discover_temporal_registrations(
         LeRobotImportWorkflow,
         OssBatchImportWorkflow,
         *ALL_WORKFLOWS,
-        *ALL_STORAGE_WORKFLOWS,
     ], [
         prepare_lerobot_episode,
         update_lerobot_state,
@@ -240,7 +234,6 @@ def discover_temporal_registrations(
             for registered in ALL_ACTIVITIES
             if registered not in (create_aligned_media, prepare_aligned_media)
         ),
-        *ALL_STORAGE_ACTIVITIES,
     ]
 
 
@@ -429,9 +422,13 @@ async def serve() -> None:
 
     from .outbox_worker import serve_outbox
 
+    outbox_enabled = (
+        settings.worker_background_services
+        or os.getenv("HC_WORKER_OUTBOX_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+    )
     outbox = (
         None
-        if not settings.worker_background_services or role == "media" or not object_store_configured
+        if not outbox_enabled or role == "media" or not object_store_configured
         else build_worker_outbox(
             settings,
             temporal_client=client,
@@ -599,7 +596,6 @@ async def serve() -> None:
                     scopes=outbox.scopes,
                     poll_interval_seconds=outbox.poll_interval_seconds,
                     batch_size=outbox.batch_size,
-                    schedule_enqueuer=outbox.schedule_enqueuer,
                     maintenance_gate=maintenance_gate,
                     environment_id=outbox.environment_id,
                     writer_id=outbox.writer_id,

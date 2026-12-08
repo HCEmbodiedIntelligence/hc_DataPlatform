@@ -77,6 +77,27 @@ export function useAuditEvents(
     enabled: enabled && scope !== null,
     staleTime: 30_000,
     retry: 2,
+    placeholderData: (previousData, previousQuery) => {
+      if (!scope || !previousQuery || previousQuery.queryKey[2] !== "events") {
+        return undefined;
+      }
+      const prevParams = previousQuery.queryKey[3] as
+        | {
+            organizationId?: string;
+            projectId?: string;
+            regionCode?: string | null;
+          }
+        | undefined;
+      if (
+        !prevParams ||
+        prevParams.organizationId !== scope.organizationId ||
+        prevParams.projectId !== scope.projectId ||
+        prevParams.regionCode !== scope.regionCode
+      ) {
+        return undefined;
+      }
+      return previousData;
+    },
   });
 }
 

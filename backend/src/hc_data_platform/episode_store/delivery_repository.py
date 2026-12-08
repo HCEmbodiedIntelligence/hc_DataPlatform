@@ -59,6 +59,14 @@ class PostgresEpisodeDeliveries(PostgresEpisodeStore):
             )
             return tuple(DataVersionRef.model_validate(row[0]) for row in cursor.fetchall())
 
+    def source_file_names(self, data_version_ids):
+        if not data_version_ids:
+            return {}
+        from .upload_candidates import resolve_source_file_names
+
+        with self.transaction() as cursor:
+            return resolve_source_file_names(cursor, scope_key(), list(data_version_ids))
+
     @staticmethod
     def _get(cursor, job_id, *, lock=False):
         cursor.execute(

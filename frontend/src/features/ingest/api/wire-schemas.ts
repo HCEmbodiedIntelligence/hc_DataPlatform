@@ -11,18 +11,16 @@ export const scopeWireSchema = z
     organization_id: idWireSchema,
     project_id: idWireSchema,
     region_code: z.string().min(1),
-  })
-  .strict();
+  });
 
-export const blockedReasonWireSchema = z.object({ code: z.string().min(1), message: z.string().min(1) }).strict();
+export const blockedReasonWireSchema = z.object({ code: z.string().min(1), message: z.string().min(1) });
 export const safeErrorWireSchema = z
   .object({
     code: z.string().min(1),
     message: z.string().min(1),
     retryable: z.boolean(),
     request_id: idWireSchema,
-  })
-  .strict();
+  });
 
 export const pageInfoWireSchema = z
   .object({
@@ -30,10 +28,9 @@ export const pageInfoWireSchema = z
     has_previous_page: z.boolean(),
     start_cursor: z.string().nullable(),
     end_cursor: z.string().nullable(),
-  })
-  .strict();
+  });
 
-const actorWireSchema = z.object({ id: idWireSchema, display_name: z.string().min(1) }).strict();
+const actorWireSchema = z.object({ id: idWireSchema, display_name: z.string().min(1) });
 
 export const robotConnectorConfigurationWireSchema = z
   .object({
@@ -42,8 +39,7 @@ export const robotConnectorConfigurationWireSchema = z
     endpoint_ref: idWireSchema,
     safe_endpoint_hint: z.string().max(300).nullable(),
     tls_profile_id: z.string().nullable(),
-  })
-  .strict();
+  });
 
 export const edgeConnectorConfigurationWireSchema = z
   .object({
@@ -51,8 +47,7 @@ export const edgeConnectorConfigurationWireSchema = z
     agent_id: idWireSchema,
     transport: z.enum(['OUTBOUND_HTTPS', 'MQTTS']),
     heartbeat_policy_id: idWireSchema,
-  })
-  .strict();
+  });
 
 export const ossConnectorConfigurationWireSchema = z
   .object({
@@ -62,8 +57,7 @@ export const ossConnectorConfigurationWireSchema = z
     prefix_hint: z.string().min(1).max(300),
     role_ref: idWireSchema,
     source_region_code: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const unknownConnectorConfigurationWireSchema = z
   .object({
@@ -74,10 +68,8 @@ export const unknownConnectorConfigurationWireSchema = z
         display_name: z.string().max(200).nullable(),
         connector_family: z.string().max(100).nullable(),
         migration_hint: z.string().max(500).nullable(),
-      })
-      .strict(),
-  })
-  .strict();
+      }),
+  });
 
 export const connectorConfigurationWireSchema = z.discriminatedUnion('kind', [
   robotConnectorConfigurationWireSchema,
@@ -87,21 +79,17 @@ export const connectorConfigurationWireSchema = z.discriminatedUnion('kind', [
 ]);
 
 const robotBindingWireSchema = z
-  .object({ kind: z.literal('ROBOT'), robot_id: idWireSchema, display_name: z.string().min(1).max(200).nullable() })
-  .strict();
+  .object({ kind: z.literal('ROBOT'), robot_id: idWireSchema, display_name: z.string().min(1).max(200).nullable() });
 const edgeBindingWireSchema = z
-  .object({ kind: z.literal('EDGE_AGENT'), agent_id: idWireSchema, display_name: z.string().min(1).max(200).nullable() })
-  .strict();
+  .object({ kind: z.literal('EDGE_AGENT'), agent_id: idWireSchema, display_name: z.string().min(1).max(200).nullable() });
 const ossBindingWireSchema = z
-  .object({ kind: z.literal('OSS_IMPORT'), source_alias: z.string().min(1).max(200), display_name: z.string().min(1).max(200).nullable() })
-  .strict();
+  .object({ kind: z.literal('OSS_IMPORT'), source_alias: z.string().min(1).max(200), display_name: z.string().min(1).max(200).nullable() });
 const unknownBindingWireSchema = z
   .object({
     kind: z.literal('UNKNOWN'),
     raw: z.string().min(1).max(100),
     display_name: z.string().min(1).max(200).nullable(),
-  })
-  .strict();
+  });
 export const dataSourceBindingWireSchema = z.discriminatedUnion('kind', [
   robotBindingWireSchema,
   edgeBindingWireSchema,
@@ -119,8 +107,7 @@ export const credentialSummaryWireSchema = z
     updated_at: isoDateTimeWireSchema.nullable(),
     expires_at: isoDateTimeWireSchema.nullable(),
     rotation_due_at: isoDateTimeWireSchema.nullable(),
-  })
-  .strict();
+  });
 
 export const connectivitySummaryWireSchema = z
   .object({
@@ -129,9 +116,8 @@ export const connectivitySummaryWireSchema = z
     observed_config_version: decimalStringWireSchema.nullable(),
     observed_credential_version: decimalStringWireSchema.nullable(),
     checked_at: isoDateTimeWireSchema.nullable(),
-    safe_error: z.object({ code: z.string().min(1), message: z.string().min(1) }).strict().nullable(),
-  })
-  .strict();
+    safe_error: z.object({ code: z.string().min(1), message: z.string().min(1) }).nullable(),
+  });
 
 const dataSourceShape = {
   id: idWireSchema,
@@ -145,10 +131,9 @@ const dataSourceShape = {
   administrative_state: z.string().min(1),
   credential: credentialSummaryWireSchema,
   connectivity: connectivitySummaryWireSchema,
-  heartbeat: z.object({ state: z.string().min(1), last_seen_at: isoDateTimeWireSchema.nullable() }).strict().nullable(),
+  heartbeat: z.object({ state: z.string().min(1), last_seen_at: isoDateTimeWireSchema.nullable() }).nullable(),
   upload_policy: z
-    .object({ code: z.string().min(1), label: z.string().min(1), max_object_size_bytes: decimalStringWireSchema })
-    .strict(),
+    .object({ code: z.string().min(1), label: z.string().min(1), max_object_size_bytes: decimalStringWireSchema }),
   last_upload: z
     .object({
       upload_id: idWireSchema,
@@ -156,7 +141,6 @@ const dataSourceShape = {
       verified_bytes: decimalStringWireSchema,
       lifecycle_status: z.string().min(1),
     })
-    .strict()
     .nullable(),
   config_version: decimalStringWireSchema,
   credential_version: decimalStringWireSchema,
@@ -167,8 +151,8 @@ const dataSourceShape = {
   updated_at: isoDateTimeWireSchema,
 } as const;
 
-export const dataSourceSummaryWireSchema = z.object(dataSourceShape).strict();
-export const dataSourceWireSchema = z.object({ ...dataSourceShape, configuration: connectorConfigurationWireSchema }).strict();
+export const dataSourceSummaryWireSchema = z.object(dataSourceShape);
+export const dataSourceWireSchema = z.object({ ...dataSourceShape, configuration: connectorConfigurationWireSchema });
 
 export const dataSourceEnvelopeWireSchema = z
   .object({
@@ -176,8 +160,7 @@ export const dataSourceEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 const dataSourceMetricsWireSchema = z
   .object({
@@ -188,10 +171,9 @@ const dataSourceMetricsWireSchema = z
     as_of: isoDateTimeWireSchema,
     timezone: z.string().min(1),
     definition_version: z.string().min(1),
-  })
-  .strict();
+  });
 
-const facetWireSchema = z.object({ value: z.string().min(1), label: z.string().min(1), count: decimalStringWireSchema }).strict();
+const facetWireSchema = z.object({ value: z.string().min(1), label: z.string().min(1), count: decimalStringWireSchema });
 export const dataSourcePageWireSchema = z
   .object({
     summary: dataSourceMetricsWireSchema,
@@ -199,24 +181,22 @@ export const dataSourcePageWireSchema = z
       .object({
         source_types: z.array(facetWireSchema),
         source_formats: z.array(facetWireSchema),
-        robots: z.array(z.object({ id: idWireSchema, name: z.string().min(1), count: decimalStringWireSchema }).strict()),
+        robots: z.array(z.object({ id: idWireSchema, name: z.string().min(1), count: decimalStringWireSchema })),
         upload_policies: z.array(facetWireSchema),
         administrative_states: z.array(facetWireSchema),
         connectivity_states: z.array(facetWireSchema),
         credential_states: z.array(facetWireSchema),
         heartbeat_states: z.array(facetWireSchema),
-      })
-      .strict(),
+      }),
     items: z.array(dataSourceSummaryWireSchema),
     page_info: pageInfoWireSchema,
     snapshot_at: isoDateTimeWireSchema,
     allowed_actions: z.array(z.string()),
-    component_errors: z.array(z.object({ component: z.string(), code: z.string(), message: z.string(), request_id: idWireSchema }).strict()),
+    component_errors: z.array(z.object({ component: z.string(), code: z.string(), message: z.string(), request_id: idWireSchema })),
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const uploadProgressWireSchema = z
   .object({
@@ -229,8 +209,7 @@ export const uploadProgressWireSchema = z
     throughput_bytes_per_second: decimalStringWireSchema.nullable(),
     estimated_remaining_seconds: decimalStringWireSchema.nullable(),
     verification_stage: z.string().nullable(),
-  })
-  .strict();
+  });
 
 const sourceManifestSummaryWireSchema = z
   .object({
@@ -248,9 +227,8 @@ const sourceManifestSummaryWireSchema = z
     submitted_by: actorWireSchema,
     submitted_at: isoDateTimeWireSchema,
     status: z.string().min(1),
-    schema_issue_counts: z.object({ error: decimalStringWireSchema, warning: decimalStringWireSchema, info: decimalStringWireSchema }).strict(),
-  })
-  .strict();
+    schema_issue_counts: z.object({ error: decimalStringWireSchema, warning: decimalStringWireSchema, info: decimalStringWireSchema }),
+  });
 
 export const uploadSessionWireSchema = z
   .object({
@@ -265,9 +243,8 @@ export const uploadSessionWireSchema = z
         configuration_version: decimalStringWireSchema,
         credential_version: decimalStringWireSchema,
         upload_policy_version: decimalStringWireSchema,
-      })
-      .strict(),
-    target_dataset: z.object({ id: idWireSchema, name: z.string().min(1) }).strict().nullable(),
+      }),
+    target_dataset: z.object({ id: idWireSchema, name: z.string().min(1) }).nullable(),
     result: z
       .object({
         dataset_id: idWireSchema,
@@ -281,7 +258,6 @@ export const uploadSessionWireSchema = z
         schema_ref: idWireSchema,
         registered_at: isoDateTimeWireSchema,
       })
-      .strict()
       .nullable(),
     supersedes_upload_id: idWireSchema.nullable(),
     source_format: z.string().min(1),
@@ -300,8 +276,7 @@ export const uploadSessionWireSchema = z
     resource_version: decimalStringWireSchema,
     allowed_actions: z.array(z.string()),
     blocked_reasons: z.array(blockedReasonWireSchema),
-  })
-  .strict();
+  });
 
 export const uploadObjectWireSchema = z
   .object({
@@ -322,8 +297,7 @@ export const uploadObjectWireSchema = z
     updated_at: isoDateTimeWireSchema,
     allowed_actions: z.array(z.string()),
     blocked_reasons: z.array(blockedReasonWireSchema),
-  })
-  .strict();
+  });
 
 export const uploadPartWireSchema = z
   .object({
@@ -335,12 +309,11 @@ export const uploadPartWireSchema = z
     size_bytes: decimalStringWireSchema,
     status: z.string().min(1),
     etag: z.string().nullable(),
-    checksum: z.object({ algorithm: z.string(), value: z.string(), status: z.string() }).strict().nullable(),
+    checksum: z.object({ algorithm: z.string(), value: z.string(), status: z.string() }).nullable(),
     last_error: safeErrorWireSchema.nullable(),
     updated_at: isoDateTimeWireSchema,
     resource_version: decimalStringWireSchema,
-  })
-  .strict();
+  });
 
 export const validationStageWireSchema = z
   .object({
@@ -352,8 +325,7 @@ export const validationStageWireSchema = z
     finding_count: decimalStringWireSchema,
     retryable: z.boolean(),
     skip_reason: z.string().nullable(),
-  })
-  .strict();
+  });
 
 export const verificationRunWireSchema = z
   .object({
@@ -365,14 +337,13 @@ export const verificationRunWireSchema = z
     schema_ref: idWireSchema.optional(),
     status: z.string().min(1),
     stages: z.array(validationStageWireSchema).min(1),
-    finding_counts: z.object({ info: decimalStringWireSchema, warning: decimalStringWireSchema, error: decimalStringWireSchema }).strict(),
+    finding_counts: z.object({ info: decimalStringWireSchema, warning: decimalStringWireSchema, error: decimalStringWireSchema }),
     job_id: idWireSchema,
     started_at: isoDateTimeWireSchema.nullable(),
     finished_at: isoDateTimeWireSchema.nullable(),
     created_at: isoDateTimeWireSchema,
     resource_version: decimalStringWireSchema,
-  })
-  .strict();
+  });
 
 const safeUploadEventPayloadWireSchema = z
   .object({
@@ -389,8 +360,7 @@ const safeUploadEventPayloadWireSchema = z
     supersedes_upload_id: z.string().nullable().optional(),
     job_status: z.string().nullable().optional(),
     retryable: z.boolean().nullable().optional(),
-  })
-  .strict();
+  });
 
 export const uploadEventWireSchema = z
   .object({
@@ -398,15 +368,14 @@ export const uploadEventWireSchema = z
     event_type: z.string().regex(/^[a-z][a-z0-9_]*(?:[.][a-z0-9_]+)+$/),
     event_level: z.enum(['INFO', 'WARNING', 'ERROR']),
     occurred_at: isoDateTimeWireSchema,
-    actor: z.object({ kind: z.string().min(1).max(100), id: z.string().nullable(), display_name: z.string().min(1).max(200) }).strict(),
+    actor: z.object({ kind: z.string().min(1).max(100), id: z.string().nullable(), display_name: z.string().min(1).max(200) }),
     from_state: z.string().nullable(),
     to_state: z.string().nullable(),
-    resource_ref: z.object({ type: z.string().min(1), id: idWireSchema, version: decimalStringWireSchema }).strict(),
+    resource_ref: z.object({ type: z.string().min(1), id: idWireSchema, version: decimalStringWireSchema }),
     job_id: z.string().nullable(),
     request_id: idWireSchema,
     safe_payload: safeUploadEventPayloadWireSchema,
-  })
-  .strict();
+  });
 
 export const quarantineWireSchema = z
   .object({
@@ -421,8 +390,7 @@ export const quarantineWireSchema = z
     retain_until: isoDateTimeWireSchema,
     created_at: isoDateTimeWireSchema,
     superseded_by_quarantine_id: idWireSchema.nullable(),
-  })
-  .strict();
+  });
 
 export const uploadJobWireSchema = z
   .object({
@@ -430,17 +398,16 @@ export const uploadJobWireSchema = z
     type: z.string().min(1),
     status: z.string().min(1),
     stage: z.string().min(1),
-    progress: z.object({ completed: decimalStringWireSchema, total: decimalStringWireSchema.nullable(), unit: z.string() }).strict(),
-    resource_ref: z.object({ resource_type: z.string(), resource_id: idWireSchema }).strict(),
-    observed_versions: z.object({ config_version: decimalStringWireSchema, credential_version: decimalStringWireSchema }).strict().optional(),
+    progress: z.object({ completed: decimalStringWireSchema, total: decimalStringWireSchema.nullable(), unit: z.string() }),
+    resource_ref: z.object({ resource_type: z.string(), resource_id: idWireSchema }),
+    observed_versions: z.object({ config_version: decimalStringWireSchema, credential_version: decimalStringWireSchema }).optional(),
     result_ref: z.record(z.string(), z.string()).nullable(),
     safe_error: safeErrorWireSchema.nullable(),
     etag: etagWireSchema,
     allowed_actions: z.array(z.string()),
     created_at: isoDateTimeWireSchema,
     updated_at: isoDateTimeWireSchema,
-  })
-  .strict();
+  });
 
 export const canonicalAsyncJobWireSchema = z
   .object({
@@ -455,16 +422,15 @@ export const canonicalAsyncJobWireSchema = z
     created_at: isoDateTimeWireSchema,
     updated_at: isoDateTimeWireSchema,
     resource_version: decimalStringWireSchema,
-  })
-  .strict();
+  });
 
 export const uploadPolicyWireSchema = z
   .object({
     schema_version: z.literal(1),
     policy_version: decimalStringWireSchema,
     effective_until: isoDateTimeWireSchema,
-    part_size_bytes: z.object({ minimum: decimalStringWireSchema, preferred: decimalStringWireSchema, maximum: decimalStringWireSchema }).strict(),
-    concurrency: z.object({ minimum: z.number().int().min(1), preferred: z.number().int().min(1), maximum: z.number().int().min(1) }).strict(),
+    part_size_bytes: z.object({ minimum: decimalStringWireSchema, preferred: decimalStringWireSchema, maximum: decimalStringWireSchema }),
+    concurrency: z.object({ minimum: z.number().int().min(1), preferred: z.number().int().min(1), maximum: z.number().int().min(1) }),
     retry: z
       .object({
         max_attempts_per_part: z.number().int().min(1),
@@ -472,18 +438,15 @@ export const uploadPolicyWireSchema = z
         maximum_delay_ms: z.number().int().min(0),
         jitter_ratio: z.number().min(0).max(1),
         retryable_http_statuses: z.array(z.number().int().min(100).max(599)),
-      })
-      .strict(),
+      }),
     checksums: z
       .object({
         part_algorithm: z.string().min(1),
         object_algorithm: z.literal('SHA256'),
         require_object_sha256_before_manifest: z.literal(true),
-      })
-      .strict(),
-    limits: z.object({ max_object_count: decimalStringWireSchema, max_total_bytes: decimalStringWireSchema, max_object_bytes: decimalStringWireSchema }).strict(),
+      }),
+    limits: z.object({ max_object_count: decimalStringWireSchema, max_total_bytes: decimalStringWireSchema, max_object_bytes: decimalStringWireSchema }),
   })
-  .strict()
   .superRefine((value, ctx) => {
     if (BigInt(value.part_size_bytes.minimum) > BigInt(value.part_size_bytes.preferred) || BigInt(value.part_size_bytes.preferred) > BigInt(value.part_size_bytes.maximum)) {
       ctx.addIssue({ code: 'custom', message: 'part size policy ordering is invalid' });
@@ -504,14 +467,11 @@ export const shortUploadAuthorizationWireSchema = z
     bucket: z.string().min(1),
     object_prefix: z.string().min(1),
     credentials: z
-      .object({ access_key_id: z.string().min(1), access_key_secret: z.string().min(1), security_token: z.string().min(1) })
-      .strict(),
-  })
-  .strict();
+      .object({ access_key_id: z.string().min(1), access_key_secret: z.string().min(1), security_token: z.string().min(1) }),
+  });
 
 const manifestPartWireSchema = z
-  .object({ part_number: decimalStringWireSchema, etag: z.string().min(1), checksum_algorithm: z.string().min(1), checksum_value: z.string().min(1) })
-  .strict();
+  .object({ part_number: decimalStringWireSchema, etag: z.string().min(1), checksum_algorithm: z.string().min(1), checksum_value: z.string().min(1) });
 export const uploadObjectPlanWireSchema = z
   .object({
     upload_object_id: idWireSchema,
@@ -522,29 +482,25 @@ export const uploadObjectPlanWireSchema = z
     object_key: z.string().min(1),
     part_size_bytes: decimalStringWireSchema,
     confirmed_parts: z.array(manifestPartWireSchema),
-  })
-  .strict();
+  });
 
 export const uploadHandoffWireSchema = z
   .object({
     authorization: shortUploadAuthorizationWireSchema,
     policy: uploadPolicyWireSchema.nullable(),
     object_plans: z.array(uploadObjectPlanWireSchema),
-  })
-  .strict();
+  });
 
 export const uploadHandoffEnvelopeWireSchema = z
   .object({
-    data: z.object({ upload_session: uploadSessionWireSchema, secret: uploadHandoffWireSchema }).strict(),
+    data: z.object({ upload_session: uploadSessionWireSchema, secret: uploadHandoffWireSchema }),
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const uploadSessionEnvelopeWireSchema = z
-  .object({ data: uploadSessionWireSchema, scope: scopeWireSchema, request_id: idWireSchema, contract_version: z.string().min(1) })
-  .strict();
+  .object({ data: uploadSessionWireSchema, scope: scopeWireSchema, request_id: idWireSchema, contract_version: z.string().min(1) });
 
 export const connectionTestJobEnvelopeWireSchema = z
   .object({
@@ -553,18 +509,16 @@ export const connectionTestJobEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const verificationRunJobEnvelopeWireSchema = z
   .object({
-    data: z.object({ verification_run: verificationRunWireSchema }).strict(),
+    data: z.object({ verification_run: verificationRunWireSchema }),
     job: canonicalAsyncJobWireSchema,
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const uploadJobEnvelopeWireSchema = z
   .object({
@@ -573,8 +527,7 @@ export const uploadJobEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const uploadSessionBootstrapWireSchema = z
   .object({
@@ -585,13 +538,11 @@ export const uploadSessionBootstrapWireSchema = z
         latest_verification_run: verificationRunWireSchema.nullable(),
         latest_quarantine: quarantineWireSchema.nullable(),
         active_jobs: z.array(uploadJobWireSchema),
-      })
-      .strict(),
+      }),
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 function cursorEnvelope<T extends z.ZodType>(item: T) {
   return z
@@ -602,8 +553,7 @@ function cursorEnvelope<T extends z.ZodType>(item: T) {
       scope: scopeWireSchema,
       request_id: idWireSchema,
       contract_version: z.string().min(1),
-    })
-    .strict();
+    });
 }
 
 export const uploadSessionPageWireSchema = cursorEnvelope(uploadSessionWireSchema);
@@ -625,18 +575,17 @@ export const uploadCreationOptionsEnvelopeWireSchema = z
         upload_policy_version: decimalStringWireSchema,
         allowed: z.boolean(),
         blocked_reasons: z.array(blockedReasonWireSchema),
-      }).strict()),
-      datasets: z.array(z.object({ id: idWireSchema, name: z.string().min(1).max(200), allowed: z.boolean(), blocked_reasons: z.array(blockedReasonWireSchema) }).strict()),
-      formats: z.array(z.object({ code: z.string().min(1), version: z.string().nullable(), adapter_version: z.string().min(1), allowed_extensions: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/)) }).strict()),
-      policy_summaries: z.array(z.object({ policy_version: decimalStringWireSchema, label: z.string().min(1).max(200), max_object_count: decimalStringWireSchema, max_total_bytes: decimalStringWireSchema, default_part_size_bytes: decimalStringWireSchema, max_concurrency: z.number().int().min(1).max(64) }).strict()),
+      })),
+      datasets: z.array(z.object({ id: idWireSchema, name: z.string().min(1).max(200), allowed: z.boolean(), blocked_reasons: z.array(blockedReasonWireSchema) })),
+      formats: z.array(z.object({ code: z.string().min(1), version: z.string().nullable(), adapter_version: z.string().min(1), allowed_extensions: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]*$/)) })),
+      policy_summaries: z.array(z.object({ policy_version: decimalStringWireSchema, label: z.string().min(1).max(200), max_object_count: decimalStringWireSchema, max_total_bytes: decimalStringWireSchema, default_part_size_bytes: decimalStringWireSchema, max_concurrency: z.number().int().min(1).max(64) })),
       allowed_actions: z.array(z.string()),
       blocked_reasons: z.array(blockedReasonWireSchema),
-    }).strict(),
+    }),
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.literal('ingest.v1alpha1'),
-  })
-  .strict();
+  });
 
 export type DataSourceWire = z.infer<typeof dataSourceWireSchema>;
 export type DataSourceSummaryWire = z.infer<typeof dataSourceSummaryWireSchema>;

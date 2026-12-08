@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
@@ -252,6 +253,37 @@ class PostgresAnnotationRepository:
             (task_id,),
         )
 
+    def get_task(self, task_id: str) -> AnnotationTask | None:
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+                FROM annotation.annotation_tasks a
+                WHERE task_id = %s
+                  AND project_id = NULLIF(current_setting('app.project_id', true), '')
+                  AND organization_id = NULLIF(
+                          current_setting('app.organization_id', true), ''
+                      )
+                  AND region_code = NULLIF(current_setting('app.region_code', true), '')
+                """,
+                (task_id,),
+            )
+            raw = cursor.fetchone()
+            if raw is None:
+                return None
+            task = self._task_from_row(_row(cursor, raw))
+            require_repository_scope(
+                cursor,
+                project_id=task.project_id,
+                region_code=task.region_code,
+            )
+            return task.model_copy(update={"allowed_tags": scheme_tag_names(cursor, task)})
+        finally:
+            cursor.close()
+            connection.close()
+
     def find_by_rollout(self, *, project_id: str, rollout_id: str) -> AnnotationAggregate | None:
         return self._load_one(
             f"""
@@ -268,42 +300,72 @@ class PostgresAnnotationRepository:
         )
 
     def list_for_project(self, project_id: str) -> tuple[AnnotationAggregate, ...]:
-        tasks = self._read_task_rows(
-            f"""
-                SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
-                FROM annotation.annotation_tasks a
-                WHERE project_id = %s
-                  AND project_id = NULLIF(current_setting('app.project_id', true), '')
-                  AND organization_id = NULLIF(
-                      current_setting('app.organization_id', true), ''
-                  )
-                  AND region_code = NULLIF(current_setting('app.region_code', true), '')
-                ORDER BY updated_at DESC, task_id DESC
-                """,
-            (project_id,),
-        )
-        return tuple(self._load_related(task) for task in tasks)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                    SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+                    FROM annotation.annotation_tasks a
+                    WHERE project_id = %s
+                      AND project_id = NULLIF(current_setting('app.project_id', true), '')
+                      AND organization_id = NULLIF(
+                          current_setting('app.organization_id', true), ''
+                      )
+                      AND region_code = NULLIF(current_setting('app.region_code', true), '')
+                    ORDER BY updated_at DESC, task_id DESC
+                    """,
+                (project_id,),
+            )
+            tasks = tuple(self._task_from_row(row) for row in _rows(cursor, cursor.fetchall()))
+            return tuple(self._load_related_with_cursor(cursor, task) for task in tasks)
+        finally:
+            cursor.close()
+            connection.close()
 
     def list_task_rows(
-        self, project_id: str, status: AnnotationStatus | None = None
+        self,
+        project_id: str,
+        status: AnnotationStatus | None = None,
+        *,
+        assignee_id: str | None = None,
+        collection_task_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[AnnotationTask, ...]:
         columns = ", ".join(f"a.{name.strip()}" for name in _TASK_COLUMNS.split(","))
         state = status.value if status else None
         query = QUEUE_TASKS.format(
             columns=columns + ", " + CURRENT_TAG_LABELS,
-            predicate="a.project_id = %s AND (%s::text IS NULL OR a.status = %s)",
+            predicate=(
+                "a.project_id = %s "
+                "AND (%s::text IS NULL OR a.status = %s) "
+                "AND (%s::text IS NULL OR a.assignee_id = %s)"
+            ),
         )
         scope = (
             "current_setting('app.organization_id', true)",
             "current_setting('app.project_id', true)",
             "current_setting('app.region_code', true)",
         )
+        where_clause = ""
+        params: list[object] = [project_id, state, state, assignee_id, assignee_id]
+        if collection_task_id is not None:
+            where_clause = "WHERE q.collection_task_id = %s "
+            params.append(collection_task_id)
+        tail = ["ORDER BY q.updated_at DESC, q.task_id DESC"]
+        if limit is not None:
+            tail.append("LIMIT %s")
+            params.append(limit)
+        if offset > 0:
+            tail.append("OFFSET %s")
+            params.append(offset)
         query = admitted_upload_batches(scope) + f"""
             SELECT q.*, u.uploaded_at, coalesce(u.upload_batches, '[]'::jsonb) AS upload_batches
             FROM ({query}) q LEFT JOIN uploads u ON u.data_ref=q.data_ref
-            ORDER BY q.updated_at DESC, q.task_id DESC
+            {where_clause}{" ".join(tail)}
         """
-        return self._read_task_rows(query, (project_id, state, state))
+        return self._read_task_rows(query, tuple(params))
 
     def _read_task_rows(self, query: str, params: Sequence[object]) -> tuple[AnnotationTask, ...]:
         connection = self._connection_factory()
@@ -760,10 +822,13 @@ class PostgresAnnotationRepository:
             checks_tags = task.current_revision > previous_revision or task.status in {
                 AnnotationStatus.SUBMITTED, AnnotationStatus.APPROVED,
             }
-            if checks_tags and aggregate.revisions[-1].tags:
-                if scheme_tag_names(cursor, task, lock_plan=True) != task.allowed_tags:
-                    connection.rollback()
-                    return False
+            if (
+                checks_tags
+                and aggregate.revisions[-1].tags
+                and scheme_tag_names(cursor, task, lock_plan=True) != task.allowed_tags
+            ):
+                connection.rollback()
+                return False
             if task.state_version != expected_state_version + 1:
                 raise ValueError("replacement must increment state_version exactly once")
             if task.current_revision not in {previous_revision, previous_revision + 1}:
@@ -812,10 +877,35 @@ class PostgresAnnotationRepository:
                 return False
             if task.current_revision == previous_revision + 1:
                 self._insert_revision(cursor, aggregate.revisions[-1])
-            self._insert_missing_reviews(cursor, aggregate.reviews)
-            self._insert_missing_mutations(cursor, aggregate.mutations)
-            self._insert_missing_submissions(cursor, aggregate.submissions)
-            self._insert_missing_submission_mutations(cursor, aggregate.submission_mutations)
+            cursor.execute(
+                """
+                SELECT
+                    (SELECT count(*) FROM annotation.annotation_reviews
+                      WHERE task_id = %s) AS review_count,
+                    (SELECT count(*) FROM annotation.annotation_mutations
+                      WHERE task_id = %s) AS mutation_count,
+                    (SELECT count(*) FROM annotation.annotation_submissions
+                      WHERE task_id = %s) AS submission_count,
+                    (SELECT count(*) FROM annotation.annotation_submission_mutations
+                      WHERE task_id = %s) AS submission_mutation_count
+                """,
+                (task.task_id, task.task_id, task.task_id, task.task_id),
+            )
+            counts_row = _row(cursor, cursor.fetchone())
+            review_count = _as_int(counts_row["review_count"])
+            mutation_count = _as_int(counts_row["mutation_count"])
+            submission_count = _as_int(counts_row["submission_count"])
+            submission_mutation_count = _as_int(counts_row["submission_mutation_count"])
+            if len(aggregate.reviews) > review_count:
+                self._insert_missing_reviews(cursor, aggregate.reviews[review_count:])
+            if len(aggregate.mutations) > mutation_count:
+                self._insert_missing_mutations(cursor, aggregate.mutations[mutation_count:])
+            if len(aggregate.submissions) > submission_count:
+                self._insert_missing_submissions(cursor, aggregate.submissions[submission_count:])
+            if len(aggregate.submission_mutations) > submission_mutation_count:
+                self._insert_missing_submission_mutations(
+                    cursor, aggregate.submission_mutations[submission_mutation_count:]
+                )
             self._insert_transition_audit(cursor, aggregate=aggregate, previous=locked)
             connection.commit()
             return True
@@ -832,94 +922,101 @@ class PostgresAnnotationRepository:
         try:
             cursor.execute(query, params)
             raw = cursor.fetchone()
-            task = None if raw is None else self._task_from_row(_row(cursor, raw))
+            if raw is None:
+                return None
+            task = self._task_from_row(_row(cursor, raw))
+            return self._load_related_with_cursor(cursor, task)
         finally:
             cursor.close()
             connection.close()
-        return None if task is None else self._load_related(task)
 
     def _load_related(self, task: AnnotationTask) -> AnnotationAggregate:
         connection = self._connection_factory()
         cursor = connection.cursor()
         try:
-            require_repository_scope(
-                cursor,
-                project_id=task.project_id,
-                region_code=task.region_code,
-            )
-            task = task.model_copy(update={"allowed_tags": scheme_tag_names(cursor, task)})
-            cursor.execute(
-                """
-                SELECT task_id, revision, parent_revision, author_id,
-                       client_mutation_id, base_lance_version, tag_schema_id,
-                       tag_schema_version, tags, origin, episode_outcome,
-                       content_hash, created_at, data_ref
-                FROM annotation.annotation_revisions
-                WHERE task_id = %s
-                ORDER BY revision
-                """,
-                (task.task_id,),
-            )
-            revision_rows = _rows(cursor, cursor.fetchall())
-            cursor.execute(
-                """
-                SELECT task_id, revision, operation_id, kind, start_step, end_step,
-                       reason, modality_scope
-                FROM annotation.annotation_operations
-                WHERE task_id = %s
-                ORDER BY revision, operation_sequence
-                """,
-                (task.task_id,),
-            )
-            operation_rows = _rows(cursor, cursor.fetchall())
-            cursor.execute(
-                """
-                SELECT review_id, submission_id, task_id, revision, reviewer_id,
-                       decision, checked_kinds, comment, created_at, data_ref
-                FROM annotation.annotation_reviews
-                WHERE task_id = %s
-                ORDER BY created_at, review_id
-                """,
-                (task.task_id,),
-            )
-            review_rows = _rows(cursor, cursor.fetchall())
-            cursor.execute(
-                """
-                SELECT task_id, client_mutation_id, actor_id, request_fingerprint,
-                       expected_revision, request_etag, result_revision, result_etag, created_at
-                FROM annotation.annotation_mutations
-                WHERE task_id = %s
-                ORDER BY created_at, client_mutation_id
-                """,
-                (task.task_id,),
-            )
-            mutation_rows = _rows(cursor, cursor.fetchall())
-            cursor.execute(
-                """
-                SELECT submission_id, task_id, episode_version, revision, submitted_by,
-                       base_lance_version, tag_schema_id, tag_schema_version,
-                       tag_schema_hash, revision_content_hash, checks, created_at, data_ref
-                FROM annotation.annotation_submissions
-                WHERE task_id = %s
-                ORDER BY created_at, submission_id
-                """,
-                (task.task_id,),
-            )
-            submission_rows = _rows(cursor, cursor.fetchall())
-            cursor.execute(
-                """
-                SELECT task_id, idempotency_key, actor_id, request_fingerprint,
-                       submission_id, result_etag, created_at
-                FROM annotation.annotation_submission_mutations
-                WHERE task_id = %s
-                ORDER BY created_at, idempotency_key
-                """,
-                (task.task_id,),
-            )
-            submission_mutation_rows = _rows(cursor, cursor.fetchall())
+            return self._load_related_with_cursor(cursor, task)
         finally:
             cursor.close()
             connection.close()
+
+    def _load_related_with_cursor(
+        self, cursor: DbApiCursor, task: AnnotationTask
+    ) -> AnnotationAggregate:
+        require_repository_scope(
+            cursor,
+            project_id=task.project_id,
+            region_code=task.region_code,
+        )
+        task = task.model_copy(update={"allowed_tags": scheme_tag_names(cursor, task)})
+        cursor.execute(
+            """
+            SELECT task_id, revision, parent_revision, author_id,
+                   client_mutation_id, base_lance_version, tag_schema_id,
+                   tag_schema_version, tags, origin, episode_outcome,
+                   content_hash, created_at, data_ref
+            FROM annotation.annotation_revisions
+            WHERE task_id = %s
+            ORDER BY revision
+            """,
+            (task.task_id,),
+        )
+        revision_rows = _rows(cursor, cursor.fetchall())
+        cursor.execute(
+            """
+            SELECT task_id, revision, operation_id, kind, start_step, end_step,
+                   reason, modality_scope
+            FROM annotation.annotation_operations
+            WHERE task_id = %s
+            ORDER BY revision, operation_sequence
+            """,
+            (task.task_id,),
+        )
+        operation_rows = _rows(cursor, cursor.fetchall())
+        cursor.execute(
+            """
+            SELECT review_id, submission_id, task_id, revision, reviewer_id,
+                   decision, checked_kinds, comment, created_at, data_ref
+            FROM annotation.annotation_reviews
+            WHERE task_id = %s
+            ORDER BY created_at, review_id
+            """,
+            (task.task_id,),
+        )
+        review_rows = _rows(cursor, cursor.fetchall())
+        cursor.execute(
+            """
+            SELECT task_id, client_mutation_id, actor_id, request_fingerprint,
+                   expected_revision, request_etag, result_revision, result_etag, created_at
+            FROM annotation.annotation_mutations
+            WHERE task_id = %s
+            ORDER BY created_at, client_mutation_id
+            """,
+            (task.task_id,),
+        )
+        mutation_rows = _rows(cursor, cursor.fetchall())
+        cursor.execute(
+            """
+            SELECT submission_id, task_id, episode_version, revision, submitted_by,
+                   base_lance_version, tag_schema_id, tag_schema_version,
+                   tag_schema_hash, revision_content_hash, checks, created_at, data_ref
+            FROM annotation.annotation_submissions
+            WHERE task_id = %s
+            ORDER BY created_at, submission_id
+            """,
+            (task.task_id,),
+        )
+        submission_rows = _rows(cursor, cursor.fetchall())
+        cursor.execute(
+            """
+            SELECT task_id, idempotency_key, actor_id, request_fingerprint,
+                   submission_id, result_etag, created_at
+            FROM annotation.annotation_submission_mutations
+            WHERE task_id = %s
+            ORDER BY created_at, idempotency_key
+            """,
+            (task.task_id,),
+        )
+        submission_mutation_rows = _rows(cursor, cursor.fetchall())
 
         operations: dict[int, list[AnnotationOperation]] = {}
         for row in operation_rows:
@@ -1047,11 +1144,14 @@ class PostgresAnnotationRepository:
             uploaded_at=cast(datetime | None, row.get("uploaded_at")),
             upload_batches=_as_json(row.get("upload_batches")),
             display_label=(
-                annotation_task_label(
-                    _as_int(row["queue_ordinal"]), cast(str | None, row["queue_task_code"])
+                lambda source_name: annotation_task_label(
+                    None if row.get("queue_ordinal") is None else _as_int(row["queue_ordinal"]),
+                    cast(str | None, row.get("queue_task_code")),
+                    source_name,
                 )
-                if row.get("queue_ordinal") is not None else None
-            ),
+                if row.get("queue_ordinal") is not None or source_name is not None
+                else None
+            )(decoded_source_name(cast(str | None, row.get("queue_source_path")))),
             task_id=str(row["task_id"]),
             project_id=str(row["project_id"]),
             region_code=(None if row["region_code"] is None else str(row["region_code"])),

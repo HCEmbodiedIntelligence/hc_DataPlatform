@@ -27,8 +27,7 @@ const wire = z
     size_bytes: z.number().int().positive().nullable(),
     error_code: z.string().nullable(),
     updated_at: z.iso.datetime({ offset: true }).nullable(),
-  })
-  .strict();
+  });
 
 function filePath(revision: RuntimeAnnotationRevision) {
   return `/annotation-tasks/${encodeURIComponent(revision.task_id)}/revisions/${revision.revision}/file`;

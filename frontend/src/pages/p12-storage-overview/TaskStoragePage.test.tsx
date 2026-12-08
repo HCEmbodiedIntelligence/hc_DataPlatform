@@ -5,11 +5,21 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskUsage } from "../../features/storage-overview/task-usage-api";
 import {
+  PersistentExportsSection,
   TaskStorageDashboard,
   StorageFlow,
   LocationOverview,
   storageBytes,
 } from "./TaskStoragePage";
+import {
+  useDeletePersistentExport,
+  usePersistentExports,
+} from "../../features/storage-overview/persistent-exports-api";
+
+vi.mock("../../features/storage-overview/persistent-exports-api", () => ({
+  usePersistentExports: vi.fn(),
+  useDeletePersistentExport: vi.fn(),
+}));
 
 vi.mock("../../features/storage-overview/task-usage-api", () => ({
   useTaskUsage: vi.fn(),
@@ -171,4 +181,103 @@ it("separates local and OSS purposes, keeps unknown usage distinct from zero", (
   expect(screen.getAllByText("未取得").length).toBeGreaterThan(0);
   expect(screen.queryByText("0 B")).not.toBeInTheDocument();
   expect(screen.queryByText("labels.json")).not.toBeInTheDocument();
+});
+
+
+describe("persistent exports management", () => {
+  it("lists persistent exports, copies URI, and deletes after confirmation", async () => {
+    const mutate = vi.fn((_key, opts?: { onSuccess?: (r: { reclaimed_bytes: number }) => void }) => {
+      opts?.onSuccess?.({ reclaimed_bytes: 2048 });
+    });
+    const onDeleted = vi.fn();
+    vi.mocked(usePersistentExports).mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        project_id: "project-a",
+        items: [
+          {
+            object_key: "exports/org-a/project-a/global/id-1/bundle.zip",
+            filename: "bundle.zip",
+            size_bytes: 2048,
+            last_modified: "2026-12-07T08:00:00Z",
+            oss_uri: "oss://bucket/exports/org-a/project-a/global/id-1/bundle.zip",
+          },
+        ],
+      },
+      refetch: vi.fn(),
+    } as never);
+    vi.mocked(useDeletePersistentExport).mockReturnValue({
+      mutate,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as never);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    render(
+      <PersistentExportsSection
+        scope={{ organizationId: "org-a", projectId: "project-a", regionCode: "global" }}
+        canManage={true}
+        onDeleted={onDeleted}
+      />,
+    );
+
+    expect(screen.getByText("bundle.zip")).toBeVisible();
+    expect(screen.getByText("1 项 · 2 KiB")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: /复制 URI/ }));
+    expect(writeText).toHaveBeenCalledWith(
+      "oss://bucket/exports/org-a/project-a/global/id-1/bundle.zip",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: /删除释放空间/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /确认删除/ }));
+    expect(mutate).toHaveBeenCalledWith(
+      "exports/org-a/project-a/global/id-1/bundle.zip",
+      expect.any(Object),
+    );
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("已删除导出文件并释放 2 KiB")).toBeVisible();
+  });
+
+  it("disables deletion for read-only actors", () => {
+    vi.mocked(usePersistentExports).mockReturnValue({
+      isPending: false,
+      isError: false,
+      data: {
+        project_id: "project-a",
+        items: [
+          {
+            object_key: "exports/org-a/project-a/global/id-1/bundle.zip",
+            filename: "bundle.zip",
+            size_bytes: 2048,
+            last_modified: "2026-12-07T08:00:00Z",
+            oss_uri: "oss://bucket/exports/org-a/project-a/global/id-1/bundle.zip",
+          },
+        ],
+      },
+      refetch: vi.fn(),
+    } as never);
+    vi.mocked(useDeletePersistentExport).mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as never);
+
+    render(
+      <PersistentExportsSection
+        scope={{ organizationId: "org-a", projectId: "project-a", regionCode: "global" }}
+        canManage={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /删除释放空间/ })).toBeDisabled();
+  });
 });

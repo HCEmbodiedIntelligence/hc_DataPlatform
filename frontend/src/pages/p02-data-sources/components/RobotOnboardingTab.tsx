@@ -20,7 +20,7 @@ import {
 import { Bot, Radio, Settings2, TriangleAlert, Plus } from "lucide-react";
 import { FilterToolbar } from "../../../shared/ui";
 import base from "../styles.module.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useIngestScope } from "../../../features/ingest/use-ingest-scope";
 import {
@@ -75,6 +75,7 @@ function robotPlatformAddress() {
 }
 
 export function RobotOnboardingTab() {
+  const baseId = useId();
   const scope = useIngestScope();
   const capability = useOrganizationCapabilities(scope?.organizationId ?? null);
   const [params, setParams] = useSearchParams();
@@ -98,7 +99,7 @@ export function RobotOnboardingTab() {
   const filters = useMemo(() => parseRobotFilters(params), [params]);
   const [query, setQuery] = useState(filters.q);
   const [wizard, setWizard] = useState<OnboardingRobot | "new" | null>(
-    Boolean(params.get("robot.wizard")) ? "new" : null,
+    params.get("robot.wizard") ? "new" : null,
   );
   useEffect(() => {
     const next = new URLSearchParams(params);
@@ -137,12 +138,14 @@ export function RobotOnboardingTab() {
     next.delete("robot.section");
     setParams(next);
   };
-  const clear = () =>
+  const clear = () => {
+    setQuery("");
     apply({
       ...robotFilterDefaults,
       sort: filters.sort,
       page_size: filters.page_size,
     });
+  };
   useEffect(() => setQuery(filters.q), [filters.q]);
   const summary = page.data?.summary;
   const count = (value: number | null | undefined) =>
@@ -270,7 +273,7 @@ export function RobotOnboardingTab() {
               allowClear
               onChange={(e) => {
                 setQuery(e.target.value);
-                if (!e.target.value) apply({ q: "" });
+                if (!e.target.value && filters.q) apply({ q: "" });
               }}
               onSearch={(q) => apply({ q })}
             />
@@ -278,6 +281,7 @@ export function RobotOnboardingTab() {
           <label>
             连接状态
             <Select
+              id={`${baseId}-connection`}
               aria-label="连接状态"
               value={filters.connection}
               options={options(connections)}
@@ -287,6 +291,7 @@ export function RobotOnboardingTab() {
           <label>
             上传权限
             <Select
+              id={`${baseId}-permission`}
               aria-label="上传权限"
               value={filters.permission}
               options={options(permissions)}
@@ -305,6 +310,7 @@ export function RobotOnboardingTab() {
               <label className={styles.moreFilter}>
                 凭据状态
                 <Select
+                  id={`${baseId}-credential`}
                   aria-label="凭据状态"
                   value={filters.credential}
                   options={options(credentials)}
@@ -354,10 +360,20 @@ export function RobotOnboardingTab() {
             : `匹配 ${page.data?.total ?? "…"} 台机器人`}
         </span>
         <Space>
-          <Button disabled={!scope} onClick={() => void page.refetch()}>刷新</Button>
+          <Button
+            disabled={!scope}
+            loading={Boolean(page.isFetching)}
+            onClick={() => {
+              void page.refetch();
+              if (selectedId) void detail.refetch();
+            }}
+          >
+            刷新
+          </Button>
           <label>
             排序{" "}
             <Select
+              id={`${baseId}-sort`}
               aria-label="机器人排序"
               value={filters.sort}
               onChange={(sort) => apply({ sort })}
@@ -469,8 +485,9 @@ export function RobotOnboardingTab() {
       />
       <Drawer
         open={Boolean(scope && selectedId)}
-        title={selected?.display_name ?? "机器人接入详情"}
-        width="min(1100px, 96vw)"
+        title={<span id={`${baseId}-drawer-title`}>{selected?.display_name ?? "机器人接入详情"}</span>}
+        aria-labelledby={`${baseId}-drawer-title`}
+        size="min(1100px, 96vw)"
         destroyOnHidden
         onClose={closeDetail}
         extra={

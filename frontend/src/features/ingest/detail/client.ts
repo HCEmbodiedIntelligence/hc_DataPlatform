@@ -36,7 +36,7 @@ export interface FormalUploadDetail {
 }
 
 const uploadProcessingStatusSchema =
-  UploadProcessingStatusV1Wire.strict().refine(
+  UploadProcessingStatusV1Wire.refine(
     (processing) => {
       const media = processing.aligned_media;
       const episode = processing.episode;

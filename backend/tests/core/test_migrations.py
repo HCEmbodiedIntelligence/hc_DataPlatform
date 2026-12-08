@@ -263,6 +263,17 @@ EXPECTED_MANIFEST = (
     "manual_cleaning/0005_discard_reported_package.sql",
     "ingest/042_annotation_tag_library.sql",
     "security/024_project_role_grants.sql",
+    "annotation/0021_model_annotation.sql",
+    "security/025_membership_administrators.sql",
+    "platform/011_organization_storage_buckets.sql",
+    "security/026_direct_member_roles.sql",
+    "security/027_scope_lifecycle.sql",
+    "security/028_directory_cleanup.sql",
+    "security/029_retired_business_records.sql",
+    "security/030_directory_status_lookup.sql",
+    "security/031_direct_member_permissions.sql",
+    "annotation/0022_current_annotation_file.sql",
+    "platform/012_hot_query_indexes.sql",
 )
 
 
@@ -949,3 +960,47 @@ async def test_session_advisory_lock_is_released_when_upgrade_fails(
     assert "pg_advisory_unlock" in connection.executed[-1][1]
     assert connection.executed[0][0] is connection.executed[-1][0] is False
     assert all("pg_advisory_xact_lock" not in command[1] for command in connection.executed)
+
+
+def test_expected_migration_checksums_caches_and_tracks_dynamic_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    migration_module.expected_migration_checksums.cache_clear()
+    first = tmp_path / "m1"
+    first.mkdir()
+    (first / "security").mkdir()
+    (first / "security" / "001_core.sql").write_text("SELECT 1;", encoding="utf-8")
+    (first / "manifest.txt").write_text("security/001_core.sql\n", encoding="utf-8")
+    (first / "phases.json").write_text(
+        '{"format_version": "hc-migration-phases/v1", "contract_migrations": []}',
+        encoding="utf-8",
+    )
+
+    load_calls = 0
+    original_load = migration_module.load_migrations
+
+    def counting_load(root: Path | None = None):
+        nonlocal load_calls
+        load_calls += 1
+        return original_load(root)
+
+    monkeypatch.setattr(migration_module, "load_migrations", counting_load)
+    monkeypatch.setenv("HC_MIGRATIONS_DIR", str(first))
+    c1 = migration_module.expected_migration_checksums()
+    c2 = migration_module.expected_migration_checksums()
+    assert c1 == c2 and load_calls == 1
+
+    # Different root or updated manifest invalidates cleanly without leaking stale entries.
+    second = tmp_path / "m2"
+    second.mkdir()
+    (second / "security").mkdir()
+    (second / "security" / "001_core.sql").write_text("SELECT 2;", encoding="utf-8")
+    (second / "manifest.txt").write_text("security/001_core.sql\n", encoding="utf-8")
+    (second / "phases.json").write_text(
+        '{"format_version": "hc-migration-phases/v1", "contract_migrations": []}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HC_MIGRATIONS_DIR", str(second))
+    c3 = migration_module.expected_migration_checksums()
+    assert c3 != c1 and load_calls == 2

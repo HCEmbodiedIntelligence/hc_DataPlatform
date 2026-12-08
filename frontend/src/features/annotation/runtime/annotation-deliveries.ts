@@ -32,18 +32,15 @@ const wire = z
                 track_id: z.string().min(1),
                 label: z.string().min(1),
                 annotation_ids: z.array(z.string().min(1)).max(10000),
-              })
-              .strict(),
-          })
-          .strict(),
+              }),
+          }),
         annotation_size: z.number().int().positive(),
         review: z
           .object({
             status: z.enum(["APPROVED", "UNREVIEWED"]),
             review_id: z.string().nullable(),
             submission_id: z.string().nullable(),
-          })
-          .strict(),
+          }),
         approval: z.record(z.string(), z.unknown()).nullable(),
         submission: z.record(z.string(), z.unknown()).nullable(),
         parent_manifest_sha256: digest,
@@ -54,8 +51,7 @@ const wire = z
         reader_version: z.literal("lerobot/0.6.1"),
         archive_format: z.literal("independent_episode_zip/1"),
         includes_collected_depth: z.literal(true),
-      })
-      .strict(),
+      }),
     status: z.enum(["PENDING", "RUNNING", "READY", "FAILED", "CANCELLED"]),
     phase: z.enum([
       "queued",
@@ -75,8 +71,7 @@ const wire = z
     error_code: z.string().nullable(),
     created_at: z.iso.datetime({ offset: true }),
     updated_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type DeliveryJob = z.infer<typeof wire>;
 export const annotationDeliveryPlanWire = wire.shape.plan;
 
@@ -191,7 +186,6 @@ export async function authorizeAnnotationDelivery(
       url: deliveryUrl,
       expires_seconds: z.literal(300),
     })
-    .strict()
     .parse(
       await request({
         method: "POST",

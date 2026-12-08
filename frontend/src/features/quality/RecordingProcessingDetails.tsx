@@ -72,7 +72,16 @@ export function RecordingProcessingDetails({
         signal,
         path: `/projects/${encodeURIComponent(scope.projectId)}/regions/${encodeURIComponent(scope.regionCode)}/continuous-recordings/${encodeURIComponent(recordingId)}/episodes`,
       }),
-    refetchInterval: 5000,
+    refetchInterval: (q) => {
+      if (q.state.error) return false;
+      const items = q.state.data?.items;
+      if (!items?.length) return false;
+      return items.some((item) =>
+        ["PENDING", "QUEUED", "RUNNING", "PROCESSING"].includes(item.status),
+      )
+        ? 5_000
+        : false;
+    },
   });
   const source = useQuery({
     queryKey: ["qc-recording-source", scope, recordingId],

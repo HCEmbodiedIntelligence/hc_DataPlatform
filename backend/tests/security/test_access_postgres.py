@@ -2066,6 +2066,27 @@ def test_postgres_lifecycle_timestamp_is_captured_after_lock_waits() -> None:
                 """,
                 (token_hash,),
             ).fetchone()
+            # Valid read does not block on concurrent session row lock (OPT-P0-01).
+            assert (
+                repository.resolve_session(
+                    token_hash,
+                    request_id=f"nonblocking-resolve-{suffix}",
+                )
+                is not None
+            )
+            seconds_until_release = session_blocker.execute(
+                """
+                SELECT GREATEST(
+                    EXTRACT(EPOCH FROM (%s::timestamptz - clock_timestamp())),
+                    0
+                )
+                """,
+                (expiry_deadline,),
+            ).fetchone()[0]
+            session_blocker.execute(
+                "SELECT pg_sleep(%s::double precision)",
+                (seconds_until_release,),
+            )
             executor = ThreadPoolExecutor(max_workers=1)
             pending_resolve = executor.submit(
                 repository.resolve_session,
@@ -2073,23 +2094,10 @@ def test_postgres_lifecycle_timestamp_is_captured_after_lock_waits() -> None:
                 request_id=f"delayed-resolve-{suffix}",
             )
             try:
-                resolve_xact_start = wait_for_blocked_query(observer, pending_resolve)
-                assert resolve_xact_start < expiry_deadline
-                seconds_until_release = session_blocker.execute(
-                    """
-                    SELECT GREATEST(
-                        EXTRACT(EPOCH FROM (%s::timestamptz - clock_timestamp())),
-                        0
-                    )
-                    """,
-                    (release_deadline,),
-                ).fetchone()[0]
-                session_blocker.execute(
-                    "SELECT pg_sleep(%s::double precision)",
-                    (seconds_until_release,),
-                )
+                wait_for_blocked_query(observer, pending_resolve)
+                session_blocker.execute("SELECT pg_sleep(0.05)")
                 released_at = session_blocker.execute("SELECT clock_timestamp()").fetchone()[0]
-                assert released_at >= release_deadline
+                assert released_at >= release_deadline - timedelta(milliseconds=50)
                 session_blocker.commit()
                 assert pending_resolve.result(timeout=5) is None
             finally:

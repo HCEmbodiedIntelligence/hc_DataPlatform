@@ -419,3 +419,153 @@ def test_two_selected_revisions_rebase_segment_ids_across_episode_boundary(
             indices = pq.read_table(output / member["data_path"])["subtask_index"].to_pylist()
             assert indices == [i, i]
             assert segments[i]["episode_index"] == i and segments[i]["source_subtask_index"] == 0
+
+
+def test_copy_member_validates_inline_without_rereading_and_concurrent_views_preserve_order(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from threading import Barrier, Lock
+    from types import SimpleNamespace
+    import pyarrow as pa
+    from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH, VIDEO_PATH
+    from hc_data_platform.episode_store import collection_export
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity, FileEntry
+
+    # 1. Verify copy_member hashes inline without calling file_hash(target)
+    src_dir = tmp_path / "src_copy"
+    src_dir.mkdir()
+    payload = b"video-stream-bytes-123"
+    (src_dir / "v.mp4").write_bytes(payload)
+    entry = FileEntry(path="v.mp4", size=len(payload), sha256=file_hash(src_dir / "v.mp4"), media_type="video/mp4")
+
+    @contextmanager
+    def open_src(rel):
+        yield src_dir / rel
+
+    out_dir = tmp_path / "dst_copy"
+    out_dir.mkdir()
+    with monkeypatch.context() as guard:
+        guard.setattr(collection_export, "file_hash", lambda p: (_ for _ in ()).throw(AssertionError("unexpected file_hash re-read")))
+        collection_export.copy_member(out_dir, SimpleNamespace(file=open_src), entry, "videos/v.mp4", lambda: None)
+    assert (out_dir / "videos/v.mp4").read_bytes() == payload
+
+    # 2. Verify concurrent collection_views preserves strict episode order
+    sources = []
+    for idx in range(3):
+        pkg_dir = tmp_path / f"pkg-{idx}"
+        (pkg_dir / "meta").mkdir(parents=True)
+        (pkg_dir / "data/chunk-000").mkdir(parents=True)
+        (pkg_dir / "videos/observation.images.head/chunk-000").mkdir(parents=True)
+        (pkg_dir / "hc").mkdir(parents=True)
+
+        video_bytes = f"mp4-{idx}".encode()
+        video_path = pkg_dir / VIDEO_PATH.format(video_key="observation.images.head", chunk_index=0, file_index=0)
+        video_path.write_bytes(video_bytes)
+
+        table = pa.table({
+            "index": pa.array([0, 1], type=pa.int64()),
+            "episode_index": pa.array([0, 0], type=pa.int64()),
+            "frame_index": pa.array([0, 1], type=pa.int64()),
+            "timestamp": pa.array([0.0, 1 / 30], type=pa.float32()),
+            "task_index": pa.array([0, 0], type=pa.int64()),
+            "observation.state": pa.array([[float(idx)], [float(idx + 1)]], type=pa.list_(pa.float64())),
+            "hc.timestamp_ns": pa.array([1000 + idx * 100, 1033 + idx * 100], type=pa.int64()),
+        })
+        pq.write_table(table, pkg_dir / DATA_PATH)
+        pq.write_table(pa.table({"task_index": [0], "task": [f"task-{idx}"]}), pkg_dir / "meta/tasks.parquet")
+        (pkg_dir / EPISODES_PATH).parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table({"episode_index": [0], "length": [2]}), pkg_dir / EPISODES_PATH)
+
+        info_doc = {
+            "codebase_version": "v3.0",
+            "fps": 30,
+            "total_episodes": 1,
+            "total_frames": 2,
+            "robot_type": "x1",
+            "features": {
+                "observation.state": {"dtype": "float64", "shape": [1], "names": None},
+                "observation.images.head": {
+                    "dtype": "video",
+                    "shape": [16, 16, 3],
+                    "names": ["height", "width", "channels"],
+                    "info": {"video.fps": 30.0},
+                },
+            },
+            "hc.feature_mapping": {"/observation/state": "observation.state", "/head/color": "observation.images.head"},
+            "hc.structured_features": {},
+            "hc.source_shapes": {},
+            "hc.training_policy": {},
+            "hc.capture_contract": {},
+            "hc.capture_presence": {},
+        }
+        (pkg_dir / "meta/info.json").write_text(json.dumps(info_doc))
+        (pkg_dir / "meta/stats.json").write_text(json.dumps({
+            "observation.images.head": {"min": [0.0], "max": [1.0], "mean": [0.5], "std": [0.1], "count": [2]}
+        }))
+        (pkg_dir / "hc/modalities.json").write_text(json.dumps({"depth": {}}))
+
+        entries = []
+        import hashlib
+        for p in sorted(pkg_dir.rglob("*")):
+            if p.is_file():
+                b = p.read_bytes()
+                entries.append(FileEntry(
+                    path=p.relative_to(pkg_dir).as_posix(),
+                    size=len(b),
+                    sha256=hashlib.sha256(b).hexdigest(),
+                    media_type="application/octet-stream",
+                ))
+        identity = EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-hz",
+            dataset_id="ds-1",
+            episode_id=f"ep-{idx}",
+            rollout_id=f"r-{idx}",
+        )
+        data_ref = DataVersionRef(
+            identity=identity,
+            data_version_id=f"dv-{2 - idx}",
+            version=1,
+            package_prefix=f"packages/dv-{2 - idx}",
+            schema_snapshot_id="schema-1",
+            frame_count=2,
+            content_hash="b" * 64,
+        )
+        receipt = SimpleNamespace(data=data_ref, manifest_sha256="c" * 64, model_dump=lambda mode="json": {})
+        manifest = SimpleNamespace(files=tuple(entries), model_dump=lambda mode="json": {})
+
+        @contextmanager
+        def pkg_file(rel, root_p=pkg_dir):
+            yield root_p / rel
+
+        pkg = SimpleNamespace(
+            receipt=receipt,
+            manifest=manifest,
+            file=pkg_file,
+            document=lambda rel, root_p=pkg_dir: json.loads((root_p / rel).read_bytes()),
+        )
+        sources.append(CollectionSource(pkg))
+
+    monkeypatch.setattr(collection_export, "assert_scope", lambda identity: None)
+    barrier = Barrier(3, timeout=3)
+    lock = Lock()
+    active = peak = 0
+
+    @contextmanager
+    def concurrent_views(sel, parent, checkpoint, modalities, processor):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        barrier.wait()
+        try:
+            yield (sel.package,)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(collection_export, "collection_views", concurrent_views)
+    out = tmp_path / "collection_out"
+    manifest_out, _ = write_collection(out, sources, modalities="rgbd")
+    assert peak >= 2
+    assert [m["data"]["data_version_id"] for m in manifest_out["members"]] == ["dv-0", "dv-1", "dv-2"]

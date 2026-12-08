@@ -115,3 +115,42 @@ class ObjectStoragePort(
     Read-only consumers must select a narrower capability above. Keeping this
     name stable does not require readers to implement multipart operations.
     """
+
+
+@runtime_checkable
+class RoutedOssBucket(Protocol):
+    """Bucket adapter that selectively routes local/legacy cache and remote OSS."""
+
+    remote: Any
+    remote_only: bool
+
+    def local_key(self, key: str) -> str | None: ...
+
+    def legacy_metadata_if_remote_missing(self, key: str) -> Any: ...
+
+
+@runtime_checkable
+class ZipObjectSource(Protocol):
+    """Read-only archive member source capability injected into object storage."""
+
+    def allows(self, uri: str) -> bool: ...
+
+    def is_member(self, key: str) -> bool: ...
+
+    def presign_member(
+        self, key: str, expires_seconds: int, download_name: str | None = None
+    ) -> str: ...
+
+    def inventory(self, uri: str, *, managed: bool = False) -> dict[str, Any] | None: ...
+
+    def head(self, key: str) -> ObjectMetadata: ...
+
+    def chunks(
+        self,
+        key: str,
+        chunk_size: int,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        expected_version: tuple[str, int] | None = None,
+    ) -> Iterable[bytes]: ...

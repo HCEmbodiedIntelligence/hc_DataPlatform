@@ -40,8 +40,7 @@ const accountProfileWireSchema: z.ZodType<AccountProfile> = z
     password_changed_at: instant,
     revision: z.number().int().min(1),
     etag: accountEtag,
-  })
-  .strict();
+  });
 
 const passwordPolicyWireSchema: z.ZodType<PasswordPolicyView> = z
   .object({
@@ -50,7 +49,6 @@ const passwordPolicyWireSchema: z.ZodType<PasswordPolicyView> = z
     disallow_username: z.boolean(),
     blocked_password_count: z.number().int().nonnegative(),
   })
-  .strict()
   .refine((policy) => policy.max_length >= policy.min_length, {
     message: "密码策略的最大长度不能小于最小长度。",
   });
@@ -59,22 +57,19 @@ const accountSettingsWireSchema: z.ZodType<AccountSettings> = z
   .object({
     profile: accountProfileWireSchema,
     password_policy: passwordPolicyWireSchema,
-  })
-  .strict();
+  });
 
 const passwordChangeResultWireSchema: z.ZodType<PasswordChangeResult> = z
   .object({
     account: accountSettingsWireSchema,
     other_sessions_revoked: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 const passwordRecoveryAcceptedWireSchema: z.ZodType<PasswordRecoveryAccepted> =
-  z.object({ accepted: z.literal(true) }).strict();
+  z.object({ accepted: z.literal(true) });
 
 const recoveryEmailConfiguredWireSchema: z.ZodType<RecoveryEmailConfigured> = z
-  .object({ recovery_email_hint: z.string().min(3).max(254) })
-  .strict();
+  .object({ recovery_email_hint: z.string().min(3).max(254) });
 
 function assertOwnProfile(
   settings: AccountSettings,
@@ -117,11 +112,9 @@ export async function getOwnSessions(signal: AbortSignal) {
             issued_at: instant,
             last_seen_at: instant,
             current: z.boolean(),
-          })
-          .strict(),
+          }),
       ),
-    })
-    .strict();
+    });
   return parseWire(schema, raw, { endpoint });
 }
 

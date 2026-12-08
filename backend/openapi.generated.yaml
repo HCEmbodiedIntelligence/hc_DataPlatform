@@ -123,6 +123,12 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/CollectionTaskIdentifier'
+    CollectionTaskPathRegionCode:
+      in: path
+      name: region_code
+      required: true
+      schema:
+        $ref: '#/components/schemas/CollectionTaskIdentifier'
     CollectionTaskProjectId:
       in: path
       name: project_id
@@ -319,14 +325,6 @@ components:
       schema:
         maxLength: 16384
         type: string
-    StorageExecutionId:
-      in: path
-      name: execution_id
-      required: true
-      schema:
-        maxLength: 256
-        minLength: 1
-        type: string
     StorageIdempotencyKey:
       in: header
       name: Idempotency-Key
@@ -352,22 +350,6 @@ components:
         maximum: 100
         minimum: 1
         type: integer
-    StorageMultipartId:
-      in: path
-      name: multipart_id
-      required: true
-      schema:
-        maxLength: 256
-        minLength: 1
-        type: string
-    StorageObjectId:
-      in: path
-      name: object_id
-      required: true
-      schema:
-        maxLength: 256
-        minLength: 1
-        type: string
     StoragePolicyId:
       in: path
       name: policy_id
@@ -379,14 +361,6 @@ components:
     StorageProjectId:
       in: path
       name: project_id
-      required: true
-      schema:
-        maxLength: 256
-        minLength: 1
-        type: string
-    StorageScheduleId:
-      in: path
-      name: schedule_id
       required: true
       schema:
         maxLength: 256
@@ -637,16 +611,6 @@ components:
             $ref: '#/components/schemas/MembershipRequest'
       description: Current membership request representation.
   schemas:
-    AbortMultipartUploadRequest:
-      additionalProperties: false
-      properties:
-        reason:
-          maxLength: 512
-          minLength: 3
-          type: string
-      required:
-      - reason
-      type: object
     AccessAuditEvent:
       additionalProperties: false
       properties:
@@ -2858,20 +2822,6 @@ components:
       - expected_revision
       title: ApplyAutoAnnotationRequest
       type: object
-    ApproveLifecycleExecutionRequest:
-      additionalProperties: false
-      properties:
-        justification:
-          maxLength: 1024
-          minLength: 8
-          type: string
-        plan_hash:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-      required:
-      - plan_hash
-      - justification
-      type: object
     ArchivedScope:
       properties:
         display_name:
@@ -4911,6 +4861,28 @@ components:
       - total
       title: BatchAccepted
       type: object
+    BatchCollectionTaskProgressRequest:
+      additionalProperties: false
+      properties:
+        collection_task_ids:
+          default: []
+          items:
+            $ref: '#/components/schemas/CollectionTaskIdentifier'
+          maxItems: 100
+          type: array
+      type: object
+    BatchCollectionTaskProgressResponse:
+      additionalProperties: false
+      properties:
+        items:
+          additionalProperties:
+            $ref: '#/components/schemas/CollectionTaskProgress'
+          type: object
+        schema_version:
+          default: '1'
+          pattern: ^1$
+          type: string
+      type: object
     BatchQCSelection:
       properties:
         batch_numbers:
@@ -5030,6 +5002,106 @@ components:
       - PENDING_ANNOTATION
       - ISSUE_DATA
       type: string
+    CacheCleanupCategoryPreview:
+      additionalProperties: false
+      properties:
+        category:
+          enum:
+          - qc_failed
+          - retired_episodes
+          - preview_and_deliveries
+          - processing
+          - superseded_batches
+          type: string
+        description:
+          type: string
+        item_count:
+          minimum: 0
+          type: integer
+        label:
+          type: string
+        minimum_age_days:
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        object_count:
+          minimum: 0
+          type: integer
+        policy_enabled:
+          type: boolean
+        reclaimable_bytes:
+          minimum: 0
+          type: integer
+      required:
+      - category
+      - label
+      - reclaimable_bytes
+      - object_count
+      - item_count
+      - policy_enabled
+      - description
+      type: object
+    CacheCleanupPreview:
+      additionalProperties: false
+      properties:
+        categories:
+          items:
+            $ref: '#/components/schemas/CacheCleanupCategoryPreview'
+          type: array
+        generated_at:
+          format: date-time
+          type: string
+        project_id:
+          type: string
+        total_object_count:
+          minimum: 0
+          type: integer
+        total_reclaimable_bytes:
+          minimum: 0
+          type: integer
+      required:
+      - project_id
+      - generated_at
+      - total_reclaimable_bytes
+      - total_object_count
+      - categories
+      type: object
+    CacheCleanupRunResponse:
+      additionalProperties: false
+      properties:
+        audit_events_recorded:
+          minimum: 0
+          type: integer
+        deleted_objects:
+          minimum: 0
+          type: integer
+        duration_ms:
+          minimum: 0
+          type: integer
+        executed_at:
+          format: date-time
+          type: string
+        project_id:
+          type: string
+        reclaimed_bytes:
+          minimum: 0
+          type: integer
+        retired_episodes_cleaned:
+          minimum: 0
+          type: integer
+        summary:
+          type: string
+      required:
+      - project_id
+      - executed_at
+      - reclaimed_bytes
+      - deleted_objects
+      - retired_episodes_cleaned
+      - audit_events_recorded
+      - duration_ms
+      - summary
+      type: object
     CalibrationBlockedReason:
       additionalProperties: false
       properties:
@@ -5974,16 +6046,6 @@ components:
       required:
       - camera_id
       title: CameraVerification
-      type: object
-    CancelLifecycleExecutionRequest:
-      additionalProperties: false
-      properties:
-        reason:
-          maxLength: 1024
-          minLength: 8
-          type: string
-      required:
-      - reason
       type: object
     CanonicalRouteQuery:
       additionalProperties: false
@@ -6979,6 +7041,11 @@ components:
             $ref: '#/components/schemas/PointCloudQualityProfileV1'
           title: Feature Point Clouds
           type: object
+        feature_synchronization:
+          additionalProperties:
+            $ref: '#/components/schemas/CaptureSynchronizationRules'
+          title: Feature Synchronization
+          type: object
         feature_timing:
           additionalProperties:
             $ref: '#/components/schemas/CaptureTimingRules'
@@ -7765,12 +7832,12 @@ components:
           title: Maximum Duplicate Timestamps Risk
           type: integer
         maximum_gap_ns_reject:
-          default: 25000000
+          default: 1000000000
           minimum: 0.0
           title: Maximum Gap Ns Reject
           type: integer
         maximum_gap_ns_risk:
-          default: 25000000
+          default: 100000000
           minimum: 0.0
           title: Maximum Gap Ns Risk
           type: integer
@@ -9560,26 +9627,6 @@ components:
       - action
       - minimum_age_days
       - priority
-      type: object
-    CreateLifecycleScheduleRequest:
-      additionalProperties: false
-      properties:
-        first_run_at:
-          format: date-time
-          type:
-          - string
-          - 'null'
-        interval_seconds:
-          maximum: 2678400
-          minimum: 300
-          type: integer
-        policy_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-      required:
-      - policy_id
-      - interval_seconds
       type: object
     CreateManualIssueCommand:
       additionalProperties: false
@@ -15419,6 +15466,21 @@ components:
       - committed_rollouts
       - created_at
       type: object
+    DeletePersistentExportResponse:
+      additionalProperties: false
+      properties:
+        object_key:
+          type: string
+        project_id:
+          type: string
+        reclaimed_bytes:
+          minimum: 0
+          type: integer
+      required:
+      - project_id
+      - object_key
+      - reclaimed_bytes
+      type: object
     DeletionBlocker:
       properties:
         count:
@@ -16117,8 +16179,13 @@ components:
           default: []
           items:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
             type: string
           title: Metadata Features
           type: array
@@ -16640,6 +16707,11 @@ components:
           - type: integer
           - type: 'null'
           title: Next Offset
+        source_file_names:
+          additionalProperties:
+            type: string
+          title: Source File Names
+          type: object
         total:
           minimum: 0.0
           title: Total
@@ -19426,10 +19498,10 @@ components:
       description: Immutable position/clock semantics for the HC TJ full-body profile.
       properties:
         camera_mode:
-          default: legacy_reference
+          default: calibrated
           enum:
-          - legacy_reference
           - calibrated
+          - legacy_reference
           title: Camera Mode
           type: string
         capture_clock:
@@ -19448,8 +19520,10 @@ components:
           title: Clock Evidence
           type: string
         hand_encoding:
-          const: independent_ban_command
-          default: independent_ban_command
+          default: independent_gripper_command
+          enum:
+          - independent_gripper_command
+          - independent_ban_command
           title: Hand Encoding
           type: string
         invalid_action:
@@ -19933,211 +20007,6 @@ components:
       - items
       - page_info
       type: object
-    LifecycleDryRunRequest:
-      additionalProperties: false
-      properties:
-        limit:
-          default: 1000
-          maximum: 1000
-          minimum: 1
-          type: integer
-        policy_etag:
-          maxLength: 256
-          minLength: 1
-          type: string
-        policy_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-      required:
-      - policy_id
-      - policy_etag
-      type: object
-    LifecycleExecution:
-      additionalProperties: false
-      properties:
-        action:
-          $ref: '#/components/schemas/LifecyclePolicyAction'
-        approval_id:
-          type:
-          - string
-          - 'null'
-        approved_by:
-          type:
-          - string
-          - 'null'
-        blocked_items:
-          minimum: 0
-          type: integer
-        created_at:
-          format: date-time
-          type: string
-        dry_run:
-          type: boolean
-        execution_id:
-          type: string
-        failed_items:
-          minimum: 0
-          type: integer
-        items:
-          default: []
-          items:
-            $ref: '#/components/schemas/LifecycleExecutionItem'
-          type: array
-        next_batch:
-          minimum: 0
-          type: integer
-        plan_hash:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-        policy_id:
-          type: string
-        policy_version:
-          minimum: 1
-          type: integer
-        processed_items:
-          minimum: 0
-          type: integer
-        project_id:
-          type: string
-        requested_by:
-          type: string
-        status:
-          $ref: '#/components/schemas/LifecycleExecutionStatus'
-        total_items:
-          minimum: 0
-          type: integer
-        updated_at:
-          format: date-time
-          type: string
-      required:
-      - execution_id
-      - project_id
-      - policy_id
-      - policy_version
-      - action
-      - status
-      - dry_run
-      - plan_hash
-      - requested_by
-      - total_items
-      - processed_items
-      - blocked_items
-      - failed_items
-      - next_batch
-      - created_at
-      - updated_at
-      type: object
-    LifecycleExecutionItem:
-      additionalProperties: false
-      properties:
-        attempt:
-          minimum: 0
-          type: integer
-        blocked_reasons:
-          default: []
-          items:
-            type: string
-          type: array
-        last_error_code:
-          type:
-          - string
-          - 'null'
-        object_id:
-          type: string
-        physical_instance_id:
-          type: string
-        status:
-          pattern: ^(PENDING|PROCESSED|BLOCKED|FAILED)$
-          type: string
-      required:
-      - object_id
-      - physical_instance_id
-      - status
-      - attempt
-      type: object
-    LifecycleExecutionLog:
-      additionalProperties: false
-      properties:
-        details:
-          additionalProperties:
-            type:
-            - string
-            - integer
-            - boolean
-            - 'null'
-          type: object
-        event:
-          type: string
-        execution_id:
-          type: string
-        level:
-          pattern: ^(INFO|WARNING|ERROR)$
-          type: string
-        occurred_at:
-          format: date-time
-          type: string
-        project_id:
-          type: string
-        sequence:
-          minimum: 1
-          type: integer
-      required:
-      - sequence
-      - project_id
-      - execution_id
-      - level
-      - event
-      - details
-      - occurred_at
-      type: object
-    LifecycleExecutionLogPage:
-      additionalProperties: false
-      properties:
-        execution_id:
-          type: string
-        items:
-          items:
-            $ref: '#/components/schemas/LifecycleExecutionLog'
-          type: array
-        page_info:
-          $ref: '#/components/schemas/PageInfo'
-        project_id:
-          type: string
-      required:
-      - project_id
-      - execution_id
-      - items
-      - page_info
-      type: object
-    LifecycleExecutionPage:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: '#/components/schemas/LifecycleExecution'
-          type: array
-        page_info:
-          $ref: '#/components/schemas/PageInfo'
-        project_id:
-          type: string
-      required:
-      - project_id
-      - items
-      - page_info
-      type: object
-    LifecycleExecutionStatus:
-      enum:
-      - DRY_RUN
-      - AWAITING_APPROVAL
-      - APPROVED
-      - QUEUED
-      - RUNNING
-      - BLOCKED
-      - COMPLETED
-      - FAILED
-      - CANCELLED
-      type: string
     LifecyclePolicy:
       additionalProperties: false
       properties:
@@ -20235,73 +20104,6 @@ components:
       - ENABLED
       - PAUSED
       type: string
-    LifecycleSchedule:
-      additionalProperties: false
-      properties:
-        created_at:
-          format: date-time
-          type: string
-        enabled:
-          type: boolean
-        etag:
-          type: string
-        interval_seconds:
-          maximum: 2678400
-          minimum: 300
-          type: integer
-        last_execution_id:
-          type:
-          - string
-          - 'null'
-        next_run_at:
-          format: date-time
-          type: string
-        policy_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        project_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        schedule_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        version:
-          minimum: 1
-          type: integer
-      required:
-      - schedule_id
-      - project_id
-      - policy_id
-      - interval_seconds
-      - enabled
-      - next_run_at
-      - version
-      - etag
-      - created_at
-      - updated_at
-      type: object
-    LifecycleSchedulePage:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: '#/components/schemas/LifecycleSchedule'
-          type: array
-        page_info:
-          $ref: '#/components/schemas/PageInfo'
-        project_id:
-          type: string
-      required:
-      - project_id
-      - items
-      - page_info
-      type: object
     LocalRobot:
       additionalProperties: false
       properties:
@@ -21164,154 +20966,6 @@ components:
       - can_change_administrator
       - can_remove
       title: ManagedMemberDetail
-      type: object
-    ManagedMultipartUpload:
-      additionalProperties: false
-      properties:
-        display_key:
-          maxLength: 512
-          minLength: 1
-          type: string
-        etag:
-          type: string
-        multipart_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        part_count:
-          minimum: 0
-          type: integer
-        project_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        received_bytes:
-          $ref: '#/components/schemas/StorageByteString'
-        started_at:
-          format: date-time
-          type: string
-        status:
-          pattern: ^(ACTIVE|ABORTING|ABORTED|COMPLETED|FAILED)$
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        version:
-          minimum: 1
-          type: integer
-      required:
-      - multipart_id
-      - project_id
-      - display_key
-      - received_bytes
-      - part_count
-      - status
-      - started_at
-      - updated_at
-      - version
-      - etag
-      type: object
-    ManagedStorageObject:
-      additionalProperties: false
-      description: Public object fact. Physical bucket and key locators never cross this boundary.
-      properties:
-        active_reference_count:
-          minimum: 0
-          type: integer
-        allowed_actions:
-          items:
-            $ref: '#/components/schemas/StorageObjectAction'
-          type: array
-        business_category:
-          $ref: '#/components/schemas/BusinessCapacityCategory'
-        checksum_sha256:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-        created_at:
-          format: date-time
-          type: string
-        display_key:
-          maxLength: 512
-          minLength: 1
-          type: string
-        etag:
-          maxLength: 256
-          minLength: 1
-          type: string
-        governance_hold:
-          default: false
-          type: boolean
-        legal_hold:
-          default: false
-          type: boolean
-        object_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        object_role:
-          $ref: '#/components/schemas/ObjectRole'
-        physical_bytes:
-          $ref: '#/components/schemas/StorageByteString'
-        project_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        rebuild_source_id:
-          maxLength: 1024
-          type:
-          - string
-          - 'null'
-        recoverable_until:
-          format: date-time
-          type:
-          - string
-          - 'null'
-        retention_until:
-          format: date-time
-          type:
-          - string
-          - 'null'
-        status:
-          $ref: '#/components/schemas/StorageObjectStatus'
-        storage_tier:
-          $ref: '#/components/schemas/StorageTier'
-        updated_at:
-          format: date-time
-          type: string
-        version:
-          minimum: 1
-          type: integer
-      required:
-      - object_id
-      - project_id
-      - display_key
-      - physical_bytes
-      - checksum_sha256
-      - business_category
-      - object_role
-      - storage_tier
-      - status
-      - active_reference_count
-      - version
-      - etag
-      - created_at
-      - updated_at
-      type: object
-    ManagedStorageObjectPage:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: '#/components/schemas/ManagedStorageObject'
-          type: array
-        page_info:
-          $ref: '#/components/schemas/PageInfo'
-        project_id:
-          type: string
-      required:
-      - project_id
-      - items
-      - page_info
       type: object
     ManifestCameraV1:
       additionalProperties: false
@@ -22488,6 +22142,14 @@ components:
           - FIXED_GRID
           title: Alignment Policy
           type: string
+        camera_quality_policy:
+          anyOf:
+          - enum:
+            - source-age-strict/1
+            - lerobot-cache/1
+            type: string
+          - type: 'null'
+          title: Camera Quality Policy
         cameras:
           default: []
           items:
@@ -22548,8 +22210,13 @@ components:
             type: string
           propertyNames:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
           title: Metadata Sources
           type: object
         normalization:
@@ -24370,8 +24037,13 @@ components:
           default: []
           items:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
             type: string
           title: Metadata Features
           type: array
@@ -24659,6 +24331,41 @@ components:
       - publish
       - administer
       type: string
+    PersistentExportItem:
+      additionalProperties: false
+      properties:
+        filename:
+          type: string
+        last_modified:
+          format: date-time
+          type: string
+        object_key:
+          type: string
+        oss_uri:
+          type: string
+        size_bytes:
+          minimum: 0
+          type: integer
+      required:
+      - object_key
+      - filename
+      - size_bytes
+      - last_modified
+      - oss_uri
+      type: object
+    PersistentExportList:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/PersistentExportItem'
+          type: array
+        project_id:
+          type: string
+      required:
+      - project_id
+      - items
+      type: object
     PlatformAccountRole:
       enum:
       - USER
@@ -28225,16 +27932,6 @@ components:
       - client_mutation_id
       title: RestoreRevisionRequest
       type: object
-    RestoreStorageObjectRequest:
-      additionalProperties: false
-      properties:
-        reason:
-          maxLength: 512
-          minLength: 3
-          type: string
-      required:
-      - reason
-      type: object
     ResumeUploadRequest:
       additionalProperties: false
       properties:
@@ -28276,20 +27973,6 @@ components:
           x-sorted-by: part_number
       required:
       - failures
-      type: object
-    RetryLifecycleExecutionRequest:
-      additionalProperties: false
-      properties:
-        plan_hash:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-        reason:
-          maxLength: 1024
-          minLength: 8
-          type: string
-      required:
-      - plan_hash
-      - reason
       type: object
     RetryProcessing:
       additionalProperties: false
@@ -31787,20 +31470,6 @@ components:
       - expected_administrative_state
       title: SourceStateCommand
       type: object
-    StartLifecycleExecutionRequest:
-      additionalProperties: false
-      properties:
-        approval_id:
-          maxLength: 256
-          minLength: 1
-          type: string
-        plan_hash:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-      required:
-      - approval_id
-      - plan_hash
-      type: object
     StartStoredProcessing:
       additionalProperties: false
       properties:
@@ -31967,55 +31636,8 @@ components:
       - reserved_bytes
       title: StorageDiskUsage
       type: object
-    StorageObjectAction:
-      enum:
-      - DOWNLOAD
-      - TRASH
-      - RESTORE
-      - ARCHIVE
-      - TRANSITION_TO_COLD
-      - PURGE
-      type: string
-    StorageObjectDownloadGrant:
-      additionalProperties: false
-      properties:
-        checksum_sha256:
-          pattern: ^[0-9a-f]{64}$
-          type: string
-        expires_at:
-          format: date-time
-          type: string
-        object_id:
-          type: string
-        physical_bytes:
-          $ref: '#/components/schemas/StorageByteString'
-        url:
-          maxLength: 8192
-          minLength: 1
-          type: string
-      required:
-      - object_id
-      - url
-      - expires_at
-      - physical_bytes
-      - checksum_sha256
-      type: object
-    StorageObjectStatus:
-      enum:
-      - ACTIVE
-      - TRASHED
-      - ARCHIVED
-      - TRANSITIONING
-      - FAILED
-      type: string
     StorageSignedByteString:
       pattern: ^-?(0|[1-9][0-9]*)$
-      type: string
-    StorageTier:
-      enum:
-      - HOT
-      - COLD
-      - ARCHIVE
       type: string
     StreamSchemaDefinition:
       additionalProperties: false
@@ -32722,6 +32344,11 @@ components:
           - type: integer
           - type: 'null'
           title: Source Episode Index
+        source_file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source File Name
         source_import_id:
           anyOf:
           - type: string
@@ -34063,34 +33690,6 @@ components:
       - parameters
       title: TrainingStart
       type: object
-    TransitionStorageObjectRequest:
-      additionalProperties: false
-      properties:
-        action:
-          $ref: '#/components/schemas/LifecyclePolicyAction'
-        reason:
-          maxLength: 512
-          minLength: 3
-          type: string
-      required:
-      - action
-      - reason
-      type: object
-    TrashStorageObjectRequest:
-      additionalProperties: false
-      properties:
-        reason:
-          maxLength: 512
-          minLength: 3
-          type: string
-        recoverable_days:
-          default: 30
-          maximum: 365
-          minimum: 1
-          type: integer
-      required:
-      - reason
-      type: object
     TriageManualIssueCommand:
       additionalProperties: false
       properties:
@@ -34251,21 +33850,6 @@ components:
     UpdateLifecyclePolicy:
       allOf:
       - $ref: '#/components/schemas/CreateLifecyclePolicy'
-    UpdateLifecycleScheduleRequest:
-      additionalProperties: false
-      properties:
-        interval_seconds:
-          maximum: 2678400
-          minimum: 300
-          type:
-          - integer
-          - 'null'
-        next_run_at:
-          format: date-time
-          type:
-          - string
-          - 'null'
-      type: object
     UpdateRobotIngestIdentity:
       additionalProperties: false
       properties:
@@ -34458,6 +34042,11 @@ components:
           type: array
         data:
           $ref: '#/components/schemas/DataVersionRef'
+        source_file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source File Name
       required:
       - data
       - batch_numbers
@@ -45219,6 +44808,44 @@ paths:
           - $ref: '#/components/schemas/AnnotationStatus'
           - type: 'null'
           title: Status
+      - in: query
+        name: assignee_id
+        required: false
+        schema:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          title: Assignee Id
+      - in: query
+        name: collection_task_id
+        required: false
+        schema:
+          anyOf:
+          - maxLength: 128
+            minLength: 1
+            type: string
+          - type: 'null'
+          title: Collection Task Id
+      - in: query
+        name: limit
+        required: false
+        schema:
+          anyOf:
+          - maximum: 500
+            minimum: 1
+            type: integer
+          - type: 'null'
+          title: Limit
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
       responses:
         '200':
           content:
@@ -52775,9 +52402,76 @@ paths:
       summary: Get Calibration Validation Report
       tags:
       - calibrations
+  /api/v1/projects/{project_id}/regions/{region_code}/collection-tasks:batch-progress:
+    post:
+      operationId: batchGetCollectionTaskProgress
+      parameters:
+      - $ref: '#/components/parameters/CollectionTaskProjectId'
+      - $ref: '#/components/parameters/CollectionTaskPathRegionCode'
+      - $ref: '#/components/parameters/CollectionTaskOrganizationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchCollectionTaskProgressRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchCollectionTaskProgressResponse'
+          description: Read-only progress snapshots keyed by collection_task_id.
+        '401':
+          description: A verified access token is required.
+        '403':
+          description: Project, organization, or region read permission is missing.
+        '422':
+          description: Validation error.
+      security:
+      - bearerAuth: []
+      tags:
+      - collection-tasks
   /api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings:
     get:
       operationId: listContinuousRecordings
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          $ref: '#/components/schemas/RecordingStatus'
+      - in: query
+        name: collection_task_id
+        required: false
+        schema:
+          maxLength: 128
+          minLength: 1
+          title: Collection Task Id
+          type: string
+      - in: query
+        name: q
+        required: false
+        schema:
+          maxLength: 256
+          title: Search Query
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          maximum: 500
+          minimum: 1
+          title: Limit
+          type: integer
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
       responses:
         '200':
           content:
@@ -61246,6 +60940,37 @@ paths:
           default: false
           title: Include Progress
           type: boolean
+      - in: query
+        name: q
+        required: false
+        schema:
+          maxLength: 256
+          title: Search Query
+          type: string
+      - in: query
+        name: collection_task_id
+        required: false
+        schema:
+          maxLength: 128
+          minLength: 1
+          title: Collection Task Id
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          maximum: 500
+          minimum: 1
+          title: Limit
+          type: integer
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
       responses:
         '200':
           content:
@@ -63257,6 +62982,50 @@ paths:
       summary: Get Approved Annotation
       tags:
       - annotation
+  /api/v1/projects/{project_id}/storage/cache-cleanup/preview:
+    get:
+      operationId: previewStorageCacheCleanup
+      parameters:
+      - $ref: '#/components/parameters/StorageProjectId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CacheCleanupPreview'
+          description: Reclaimable cache estimate grouped by lifecycle cleanup category.
+        '401':
+          description: A verified identity is required.
+        '403':
+          description: Exact project scope and storage.lifecycle.read are required.
+      security:
+      - bearerAuth: []
+      summary: Preview Reclaimable Cache Cleanup
+      tags:
+      - storage
+  /api/v1/projects/{project_id}/storage/cache-cleanup:run:
+    post:
+      operationId: runStorageCacheCleanup
+      parameters:
+      - $ref: '#/components/parameters/StorageProjectId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CacheCleanupRunResponse'
+          description: Executed scoped immediate cache cleanup and invalidated usage cache.
+        '401':
+          description: A verified identity is required.
+        '403':
+          description: Exact project scope and storage.lifecycle.manage are required.
+        '503':
+          description: Platform maintenance gate blocked write execution.
+      security:
+      - bearerAuth: []
+      summary: Run Immediate Cache Cleanup
+      tags:
+      - storage
   /api/v1/projects/{project_id}/storage/capacity:
     get:
       description: Reports provider physical usage and the candidate mutually exclusive business total
@@ -63408,196 +63177,6 @@ paths:
           description: A verified identity is required.
         '403':
           description: Exact project scope and storage.lifecycle.read are required.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions:
-    get:
-      operationId: listLifecycleExecutions
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageCursor'
-      - $ref: '#/components/parameters/StorageLimit'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecutionPage'
-          description: Stable page of dry-run and production lifecycle executions.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:
-    get:
-      operationId: getLifecycleExecution
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Current checkpointed execution and item progress.
-        '404':
-          description: Execution does not exist in the selected scope.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}/logs:
-    get:
-      operationId: listLifecycleExecutionLogs
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      - $ref: '#/components/parameters/StorageCursor'
-      - $ref: '#/components/parameters/StorageLimit'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecutionLogPage'
-          description: Append-only execution progress, warning, and error log page.
-        '404':
-          description: Execution does not exist in the selected scope.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:approve:
-    post:
-      operationId: approveLifecycleExecution
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApproveLifecycleExecutionRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Plan approved by a different authorized principal.
-        '409':
-          description: Requester cannot self-approve or plan hash is no longer current.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:cancel:
-    post:
-      operationId: cancelLifecycleExecution
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CancelLifecycleExecutionRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Non-terminal execution cancelled and pending dispatch suppressed.
-        '409':
-          description: Completed or already-cancelled execution cannot be cancelled.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:retry:
-    post:
-      operationId: retryLifecycleExecution
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RetryLifecycleExecutionRequest'
-        required: true
-      responses:
-        '202':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Failed or blocked approved execution resumed from durable item checkpoints.
-        '409':
-          blocked: null
-          description: Execution is not approved
-          failed: null
-          or hash-bound.: null
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:start:
-    post:
-      operationId: startLifecycleExecution
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageExecutionId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/StartLifecycleExecutionRequest'
-        required: true
-      responses:
-        '202':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Approval-bound execution durably queued through the transactional outbox.
-        '409':
-          description: Approval
-          or execution state is invalid.: null
-          plan hash: null
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-executions:dry-run:
-    post:
-      operationId: createLifecycleExecutionDryRun
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LifecycleDryRunRequest'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleExecution'
-          description: Immutable candidate plan with protection decisions and a plan hash.
       security:
       - bearerAuth: []
       tags:
@@ -63817,345 +63396,44 @@ paths:
       - bearerAuth: []
       tags:
       - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-schedules:
-    get:
-      operationId: listLifecycleSchedules
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageCursor'
-      - $ref: '#/components/parameters/StorageLimit'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleSchedulePage'
-          description: Stable page of project lifecycle schedules.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-    post:
-      operationId: createLifecycleSchedule
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateLifecycleScheduleRequest'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleSchedule'
-          description: Schedule created for an enabled physical policy.
-        '409':
-          description: Policy is not enabled or has no physical action.
-        '422':
-          description: Interval or first-run time is invalid.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}:
+  /api/v1/projects/{project_id}/storage/persistent-exports:
     delete:
-      operationId: deleteLifecycleSchedule
+      operationId: deletePersistentExport
       parameters:
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
+      - $ref: '#/components/parameters/StorageProjectId'
+      - in: query
+        name: object_key
+        required: true
+        schema:
+          maxLength: 2048
+          minLength: 1
+          type: string
       responses:
-        '204':
-          description: Paused schedule deleted idempotently.
-        '409':
-          description: Enabled schedule must be paused before deletion.
-        '412':
-          description: If-Match is stale.
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletePersistentExportResponse'
+          description: Deleted persistent export object and reclaimed bytes.
       security:
       - bearerAuth: []
+      summary: Delete Persistent Export
       tags:
       - storage
     get:
-      operationId: getLifecycleSchedule
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleSchedule'
-          description: Current lifecycle schedule.
-        '404':
-          description: Schedule does not exist in the selected scope.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-    parameters:
-    - $ref: '#/components/parameters/StorageProjectId'
-    - $ref: '#/components/parameters/StorageScheduleId'
-    put:
-      operationId: updateLifecycleSchedule
-      parameters:
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateLifecycleScheduleRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleSchedule'
-          description: Schedule interval or next occurrence updated.
-        '412':
-          description: If-Match is stale.
-        '422':
-          description: Interval or next-run time is invalid.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}/enable:
-    post:
-      operationId: enableLifecycleSchedule
+      operationId: listPersistentExports
       parameters:
       - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageScheduleId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
       responses:
         '200':
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LifecycleSchedule'
-          description: Schedule enabled with a future next occurrence.
-        '412':
-          description: If-Match is stale.
+                $ref: '#/components/schemas/PersistentExportList'
+          description: Scoped persistent exports in OSS exports/.
       security:
       - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}/pause:
-    post:
-      operationId: pauseLifecycleSchedule
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageScheduleId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/LifecycleSchedule'
-          description: Future schedule occurrences paused.
-        '412':
-          description: If-Match is stale.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/multipart-uploads/{multipart_id}:abort:
-    post:
-      operationId: abortManagedStorageMultipartUpload
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageMultipartId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AbortMultipartUploadRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedMultipartUpload'
-          description: Multipart upload durably marked aborted after provider confirmation.
-        '409':
-          description: Upload is no longer abortable.
-        '412':
-          description: If-Match is stale.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects:
-    get:
-      operationId: listManagedStorageObjects
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageCursor'
-      - $ref: '#/components/parameters/StorageLimit'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedStorageObjectPage'
-          description: Stable page of public storage-object facts without physical locators.
-        '401':
-          description: A verified identity is required.
-        '403':
-          description: Exact project scope and storage.overview.read are required.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects/{object_id}:
-    get:
-      operationId: getManagedStorageObject
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageObjectId'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedStorageObject'
-          description: Current public storage-object fact and allowed actions.
-          headers:
-            ETag:
-              $ref: '#/components/headers/StorageETag'
-        '401':
-          description: A verified identity is required.
-        '403':
-          description: Exact project scope and storage.overview.read are required.
-        '404':
-          description: Object does not exist in the selected scope.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects/{object_id}:download:
-    post:
-      operationId: authorizeManagedStorageObjectDownload
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageObjectId'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StorageObjectDownloadGrant'
-          description: Short-lived no-store download grant for the current object version.
-        '401':
-          description: A verified identity is required.
-        '403':
-          description: Object download permission is required.
-        '404':
-          description: Object does not exist or is not downloadable.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects/{object_id}:restore:
-    post:
-      operationId: restoreManagedStorageObject
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageObjectId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RestoreStorageObjectRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedStorageObject'
-          description: Recoverable object restored to its original protected location.
-        '409':
-          description: Restore preconditions or destination consistency check failed.
-        '412':
-          description: If-Match is stale.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects/{object_id}:transition:
-    post:
-      operationId: transitionManagedStorageObject
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageObjectId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TransitionStorageObjectRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedStorageObject'
-          description: Object archived or moved to the cold tier without data loss.
-        '409':
-          description: References
-          legal hold: null
-          or governance hold block the action.: null
-          retention: null
-        '412':
-          description: If-Match is stale.
-      security:
-      - bearerAuth: []
-      tags:
-      - storage
-  /api/v1/projects/{project_id}/storage/objects/{object_id}:trash:
-    post:
-      operationId: trashManagedStorageObject
-      parameters:
-      - $ref: '#/components/parameters/StorageProjectId'
-      - $ref: '#/components/parameters/StorageObjectId'
-      - $ref: '#/components/parameters/StorageIfMatch'
-      - $ref: '#/components/parameters/StorageIdempotencyKey'
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TrashStorageObjectRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManagedStorageObject'
-          description: Object moved to recoverable trash after reference and hold checks.
-        '409':
-          description: References
-          legal hold: null
-          or governance hold block the action.: null
-          retention: null
-        '412':
-          description: If-Match is stale.
-      security:
-      - bearerAuth: []
+      summary: List Persistent Exports
       tags:
       - storage
   /api/v1/projects/{project_id}/storage/task-usage:

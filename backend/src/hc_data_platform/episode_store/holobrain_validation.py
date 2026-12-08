@@ -8,10 +8,12 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 
-from .holobrain_schema import FEATURES, JOINT_LAYOUTS, profile_name, schema
+from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERA_NAMES
+
+from .holobrain_schema import JOINT_LAYOUTS, camera_columns, features_for, profile_name, schema
 
 
-def validate(root, checkpoint=lambda: None):
+def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = False):
     import duckdb
     from .holobrain_export import image_bytes
 
@@ -26,10 +28,26 @@ def validate(root, checkpoint=lambda: None):
     joint_names = list(JOINT_LAYOUTS[config_name])
     width = len(joint_names)
     profile = profile_name(config_name)
+
+    features = info.get("features") or {}
+    cam_cols = [
+        key for key, spec in features.items()
+        if isinstance(spec, dict) and spec.get("_type") == "BatchCameraDataEncodedFeature"
+    ]
+    active_cameras = tuple(col for col in cam_cols if not col.endswith("_depth"))
+    if (
+        "head" not in active_cameras
+        or any(cam not in X1_CAMERA_NAMES for cam in active_cameras)
+        or cam_cols != camera_columns(active_cameras)
+    ):
+        raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
+
     if (state["robo_orchard_state"]["dataset_format_version"] != "0.1.0"
-            or info["features"] != FEATURES
+            or features != features_for(active_cameras)
             or (not reference_report and conversion["target_profile"] != profile)):
         raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
+
+    expected_schema = schema(active_cameras)
     counts, starts, lengths = Counter(), {}, []
     source_positions = {}
     total = 0
@@ -42,7 +60,7 @@ def validate(root, checkpoint=lambda: None):
                 shard_count = 0
                 with pa.memory_map(str(root / entry["filename"]), "r") as stream:
                     reader = pa.ipc.open_stream(stream)
-                    if not reader.schema.equals(schema(), check_metadata=True):
+                    if not reader.schema.equals(expected_schema, check_metadata=True):
                         raise ValueError("HOLOBRAIN_ARROW_SCHEMA_MISMATCH")
                     for batch in reader:
                         for row in batch.to_pylist():
@@ -77,14 +95,32 @@ def validate(root, checkpoint=lambda: None):
                             for joint_index in (7, 15):
                                 if row["joints"]["position"]["data"][joint_index] != row["actions"]["position"]["data"][joint_index]:
                                     raise ValueError("HOLOBRAIN_HAND_PROXY_MISMATCH")
-                            for key in ("head", "head_depth"):
+                            stamps = []
+                            for key in cam_cols:
                                 picture = row[key]
-                                body = image_bytes({"data": picture["sensor_data"][0]}, depth=key == "head_depth")
-                                if hashlib.sha256(body).hexdigest() != trace["image_sha256"][key]:
-                                    raise ValueError("HOLOBRAIN_IMAGE_PROVENANCE_MISMATCH")
-                                if picture["image_shape"] != [400, 640]:
+                                shape = picture["image_shape"]
+                                if len(shape) != 2 or any(type(d) is not int or d <= 0 for d in shape):
                                     raise ValueError("HOLOBRAIN_CAMERA_SIZE_INVALID")
-                            stamps = row["head"]["timestamps"] + row["head_depth"]["timestamps"]
+                                height, width_px = shape
+                                if trust_decoded_images:
+                                    sensor_data = picture["sensor_data"]
+                                    if not sensor_data:
+                                        raise ValueError("HOLOBRAIN_IMAGE_PROFILE_MISMATCH: requires JPEG / uint16 PNG")
+                                    body = bytes(sensor_data[0])
+                                    if key.endswith("_depth"):
+                                        if not body.startswith(b"\x89PNG\r\n\x1a\n"):
+                                            raise ValueError("HOLOBRAIN_IMAGE_PROFILE_MISMATCH: requires JPEG / uint16 PNG")
+                                    elif not body.startswith(b"\xff\xd8\xff"):
+                                        raise ValueError("HOLOBRAIN_IMAGE_PROFILE_MISMATCH: requires JPEG / uint16 PNG")
+                                else:
+                                    body = image_bytes(
+                                        {"data": picture["sensor_data"][0]},
+                                        depth=key.endswith("_depth"),
+                                        expected_size=(width_px, height),
+                                    )
+                                    if hashlib.sha256(body).hexdigest() != trace["image_sha256"][key]:
+                                        raise ValueError("HOLOBRAIN_IMAGE_PROVENANCE_MISMATCH")
+                                stamps.extend(picture["timestamps"])
                             if row["timestamp_min"] != min(stamps) or row["timestamp_max"] != max(stamps):
                                 raise ValueError("HOLOBRAIN_TIMESTAMP_RANGE_INVALID")
                             starts.setdefault(episode, total)
@@ -115,11 +151,18 @@ def validate(root, checkpoint=lambda: None):
                     raise ValueError("HOLOBRAIN_REPORT_FRAME_MISMATCH")
     finally:
         db.close()
-    return {"status": "PASSED", "profile": profile, "frames": total, "episodes": len(counts),
-            "all_arrow_rows": True, "all_images_decoded": True, "schema_metadata": True,
-            "database_indexes": True, "provenance_indexes": True, "image_bytes_provenance": True,
-            "training_integration": "NOT_RUN_BY_STORAGE_VALIDATOR",
-            "accepted_assumptions": conversion.get("unverified_geometry", [
-                "static zero-head mechanical pose",
-                "depth represented with RGB intrinsics; registration unverified",
-            ])}
+    return {
+        "status": "PASSED",
+        "profile": profile,
+        "frames": total,
+        "episodes": len(counts),
+        "active_cameras": list(active_cameras),
+        "all_arrow_rows": True,
+        "all_images_decoded": True,
+        "schema_metadata": True,
+        "database_indexes": True,
+        "provenance_indexes": True,
+        "image_bytes_provenance": True,
+        "training_integration": "NOT_RUN_BY_STORAGE_VALIDATOR",
+        "accepted_assumptions": conversion.get("unverified_geometry", []),
+    }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Robot } from "../../../entities/robot";
+import type { EffectiveModelBinding, Robot } from "../../../entities/robot";
 import { request } from "../../../shared/api/http-client";
 import { parseOrganizationWire } from "../../../shared/api/validate";
 
@@ -11,18 +11,26 @@ const connectionSchema = z
     observed_at: z.string().datetime({ offset: true }).nullable(),
     source: z.string().nullable(),
     reason_code: z.string().nullable(),
-  })
-  .strict();
+  });
 
-const robotWireSchema = z
-  .object({
-    id,
-    display_name: z.string(),
-    serial_no: z.string(),
-    lifecycle_status: z.string(),
-    connectivity: connectionSchema,
-  })
-  .strict();
+const effectiveModelBindingSchema = z.object({
+  id,
+  scope_type: z.enum(["ROBOT_MODEL_DEFAULT", "ROBOT_INSTANCE"]),
+  scope_id: id,
+  robot_model_version_id: id,
+  valid_from: z.string().datetime({ offset: true }),
+  valid_to: z.string().datetime({ offset: true }).nullable(),
+  etag: z.string(),
+});
+
+const robotWireSchema = z.object({
+  id,
+  display_name: z.string(),
+  serial_no: z.string(),
+  lifecycle_status: z.string(),
+  connectivity: connectionSchema,
+  effective_model_binding: effectiveModelBindingSchema.nullable().optional(),
+});
 
 const pageInfoSchema = z
   .object({
@@ -30,10 +38,9 @@ const pageInfoSchema = z
     has_previous_page: z.boolean(),
     start_cursor: z.string().nullable(),
     end_cursor: z.string().nullable(),
-  })
-  .strict();
+  });
 
-const organizationScopeSchema = z.object({ organization_id: id }).strict();
+const organizationScopeSchema = z.object({ organization_id: id });
 
 export const robotsPageWireSchema = z
   .object({
@@ -43,8 +50,7 @@ export const robotsPageWireSchema = z
     scope: organizationScopeSchema,
     request_id: id,
     contract_version: z.string(),
-  })
-  .strict();
+  });
 
 export const robotBootstrapWireSchema = z
   .object({
@@ -53,25 +59,13 @@ export const robotBootstrapWireSchema = z
         robot: robotWireSchema,
         etag: z.string(),
         topology_revision: z.string(),
-        effective_model_binding: z
-          .object({
-            id,
-            scope_type: z.enum(["ROBOT_MODEL_DEFAULT", "ROBOT_INSTANCE"]),
-            scope_id: id,
-            robot_model_version_id: id,
-            valid_from: z.string().datetime({ offset: true }),
-            valid_to: z.string().datetime({ offset: true }).nullable(),
-            etag: z.string(),
-          })
-          .nullable(),
+        effective_model_binding: effectiveModelBindingSchema.nullable(),
         allowed_actions: z.array(z.string()),
-      })
-      .strict(),
+      }),
     scope: organizationScopeSchema,
     request_id: id,
     contract_version: z.string(),
-  })
-  .strict();
+  });
 
 const robotLifecycles = [
   "DRAFT",
@@ -82,6 +76,21 @@ const robotLifecycles = [
 ] as const;
 
 const connections = ["ONLINE", "OFFLINE", "DEGRADED"] as const;
+
+function adaptEffectiveModelBinding(
+  binding: z.infer<typeof effectiveModelBindingSchema> | null,
+): EffectiveModelBinding | null {
+  if (!binding) return null;
+  return {
+    id: binding.id,
+    scopeType: binding.scope_type,
+    scopeId: binding.scope_id,
+    robotModelVersionId: binding.robot_model_version_id,
+    validFrom: binding.valid_from,
+    validTo: binding.valid_to,
+    etag: binding.etag,
+  };
+}
 
 function adaptRobotBootstrap(
   wire: z.infer<typeof robotBootstrapWireSchema>,
@@ -106,18 +115,9 @@ function adaptRobotBootstrap(
       source: value.robot.connectivity.source,
       reasonCode: value.robot.connectivity.reason_code,
     },
-    effectiveModelBinding: value.effective_model_binding
-      ? {
-          id: value.effective_model_binding.id,
-          scopeType: value.effective_model_binding.scope_type,
-          scopeId: value.effective_model_binding.scope_id,
-          robotModelVersionId:
-            value.effective_model_binding.robot_model_version_id,
-          validFrom: value.effective_model_binding.valid_from,
-          validTo: value.effective_model_binding.valid_to,
-          etag: value.effective_model_binding.etag,
-        }
-      : null,
+    effectiveModelBinding: adaptEffectiveModelBinding(
+      value.effective_model_binding,
+    ),
     etag: value.etag,
     topologyRevision: value.topology_revision,
     allowedActions: value.allowed_actions,
@@ -293,6 +293,13 @@ export async function listRobots(
       )
         ? (item.connectivity.state as (typeof connections)[number])
         : ("UNKNOWN" as const),
+      ...(item.effective_model_binding !== undefined
+        ? {
+            effectiveModelBinding: adaptEffectiveModelBinding(
+              item.effective_model_binding,
+            ),
+          }
+        : {}),
     })),
     pageInfo: page.page_info,
     snapshotAt: page.snapshot_at,

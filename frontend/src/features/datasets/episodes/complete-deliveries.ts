@@ -2,7 +2,7 @@ import { deliveryUrl, waitForDeliveryCache } from "../../../shared/lib/delivery-
 import { localObjectStorageUrl } from "../../../shared/lib/object-storage-url";
 import { z } from "zod";
 import type { Scope } from "../../../shared/scope/model";
-import { episodeDataReferenceWireSchema as dataWire } from "../api/episode-package-wire";
+import { episodeDataReferenceWireSchema as dataWire, sameEpisodeDataReference } from "../api/episode-package-wire";
 import { request } from "../../../shared/api/http-client";
 import type { ReviewDataRef } from "./data-reviews";
 import { episodeEndpoint } from "./episode-detail";
@@ -16,8 +16,8 @@ export const collectionRecordWire = z.object({
     uploaded_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
     batch_numbers: z.array(count.positive()),
     note: z.string(),
-  }).strict()),
-}).strict();
+  })),
+});
 
 const jobWire = z
   .object({
@@ -35,8 +35,7 @@ const jobWire = z
                 root: z.string().regex(/^(episode|episodes\/[0-9]{6})$/u),
                 file_count: count.positive(),
                 byte_count: count.positive(),
-              })
-              .strict(),
+              }),
           )
           .min(1)
           .max(100),
@@ -48,8 +47,7 @@ const jobWire = z
         annotation_selection: z.literal("package_contents_only"),
         processor_version: z.enum(["hc-episode-archive/1", "hc-episode-archive/2"]),
         reader_version: z.literal("lerobot/0.6.1"),
-      })
-      .strict(),
+      }),
     status: z.enum(["PENDING", "RUNNING", "READY", "FAILED", "CANCELLED"]),
     phase: z.enum([
       "queued",
@@ -72,8 +70,7 @@ const jobWire = z
     error_code: z.string().nullable(),
     created_at: z.iso.datetime({ offset: true }),
     updated_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type CompleteDeliveryJob = z.infer<typeof jobWire>;
 export const completeDeliveryJobWire = jobWire;
 
@@ -82,10 +79,7 @@ function base(scope: Scope, data: ReviewDataRef) {
   return `/projects/${encodeURIComponent(data.identity.project_id)}/regions/${encodeURIComponent(data.identity.region_code)}/episode-deliveries`;
 }
 function same(left: ReviewDataRef, right: ReviewDataRef) {
-  return (
-    JSON.stringify(dataWire.parse(left)) ===
-    JSON.stringify(dataWire.parse(right))
-  );
+  return sameEpisodeDataReference(left, right);
 }
 function checked(raw: unknown, scope: Scope, data: ReviewDataRef) {
   const job = jobWire.parse(raw);
@@ -215,7 +209,6 @@ export async function authorizeCompleteDelivery(
       url: deliveryUrl,
       expires_seconds: z.literal(300),
     })
-    .strict()
     .parse(
       await waitForDeliveryCache(() => request({
         method: "POST",

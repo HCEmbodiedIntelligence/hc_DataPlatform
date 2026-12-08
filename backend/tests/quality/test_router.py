@@ -172,3 +172,299 @@ def test_failed_quality_report_is_projected_into_unified_problem_data(
     assert body["items"][0]["source_import_id"] == source_import_id
     assert body["items"][0]["source_episode_index"] == source_episode_index
     assert body["items"][0]["start_ns"] == "1725000000100000000"
+
+
+def test_quality_problems_filter_search_and_paginate_while_preserving_default_shape() -> None:
+    report = _report().model_copy(
+        update={
+            "status": QualityStatus.REJECT,
+            "findings": (
+                QcFinding(
+                    code=QualityCode.CONSECUTIVE_FRAMES_MISSING,
+                    severity=FindingSeverity.ERROR,
+                    message="front camera missing",
+                    topic="/camera/front",
+                    start_ns=10,
+                    end_ns=20,
+                    observed=5,
+                    threshold=2,
+                ),
+            ),
+        }
+    )
+    items = (
+        AutoQualityProblemV1.from_report(
+            report.model_copy(update={"rollout_id": "rollout-a"}),
+            session_id="s-1",
+            data_package_id="pkg-alpha",
+            collection_task_id="task-1",
+            updated_at=datetime(2026, 8, 26, 3, tzinfo=timezone.utc),
+        ).model_copy(update={"id": "qc_" + "a" * 32, "progress": "OPEN"}),
+        AutoQualityProblemV1.from_report(
+            report.model_copy(update={"rollout_id": "rollout-b"}),
+            session_id="s-2",
+            data_package_id="pkg-beta",
+            collection_task_id="task-1",
+            updated_at=datetime(2026, 8, 26, 2, tzinfo=timezone.utc),
+        ).model_copy(update={"id": "qc_" + "b" * 32, "progress": "IN_PROGRESS"}),
+        AutoQualityProblemV1.from_report(
+            report.model_copy(update={"rollout_id": "rollout-c"}),
+            session_id="s-3",
+            data_package_id="pkg-gamma",
+            collection_task_id="task-2",
+            updated_at=datetime(2026, 8, 26, 1, tzinfo=timezone.utc),
+        ).model_copy(update={"id": "qc_" + "c" * 32, "progress": "OPEN"}),
+    )
+    client = _client()
+    configure_quality_repository(_Repository(report, items))
+
+    # Default (limit=None, include_progress=False) drops IN_PROGRESS & progress field
+    default_resp = client.get("/api/v1/projects/p1/regions/cn-hz/quality-problems")
+    assert default_resp.status_code == 200
+    default_body = default_resp.json()
+    assert default_body["total"] == 2
+    assert [row["rollout_id"] for row in default_body["items"]] == ["rollout-a", "rollout-c"]
+    assert "progress" not in default_body["items"][0]
+
+    # Pushdown-compatible filtering + search + pagination
+    filtered = client.get(
+        "/api/v1/projects/p1/regions/cn-hz/quality-problems",
+        params={
+            "include_progress": "true",
+            "collection_task_id": "task-1",
+            "q": "PKG-BETA",
+            "limit": 1,
+            "offset": 0,
+        },
+    )
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert [row["rollout_id"] for row in filtered.json()["items"]] == ["rollout-b"]
+
+    paged = client.get(
+        "/api/v1/projects/p1/regions/cn-hz/quality-problems",
+        params={"include_progress": "true", "limit": 1, "offset": 1},
+    )
+    assert paged.status_code == 200
+    assert paged.json()["total"] == 3
+    assert [row["rollout_id"] for row in paged.json()["items"]] == ["rollout-b"]
+
+
+def test_postgres_list_problem_reports_pushes_filters_into_sql_and_narrows_captures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.quality import postgres as quality_pg
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+    capture_calls: list[str | None] = []
+
+    class _FakeCursor:
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            executed.append((query, params))
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        quality_pg,
+        "read_captures",
+        lambda _cursor, _org, _proj, _reg, task_id=None: capture_calls.append(task_id) or (),
+    )
+    repo = quality_pg.PostgresQualityRepository(lambda: _FakeConn())
+    token = bind_request_context(
+        RequestContext(organization_id="org-1", project_id="p1", region_code="cn-hz")
+    )
+    try:
+        rows = repo.list_problem_reports(
+            project_id="p1",
+            region_code="cn-hz",
+            include_discarded=False,
+            collection_task_id="task-7",
+        )
+    finally:
+        reset_request_context(token)
+
+    assert rows == ()
+    assert capture_calls == []
+    assert len(executed) == 2
+    q1_sql, q1_params = executed[0]
+    q2_sql, q2_params = executed[1]
+    assert "COALESCE(resolution.status, '') = 'SUCCEEDED'" in q1_sql
+    assert "jsonb_typeof(report.report_json->'findings') = 'array'" in q1_sql
+    assert q1_params == ("p1", "cn-hz", False, False, "task-7", "task-7")
+    assert "p.status <> 'DISCARDED'" in q2_sql
+    assert "quality_discarded_at" in q2_sql
+    assert "r.collection_task_id=%s" in q2_sql
+    assert "task-7" in q2_params
+
+
+def test_include_progress_propagates_without_include_discarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.quality import postgres as quality_pg
+
+    profile = QualityProfileV1(profile_id="quality-router", required_topics=frozenset())
+    findings = (
+        QcFinding(
+            code=QualityCode.CONSECUTIVE_FRAMES_MISSING,
+            severity=FindingSeverity.ERROR,
+            message="front camera missing",
+            topic="/camera/front",
+            start_ns=10,
+            end_ns=20,
+            observed=5,
+            threshold=2,
+        ),
+    )
+
+    def _build_reject_report(rollout_id: str) -> QcReportV1:
+        return QcReportV1.build(
+            rollout_id=rollout_id,
+            source_sha256="a" * 64,
+            profile_id=profile.profile_id,
+            profile_version=profile.profile_version,
+            profile_sha256=profile.content_sha256(),
+            engine_version=profile.engine_version,
+            start_ns=0,
+            end_ns=1,
+            status=QualityStatus.REJECT,
+            topic_metrics=(),
+            findings=findings,
+        )
+
+    report = _build_reject_report("rollout-progress")
+    report_in_progress = report
+    report_discarded = _build_reject_report("rollout-discarded")
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+
+    class _FakeCursor:
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            executed.append((query, params))
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            if len(executed) == 1:
+                now = datetime(2026, 8, 26, tzinfo=timezone.utc)
+                return [
+                    (
+                        report_in_progress.model_dump(mode="json"),
+                        "s-1",
+                        "pkg-1",
+                        now,
+                        None,
+                        None,
+                        "task-1",
+                        "IN_PROGRESS",
+                    ),
+                    (
+                        report_discarded.model_dump(mode="json"),
+                        "s-2",
+                        "pkg-2",
+                        now,
+                        None,
+                        None,
+                        "task-1",
+                        "DISCARDED",
+                    ),
+                ]
+            return []
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(quality_pg, "read_captures", lambda *_args, **_kwargs: ())
+    pg_repo = quality_pg.PostgresQualityRepository(lambda: _FakeConn())
+    token = bind_request_context(
+        RequestContext(organization_id="org-1", project_id="p1", region_code="cn-hz")
+    )
+    try:
+        rows = pg_repo.list_problem_reports(
+            project_id="p1",
+            region_code="cn-hz",
+            include_discarded=False,
+            include_progress=True,
+        )
+    finally:
+        reset_request_context(token)
+
+    assert [row.rollout_id for row in rows] == ["rollout-progress"]
+    assert rows[0].progress == "IN_PROGRESS"
+    assert executed[0][1] == ("p1", "cn-hz", False, True, None, None)
+
+    recorded_calls: list[dict[str, object]] = []
+
+    class _ForwardingRepo(_Repository):
+        def list_problem_reports(
+            self,
+            *,
+            project_id: str,
+            region_code: str,
+            include_discarded: bool = False,
+            include_progress: bool = False,
+        ) -> tuple[AutoQualityProblemV1, ...]:
+            recorded_calls.append(
+                {
+                    "project_id": project_id,
+                    "region_code": region_code,
+                    "include_discarded": include_discarded,
+                    "include_progress": include_progress,
+                }
+            )
+            return self.problems
+
+    row_in_progress = AutoQualityProblemV1.from_report(
+        report_in_progress,
+        session_id="s-1",
+        data_package_id="pkg-1",
+        collection_task_id="task-1",
+        updated_at=datetime(2026, 8, 26, tzinfo=timezone.utc),
+    ).model_copy(update={"id": "qc_" + "d" * 32, "progress": "IN_PROGRESS"})
+    client = _client()
+    configure_quality_repository(_ForwardingRepo(report, (row_in_progress,)))
+    resp = client.get(
+        "/api/v1/projects/p1/regions/cn-hz/quality-problems",
+        params={"include_progress": "true"},
+    )
+    assert resp.status_code == 200
+    assert [item["rollout_id"] for item in resp.json()["items"]] == ["rollout-progress"]
+    assert recorded_calls == [
+        {
+            "project_id": "p1",
+            "region_code": "cn-hz",
+            "include_discarded": False,
+            "include_progress": True,
+        }
+    ]

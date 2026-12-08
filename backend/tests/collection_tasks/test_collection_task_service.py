@@ -666,3 +666,291 @@ def test_cursor_is_bound_to_project_and_filter() -> None:
             cursor=first.next_cursor,
         )
     assert_problem(cross_scope, "INVALID_CURSOR")
+
+
+def test_cursor_binds_q_and_notes_filters() -> None:
+    service = CollectionTaskService()
+    for index in range(3):
+        service.create(
+            organization_id=ORGANIZATION_ID,
+            project_id="project-a",
+            command=CreateCollectionTask(
+                name=f"Alpha Task {index}",
+                type="COLLECTION",
+                scenario="transparent-parts",
+                description="Glass note",
+            ),
+            idempotency_key=f"filter-cursor-{index}",
+        )
+    first = service.list(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        status=None,
+        q="alpha",
+        notes="glass",
+        limit=2,
+        cursor=None,
+    )
+    assert len(first.items) == 2
+    assert first.next_cursor is not None
+
+    second = service.list(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        status=None,
+        q="alpha",
+        notes="glass",
+        limit=2,
+        cursor=first.next_cursor,
+    )
+    assert len(second.items) == 1
+
+    with pytest.raises(ProblemException) as mismatch:
+        service.list(
+            organization_id=ORGANIZATION_ID,
+            project_id="project-a",
+            status=None,
+            q="beta",
+            notes="glass",
+            limit=2,
+            cursor=first.next_cursor,
+        )
+    assert_problem(mismatch, "INVALID_CURSOR")
+
+
+def test_postgres_batch_progress_uses_one_connection_and_one_capture_scan(monkeypatch) -> None:
+    from datetime import datetime, timezone
+
+    from hc_data_platform.collection_tasks import captures as captures_mod
+    from hc_data_platform.collection_tasks.models import CollectionTaskStatus
+    from hc_data_platform.collection_tasks.postgres import PostgresCollectionTaskRepository
+
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    connection_count = 0
+    read_captures_calls: list[tuple[str | None, list[str] | None]] = []
+
+    task_rows = [
+        (
+            "ct-1",
+            "org-a",
+            "project-a",
+            "user-1",
+            "dataset_task_1",
+            "00000001",
+            "Task One",
+            "COLLECTION",
+            "kitchen",
+            "",
+            {"package_count": 5},
+            None,
+            CollectionTaskStatus.ACTIVE.value,
+            1,
+            "a" * 64,
+            now,
+            now,
+            "",
+            {},
+        ),
+        (
+            "ct-2",
+            "org-a",
+            "project-a",
+            "user-1",
+            "dataset_task_2",
+            "00000002",
+            "Task Two",
+            "COLLECTION",
+            "office",
+            "",
+            None,
+            None,
+            CollectionTaskStatus.ACTIVE.value,
+            1,
+            "b" * 64,
+            now,
+            now,
+            "",
+            {},
+        ),
+    ]
+    version_rows = [("dataset_task_1", "ver-1")]
+    agg_rows = [
+        ("ct-1", now, 2, 2, 0, 0, 12.5, 2, 0, ["rob-1"], ["cam-1"], ["/t1"]),
+        ("ct-2", now, 0, 0, 0, 0, None, 0, 0, [], [], []),
+    ]
+
+    class FakeCursor:
+        def __init__(self):
+            self._results = [task_rows, version_rows, agg_rows]
+            self._idx = 0
+            self.queries: list[str] = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def execute(self, sql, params=()):
+            self.queries.append(sql)
+
+        def fetchall(self):
+            rows = self._results[self._idx]
+            self._idx += 1
+            return rows
+
+    cursor = FakeCursor()
+
+    class FakeConnection:
+        def cursor(self):
+            return cursor
+
+        def close(self):
+            pass
+
+    def connect():
+        nonlocal connection_count
+        connection_count += 1
+        return FakeConnection()
+
+    def fake_read_captures(cur, org, proj, reg, task_id=None, *, task_ids=None):
+        read_captures_calls.append((task_id, list(task_ids) if task_ids is not None else None))
+        return (
+            captures_mod.CaptureProgress(
+                upload_id="up-1",
+                capture_mode="CONTINUOUS",
+                rollout_id="ro-1",
+                data_package_id="dp-1",
+                collection_task_id="ct-1",
+                robot_id="rob-cap",
+                dataset_id="dataset_task_1",
+                upload_state="UPLOADING",
+                stage="PROCESSING",
+                received=False,
+                episode_count=1,
+                ready_episode_count=0,
+                failed_episode_count=0,
+                created_at=now,
+            ),
+        )
+
+    monkeypatch.setattr(captures_mod, "read_captures", fake_read_captures)
+
+    repo = PostgresCollectionTaskRepository(connect)
+    result = repo.batch_progress("org-a", "project-a", ("ct-1", "ct-2"), "cn-hz")
+    assert connection_count == 1
+    assert read_captures_calls == [(None, ["ct-1", "ct-2"])]
+    assert set(result) == {"ct-1", "ct-2"}
+    assert result["ct-1"][1].received_package_count == 2
+    assert result["ct-1"][1].captures.processing_count == 1
+    assert result["ct-2"][1].captures.processing_count == 0
+
+
+def test_postgres_single_progress_delegates_with_task_filter(monkeypatch) -> None:
+    from datetime import datetime, timezone
+
+    from hc_data_platform.collection_tasks import captures as captures_mod
+    from hc_data_platform.collection_tasks.models import CollectionTaskStatus
+    from hc_data_platform.collection_tasks.postgres import PostgresCollectionTaskRepository
+    from hc_data_platform.core.errors import ProblemException
+
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+    read_captures_calls: list[tuple[str | None, list[str] | None]] = []
+
+    class FakeCursor:
+        def __init__(self, results):
+            self._results = results
+            self._idx = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def execute(self, sql, params=()):
+            pass
+
+        def fetchall(self):
+            rows = self._results[self._idx]
+            self._idx += 1
+            return rows
+
+    class FakeConnection:
+        def __init__(self, results):
+            self._results = results
+
+        def cursor(self):
+            return FakeCursor(self._results)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        captures_mod,
+        "read_captures",
+        lambda cur, org, proj, reg, task_id=None, *, task_ids=None: (
+            read_captures_calls.append(task_id) or ()
+        ),
+    )
+
+    single_repo = PostgresCollectionTaskRepository(
+        lambda: FakeConnection(
+            [
+                [
+                    (
+                        "ct-1",
+                        "org-a",
+                        "project-a",
+                        "user-1",
+                        "dataset_task_1",
+                        "00000001",
+                        "Task One",
+                        "COLLECTION",
+                        "kitchen",
+                        "",
+                        None,
+                        None,
+                        CollectionTaskStatus.ACTIVE.value,
+                        1,
+                        "a" * 64,
+                        now,
+                        now,
+                        "",
+                        {},
+                    )
+                ],
+                [],
+                [("ct-1", now, 1, 1, 0, 0, 5.0, 1, 0, ["rob-1"], [], [])],
+            ]
+        )
+    )
+    facts = single_repo.progress("org-a", "project-a", "ct-1", "cn-hz")
+    assert read_captures_calls == ["ct-1"]
+    assert facts.received_package_count == 1
+
+    missing_repo = PostgresCollectionTaskRepository(lambda: FakeConnection([[]]))
+    with pytest.raises(ProblemException) as exc_info:
+        missing_repo.progress("org-a", "project-a", "ct-missing", "cn-hz")
+    assert exc_info.value.problem.code == "COLLECTION_TASK_NOT_FOUND"
+
+
+def test_read_captures_passes_task_ids_array() -> None:
+    from hc_data_platform.collection_tasks.captures import read_captures
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+
+    class FakeCursor:
+        def execute(self, sql, params=()):
+            executed.append((sql, tuple(params)))
+
+        def fetchall(self):
+            return []
+
+    assert read_captures(FakeCursor(), "org-a", "proj-a", "cn-hz", task_ids=()) == ()
+    assert executed == []
+
+    read_captures(FakeCursor(), "org-a", "proj-a", "cn-hz", task_ids=("ct-1", "ct-2", "ct-1"))
+    assert len(executed) == 2
+    assert "ANY(scope.task_ids)" in executed[0][0]
+    assert executed[0][1] == ("org-a", "proj-a", "cn-hz", ["ct-1", "ct-2"])

@@ -54,15 +54,31 @@ function clearedDraft(search: DatasetsSearch): FilterDraft {
   };
 }
 
+const assetStateLabels: Readonly<Record<string, string>> = {
+  ready: "已就绪",
+  validating: "校验中",
+  problem: "存在问题",
+  frozen: "已冻结",
+  pending_ingest: "待入库",
+  unknown: "未知",
+};
+
+const storageClassLabels: Readonly<Record<string, string>> = {
+  standard: "标准存储",
+  ia: "低频存储",
+  archive: "归档存储",
+};
+
 function facetOptions(
   items:
     | readonly { readonly value: string; readonly count: string }[]
     | undefined,
+  labels?: Readonly<Record<string, string>>,
 ) {
   return [
     { label: "全部", value: "" },
     ...(items ?? []).map((item) => ({
-      label: `${item.value} (${item.count})`,
+      label: `${labels?.[item.value] ?? item.value} (${item.count})`,
       value: item.value,
     })),
   ];
@@ -101,7 +117,7 @@ export function DatasetFilterPanel({
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const activeCount = activeDatasetFilterCount(search);
-  const controlsDisabled = disabled || busy;
+  const controlsDisabled = disabled;
 
   useEffect(() => setDraft(draftFromSearch(search)), [search]);
 
@@ -246,7 +262,7 @@ export function DatasetFilterPanel({
               <span>资产状态</span>
               <Select
                 value={draft.assetState}
-                options={facetOptions(facets?.assetStates)}
+                options={facetOptions(facets?.assetStates, assetStateLabels)}
                 disabled={controlsDisabled}
                 onChange={(assetState) =>
                   setDraft((current) => ({ ...current, assetState }))
@@ -273,7 +289,7 @@ export function DatasetFilterPanel({
               <span>存储层级</span>
               <Select
                 value={draft.storageClass}
-                options={facetOptions(facets?.storageClasses)}
+                options={facetOptions(facets?.storageClasses, storageClassLabels)}
                 disabled={controlsDisabled}
                 onChange={(storageClass) =>
                   setDraft((current) => ({ ...current, storageClass }))

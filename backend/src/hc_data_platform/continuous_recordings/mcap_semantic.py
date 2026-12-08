@@ -36,13 +36,18 @@ GENERATED = {
 def _number(value, path, *, dtype=None):
     parts = path.split(".")
     if len(parts) == 2 and parts[0] in {"position", "velocity", "effort"} and not parts[1].isdigit():
+        from .joint_normalization import HAND_GRIPPER_FIELDS, resolve_hand_gripper_field
         from .mcap_selection import joint_values
-        joint_values(value, [parts[1]], [parts[1]], topic="numeric:" + path, stamp="selected")
+
         names = list(get_field(value, "name", []))
+        axis = parts[1]
+        if parts[0] == "position" and axis in HAND_GRIPPER_FIELDS:
+            axis = resolve_hand_gripper_field(names, preferred=axis) or axis
+        joint_values(value, [axis], [axis], topic="numeric:" + path, stamp="selected")
         values = list(get_field(value, parts[0], []))
         if not values:
             raise ValueError(f"MCAP_NUMERIC_INVALID: {path} array absent")
-        value = values[names.index(parts[1])]
+        value = values[names.index(axis)]
         path = ""
     for part in path.split(".") if path else ():
         if isinstance(value, (list, tuple, np.ndarray)) and part.isdigit():

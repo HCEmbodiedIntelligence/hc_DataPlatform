@@ -37,7 +37,8 @@ async def test_accepted_batch_runs_after_client_closes_and_deduplicates(monkeypa
         def put_job(self, request):
             snapshots.append(request.job)
 
-    def commit(service, *, auth, command, **scope):
+    def commit(service, *, auth, command, reuse_inspected=False, **scope):
+        assert reuse_inspected is True
         LeRobotWebUploadService._authorize(auth, **scope)
         assert auth.subject_id == "operator"
         submitted.append(command.recording_path)
@@ -136,7 +137,8 @@ async def test_resume_registered_selection_while_legacy_activity_is_still_queued
         def put_job(self, request):
             pass
 
-    def commit(service, *, auth, command, **scope):
+    def commit(service, *, auth, command, reuse_inspected=False, **scope):
+        assert reuse_inspected is False
         LeRobotWebUploadService._authorize(auth, **scope)
         received.append(command.recording_path)
         from types import SimpleNamespace
@@ -167,3 +169,43 @@ async def test_resume_registered_selection_while_legacy_activity_is_still_queued
             result = await asyncio.wait_for(h.result(), 25)
             assert received == ["one.mcap", "two.mcap"]
             assert result.result["submitted"] == 2 and result.result["failed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_commit_oss_batch_item_sets_reuse_inspected_only_for_batch_id(monkeypatch):
+    from types import SimpleNamespace
+    from temporalio.testing import ActivityEnvironment
+    from hc_data_platform.lerobot_imports.oss_batch import BatchItem
+
+    seen = []
+
+    def fake_commit(service, *, auth, organization_id, project_id, region_code, command, reuse_inspected=False):
+        seen.append(reuse_inspected)
+        return SimpleNamespace(import_id="imp-1")
+
+    monkeypatch.setattr(oss_imports, "commit_source", fake_commit)
+    from hc_data_platform.ingest import upload_batches
+
+    monkeypatch.setattr(upload_batches, "register_batch", lambda *args: 1)
+    monkeypatch.setattr(
+        activities,
+        "_dependencies",
+        activities.ActivityDependencies(oss_uploads=object(), workflow_jobs=object()),
+    )
+    cmd = dict(
+        source_uri="oss://bucket/root/",
+        inventory_sha256="a" * 64,
+        dataset_id="dataset",
+        collection_task_id="task",
+        robot_id="robot",
+    )
+    act_env = ActivityEnvironment()
+    await act_env.run(
+        commit_oss_batch_item,
+        BatchItem(batch_id="batch-123", organization_id="org", project_id="project", region_code="cn", actor_id="u", command=cmd),
+    )
+    await act_env.run(
+        commit_oss_batch_item,
+        BatchItem(batch_id=None, organization_id="org", project_id="project", region_code="cn", actor_id="u", command=cmd),
+    )
+    assert seen == [True, False]

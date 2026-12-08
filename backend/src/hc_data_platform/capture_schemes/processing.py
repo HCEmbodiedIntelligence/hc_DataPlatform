@@ -216,15 +216,27 @@ def normalized_lerobot_evidence(root: Path, index: int, info: Document, output: 
     counts = selected.get("message_counts", {})
     if not isinstance(topics, dict) or not isinstance(counts, dict):
         reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 的采集话题记录无效")
+    cameras_by_id = {c["camera_id"]: c for c in cfg.get("cameras", []) if isinstance(c, dict)}
+    metadata_counts = {}
     for field in output.metadata_features:
         topic = topics.get(field)
+        cam_id = field.split(".", 1)[0]
+        cam_feature = output.features.get(f"observation.images.{cam_id}")
+        cam_cfg = cameras_by_id.get(cam_id, {})
+        cam_topic = cam_cfg.get("topic")
+        cam_required = cam_feature.required if cam_feature is not None else cam_cfg.get("required", True)
+        cam_present = bool(isinstance(cam_topic, str) and type(counts.get(cam_topic)) is int and counts[cam_topic] > 0)
+        if not cam_required and not cam_present:
+            metadata_counts[field] = counts.get(topic, 0) if isinstance(topic, str) and type(counts.get(topic)) is int else 0
+            continue
         if not isinstance(topic, str) or type(counts.get(topic)) is not int or counts[topic] < 1:
             reject("CAPTURE_STRUCTURE_MISMATCH", "LeRobot 缺少方案要求的标定或外参话题采集记录", field=field)
+        metadata_counts[field] = counts[topic]
     return {
         "source_document_sha256": digest(source),
         "policy": cfg["normalization"],
         "clock": provenance["clock"],
-        "metadata_message_counts": {field: counts[topics[field]] for field in output.metadata_features},
+        "metadata_message_counts": metadata_counts,
     }
 
 

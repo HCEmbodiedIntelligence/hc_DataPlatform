@@ -92,10 +92,50 @@ function base(scope: Scope) {
     throw new Error("请选择组织、项目和区域。");
   return `/projects/${encodeURIComponent(scope.projectId)}/regions/${encodeURIComponent(scope.regionCode)}/episode-deliveries`;
 }
+const verifiedData = new WeakSet<object>();
+const verifiedJobs = new WeakMap<object, { scopeKey: string; planJson?: string }>();
+
+function scopeKey(scope: Scope) {
+  return `${scope.organizationId ?? ""}\0${scope.projectId ?? ""}\0${scope.regionCode ?? ""}`;
+}
+
+function identityKey(id: PackageData["identity"]) {
+  return `${id.organization_id}\0${id.project_id}\0${id.region_code}\0${id.dataset_id}\0${id.episode_id}\0${id.rollout_id ?? ""}`;
+}
+
+function ensureData(value: PackageData): PackageData {
+  if (verifiedData.has(value)) return value;
+  const parsed = dataWire.parse(value);
+  verifiedData.add(parsed);
+  return parsed;
+}
+
+function planJsonOf(job: PackageJob) {
+  const entry = verifiedJobs.get(job);
+  if (entry?.planJson !== undefined) return entry.planJson;
+  const json = JSON.stringify(job.plan);
+  if (entry) entry.planJson = json;
+  return json;
+}
+
 export function sameData(left: PackageData, right: PackageData) {
+  const a = ensureData(left);
+  const b = ensureData(right);
+  if (a === b) return true;
   return (
-    JSON.stringify(dataWire.parse(left)) ===
-    JSON.stringify(dataWire.parse(right))
+    a.data_version_id === b.data_version_id &&
+    a.version === b.version &&
+    a.content_hash === b.content_hash &&
+    a.storage_format === b.storage_format &&
+    a.schema_snapshot_id === b.schema_snapshot_id &&
+    a.package_prefix === b.package_prefix &&
+    a.frame_count === b.frame_count &&
+    a.identity.organization_id === b.identity.organization_id &&
+    a.identity.project_id === b.identity.project_id &&
+    a.identity.region_code === b.identity.region_code &&
+    a.identity.dataset_id === b.identity.dataset_id &&
+    a.identity.episode_id === b.identity.episode_id &&
+    a.identity.rollout_id === b.identity.rollout_id
   );
 }
 function scopeData(data: PackageData, scope: Scope) {
@@ -107,14 +147,24 @@ function scopeData(data: PackageData, scope: Scope) {
     throw new Error("数据引用超出当前范围。");
 }
 export function checkedPackageJob(raw: unknown, scope: Scope) {
+  const key = scopeKey(scope);
+  if (typeof raw === "object" && raw !== null) {
+    const cached = verifiedJobs.get(raw);
+    if (cached && cached.scopeKey === key) return raw as PackageJob;
+  }
   const job = jobWire.parse(raw),
     { plan } = job;
-  plan.members.forEach((m) => scopeData(m.data, scope));
+  const seenVersions = new Set<string>();
+  const seenIdentities = new Set<string>();
+  for (const m of plan.members) {
+    scopeData(m.data, scope);
+    verifiedData.add(m.data);
+    seenVersions.add(m.data.data_version_id);
+    seenIdentities.add(identityKey(m.data.identity));
+  }
   if (
-    new Set(plan.members.map((m) => m.data.data_version_id)).size !==
-      plan.members.length ||
-    new Set(plan.members.map((m) => JSON.stringify(m.data.identity))).size !==
-      plan.members.length ||
+    seenVersions.size !== plan.members.length ||
+    seenIdentities.size !== plan.members.length ||
     job.processed_files > (job.total_files ?? 0) ||
     job.processed_bytes > (job.total_bytes ?? 0) ||
     (job.total_files === null) !== (job.total_bytes === null) ||
@@ -136,6 +186,7 @@ export function checkedPackageJob(raw: unknown, scope: Scope) {
       throw new Error("集合的 Episode 数量超出格式限制。");
     for (const member of plan.members) {
       const a = member.annotation;
+      if (a) verifiedData.add(a.binding.data);
       if (
         (plan.modalities === "rgb" &&
           Object.keys(member.selected_depth_profiles).length > 0) ||
@@ -162,6 +213,7 @@ export function checkedPackageJob(raw: unknown, scope: Scope) {
     )
   )
     throw new Error("独立包归档布局不一致。");
+  verifiedJobs.set(job, { scopeKey: key });
   return job;
 }
 
@@ -181,6 +233,7 @@ export async function loadPackageCandidates(
       total: count,
       legacy_episode_count: count,
       next_offset: count.nullable(),
+      source_file_names: z.record(z.string(), z.string()).optional(),
     })
     .strict();
   const value = wire.parse(
@@ -232,7 +285,11 @@ export async function loadUploadBatches(scope: Scope, signal?: AbortSignal) {
 export async function loadUploadCandidates(scope: Scope, filter: PackageExportFilter,
   datasetIds: readonly string[], taskIds: readonly string[], signal?: AbortSignal, after?: string) {
   const page = z.object({
-    items: z.array(z.object({data: dataWire, batch_numbers: z.array(count.positive())})),
+    items: z.array(z.object({
+      data: dataWire,
+      batch_numbers: z.array(count.positive()),
+      source_file_name: z.string().nullish(),
+    })),
     total: count, next_after: z.string().nullable(),
   }).parse(await request({
     method: "GET", path: base(scope) + "/upload-candidates", scope, signal, cache: "no-store",
@@ -287,7 +344,7 @@ export async function loadPackageJob(
   if (
     job.job_id !== expected.job_id ||
     job.generation !== expected.generation ||
-    JSON.stringify(job.plan) !== JSON.stringify(pinned.plan)
+    planJsonOf(job) !== planJsonOf(pinned)
   )
     throw new Error("导出任务已变化，请刷新导出记录后重试。");
   return job;
@@ -307,7 +364,7 @@ export async function downloadEpisodeBundle(scope: Scope, members: PackageData[]
     async (lease, suggestedName) => {
       const partIds = new Array<string>(members.length);
       members.forEach(data => scopeData(data, scope));
-      if (new Set(members.map(d => JSON.stringify([d.identity.dataset_id, d.identity.episode_id]))).size !== members.length)
+      if (new Set(members.map(d => `${d.identity.dataset_id}\0${d.identity.episode_id}`)).size !== members.length)
         throw new Error("同一 Episode 只能选择一个数据版本。");
       let ready = 0;
       let reused = 0;
@@ -369,7 +426,7 @@ export async function downloadEpisodeBundle(scope: Scope, members: PackageData[]
       report(`正在合并 ${members.length} 条 Episode，已复用 ${reused} 条`);
       const path = base(scope) + "/bundle";
       const body = { part_ids: partIds, export_filter: filter, download_name: suggestedName };
-      if (destination !== "zip" || (mode !== "mcap" && transferWidth(partIds.length) === 1)) return { path, body };
+      if (destination !== "zip" || partIds.length === 1 || (mode !== "mcap" && transferWidth(partIds.length) === 1)) return { path, body };
       return { path, body, async writeLocal(sink: WritableStream<Uint8Array>) {
         const { writeSelectionBundle } = await import("./mcap-bundle");
         await writeSelectionBundle(partIds, (id, active) =>
@@ -391,7 +448,12 @@ export async function createPackageBatch(
   const limit = mode === "independent" ? 100 : MAX_EXPORT_ITEMS;
   if (mode !== "holobrain" && members.length > limit)
     throw new Error(`请选择 1–${limit} 条 Episode。`);
-  members.forEach((m) => scopeData(dataWire.parse(m.data), scope));
+  const byVersion = new Map<string, PackageSelection>();
+  for (const m of members) {
+    const parsed = ensureData(m.data);
+    scopeData(parsed, scope);
+    byVersion.set(parsed.data_version_id, { ...m, data: parsed });
+  }
   if (mode === "independent" && members.some((m) => m.annotation))
     throw new Error("带选定标注的批量交付请选择 LeRobot 集合。");
   const modalities = mode === "rgb" || mode === "hc_lerobot" ? "rgb" : "rgbd";
@@ -428,7 +490,7 @@ export async function createPackageBatch(
     }),
     scope,
   );
-  const byVersion = new Map(members.map((member) => [member.data.data_version_id, member]));
+
   if (
     job.plan.members.length !== members.length ||
     job.plan.members.some(({ data }) => {
@@ -473,7 +535,7 @@ export async function commandPackageJob(
   command: "cancel" | "retry",
   signal?: AbortSignal,
 ) {
-  checkedPackageJob(job, scope);
+  const pinned = checkedPackageJob(job, scope);
   const result = checkedPackageJob(
     await request({
       method: "POST",
@@ -487,7 +549,7 @@ export async function commandPackageJob(
   );
   if (
     result.job_id !== job.job_id ||
-    JSON.stringify(result.plan) !== JSON.stringify(job.plan) ||
+    planJsonOf(result) !== planJsonOf(pinned) ||
     result.generation !== job.generation + (command === "retry" ? 1 : 0) ||
     result.status !== (command === "retry" ? "PENDING" : "CANCELLED")
   )

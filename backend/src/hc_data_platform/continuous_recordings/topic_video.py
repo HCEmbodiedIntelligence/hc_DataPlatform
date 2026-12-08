@@ -1,6 +1,7 @@
 """Decode timestamped RGB and depth references in HC sensor-MCAP capture bundles."""
 
 import base64
+import hashlib
 import io
 import json
 from contextlib import ExitStack
@@ -82,7 +83,11 @@ def restore(root, destination, progress=lambda: None, *, normalized=False):
                 if frame.width * frame.height > 16 * 1024 * 1024:
                     raise ValueError("video dimensions exceed decode limit")
                 buffer = io.BytesIO()
-                image_encoding = "png"
+                payload_doc = {
+                    "width": frame.width,
+                    "height": frame.height,
+                    "header": binding.get("header"),
+                }
                 if kind == "depth":
                     source_type = (
                         binding.get("source_encoding", "").split(";", 1)[0].strip().lower()
@@ -98,18 +103,17 @@ def restore(root, destination, progress=lambda: None, *, normalized=False):
                         raise ValueError("unsupported depth video encoding or pixel layout")
                     image_encoding = "16UC1" if source_type == "16uc1" else "mono16"
                     pixels = frame.to_ndarray()
+                    Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
+                    raw_image = buffer.getvalue()
                 else:
                     pixels = frame.to_ndarray(format="rgb24")
-                Image.fromarray(pixels).save(buffer, format="PNG", compress_level=1)
-                payload = json.dumps(
-                    {
-                        "encoding": image_encoding,
-                        "width": frame.width,
-                        "height": frame.height,
-                        "header": binding.get("header"),
-                        "data_base64": base64.b64encode(buffer.getvalue()).decode(),
-                    }
-                ).encode()
+                    Image.fromarray(pixels).save(buffer, format="JPEG", quality=80)
+                    raw_image = buffer.getvalue()
+                    image_encoding = "jpeg"
+                    payload_doc["jpeg_sha256"] = hashlib.sha256(raw_image).hexdigest()
+                payload_doc["encoding"] = image_encoding
+                payload_doc["data_base64"] = base64.b64encode(raw_image).decode()
+                payload = json.dumps(payload_doc).encode()
                 encoding = "json"
                 counts[relative] += 1
             if channel.id not in channels:

@@ -33,29 +33,25 @@ const robotWireSchema = z
         observed_at: z.string().datetime({ offset: true }).nullable(),
         source: z.string().min(1).max(128).nullable(),
         reason_code: z.string().min(1).max(128).nullable(),
-      })
-      .strict(),
-  })
-  .strict();
+      }),
+  });
 const pageInfo = z
   .object({
     has_next_page: z.boolean(),
     has_previous_page: z.boolean(),
     start_cursor: z.string().nullable(),
     end_cursor: z.string().nullable(),
-  })
-  .strict();
+  });
 
 export const globalRobotSearchPageWireSchema = z
   .object({
     items: z.array(robotWireSchema),
     page_info: pageInfo,
     snapshot_at: z.string().datetime({ offset: true }),
-    scope: z.object({ organization_id: id }).strict(),
+    scope: z.object({ organization_id: id }),
     request_id: id,
     contract_version: z.string(),
-  })
-  .strict();
+  });
 
 export interface GlobalRobotSearchPage {
   readonly query: string;

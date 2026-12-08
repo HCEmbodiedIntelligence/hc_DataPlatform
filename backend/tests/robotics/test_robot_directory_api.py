@@ -87,6 +87,7 @@ def test_robot_assets_are_organization_scoped_without_project_or_region_headers(
     listing = client.get(root, headers={"Authorization": "Bearer test"})
     assert listing.status_code == 200
     assert [item["id"] for item in listing.json()["items"]] == [robot_id]
+    assert listing.json()["items"][0]["effective_model_binding"] is None
     assert listing.json()["scope"] == {"organization_id": ORGANIZATION_ID}
 
     bootstrap = client.get(f"{root}/{robot_id}/bootstrap", headers={"Authorization": "Bearer test"})
@@ -156,6 +157,12 @@ def test_organization_binding_replaces_the_project_binding_contract() -> None:
         headers={"Authorization": "Bearer test"},
     )
     assert [item["id"] for item in configured_listing.json()["items"]] == [robot_id]
+    listing_binding = configured_listing.json()["items"][0]["effective_model_binding"]
+    assert listing_binding is not None
+    assert listing_binding["id"] == bound.json()["binding_id"]
+    assert listing_binding["scope_type"] == "ROBOT_INSTANCE"
+    assert listing_binding["scope_id"] == robot_id
+    assert listing_binding["robot_model_version_id"] == "version-a" 
 
     history = client.get(
         f"{root}/model-bindings",

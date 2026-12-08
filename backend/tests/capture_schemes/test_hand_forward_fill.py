@@ -21,13 +21,13 @@ def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled
     cfg = config().model_dump(mode="json")
     cfg["numeric_sources"] = {}
     cfg["postprocessing_rules"] = {"version": 2, "rules": [{"kind": "forward_fill_hands", "enabled": enabled}]}
-    for side, axis in (("left", "L_ban"), ("right", "R_ban")):
+    for side in ("left", "right"):
         name = "action.hand." + side
         cfg["semantic_output"]["features"][name] = dict(
-            role="numeric", dtype="float64", shape=[1], names=[axis], units=["command"],
+            role="numeric", dtype="float64", shape=[1], names=[f"{side}_gripper"], units=["command"],
         )
         cfg["numeric_sources"][name] = dict(
-            topic=f"/action/{side}_hand/joint_states", fields=["position." + axis],
+            topic=f"/action/{side}_hand/joint_states", fields=["position.gripper"],
             message_type="sensor_msgs/msg/JointState",
         )
 
@@ -49,12 +49,12 @@ def test_hand_commands_keep_independent_history_and_provenance(tmp_path, enabled
         for i in range(19):
             for channel in (state, action):
                 sample(channel, i, list(JOINTS), [float(i)] * len(JOINTS))
-        sample(left, 4, ["L_ban"], [0.0])
+        sample(left, 4, ["gripper"], [0.0])
         if empty_message:
-            sample(left, 9, ["L_ban"], [])
-        sample(left, 16, ["L_ban"], [2.0])
-        sample(right, 0, ["R_ban"], [7.0])
-        sample(right, 17, ["R_ban"], [8.0])
+            sample(left, 9, ["gripper"], [])
+        sample(left, 16, ["gripper"], [2.0])
+        sample(right, 0, ["gripper"], [7.0])
+        sample(right, 17, ["gripper"], [8.0])
         writer.finish()
 
     replay_options = {}

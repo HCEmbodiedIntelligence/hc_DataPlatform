@@ -12,7 +12,7 @@ const autoQualityProblemSchema = z
     collection_task_id: z.string().nullish(),
     source_file_name: z.string().nullish(),
     discarded: z.boolean().optional(),
-    progress: z.enum(["OPEN", "IN_PROGRESS", "DISCARDED"]).optional(),
+    progress: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "DISCARDED"]).optional(),
     session_id: z.string().min(1).nullable(),
     source_import_id: z.string().min(1).nullish(),
     source_episode_index: z.number().int().nonnegative().nullish(),
@@ -30,16 +30,14 @@ const autoQualityProblemSchema = z
     topics: z.array(z.string().min(1)).min(1),
     report_sha256: z.string().regex(/^[0-9a-f]{64}$/u),
     updated_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 
 const autoQualityProblemListSchema = z
   .object({
     schema_version: z.literal("auto-quality-problem-list/v1"),
     items: z.array(autoQualityProblemSchema),
     total: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 export interface AutoQualityProblem {
   readonly id: string;
@@ -47,7 +45,7 @@ export interface AutoQualityProblem {
   readonly collectionTaskId?: string | null;
   readonly sourceFileName?: string | null;
   readonly discarded?: boolean;
-  readonly progress?: "OPEN" | "IN_PROGRESS" | "DISCARDED";
+  readonly progress?: "OPEN" | "IN_PROGRESS" | "RESOLVED" | "DISCARDED";
   readonly sessionId: string | null;
   readonly sourceImportId: string | null;
   readonly sourceEpisodeIndex: number | null;
@@ -69,12 +67,13 @@ export interface AutoQualityProblem {
 
 export function progressNotice(problem: AutoQualityProblem) {
   if (problem.progress === "IN_PROGRESS") return "处理中 · 可查看历史质检报告";
+  if (problem.progress === "RESOLVED") return "已处理完成";
   return "已丢弃 · 原始数据已保留";
 }
 
 export function useAutoQualityProblems(allowed = true) {
   const scope = useShellStore((state) => state.scope);
-  return useQuery({
+  return useQuery<{ readonly items: readonly AutoQualityProblem[]; readonly total: number }>({
     queryKey: [
       "quality-problems",
       scope?.organizationId,
@@ -83,8 +82,13 @@ export function useAutoQualityProblems(allowed = true) {
     ],
     enabled: allowed && Boolean(scope?.projectId && scope.regionCode),
     staleTime: 30_000,
-    refetchInterval: 60_000,
-    queryFn: async ({ signal }) => {
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      return query.state.data?.items.some((item) => item.progress === "IN_PROGRESS")
+        ? 30_000
+        : false;
+    },
+    queryFn: async ({ signal }): Promise<{ readonly items: readonly AutoQualityProblem[]; readonly total: number }> => {
       const path = `/projects/${encodeURIComponent(scope!.projectId!)}/regions/${encodeURIComponent(scope!.regionCode!)}/quality-problems`;
       const wire = parseWire(
         autoQualityProblemListSchema,

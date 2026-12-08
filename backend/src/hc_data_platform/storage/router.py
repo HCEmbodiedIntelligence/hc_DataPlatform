@@ -10,35 +10,21 @@ from hc_data_platform.security.http import VerifiedAuth
 from hc_data_platform.security.scope import ScopeGuard
 
 from .models import (
-    AbortMultipartUploadRequest,
-    ApproveLifecycleExecutionRequest,
-    CancelLifecycleExecutionRequest,
+    CacheCleanupPreview,
+    CacheCleanupRunResponse,
     CapacityHistory,
     CapacityInventoryPage,
     CapacityPortfolio,
     CapacitySnapshot,
     CreateLifecyclePolicy,
-    CreateLifecycleScheduleRequest,
+    DeletePersistentExportResponse,
     LifecycleAuditPage,
-    LifecycleDryRunRequest,
-    LifecycleExecution,
-    LifecycleExecutionLogPage,
-    LifecycleExecutionPage,
     LifecyclePolicy,
     LifecyclePolicyPage,
-    LifecycleSchedule,
-    LifecycleSchedulePage,
-    ManagedMultipartUpload,
-    ManagedStorageObject,
-    ManagedStorageObjectPage,
-    RestoreStorageObjectRequest,
-    RetryLifecycleExecutionRequest,
-    StartLifecycleExecutionRequest,
-    StorageObjectDownloadGrant,
-    TransitionStorageObjectRequest,
-    TrashStorageObjectRequest,
+    LifecyclePolicyState,
+    ObjectRole,
+    PersistentExportList,
     UpdateLifecyclePolicy,
-    UpdateLifecycleScheduleRequest,
 )
 from .service import StorageGovernanceService
 from .task_usage_models import ProjectTaskStorage, TaskStorageFilePage, UsageCategory
@@ -126,11 +112,11 @@ def list_task_storage_files(
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    group_id: str = Query(min_length=1, max_length=300),
+    group_id: str,
     category: UsageCategory | None = None,
-    search: str = Query(default="", max_length=200),
-    offset: int = Query(default=0, ge=0),
-    limit: Limit = 50,
+    search: str = "",
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> TaskStorageFilePage:
     _select_project_scope(auth, project_id)
     _read_headers(response)
@@ -146,6 +132,45 @@ def list_task_storage_files(
 
 
 @router.get(
+    "/persistent-exports",
+    response_model=PersistentExportList,
+    operation_id="listPersistentExports",
+)
+def list_persistent_exports(
+    project_id: str,
+    response: Response,
+    auth: VerifiedAuth,
+    service: ServiceDependency,
+) -> PersistentExportList:
+    _select_project_scope(auth, project_id)
+    _read_headers(response)
+    return service.list_persistent_exports(project_id=project_id, actor=auth)
+
+
+@router.delete(
+    "/persistent-exports",
+    response_model=DeletePersistentExportResponse,
+    operation_id="deletePersistentExport",
+)
+def delete_persistent_export(
+    project_id: str,
+    object_key: Annotated[str, Query(min_length=1, max_length=2048)],
+    request: Request,
+    response: Response,
+    auth: VerifiedAuth,
+    service: ServiceDependency,
+) -> DeletePersistentExportResponse:
+    _select_project_scope(auth, project_id)
+    _read_headers(response)
+    return service.delete_persistent_export(
+        project_id=project_id,
+        object_key=object_key,
+        actor=auth,
+        request_id=_request_id(request),
+    )
+
+
+@router.get(
     "/capacity",
     response_model=CapacitySnapshot,
     operation_id="getStorageCapacity",
@@ -155,15 +180,10 @@ def get_capacity_snapshot(
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    snapshot_id: str | None = Query(default=None, min_length=1, max_length=256),
 ) -> CapacitySnapshot:
     _select_project_scope(auth, project_id)
     _read_headers(response)
-    return service.capacity_snapshot(
-        project_id=project_id,
-        actor=auth,
-        snapshot_id=snapshot_id,
-    )
+    return service.capacity_snapshot(project_id=project_id, actor=auth)
 
 
 @router.get(
@@ -176,16 +196,16 @@ def get_capacity_history(
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    window_start: HistoryStart = None,
-    window_end: HistoryEnd = None,
+    from_at: HistoryStart = None,
+    to_at: HistoryEnd = None,
 ) -> CapacityHistory:
     _select_project_scope(auth, project_id)
     _read_headers(response)
     return service.capacity_history(
         project_id=project_id,
         actor=auth,
-        window_start=window_start,
-        window_end=window_end,
+        window_start=from_at,
+        window_end=to_at,
     )
 
 
@@ -196,17 +216,14 @@ def get_capacity_history(
 )
 def get_capacity_portfolio(
     project_id: str,
+    project_ids: Annotated[list[str], Query(min_length=1, max_length=100)],
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    project_ids: Annotated[list[str] | None, Query(alias="project_id")] = None,
 ) -> CapacityPortfolio:
     _select_project_scope(auth, project_id)
     _read_headers(response)
-    return service.capacity_portfolio(
-        project_ids=project_ids or [project_id],
-        actor=auth,
-    )
+    return service.capacity_portfolio(project_ids=project_ids, actor=auth)
 
 
 @router.get(
@@ -219,7 +236,7 @@ def list_capacity_inventory(
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    snapshot_id: str | None = Query(default=None, min_length=1, max_length=256),
+    snapshot_id: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
     cursor: Cursor = None,
     limit: Limit = 50,
 ) -> CapacityInventoryPage:
@@ -235,198 +252,6 @@ def list_capacity_inventory(
 
 
 @router.get(
-    "/objects",
-    response_model=ManagedStorageObjectPage,
-    operation_id="listManagedStorageObjects",
-)
-def list_managed_storage_objects(
-    project_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-    cursor: Cursor = None,
-    limit: Limit = 50,
-) -> ManagedStorageObjectPage:
-    _select_project_scope(auth, project_id)
-    _read_headers(response)
-    return service.list_managed_objects(
-        project_id=project_id,
-        actor=auth,
-        cursor=cursor,
-        limit=limit,
-    )
-
-
-@router.get(
-    "/objects/{object_id}",
-    response_model=ManagedStorageObject,
-    operation_id="getManagedStorageObject",
-)
-def get_managed_storage_object(
-    project_id: str,
-    object_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> ManagedStorageObject:
-    _select_project_scope(auth, project_id)
-    _read_headers(response)
-    value = service.get_managed_object(
-        project_id=project_id,
-        object_id=object_id,
-        actor=auth,
-    )
-    response.headers["ETag"] = value.etag
-    return value
-
-
-@router.post(
-    "/objects/{object_id}:download",
-    response_model=StorageObjectDownloadGrant,
-    operation_id="authorizeManagedStorageObjectDownload",
-)
-def authorize_managed_storage_object_download(
-    project_id: str,
-    object_id: str,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> StorageObjectDownloadGrant:
-    _select_project_scope(auth, project_id)
-    value = service.authorize_object_download(
-        project_id=project_id,
-        object_id=object_id,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=False)
-    return value
-
-
-@router.post(
-    "/objects/{object_id}:trash",
-    response_model=ManagedStorageObject,
-    operation_id="trashManagedStorageObject",
-)
-def trash_managed_storage_object(
-    project_id: str,
-    object_id: str,
-    command: TrashStorageObjectRequest,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> ManagedStorageObject:
-    _select_project_scope(auth, project_id)
-    value = service.trash_object(
-        project_id=project_id,
-        object_id=object_id,
-        command=command,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=value.etag, replayed=False)
-    return value
-
-
-@router.post(
-    "/objects/{object_id}:restore",
-    response_model=ManagedStorageObject,
-    operation_id="restoreManagedStorageObject",
-)
-def restore_managed_storage_object(
-    project_id: str,
-    object_id: str,
-    command: RestoreStorageObjectRequest,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> ManagedStorageObject:
-    _select_project_scope(auth, project_id)
-    value = service.restore_object(
-        project_id=project_id,
-        object_id=object_id,
-        command=command,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=value.etag, replayed=False)
-    return value
-
-
-@router.post(
-    "/objects/{object_id}:transition",
-    response_model=ManagedStorageObject,
-    operation_id="transitionManagedStorageObject",
-)
-def transition_managed_storage_object(
-    project_id: str,
-    object_id: str,
-    command: TransitionStorageObjectRequest,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> ManagedStorageObject:
-    _select_project_scope(auth, project_id)
-    value = service.transition_object(
-        project_id=project_id,
-        object_id=object_id,
-        command=command,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=value.etag, replayed=False)
-    return value
-
-
-@router.post(
-    "/multipart-uploads/{multipart_id}:abort",
-    response_model=ManagedMultipartUpload,
-    operation_id="abortManagedStorageMultipartUpload",
-)
-def abort_managed_storage_multipart_upload(
-    project_id: str,
-    multipart_id: str,
-    command: AbortMultipartUploadRequest,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> ManagedMultipartUpload:
-    _select_project_scope(auth, project_id)
-    value = service.abort_multipart(
-        project_id=project_id,
-        multipart_id=multipart_id,
-        reason=command.reason,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=value.etag, replayed=False)
-    return value
-
-
-@router.get(
     "/lifecycle-policies",
     response_model=LifecyclePolicyPage,
     operation_id="listLifecyclePolicies",
@@ -438,6 +263,9 @@ def list_lifecycle_policies(
     service: ServiceDependency,
     cursor: Cursor = None,
     limit: Limit = 50,
+    q: Annotated[str | None, Query(max_length=256)] = None,
+    state: Annotated[LifecyclePolicyState | None, Query()] = None,
+    object_role: Annotated[ObjectRole | None, Query()] = None,
 ) -> LifecyclePolicyPage:
     _select_project_scope(auth, project_id)
     _read_headers(response)
@@ -446,6 +274,9 @@ def list_lifecycle_policies(
         actor=auth,
         cursor=cursor,
         limit=limit,
+        q=q,
+        state=state,
+        object_role=object_role,
     )
 
 
@@ -613,212 +444,6 @@ def delete_lifecycle_policy(
 
 
 @router.get(
-    "/lifecycle-schedules",
-    response_model=LifecycleSchedulePage,
-    operation_id="listLifecycleSchedules",
-)
-def list_lifecycle_schedules(
-    project_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-    cursor: Cursor = None,
-    limit: Limit = 50,
-) -> LifecycleSchedulePage:
-    _select_project_scope(auth, project_id)
-    _read_headers(response)
-    return service.list_lifecycle_schedules(
-        project_id=project_id,
-        actor=auth,
-        cursor=cursor,
-        limit=limit,
-    )
-
-
-@router.post(
-    "/lifecycle-schedules",
-    response_model=LifecycleSchedule,
-    status_code=201,
-    operation_id="createLifecycleSchedule",
-)
-def create_lifecycle_schedule(
-    project_id: str,
-    command: CreateLifecycleScheduleRequest,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleSchedule:
-    _select_project_scope(auth, project_id)
-    outcome = service.create_lifecycle_schedule_command(
-        project_id=project_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    assert outcome.schedule is not None
-    _mutation_headers(
-        response,
-        etag=outcome.schedule.etag,
-        replayed=outcome.replayed,
-    )
-    return outcome.schedule
-
-
-@router.get(
-    "/lifecycle-schedules/{schedule_id}",
-    response_model=LifecycleSchedule,
-    operation_id="getLifecycleSchedule",
-)
-def get_lifecycle_schedule(
-    project_id: str,
-    schedule_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleSchedule:
-    _select_project_scope(auth, project_id)
-    _read_headers(response)
-    schedule = service.get_lifecycle_schedule(
-        project_id=project_id,
-        schedule_id=schedule_id,
-        actor=auth,
-    )
-    response.headers["ETag"] = schedule.etag
-    return schedule
-
-
-@router.put(
-    "/lifecycle-schedules/{schedule_id}",
-    response_model=LifecycleSchedule,
-    operation_id="updateLifecycleSchedule",
-)
-def update_lifecycle_schedule(
-    project_id: str,
-    schedule_id: str,
-    command: UpdateLifecycleScheduleRequest,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleSchedule:
-    _select_project_scope(auth, project_id)
-    outcome = service.update_lifecycle_schedule_command(
-        project_id=project_id,
-        schedule_id=schedule_id,
-        command=command,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    assert outcome.schedule is not None
-    _mutation_headers(
-        response,
-        etag=outcome.schedule.etag,
-        replayed=outcome.replayed,
-    )
-    return outcome.schedule
-
-
-@router.delete(
-    "/lifecycle-schedules/{schedule_id}",
-    status_code=204,
-    operation_id="deleteLifecycleSchedule",
-)
-def delete_lifecycle_schedule(
-    project_id: str,
-    schedule_id: str,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> None:
-    _select_project_scope(auth, project_id)
-    outcome = service.delete_lifecycle_schedule_command(
-        project_id=project_id,
-        schedule_id=schedule_id,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-
-
-@router.post(
-    "/lifecycle-schedules/{schedule_id}/enable",
-    response_model=LifecycleSchedule,
-    operation_id="enableLifecycleSchedule",
-)
-def enable_lifecycle_schedule(
-    project_id: str,
-    schedule_id: str,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleSchedule:
-    _select_project_scope(auth, project_id)
-    outcome = service.enable_lifecycle_schedule_command(
-        project_id=project_id,
-        schedule_id=schedule_id,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    assert outcome.schedule is not None
-    _mutation_headers(
-        response,
-        etag=outcome.schedule.etag,
-        replayed=outcome.replayed,
-    )
-    return outcome.schedule
-
-
-@router.post(
-    "/lifecycle-schedules/{schedule_id}/pause",
-    response_model=LifecycleSchedule,
-    operation_id="pauseLifecycleSchedule",
-)
-def pause_lifecycle_schedule(
-    project_id: str,
-    schedule_id: str,
-    request: Request,
-    response: Response,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleSchedule:
-    _select_project_scope(auth, project_id)
-    outcome = service.pause_lifecycle_schedule_command(
-        project_id=project_id,
-        schedule_id=schedule_id,
-        actor=auth,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    assert outcome.schedule is not None
-    _mutation_headers(
-        response,
-        etag=outcome.schedule.etag,
-        replayed=outcome.replayed,
-    )
-    return outcome.schedule
-
-
-@router.get(
     "/lifecycle-audit",
     response_model=LifecycleAuditPage,
     operation_id="listLifecycleAudit",
@@ -842,210 +467,37 @@ def list_lifecycle_audit(
 
 
 @router.get(
-    "/lifecycle-executions",
-    response_model=LifecycleExecutionPage,
-    operation_id="listLifecycleExecutions",
+    "/cache-cleanup/preview",
+    response_model=CacheCleanupPreview,
+    operation_id="previewStorageCacheCleanup",
 )
-def list_lifecycle_executions(
+def preview_cache_cleanup(
     project_id: str,
     response: Response,
     auth: VerifiedAuth,
     service: ServiceDependency,
-    cursor: Cursor = None,
-    limit: Limit = 50,
-) -> LifecycleExecutionPage:
+) -> CacheCleanupPreview:
     _select_project_scope(auth, project_id)
     _read_headers(response)
-    return service.list_lifecycle_executions(
-        project_id=project_id,
-        actor=auth,
-        cursor=cursor,
-        limit=limit,
-    )
+    return service.preview_cache_cleanup(project_id=project_id, actor=auth)
 
 
 @router.post(
-    "/lifecycle-executions:dry-run",
-    response_model=LifecycleExecution,
-    status_code=201,
-    operation_id="createLifecycleExecutionDryRun",
+    "/cache-cleanup:run",
+    response_model=CacheCleanupRunResponse,
+    operation_id="runStorageCacheCleanup",
 )
-def create_lifecycle_execution_dry_run(
+def run_cache_cleanup(
     project_id: str,
-    command: LifecycleDryRunRequest,
     request: Request,
     response: Response,
-    idempotency_key: IdempotencyKey,
     auth: VerifiedAuth,
     service: ServiceDependency,
-) -> LifecycleExecution:
-    _select_project_scope(auth, project_id)
-    outcome = service.create_lifecycle_dry_run_command(
-        project_id=project_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-    return outcome.execution
-
-
-@router.get(
-    "/lifecycle-executions/{execution_id}",
-    response_model=LifecycleExecution,
-    operation_id="getLifecycleExecution",
-)
-def get_lifecycle_execution(
-    project_id: str,
-    execution_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleExecution:
+) -> CacheCleanupRunResponse:
     _select_project_scope(auth, project_id)
     _read_headers(response)
-    return service.get_lifecycle_execution(
+    return service.run_cache_cleanup(
         project_id=project_id,
-        execution_id=execution_id,
         actor=auth,
-    )
-
-
-@router.get(
-    "/lifecycle-executions/{execution_id}/logs",
-    response_model=LifecycleExecutionLogPage,
-    operation_id="listLifecycleExecutionLogs",
-)
-def list_lifecycle_execution_logs(
-    project_id: str,
-    execution_id: str,
-    response: Response,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-    cursor: Cursor = None,
-    limit: Limit = 50,
-) -> LifecycleExecutionLogPage:
-    _select_project_scope(auth, project_id)
-    _read_headers(response)
-    return service.list_lifecycle_execution_logs(
-        project_id=project_id,
-        execution_id=execution_id,
-        actor=auth,
-        cursor=cursor,
-        limit=limit,
-    )
-
-
-@router.post(
-    "/lifecycle-executions/{execution_id}:approve",
-    response_model=LifecycleExecution,
-    operation_id="approveLifecycleExecution",
-)
-def approve_lifecycle_execution(
-    project_id: str,
-    execution_id: str,
-    command: ApproveLifecycleExecutionRequest,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleExecution:
-    _select_project_scope(auth, project_id)
-    outcome = service.approve_lifecycle_execution_command(
-        project_id=project_id,
-        execution_id=execution_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
         request_id=_request_id(request),
     )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-    return outcome.execution
-
-
-@router.post(
-    "/lifecycle-executions/{execution_id}:start",
-    response_model=LifecycleExecution,
-    status_code=202,
-    operation_id="startLifecycleExecution",
-)
-def start_lifecycle_execution(
-    project_id: str,
-    execution_id: str,
-    command: StartLifecycleExecutionRequest,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleExecution:
-    _select_project_scope(auth, project_id)
-    outcome = service.start_lifecycle_execution_command(
-        project_id=project_id,
-        execution_id=execution_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-    return outcome.execution
-
-
-@router.post(
-    "/lifecycle-executions/{execution_id}:cancel",
-    response_model=LifecycleExecution,
-    operation_id="cancelLifecycleExecution",
-)
-def cancel_lifecycle_execution(
-    project_id: str,
-    execution_id: str,
-    command: CancelLifecycleExecutionRequest,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleExecution:
-    _select_project_scope(auth, project_id)
-    outcome = service.cancel_lifecycle_execution_command(
-        project_id=project_id,
-        execution_id=execution_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-    return outcome.execution
-
-
-@router.post(
-    "/lifecycle-executions/{execution_id}:retry",
-    response_model=LifecycleExecution,
-    status_code=202,
-    operation_id="retryLifecycleExecution",
-)
-def retry_lifecycle_execution(
-    project_id: str,
-    execution_id: str,
-    command: RetryLifecycleExecutionRequest,
-    request: Request,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-    auth: VerifiedAuth,
-    service: ServiceDependency,
-) -> LifecycleExecution:
-    _select_project_scope(auth, project_id)
-    outcome = service.retry_lifecycle_execution_command(
-        project_id=project_id,
-        execution_id=execution_id,
-        command=command,
-        actor=auth,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _mutation_headers(response, etag=None, replayed=outcome.replayed)
-    return outcome.execution

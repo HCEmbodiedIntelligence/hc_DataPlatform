@@ -423,6 +423,92 @@ class LocalCacheBucket:
                     continue
         return removed
 
+    def sweep_orphans(self, *, grace_seconds: float = 3600.0) -> dict[str, int]:
+        """Remove stale staging directories and unreferenced OSS overflow payloads."""
+        now = self.clock()
+        cutoff = now - grace_seconds
+        stats = {
+            "orphan_uploads": 0,
+            "orphan_work_dirs": 0,
+            "orphan_overflow_files": 0,
+            "orphan_overflow_bytes": 0,
+        }
+        uploads_dir = self.root / ".uploads"
+        if uploads_dir.is_dir():
+            for entry in list(uploads_dir.iterdir()):
+                if not entry.is_dir():
+                    continue
+                try:
+                    owner = entry / "owner.json"
+                    ref = owner if owner.exists() else entry
+                    if ref.stat().st_mtime >= cutoff:
+                        continue
+                    self._remove_upload(entry)
+                    stats["orphan_uploads"] += 1
+                except (FileNotFoundError, OSError):
+                    continue
+        work_dir = self.root / ".work"
+        if work_dir.is_dir():
+            for entry in list(work_dir.iterdir()):
+                try:
+                    if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                        continue
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink(missing_ok=True)
+                    stats["orphan_work_dirs"] += 1
+                except (FileNotFoundError, OSError):
+                    continue
+        if self.overflow.root is None or not self.overflow.root.is_dir():
+            return stats
+        self.overflow.check_mount()
+        referenced: set[Path] = set()
+        for kind in CACHE_KINDS:
+            kind_dir = self.root / kind
+            if not kind_dir.is_dir():
+                continue
+            for payload in kind_dir.glob("*/payload"):
+                try:
+                    target = self.overflow.target(payload)
+                    if target is not None:
+                        referenced.add(target)
+                except (OSError, ValueError):
+                    continue
+        if uploads_dir.is_dir():
+            for entry in uploads_dir.iterdir():
+                if not entry.is_dir():
+                    continue
+                for part in entry.iterdir():
+                    if part.name.isdigit():
+                        try:
+                            target = self.overflow.target(part)
+                            if target is not None:
+                                referenced.add(target)
+                        except (OSError, ValueError):
+                            continue
+        for bucket_dir in self.overflow.root.iterdir():
+            if not bucket_dir.is_dir() or bucket_dir.name == ".recovery-index-v1":
+                continue
+            if not re.fullmatch("[0-9a-f]{2}", bucket_dir.name):
+                continue
+            for candidate in list(bucket_dir.iterdir()):
+                if not re.fullmatch("[0-9a-f]{32}", candidate.name):
+                    continue
+                if candidate in referenced:
+                    continue
+                try:
+                    st = candidate.stat(follow_symlinks=False)
+                    if st.st_mtime >= cutoff:
+                        continue
+                    size = st.st_size
+                    candidate.unlink(missing_ok=True)
+                    stats["orphan_overflow_files"] += 1
+                    stats["orphan_overflow_bytes"] += size
+                except FileNotFoundError:
+                    continue
+        return stats
+
 
 class CacheRoutingBucket:
     def __init__(self, remote, cache, *, local_processing=False, remote_only=False):
@@ -590,6 +676,14 @@ def local_cache_for(storage):
     return local_payload_cache_for(storage) or getattr(
         getattr(storage, "_client", None), "lifecycle_cache", None
     )
+
+
+def cleanup_cache_for(storage):
+    """Return backing LocalCacheBucket for lifecycle cleanup even when remote_only=True."""
+    bucket = getattr(storage, "_bucket", None)
+    if isinstance(bucket, CacheRoutingBucket):
+        return bucket.cache
+    return local_cache_for(storage)
 
 
 def remote_inventory_client(client):

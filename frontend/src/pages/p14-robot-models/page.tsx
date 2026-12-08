@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleDot,
   File as FileIcon,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -256,13 +257,36 @@ export function Component() {
             { key: "models", label: "模型资产" },
           ],
           actions: (
-            <Button
-              type="primary"
-              disabled={!canManageModels}
-              onClick={() => beginImport(null, null)}
-            >
-              导入模型
-            </Button>
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button
+                icon={<RefreshCw aria-hidden="true" size={16} />}
+                loading={
+                  Boolean(models.isFetching) ||
+                  (Boolean(selectedVersionId) &&
+                    (Boolean(currentVersion.isFetching) ||
+                      Boolean(currentAssets.isFetching) ||
+                      Boolean(currentMappings.isFetching)))
+                }
+                disabled={!organizationId}
+                onClick={() => {
+                  void models.refetch?.();
+                  if (selectedVersionId) {
+                    void currentVersion.refetch?.();
+                    void currentAssets.refetch?.();
+                    void currentMappings.refetch?.();
+                  }
+                }}
+              >
+                刷新
+              </Button>
+              <Button
+                type="primary"
+                disabled={!canManageModels}
+                onClick={() => beginImport(null, null)}
+              >
+                导入模型
+              </Button>
+            </div>
           ),
         }}
         summary={

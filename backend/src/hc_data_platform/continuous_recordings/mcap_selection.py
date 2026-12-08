@@ -22,7 +22,7 @@ ALIASES = {
         "/observation/cameras/head/" + target: ("/io_teleop/camera_head/" + source,)
         for target, source in (
             ("color/compressed", "color"), ("depth/compressed", "depth"),
-            ("calibration", "calibration"), ("extrinsics", "extrinsics"),
+            ("camera_info", "camera_info"), ("extrinsics", "extrinsics"),
         )
     },
 }
@@ -41,6 +41,8 @@ def selected_topics(cfg):
 
 def empty_hand_position(value, field):
     """An absent scalar hand position is recoverable; malformed joint layouts are not."""
+    from .joint_normalization import HAND_GRIPPER_FIELDS, resolve_hand_gripper_field
+
     kind, sep, axis = field.partition(".")
     if kind != "position" or not sep or not axis or axis.isdigit():
         return False
@@ -51,6 +53,14 @@ def empty_hand_position(value, field):
         for key in ("position", "velocity", "effort")
     ):
         return False
+    if axis in HAND_GRIPPER_FIELDS:
+        resolved = resolve_hand_gripper_field(names, preferred=axis)
+        if not positions:
+            return not names or resolved is not None
+        if resolved is None:
+            return False
+        sample = positions[names.index(resolved)]
+        return sample is None or isinstance(sample, float) and math.isnan(sample)
     if not positions:
         return not names or axis in names
     if axis not in names:
@@ -86,6 +96,20 @@ def joint_values(value, selected, required, *, topic, stamp, nan_as_missing=(), 
 
 def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=None, source_inventory=None, source_sha256=None, legacy_tail=False, preserve_depth_profiles=False, record_replay=False):
     """Validate the full container, decode only selected fields, preserve all three clocks."""
+    from .joint_normalization import (
+        HANDS,
+        HAND_BIN_FIELD,
+        HAND_FINGER_JOINTS,
+        HAND_GRIPPER_FIELDS,
+        HAND_SOURCE_FIELD,
+        JOINTS,
+        X1_AUX_TOPICS,
+        X1_CAMERAS,
+        capture_time,
+        normalize,
+        reference,
+        resolve_hand_gripper_field,
+    )
     from .mcap_contracts import HAND_COMMAND_FEATURES
     if metadata_output is None:
         metadata_output = json.dumps(cfg.semantic_output)
@@ -105,6 +129,12 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
             if found[0] in sources:
                 raise ValueError(f"MCAP_AMBIGUOUS_SOURCE: {found[0]}")
             sources[found[0]] = topic
+    algo = (cfg.semantic_output or {}).get("algorithm")
+    if cfg.normalization or algo in {"capture-structure/v2", "capture-structure/v3"}:
+        extra_x1 = (*X1_AUX_TOPICS, *(t for cam in ("left_wrist", "right_wrist") for t in X1_CAMERAS[cam].values()))
+        for topic in extra_x1:
+            if topic not in sources and topic not in sources.values() and inventory.get(topic, {}).get("message_count", 0):
+                sources[topic] = topic
     counts, layouts = Counter(), {}
     decoder = McapRos2DecoderProbe()
     encoders, schemas, channels = {}, {}, {}
@@ -123,15 +153,19 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
     ordered_for_tail = True
     synthesize_action = False
     if cfg.normalization or edits:
-        from .joint_normalization import JOINTS, capture_time, normalize, reference
-
         required_topics = selected_topics(cfg) if cfg.normalization else {cfg.state_topic, cfg.action_topic}
         absent = required_topics - set(sources.values())
-        if record_replay:
-            optional = {c.topic for c in cfg.cameras if not c.required}
+        cam_required = {c.camera_id: c.required for c in cfg.cameras}
+        optional = {c.topic for c in cfg.cameras if not c.required}
+        optional.update(
+            topic for key, topic in cfg.metadata_sources.items()
+            if key.startswith(("left_wrist.", "right_wrist.")) and not cam_required.get(key.split(".", 1)[0], False)
+        )
+        optional.update(X1_AUX_TOPICS)
+        if record_replay or cfg.semantic_output:
             optional.update(m.topic for key, m in cfg.numeric_sources.items()
-                            if not cfg.semantic_output["features"][key].get("required", True))
-            absent -= optional - {cfg.primary_camera, cfg.state_topic, cfg.action_topic}
+                            if not (cfg.semantic_output or {}).get("features", {}).get(key, {}).get("required", True))
+        absent -= optional - {cfg.primary_camera, cfg.state_topic, cfg.action_topic}
         if (
             cfg.action_topic in absent
             and cfg.postprocessing_rules
@@ -217,12 +251,25 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
                     and all(len(m.fields) == 1 and empty_hand_position(value, m.fields[0])
                             for m in numeric.values())
                 )
+                if not empty_hand and topic in HANDS and any(n in HAND_GRIPPER_FIELDS for n in names):
+                    raw_names = list(get_field(value, "name", []))
+                    preferred = next((n for n in names if n in HAND_GRIPPER_FIELDS), HAND_BIN_FIELD)
+                    if resolve_hand_gripper_field(raw_names, preferred=preferred) is not None:
+                        non_hand = [n for n in names if n not in HAND_GRIPPER_FIELDS]
+                        canonical_fingers = [j for j in HAND_FINGER_JOINTS.get(topic, ()) if j in raw_names]
+                        present_grippers = [n for n in raw_names if n in HAND_GRIPPER_FIELDS]
+                        names = list(dict.fromkeys([*non_hand, *canonical_fingers, *present_grippers]))
+                        required = (required - set(HAND_GRIPPER_FIELDS)) | set(canonical_fingers) | set(present_grippers)
                 if empty_hand:
                     selected = {}
                 elif not cfg.normalization and not (edits and roles):
                     selected = joint_values(value, names, required, topic=topic, stamp=message.log_time)
                 elif numeric and not (edits and roles):
-                    mapped = [field.split(".")[1] for mapping in numeric.values() for field in mapping.fields]
+                    mapped = (
+                        names
+                        if topic in HANDS
+                        else [field.split(".")[1] for mapping in numeric.values() for field in mapping.fields]
+                    )
                     joint_values(value, mapped, mapped, topic=topic, stamp=message.log_time)
                 if edits and roles:
                     from .joint_edits import edit_joints

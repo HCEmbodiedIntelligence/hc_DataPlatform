@@ -34,8 +34,7 @@ const asyncJobWireSchema = z
     created_at: z.iso.datetime({ offset: true }),
     updated_at: z.iso.datetime({ offset: true }),
     resource_version: z.string().regex(/^\d+$/u),
-  })
-  .strict();
+  });
 
 const asyncJobResponseSchema = z.union([
   asyncJobWireSchema,

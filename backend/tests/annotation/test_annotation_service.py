@@ -601,3 +601,55 @@ def test_episode_outcome_idempotency_conflict_and_clear():
         client_mutation_id="clear-outcome",
     )
     assert cleared.episode_outcome == EpisodeOutcome.UNMARKED
+
+
+def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
+    from hc_data_platform.annotation.model_episodes import _EPISODES
+    from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
+    from hc_data_platform.annotation.queue_sql import QUEUE_TASKS
+
+    assert "matched_tasks AS" in QUEUE_TASKS
+    assert "latest_versions AS" in QUEUE_TASKS
+    assert "matched_task_processing AS" in QUEUE_TASKS
+    assert "matched_recording_keys AS" in QUEUE_TASKS
+    assert "SELECT v.version_id" not in QUEUE_TASKS
+    assert "p.annotation_task_id IN (SELECT task_id FROM matched_tasks)" in QUEUE_TASKS
+    assert "{columns}" not in _EPISODES and "{predicate}" not in _EPISODES
+
+    captured: list[tuple[str, tuple[object, ...]]] = []
+
+    class FakeCursor:
+        description = []
+
+        def execute(self, query, params=()):
+            captured.append((query, tuple(params)))
+
+        def fetchall(self):
+            return []
+
+        def close(self):
+            pass
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            pass
+
+    repo = PostgresAnnotationRepository(FakeConn)
+    rows = repo.list_task_rows(
+        "project-a",
+        AnnotationStatus.DRAFT,
+        assignee_id="alice",
+        collection_task_id="ct-9",
+        limit=25,
+        offset=50,
+    )
+    assert rows == ()
+    assert len(captured) == 1
+    sql, params = captured[0]
+    assert "a.assignee_id = %s" in sql
+    assert "WHERE q.collection_task_id = %s" in sql
+    assert "LIMIT %s OFFSET %s" in sql
+    assert params == ("project-a", "DRAFT", "DRAFT", "alice", "alice", "ct-9", 25, 50)

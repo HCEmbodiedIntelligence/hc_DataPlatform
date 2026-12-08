@@ -34,6 +34,8 @@ class CollectionTaskRepositoryPort(Protocol):
         status: CollectionTaskStatus | None,
         limit: int,
         after: tuple[datetime, str] | None,
+        q: str | None = None,
+        notes: str | None = None,
     ) -> tuple[tuple[CollectionTaskRecord, ...], bool]: ...
 
     def get(
@@ -91,6 +93,14 @@ class CollectionTaskRepositoryPort(Protocol):
         collection_task_id: str,
         region_code: str,
     ) -> ProgressFacts: ...
+
+    def batch_progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_ids: tuple[str, ...],
+        region_code: str,
+    ) -> dict[str, tuple[CollectionTaskRecord, ProgressFacts]]: ...
 
     def packages(
         self,

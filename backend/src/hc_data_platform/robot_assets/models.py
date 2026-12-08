@@ -5,7 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 from hc_data_platform.core.pagination import PageInfo
-from hc_data_platform.robotics.models import RobotBootstrap, RobotRecord
+from hc_data_platform.robotics.models import EffectiveModelBinding, RobotBootstrap, RobotRecord
 
 
 class OrganizationRobotScope(BaseModel):
@@ -14,10 +14,14 @@ class OrganizationRobotScope(BaseModel):
     organization_id: str = Field(min_length=1, max_length=128)
 
 
+class OrganizationRobotListItem(RobotRecord):
+    effective_model_binding: EffectiveModelBinding | None = None
+
+
 class OrganizationRobotPage(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    items: tuple[RobotRecord, ...]
+    items: tuple[OrganizationRobotListItem, ...]
     page_info: PageInfo
     snapshot_at: datetime
     scope: OrganizationRobotScope

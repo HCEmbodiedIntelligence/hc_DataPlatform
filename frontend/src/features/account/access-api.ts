@@ -54,8 +54,7 @@ const organizationSchema: z.ZodType<AccountOrganizationMembership> = z
     organization_id: z.string().min(1).max(256),
     organization_name: z.string().min(1).max(256),
     member_status: z.literal("ACTIVE"),
-  })
-  .strict();
+  });
 const projectSchema: z.ZodType<AccountProjectMembership> = z
   .object({
     organization_id: z.string().min(1).max(256),
@@ -63,8 +62,7 @@ const projectSchema: z.ZodType<AccountProjectMembership> = z
     project_id: z.string().min(1).max(256),
     project_name: z.string().min(1).max(256),
     member_status: z.literal("ACTIVE"),
-  })
-  .strict();
+  });
 const accessRequestSchema: z.ZodType<AccountAccessRequest> = z
   .object({
     request_id: z.string().min(1),
@@ -80,16 +78,14 @@ const accessRequestSchema: z.ZodType<AccountAccessRequest> = z
     created_at: instant,
     updated_at: instant,
     revision: z.number().int().positive().optional(),
-  })
-  .strict();
+  });
 const overviewSchema: z.ZodType<AccountAccessOverview> = z
   .object({
     organizations: z.array(organizationSchema),
     projects: z.array(projectSchema),
     requests: z.array(accessRequestSchema),
     pending_request_count: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 function requestMismatch(message: string): Error {
   return createDomainError({

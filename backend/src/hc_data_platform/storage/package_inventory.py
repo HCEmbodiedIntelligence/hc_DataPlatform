@@ -13,7 +13,8 @@ def package_inventory_rows(cursor: Any, project_id: str) -> None:
         """
         WITH selected_project AS (SELECT %s::text AS project_id),
         retired AS (
-            SELECT q.* FROM episode_store.qc_retired_versions q JOIN selected_project USING (project_id)
+            SELECT q.* FROM episode_store.qc_retired_versions q
+            JOIN selected_project USING (project_id)
         ),
         packages AS (
             SELECT v.*,
@@ -49,6 +50,24 @@ def package_inventory_rows(cursor: Any, project_id: str) -> None:
                NOT EXISTS (SELECT 1 FROM ingest.recording_cache_retirements c
                    WHERE (c.organization_id,c.project_id,c.region_code,c.object_key)
                        = (a.organization_id,a.project_id,a.region_code,a.object_key))
+               AND NOT (
+                   a.multipart_upload_id = 'platform-derived'
+                   AND EXISTS (
+                       SELECT 1 FROM ingest.continuous_recordings cr
+                       WHERE (
+                           cr.organization_id,
+                           cr.project_id,
+                           cr.region_code,
+                           cr.recording_upload_id
+                       ) = (
+                           a.organization_id,
+                           a.project_id,
+                           a.region_code,
+                           a.upload_id
+                       )
+                         AND cr.status = 'QC_FAILED'
+                   )
+               )
         FROM ingest.recording_upload_assets a JOIN selected_project USING (project_id)
         WHERE a.status = 'COMMITTED' AND NOT starts_with(a.object_key, 'oss://')
           AND NOT EXISTS (
@@ -67,9 +86,26 @@ def package_inventory_rows(cursor: Any, project_id: str) -> None:
                NULL::bigint, category, 'REBUILDABLE_DERIVATIVE', committed_at, true, 75, true
         FROM packages
         UNION ALL
+        SELECT 'retired-episode:' || v.data_version_id,
+               rtrim(v.receipt_document->'data'->>'package_prefix', '/') || '/',
+               NULL::bigint, 'ISSUE_DATA', 'REBUILDABLE_DERIVATIVE', v.committed_at, true, 70, false
+        FROM episode_store.versions v
+        JOIN retired r USING (organization_id, project_id, region_code, data_version_id)
+        WHERE v.status = 'COMMITTED'
+          AND v.receipt_document->'data'->>'package_prefix' IS NOT NULL
+        UNION ALL
+        SELECT 'retired-episode-preview:' || m.data_version_id
+               || ':' || m.feature || ':' || m.profile_id,
+               m.receipt->>'object_key', (m.receipt->'file'->>'size')::bigint,
+               'ISSUE_DATA', 'REBUILDABLE_DERIVATIVE', m.updated_at, false, 69, false
+        FROM episode_store.media_previews m
+        JOIN retired r USING (organization_id, project_id, region_code, data_version_id)
+        WHERE m.status = 'READY'
+          AND m.receipt->>'object_key' IS NOT NULL
+        UNION ALL
         SELECT 'episode-preview:' || m.data_version_id || ':' || feature || ':' || profile_id,
                receipt->>'object_key', (receipt->'file'->>'size')::bigint,
-               p.category, 'REBUILDABLE_DERIVATIVE', updated_at, false, 74, true
+               p.category, 'REBUILDABLE_DERIVATIVE', updated_at, false, 74, false
         FROM episode_store.media_previews m JOIN packages p
           USING (organization_id, project_id, region_code, data_version_id)
         WHERE m.status = 'READY'
@@ -96,12 +132,13 @@ def package_inventory_rows(cursor: Any, project_id: str) -> None:
                      AND member->'annotation' <> 'null'::jsonb
                ) THEN 'ANNOTATION_COMPLETE'
                     ELSE 'PENDING_ANNOTATION' END,
-               'REBUILDABLE_DERIVATIVE', updated_at, false, 80, true
+               'REBUILDABLE_DERIVATIVE', updated_at, false, 80, false
         FROM episode_store.delivery_jobs j JOIN selected_project USING (project_id)
         WHERE status = 'READY' AND NOT EXISTS (
             SELECT FROM jsonb_array_elements(j.plan->'members') member
             JOIN retired r ON r.data_version_id=member->'data'->>'data_version_id'
-            WHERE (r.organization_id,r.project_id,r.region_code)=(j.organization_id,j.project_id,j.region_code)
+            WHERE (r.organization_id,r.project_id,r.region_code)
+                  = (j.organization_id,j.project_id,j.region_code)
         )
         UNION ALL
         SELECT 'annotation-delivery:' || job_id, artifact_key, size_bytes,

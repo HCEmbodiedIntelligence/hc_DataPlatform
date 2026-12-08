@@ -536,3 +536,49 @@ describe("AssetCapacityBoard", () => {
     );
   });
 });
+
+
+  it("displays source_file_name in TaskIssueDrawer table and details when available", async () => {
+    vi.spyOn(auth, "useCapabilities").mockReturnValue({ has: () => false, loading: false, failed: false });
+    const issues = [
+      {
+        task_id: "task-1",
+        rollout_id: "roll-1",
+        data_package_id: "mcap-package-daf30044b5aef8409d60defcb60782cc946e3402",
+        source_file_name: "teleop_20261203_161715/raw.mcap",
+        recording_id: "rec-1",
+        category: "QUALITY" as const,
+        stage: "AUTOMATIC_VALIDATION" as const,
+        label: "质检拒绝",
+        description: "中间帧缺动作",
+        reason_code: "MCAP_INTERIOR_ACTION_MISSING",
+        findings: [],
+        lance_ready: false,
+      },
+      {
+        task_id: "task-1",
+        rollout_id: "roll-2",
+        data_package_id: "mcap-package-fallback",
+        source_episode_index: 3,
+        category: "QUALITY" as const,
+        stage: "AUTOMATIC_VALIDATION" as const,
+        label: "质检拒绝",
+        description: "中间帧缺动作",
+        reason_code: "MCAP_INTERIOR_ACTION_MISSING",
+        findings: [],
+        lance_ready: false,
+      },
+    ];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <TaskIssueDrawer issues={issues} tasks={[]} title="自动校验 · 质检问题" onClose={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("teleop_20261203_161715/raw.mcap")).toBeVisible();
+    expect(screen.getByText("Episode 3")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "查看 teleop_20261203_161715/raw.mcap 详情" }));
+    expect(await screen.findByText("数据包 ID")).toBeVisible();
+    expect(screen.getByText("mcap-package-daf30044b5aef8409d60defcb60782cc946e3402")).toBeVisible();
+  });

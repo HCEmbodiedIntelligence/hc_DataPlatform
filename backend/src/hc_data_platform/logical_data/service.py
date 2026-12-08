@@ -1,5 +1,7 @@
 """Snapshot authorization and pagination, with explicitly registered physical readers."""
 
+import inspect
+
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
 
@@ -10,15 +12,22 @@ class LogicalDataService:
     def __init__(self, revisions, adapters, *, scenes=None):
         self.revisions, self.adapters = revisions, adapters
         self.scenes = scenes
+        episode_revision = getattr(revisions, "episode_revision", None)
+        self._revision_supports_audit = (
+            callable(episode_revision)
+            and "audit" in inspect.signature(episode_revision).parameters
+        )
 
-    def _resolve(self, selection, auth, snapshot_token):
+    def _resolve(self, selection, auth, snapshot_token, *, audit: bool = True):
         # Public product read enforces scope, current permission, frozen version
         # membership, snapshot token and the existing per-read audit policy.
+        extra = {"audit": audit} if self._revision_supports_audit else {}
         revision = self.revisions.episode_revision(
             **selection.model_dump(),
             auth=auth,
             snapshot_token=snapshot_token,
             request_id=current_request_context().request_id,
+            **extra,
         ).data
         return revision, self.describe_revision(selection, revision)
 
@@ -54,7 +63,7 @@ class LogicalDataService:
         return self._resolve(selection, auth, snapshot_token)[1]
 
     def _stream(self, selection, stream_id, *, auth, snapshot_token, snapshot_id):
-        revision, view = self._resolve(selection, auth, snapshot_token)
+        revision, view = self._resolve(selection, auth, snapshot_token, audit=False)
         if view.snapshot_id != snapshot_id:
             raise problem(
                 status=409,
@@ -114,7 +123,7 @@ class LogicalDataService:
             )
 
     def _scene(self, selection, *, auth, snapshot_token, snapshot_id):
-        revision, snapshot = self._resolve(selection, auth, snapshot_token)
+        revision, snapshot = self._resolve(selection, auth, snapshot_token, audit=False)
         if snapshot.snapshot_id != snapshot_id:
             raise problem(
                 status=409,

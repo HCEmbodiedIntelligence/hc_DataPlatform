@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "../../shared/api/http-client";
-import type { paths } from "../../shared/api/generated/platform";
 import { parseWire } from "../../shared/api/validate";
-import { useShellStore } from "../../shared/scope/shell-store";
 import {
   capacityInventoryFactWireSchema,
   capacityHistoryWireSchema,
@@ -16,8 +11,6 @@ import {
   getCapacityHistory,
   getCapacityPortfolio,
   getCapacitySnapshot,
-  getManagedStorageObjects,
-  useTrashStorageObject,
   type CapacityHistory,
   type CapacitySnapshot,
 } from "./capacity-api";
@@ -30,14 +23,6 @@ const scope = {
   projectId: "project-a",
   regionCode: "cn-test",
 } as const;
-
-type LifecycleDryRunPath = Extract<
-  keyof paths,
-  "/api/v1/projects/{project_id}/storage/lifecycle-executions:dry-run"
->;
-const runtimeContractHasLifecycleDryRun: LifecycleDryRunPath extends never
-  ? false
-  : true = true;
 
 const validSnapshot: CapacitySnapshot = {
   snapshot_id: "snapshot-1",
@@ -120,46 +105,10 @@ const validPortfolio = {
   ],
 } as const;
 
-const validObject = {
-  object_id: "object-1",
-  project_id: "project-a",
-  display_key: "raw/2026-08/robot-run.bin",
-  physical_bytes: "128",
-  checksum_sha256: "a".repeat(64),
-  business_category: "RAW",
-  object_role: "RAW",
-  storage_tier: "HOT",
-  status: "ACTIVE",
-  active_reference_count: 0,
-  retention_until: null,
-  legal_hold: false,
-  governance_hold: false,
-  rebuild_source_id: null,
-  recoverable_until: null,
-  version: 1,
-  etag: '"object-1:1"',
-  allowed_actions: ["DOWNLOAD", "TRASH", "TRANSITION_TO_COLD"],
-  created_at: "2026-08-17T02:30:00Z",
-  updated_at: "2026-08-17T02:30:00Z",
-} as const;
-
-function createQueryWrapper() {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  return function QueryWrapper({ children }: { readonly children: ReactNode }) {
-    return createElement(QueryClientProvider, { client }, children);
-  };
-}
-
 describe("formal storage capacity wire contract", () => {
   beforeEach(() => requestMock.mockReset());
 
-  it("contains the real lifecycle dry-run path and accepts exact dual-metric reconciliation", () => {
-    expect(runtimeContractHasLifecycleDryRun).toBe(true);
+  it("accepts exact dual-metric reconciliation", () => {
     expect(
       parseWire(capacitySnapshotWireSchema, validSnapshot, {
         endpoint: "test",
@@ -286,55 +235,5 @@ describe("formal storage capacity wire contract", () => {
         { endpoint: "test" },
       ),
     ).toThrow("服务端响应与当前合同不匹配");
-  });
-
-  it("rejects managed storage objects that escape the current project", async () => {
-    requestMock.mockResolvedValue({
-      project_id: "project-a",
-      items: [{ ...validObject, project_id: "project-b" }],
-      page_info: {
-        has_next_page: false,
-        has_previous_page: false,
-        start_cursor: null,
-        end_cursor: null,
-      },
-    });
-
-    await expect(
-      getManagedStorageObjects(scope, undefined, 25),
-    ).rejects.toMatchObject({ code: "CONTRACT_MISMATCH" });
-  });
-
-  it("binds a recoverable trash mutation to object, ETag, and idempotency", async () => {
-    useShellStore.setState({ scope });
-    requestMock.mockResolvedValue({
-      ...validObject,
-      status: "TRASHED",
-      recoverable_until: "2026-09-17T02:30:00Z",
-      version: 2,
-      etag: '"object-1:2"',
-      allowed_actions: ["RESTORE"],
-    });
-    const { result } = renderHook(() => useTrashStorageObject(), {
-      wrapper: createQueryWrapper(),
-    });
-
-    await act(async () => {
-      await result.current.mutateAsync({
-        objectId: "object-1",
-        etag: '"object-1:1"',
-        idempotencyKey: "trash-object-1",
-        reason: "清理已确认不再使用的对象",
-      });
-    });
-
-    expect(requestMock).toHaveBeenCalledWith({
-      method: "POST",
-      path: "/projects/project-a/storage/objects/object-1:trash",
-      scope,
-      body: { reason: "清理已确认不再使用的对象" },
-      ifMatch: '"object-1:1"',
-      idempotencyKey: "trash-object-1",
-    });
   });
 });

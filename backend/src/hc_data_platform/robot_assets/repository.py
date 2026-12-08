@@ -20,7 +20,7 @@ from hc_data_platform.robotics.models import (
 )
 
 from .deletion import RobotDeletionCheck, deletion_blockers, pending_cleanup, read_deletion_check
-from .models import OrganizationRobotModelBinding
+from .models import OrganizationRobotListItem, OrganizationRobotModelBinding
 
 
 class OrganizationRobotAssetRepository(Protocol):
@@ -39,7 +39,7 @@ class OrganizationRobotAssetRepository(Protocol):
         lifecycle_status: str | None,
         connectivity_state: str | None,
         configured_only: bool,
-    ) -> tuple[RobotRecord, ...]: ...
+    ) -> tuple[OrganizationRobotListItem, ...]: ...
 
     def get_robot(self, *, organization_id: str, robot_id: str) -> RobotBootstrap | None: ...
 
@@ -124,25 +124,39 @@ def _robot_from_mapping(row: Mapping[str, Any]) -> RobotRecord:
     )
 
 
-def _bootstrap_from_mapping(row: Mapping[str, Any]) -> RobotBootstrap:
+def _effective_model_binding_from_mapping(row: Mapping[str, Any]) -> EffectiveModelBinding | None:
     binding_id = row.get("binding_id")
+    if binding_id is None:
+        return None
+    return EffectiveModelBinding(
+        id=str(binding_id),
+        scope_type="ROBOT_INSTANCE",
+        scope_id=str(row["robot_id"]),
+        robot_model_version_id=str(row["robot_model_version_id"]),
+        valid_from=cast(datetime, row["binding_valid_from"]),
+        valid_to=cast(datetime | None, row.get("binding_valid_to")),
+        etag=str(row["binding_etag"]),
+    )
+
+
+def _robot_list_item_from_mapping(row: Mapping[str, Any]) -> OrganizationRobotListItem:
+    robot = _robot_from_mapping(row)
+    return OrganizationRobotListItem(
+        id=robot.id,
+        display_name=robot.display_name,
+        serial_no=robot.serial_no,
+        lifecycle_status=robot.lifecycle_status,
+        connectivity=robot.connectivity,
+        effective_model_binding=_effective_model_binding_from_mapping(row),
+    )
+
+
+def _bootstrap_from_mapping(row: Mapping[str, Any]) -> RobotBootstrap:
     return RobotBootstrap(
         robot=_robot_from_mapping(row),
         etag=str(row["etag"]),
         topology_revision=str(row["topology_revision"]),
-        effective_model_binding=(
-            None
-            if binding_id is None
-            else EffectiveModelBinding(
-                id=str(binding_id),
-                scope_type="ROBOT_INSTANCE",
-                scope_id=str(row["robot_id"]),
-                robot_model_version_id=str(row["robot_model_version_id"]),
-                valid_from=cast(datetime, row["binding_valid_from"]),
-                valid_to=cast(datetime | None, row.get("binding_valid_to")),
-                etag=str(row["binding_etag"]),
-            )
-        ),
+        effective_model_binding=_effective_model_binding_from_mapping(row),
         allowed_actions=tuple(cast(list[str], row.get("allowed_actions") or [])),
     )
 
@@ -190,11 +204,18 @@ class InMemoryOrganizationRobotAssetRepository:
         lifecycle_status: str | None,
         connectivity_state: str | None,
         configured_only: bool,
-    ) -> tuple[RobotRecord, ...]:
+    ) -> tuple[OrganizationRobotListItem, ...]:
         needle = query.casefold().strip() if query else ""
         with self._lock:
             items = [
-                bootstrap.robot
+                OrganizationRobotListItem(
+                    id=bootstrap.robot.id,
+                    display_name=bootstrap.robot.display_name,
+                    serial_no=bootstrap.robot.serial_no,
+                    lifecycle_status=bootstrap.robot.lifecycle_status,
+                    connectivity=bootstrap.robot.connectivity,
+                    effective_model_binding=bootstrap.effective_model_binding,
+                )
                 for (organization, _), bootstrap in self._robots.items()
                 if organization == organization_id
                 and (not configured_only or bootstrap.effective_model_binding is not None)
@@ -528,7 +549,7 @@ class PostgresOrganizationRobotAssetRepository:
         lifecycle_status: str | None,
         connectivity_state: str | None,
         configured_only: bool,
-    ) -> tuple[RobotRecord, ...]:
+    ) -> tuple[OrganizationRobotListItem, ...]:
         connection = self._connection_factory()
         cursor = connection.cursor()
         try:
@@ -536,7 +557,9 @@ class PostgresOrganizationRobotAssetRepository:
                 """
                 SELECT robot_id, display_name, serial_no, lifecycle_status,
                        connectivity_state, connectivity_observed_at,
-                       connectivity_source, connectivity_reason_code
+                       connectivity_source, connectivity_reason_code,
+                       binding_id, robot_model_version_id,
+                       binding_valid_from, binding_valid_to, binding_etag
                   FROM robotics.robot_assets
                  WHERE organization_id = %s
                    AND (
@@ -570,7 +593,7 @@ class PostgresOrganizationRobotAssetRepository:
                     query,
                 ),
             )
-            return tuple(_robot_from_mapping(self._row(cursor, raw)) for raw in cursor.fetchall())
+            return tuple(_robot_list_item_from_mapping(self._row(cursor, raw)) for raw in cursor.fetchall())
         finally:
             cursor.close()
             connection.close()

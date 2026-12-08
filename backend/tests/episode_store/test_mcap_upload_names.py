@@ -52,12 +52,24 @@ def test_corrupt_original_cannot_supply_a_digest():
         upload_stem(origin, SimpleNamespace(read_chunks=lambda key: [b"xyz"]), lambda: None, {})
 
 
-def test_named_exports_have_separate_cache_identity():
+def test_named_exports_have_separate_cache_identity(monkeypatch):
+    from hc_data_platform.episode_store import episode_bundle
+    from hc_data_platform.episode_store.collection_delivery_models import CollectionDeliveryPlan
+
     current = get_format("mcap")
-    assert current.archive == "mcap_collection_zip/9" and current.writer.keywords["fast_png"]
+    assert current.archive == "mcap_collection_zip/10"
+    assert current.writer.keywords["aligned_x1"]
+    assert current.reader_version == "hc-x1-aligned-mcap/1"
+    assert from_archive("mcap_collection_zip/9").writer.keywords["fast_png"]
     assert "fast_png" not in from_archive("mcap_collection_zip/8").writer.keywords
     assert from_archive("mcap_collection_zip/6").writer.keywords["upload_names"]
     assert "upload_names" not in from_archive("mcap_collection_zip/5").writer.keywords
+
+    plan = CollectionDeliveryPlan.model_construct(archive_format="mcap_collection_zip/10")
+    checked = []
+    monkeypatch.setattr(episode_bundle, "read_part", lambda svc, pid: checked.append(pid) or None)
+    assert episode_bundle.cached_part(None, plan, "part-10") is None
+    assert checked == ["part-10"]
 
 
 def test_original_contract_uses_frozen_channel_aliases(tmp_path):
@@ -84,3 +96,30 @@ def test_original_contract_uses_frozen_channel_aliases(tmp_path):
     assert parameters == {topic: [(123, raw.encode())] for raw, topic in aliases.items() if topic in PARAMETERS}
     ambiguous = {**aliases, "/upload/1": topics[0]}
     assert source_contract(path, ambiguous) is None
+
+
+def test_upload_stem_local_path_and_process_lru_cache(tmp_path):
+    payload = b"local-path-unique-mcap-bytes-1"
+    origin = receipt("session/local_capture.mcap", payload)
+    local_file = tmp_path / "local.mcap"
+    local_file.write_bytes(payload)
+
+    def fail_if_downloaded(key):
+        raise AssertionError(f"unexpected storage download for {key}")
+
+    failing_storage = SimpleNamespace(read_chunks=fail_if_downloaded)
+    expected = "local_capture_" + hashlib.md5(payload, usedforsecurity=False).hexdigest()
+
+    # 1. Local file path hashes locally without touching object storage.
+    assert upload_stem(origin, failing_storage, lambda: None, {}, local_path=local_file) == expected
+
+    # 2. Subsequent call with empty digests dict hits process-level LRU cache without downloading.
+    assert upload_stem(origin, failing_storage, lambda: None, {}) == expected
+
+    # 3. Corrupt local file fails frozen receipt check.
+    bad_payload = b"corrupt-local-mcap-bytes-2"
+    bad_origin = receipt("session/bad.mcap", bad_payload)
+    bad_file = tmp_path / "bad.mcap"
+    bad_file.write_bytes(b"different-bytes-with-same-size"[: len(bad_payload)])
+    with pytest.raises(ValueError, match="frozen receipt"):
+        upload_stem(bad_origin, failing_storage, lambda: None, {}, local_path=bad_file)

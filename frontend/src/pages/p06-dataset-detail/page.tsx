@@ -7,7 +7,7 @@ import { useIngestScope } from "../../features/ingest/use-ingest-scope";
 import { LeRobotProcessingRecords } from "../../features/ingest/processing/components/LeRobotProcessingRecords";
 import { CaptureProgressPanel } from "../../features/collection-tasks/CaptureProgressPanel";
 import { Alert, Button, Card, Input, Modal, Tabs, Typography } from "antd";
-import { Eye, X } from "lucide-react";
+import { Eye, RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -325,9 +325,9 @@ function EpisodeFilters({
           }
         >
           <option value="">全部</option>
-          <option value="succeeded">SUCCEEDED</option>
-          <option value="failed">FAILED</option>
-          <option value="unknown">UNKNOWN</option>
+          <option value="succeeded">成功</option>
+          <option value="failed">失败</option>
+          <option value="unknown">未知</option>
         </select>
       </label>
       <label className={styles.filterField}>
@@ -985,6 +985,14 @@ export function DatasetDetailPage() {
     );
   })();
 
+  const refreshing =
+    bootstrap.isFetching ||
+    (search.tab === "versions" && versions.isFetching) ||
+    (search.tab === "episodes" && episodes.isFetching) ||
+    (search.tab === "sources" && sources.isFetching) ||
+    ((search.tab === "capacity" || search.tab === "overview") &&
+      capacity.isFetching);
+
   return (
     <main className={styles.page} data-page-id="P06">
       <DetailPageScaffold
@@ -1003,11 +1011,48 @@ export function DatasetDetailPage() {
             { key: "datasets", label: "数据集", to: routes.datasets.build() },
             { key: datasetId, label: data.dataset.name },
           ],
-          actions: search.returnTo ? (
-            <Button onClick={() => void navigate(search.returnTo!)}>
-              返回列表
-            </Button>
-          ) : undefined,
+          actions: (
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button
+                icon={<RefreshCw aria-hidden="true" size={16} />}
+                loading={refreshing}
+                onClick={() => {
+                  void bootstrap.refetch();
+                  if (
+                    search.tab === "versions" &&
+                    capabilities.has("dataset_version.read")
+                  ) {
+                    void versions.refetch();
+                  } else if (
+                    search.tab === "episodes" &&
+                    hasChosenVersion &&
+                    canReadEpisodes
+                  ) {
+                    void episodes.refetch();
+                  } else if (
+                    search.tab === "sources" &&
+                    hasChosenVersion &&
+                    capabilities.has("dataset_version.read")
+                  ) {
+                    void sources.refetch();
+                  } else if (
+                    (search.tab === "capacity" || search.tab === "overview") &&
+                    hasChosenVersion &&
+                    capabilities.has("storage.overview.read")
+                  ) {
+                    void capacity.refetch();
+                  }
+                }}
+              >
+                刷新
+              </Button>
+              {search.returnTo ? (
+                <Button onClick={() => void navigate(search.returnTo!)}>
+                  返回列表
+                </Button>
+              ) : null}
+            </div>
+          ),
         }}
         tabs={
           <div className={styles.tabBand}>

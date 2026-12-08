@@ -5,6 +5,7 @@ import {
   createPackageBatch,
   downloadPackageJob,
   loadPackageCandidates,
+  loadUploadCandidates,
   loadPackageJob,
   listPackageJobs,
   loadCollectionAnnotationHistory,
@@ -341,4 +342,44 @@ it("rejects missing, duplicate or foreign versions, duplicate IDs and invalid ta
     vi.mocked(request).mockResolvedValue(invalid);
     await expect(loadExportAnnotationOptions(scope, [data])).rejects.toThrow();
   }
+});
+
+it("parses source_file_names on package candidates and source_file_name on upload candidates", async () => {
+  const f = packageDeliveryFixture();
+  const candPayload = {
+    ...f.candidates,
+    source_file_names: { [f.data.data_version_id]: "teleop_20261118_111944.mcap" },
+  };
+  vi.mocked(request).mockResolvedValueOnce(candPayload);
+  await expect(loadPackageCandidates(f.scope, f.data.identity.dataset_id)).resolves.toEqual(candPayload);
+
+  const uploadPayload = {
+    items: [{ data: f.data, batch_numbers: [795], source_file_name: "teleop_20261118_091410.mcap" }],
+    total: 1,
+    next_after: null,
+  };
+  vi.mocked(request).mockResolvedValueOnce(uploadPayload);
+  await expect(
+    loadUploadCandidates(f.scope, { stage: "qc_passed" }, [f.data.identity.dataset_id], []),
+  ).resolves.toEqual(uploadPayload);
+});
+
+import { sameData } from "../../features/exports/package-deliveries";
+
+it("caches verified PackageJob across polling calls and keeps sameData strict", async () => {
+  const f = packageDeliveryFixture(true);
+  vi.mocked(request).mockResolvedValue(f.job);
+  const first = await loadPackageJob(f.scope, f.job);
+  const second = await loadPackageJob(f.scope, first);
+  expect(second).toEqual(f.job);
+
+  const mutated = structuredClone(first);
+  if (mutated.plan.format !== "hc-collection-delivery-plan/1") throw new Error("fixture");
+  mutated.plan.contract_sha256 = "0".repeat(64);
+  vi.mocked(request).mockResolvedValue(mutated);
+  await expect(loadPackageJob(f.scope, first)).rejects.toThrow(/任务已变化/);
+
+  expect(sameData(f.data, structuredClone(f.data))).toBe(true);
+  expect(sameData(f.data, { ...f.data, frame_count: f.data.frame_count + 1 })).toBe(false);
+  expect(() => sameData(f.data, { ...f.data, frame_count: 0 })).toThrow();
 });

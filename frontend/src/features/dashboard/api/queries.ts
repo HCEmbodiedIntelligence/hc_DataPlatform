@@ -54,8 +54,24 @@ export function useDashboardTaskStatus(
       : ["dashboard", "disabled", "task-status"],
     queryFn: ({ signal }) => getDashboardTaskStatus(scope!, taskId, signal),
     enabled: enabled && scope !== null,
-    staleTime: 5_000,
-    refetchInterval: 5_000,
+    staleTime: 15_000,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      const data = query.state.data;
+      if (!data) return false;
+      const hasActiveWork =
+        data.pipeline.qc.waiting > 0 ||
+        data.pipeline.stages.some(
+          (stage) => stage.waiting > 0 || stage.running > 0,
+        ) ||
+        Boolean(
+          data.selected &&
+            (data.selected.standardization.waiting > 0 ||
+              data.selected.standardization.aligning > 0 ||
+              data.selected.standardization.lanceWriting > 0),
+        );
+      return hasActiveWork ? 20_000 : 60_000;
+    },
     retry: 2,
   });
 }

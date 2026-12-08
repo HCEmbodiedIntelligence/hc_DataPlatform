@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Scope } from "../../../shared/scope/model";
-import { episodeDataReferenceWireSchema } from "../api/episode-package-wire";
+import { episodeDataReferenceWireSchema, sameEpisodeDataReference } from "../api/episode-package-wire";
 import type { components } from "../../../shared/api/generated/platform";
 import { request } from "../../../shared/api/http-client";
 
@@ -19,11 +19,9 @@ const location = z
         revision_content_hash: z.string().regex(/^[0-9a-f]{64}$/u),
         annotation_id: z.string().min(1),
       })
-      .strict()
       .nullable(),
     comment: z.string().min(1),
-  })
-  .strict();
+  });
 const review = z
   .object({
     format: z.literal("hc-episode-data-review/1"),
@@ -36,8 +34,7 @@ const review = z
     created_at: z.iso.datetime({ offset: true }),
     comment: z.string().min(1),
     locations: z.array(location).max(100),
-  })
-  .strict();
+  });
 const pageWire = z
   .object({
     data: episodeDataReferenceWireSchema,
@@ -55,19 +52,14 @@ const pageWire = z
             .array(z.enum(["dataset_version.review", "annotation_task.read"]))
             .min(1),
           denied_reason: z.literal("MISSING_CAPABILITY").nullable(),
-        })
-        .strict(),
+        }),
     ),
-  })
-  .strict();
+  });
 export type DataReview = z.infer<typeof review>;
 export type DataReviewPage = z.infer<typeof pageWire>;
 
 function sameRef(left: ReviewDataRef, right: ReviewDataRef) {
-  return (
-    JSON.stringify(episodeDataReferenceWireSchema.parse(left)) ===
-    JSON.stringify(episodeDataReferenceWireSchema.parse(right))
-  );
+  return sameEpisodeDataReference(left, right);
 }
 
 /** Refuse to combine streams from different fixed data versions in one review. */

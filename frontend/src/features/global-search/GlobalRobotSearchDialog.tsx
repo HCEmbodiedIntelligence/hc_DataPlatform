@@ -9,6 +9,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { isDomainError } from "../../shared/api/domain-error";
+import { useShellStore } from "../../shared/scope/shell-store";
 import { PageState } from "../../shared/ui";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { routes } from "../ingest/routing";
@@ -55,6 +56,8 @@ export default function GlobalRobotSearchDialog({
 }: Readonly<GlobalRobotSearchDialogProps>) {
   const [input, setInput] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const scopeKey = useShellStore((state) => state.scopeKey);
+  const previousScopeKey = useRef(scopeKey);
   const inputRef = useRef<InputRef>(null);
   const navigate = useNavigate();
   const capabilities = useCapabilities();
@@ -87,6 +90,13 @@ export default function GlobalRobotSearchDialog({
     () => datasetResults.data?.pages.flatMap((page) => page.items) ?? [],
     [datasetResults.data?.pages],
   );
+
+  useEffect(() => {
+    if (previousScopeKey.current === scopeKey) return;
+    previousScopeKey.current = scopeKey;
+    setInput("");
+    setSubmittedQuery("");
+  }, [scopeKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -156,7 +166,13 @@ export default function GlobalRobotSearchDialog({
           placeholder="输入名称、序列号或来源 ID"
           prefix={<Search aria-hidden="true" size={16} />}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const nextValue = event.target.value;
+            setInput(nextValue);
+            if (nextValue.trim().length === 0 && submittedQuery.length > 0) {
+              setSubmittedQuery("");
+            }
+          }}
         />
         <Button
           disabled={

@@ -424,3 +424,38 @@ def test_inventory_singleton_task_id_is_stable_and_does_not_expose_scope() -> No
     assert len(first.removeprefix("storage-inventory:sha256:")) == 64
     assert "organization-sensitive" not in first
     assert "project-sensitive" not in first
+
+
+def test_package_inventory_sql_includes_retired_episodes_and_cycle_runs_cleanup() -> None:
+    from hc_data_platform.storage.package_inventory import package_inventory_rows
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+
+    class RecordingCursor:
+        def execute(self, query: str, params: tuple[object, ...]) -> None:
+            executed.append((query, params))
+
+    package_inventory_rows(RecordingCursor(), "project-inventory")
+    assert len(executed) == 1
+    sql, params = executed[0]
+    assert params == ("project-inventory",)
+    assert "'retired-episode:' || v.data_version_id" in sql
+    assert "'retired-episode-preview:' || m.data_version_id" in sql
+    assert "'ISSUE_DATA'" in sql
+
+    target, _ = producer()
+    events: list[str] = []
+    snapshots = run_inventory_cycle(
+        target,
+        scopes=("organization-inventory/project-inventory/cn-east",),
+        strict=True,
+        cache_retention=lambda s: events.append(f"cache:{s}"),
+        retired_episode_cleanup=lambda s: events.append(f"retired:{s}"),
+        inventory_retention=lambda s: events.append(f"retention:{s}"),
+    )
+    assert len(snapshots) == 1
+    assert events == [
+        "cache:organization-inventory/project-inventory/cn-east",
+        "retired:organization-inventory/project-inventory/cn-east",
+        "retention:organization-inventory/project-inventory/cn-east",
+    ]

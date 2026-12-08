@@ -61,18 +61,35 @@ export function EpisodePicker({
   const matchUpload = (u: Episode["uploads"][number]) =>
     (!batches.length || batches.includes(u.batch_number)) &&
     withinTimeRange(u.uploaded_at, range);
-  const visible = inCollection.filter(
-    (item) =>
+  const visible = inCollection.filter((item) => {
+    const extra = item as Episode & {
+      readonly dataset_id?: string | null;
+      readonly rollout_id?: string | null;
+    };
+    const searchable = [
+      item.label,
+      item.episode_id,
+      item.task_id,
+      item.collection_task_code,
+      item.collection_task_id,
+      item.collection_task_id ? groups.get(item.collection_task_id) : undefined,
+      extra.dataset_id,
+      extra.rollout_id,
+      ...item.allowed_tags,
+    ];
+    return (
       (!term ||
-        [item.label, item.episode_id].some((value) =>
-          value.toLowerCase().includes(term),
+        searchable.some(
+          (value) =>
+            typeof value === "string" && value.toLowerCase().includes(term),
         )) &&
       (!(batches.length || range) || item.uploads.some(matchUpload)) &&
       (status === "全部" ||
         (status === "未标注" && !item.tag_count) ||
         (status === "已有标注" && item.tag_count > 0) ||
-        (status === "待修改" && item.status === "NEEDS_REVISION")),
-  );
+        (status === "待修改" && item.status === "NEEDS_REVISION"))
+    );
+  });
   const selectable = visible.filter((item) => !blocked(item));
   const keys = new Set(selected);
   const available = selectable.filter((item) => !keys.has(item.task_id));
@@ -101,7 +118,7 @@ export function EpisodePicker({
         </h2>
         <Input
           aria-label="搜索 Episode"
-          placeholder="搜索 Episode 名称或 ID"
+          placeholder="搜索任务名、Episode 或 ID"
           prefix={<Search size={15} aria-hidden="true" />}
           value={search}
           allowClear

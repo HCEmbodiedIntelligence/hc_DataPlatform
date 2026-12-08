@@ -192,12 +192,38 @@ class PostgresCollectionTaskRepository:
         status: CollectionTaskStatus | None,
         limit: int,
         after: tuple[datetime, str] | None,
+        q: str | None = None,
+        notes: str | None = None,
     ) -> tuple[tuple[CollectionTaskRecord, ...], bool]:
         clauses = ["organization_id = %s", "project_id = %s"]
         params: list[object] = [organization_id, project_id]
         if status is not None:
             clauses.append("status = %s")
             params.append(status.value)
+        q_needle = q.strip() if q and q.strip() else None
+        if q_needle is not None:
+            q_pattern = (
+                "%"
+                + q_needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                + "%"
+            )
+            clauses.append(r"(name ILIKE %s ESCAPE '\' OR task_code ILIKE %s ESCAPE '\')")
+            params.extend((q_pattern, q_pattern))
+        notes_needle = notes.strip() if notes and notes.strip() else None
+        if notes_needle is not None:
+            notes_pattern = (
+                "%"
+                + notes_needle.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                + "%"
+            )
+            clauses.append(
+                r"(description ILIKE %s ESCAPE '\' "
+                r"OR collection_description ILIKE %s ESCAPE '\' "
+                r"OR EXISTS (SELECT 1 FROM jsonb_each_text("
+                r"COALESCE(upload_day_notes, '{}'::jsonb)) AS note "
+                r"WHERE note.value ILIKE %s ESCAPE '\'))"
+            )
+            params.extend((notes_pattern, notes_pattern, notes_pattern))
         if after is not None:
             clauses.append("(created_at, collection_task_id) < (%s, %s)")
             params.extend(after)
@@ -487,37 +513,83 @@ class PostgresCollectionTaskRepository:
         collection_task_id: str,
         region_code: str,
     ) -> ProgressFacts:
+        batch = self.batch_progress(
+            organization_id,
+            project_id,
+            (collection_task_id,),
+            region_code,
+        )
+        entry = batch.get(collection_task_id)
+        if entry is None:
+            raise task_not_found()
+        return entry[1]
+
+    def batch_progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_ids: tuple[str, ...],
+        region_code: str,
+    ) -> dict[str, tuple[CollectionTaskRecord, ProgressFacts]]:
+        if not collection_task_ids:
+            return {}
         connection = self._connection_factory()
         try:
             with connection.cursor() as cursor:
-                task = self._select_task(cursor, organization_id, project_id, collection_task_id)
-                if task is None:
-                    raise task_not_found()
-                dataset_id = task.dataset_id or dataset_id_for_collection_task(
-                    organization_id, project_id, collection_task_id
+                cursor.execute(
+                    f"""
+                    SELECT {self._columns()}
+                    FROM collection_tasks.collection_tasks
+                    WHERE organization_id = %s
+                      AND project_id = %s
+                      AND collection_task_id = ANY(%s)
+                    """,
+                    (organization_id, project_id, list(collection_task_ids)),
                 )
-                scope = DatasetPageScope(
-                    organization_id=organization_id, project_id=project_id, region_code=region_code
+                tasks = [self._record(row) for row in cursor.fetchall()]
+                if not tasks:
+                    return {}
+                dataset_by_task = {
+                    t.collection_task_id: t.dataset_id
+                    or dataset_id_for_collection_task(
+                        organization_id, project_id, t.collection_task_id
+                    )
+                    for t in tasks
+                }
+                unique_datasets = sorted(set(dataset_by_task.values()))
+                version_by_dataset = PostgresDatasetPageRepository.read_working_version_ids(
+                    cursor,
+                    scope=DatasetPageScope(
+                        organization_id=organization_id,
+                        project_id=project_id,
+                        region_code=region_code,
+                    ),
+                    dataset_ids=unique_datasets,
                 )
-                version_id = PostgresDatasetPageRepository.read_working_version_id(
-                    cursor, scope=scope, dataset_id=dataset_id
-                )
+                target_tids = [t.collection_task_id for t in tasks]
+                target_dids = [dataset_by_task[tid] for tid in target_tids]
+                target_vids = [version_by_dataset.get(did) for did in target_dids]
                 cursor.execute(
                     """
-                    WITH received AS (
-                        SELECT DISTINCT rollout.project_id, rollout.region_code,
+                    WITH targets AS (
+                        SELECT * FROM unnest(%s::text[], %s::text[], %s::text[])
+                            AS t(collection_task_id, dataset_id, version_id)
+                    ), received AS (
+                        SELECT DISTINCT job.task_id AS collection_task_id,
+                                        rollout.project_id, rollout.region_code,
                                         rollout.rollout_id, object.data_package_id
                         FROM ingest.collection_jobs job
+                        JOIN targets t ON t.collection_task_id = job.task_id
                         JOIN ingest.rollouts rollout
                           ON rollout.project_id = job.project_id
                          AND rollout.collection_job_id = job.collection_job_id
                         JOIN ingest.rollout_objects object
                           ON object.project_id = rollout.project_id
                          AND object.rollout_id = rollout.rollout_id
-                        WHERE job.project_id = %s AND job.task_id = %s
-                          AND job.region_code = %s
+                        WHERE job.project_id = %s AND job.region_code = %s
                     ), counts AS (
-                        SELECT count(*)::bigint AS received_count,
+                        SELECT received.collection_task_id,
+                               count(*)::bigint AS received_count,
                                count(*) FILTER (WHERE summary.status = 'PASS')::bigint
                                    AS pass_count,
                                count(*) FILTER (WHERE summary.status = 'RISK')::bigint
@@ -529,111 +601,170 @@ class PostgresCollectionTaskRepository:
                           ON summary.project_id = received.project_id
                          AND summary.region_code = received.region_code
                          AND summary.rollout_id = received.rollout_id
+                        GROUP BY received.collection_task_id
                     ), duration_rows AS (
-                        SELECT revision.revision_document ->> 'duration_ns' AS duration_ns
-                        FROM dataset_registry.dataset_version_episodes episode
+                        SELECT t.collection_task_id,
+                               revision.revision_document ->> 'duration_ns' AS duration_ns
+                        FROM targets t
+                        JOIN dataset_registry.dataset_version_episodes episode
+                          ON episode.organization_id = %s
+                         AND episode.project_id = %s
+                         AND episode.region_code = %s
+                         AND episode.dataset_id = t.dataset_id
+                         AND episode.version_id = t.version_id
+                         AND episode.task = t.collection_task_id
+                         AND episode.included
+                         AND episode.change_type IS DISTINCT FROM 'DERIVED'
                         LEFT JOIN dataset_registry.dataset_version_episode_revisions revision
-                          USING (organization_id, project_id, region_code, dataset_id,
-                                 version_id, episode_id, revision_id)
-                        WHERE episode.organization_id = %s AND episode.project_id = %s
-                          AND episode.region_code = %s AND episode.dataset_id = %s
-                          AND episode.version_id = %s AND episode.task = %s AND episode.included
-                          AND episode.change_type IS DISTINCT FROM 'DERIVED'
+                          ON revision.organization_id = episode.organization_id
+                         AND revision.project_id = episode.project_id
+                         AND revision.region_code = episode.region_code
+                         AND revision.dataset_id = episode.dataset_id
+                         AND revision.version_id = episode.version_id
+                         AND revision.episode_id = episode.episode_id
+                         AND revision.revision_id = episode.revision_id
+                        WHERE t.version_id IS NOT NULL
                     ), duration_facts AS (
-                        SELECT sum(duration_ns::numeric) / 1000000000 AS captured_duration_seconds,
+                        SELECT collection_task_id,
+                               sum(duration_ns::numeric) / 1000000000
+                                   AS captured_duration_seconds,
                                count(duration_ns) AS duration_observed_package_count,
                                count(*) - count(duration_ns) AS duration_unknown_package_count
                         FROM duration_rows
+                        GROUP BY collection_task_id
                     ), discoveries AS (
-                        SELECT discovery.preflight_json
+                        SELECT received.collection_task_id, discovery.preflight_json
                         FROM received
                         JOIN ingest.manifest_discoveries discovery
                           ON discovery.project_id = received.project_id
                          AND discovery.region_code = received.region_code
                          AND discovery.data_package_id = received.data_package_id
+                    ), source_ids AS (
+                        SELECT collection_task_id,
+                               COALESCE(
+                                   array_agg(DISTINCT source_id ORDER BY source_id),
+                                   ARRAY[]::text[]
+                               ) AS ids
+                        FROM (
+                            SELECT collection_task_id,
+                                   preflight_json #>> '{identifiers,robot_id}' AS source_id
+                            FROM discoveries
+                            UNION
+                            SELECT collection_task_id,
+                                   preflight_json #>> '{identifiers,pico_instance_id}'
+                                       AS source_id
+                            FROM discoveries
+                        ) sources
+                        WHERE source_id IS NOT NULL AND source_id <> ''
+                        GROUP BY collection_task_id
+                    ), camera_ids AS (
+                        SELECT collection_task_id,
+                               COALESCE(
+                                   array_agg(
+                                       DISTINCT camera ->> 'camera_id'
+                                       ORDER BY camera ->> 'camera_id'
+                                   ),
+                                   ARRAY[]::text[]
+                               ) AS ids
+                        FROM discoveries,
+                             jsonb_array_elements(
+                                 COALESCE(preflight_json #> '{discovery,cameras}', '[]'::jsonb)
+                             ) camera
+                        WHERE camera ->> 'camera_id' IS NOT NULL
+                        GROUP BY collection_task_id
+                    ), topic_names AS (
+                        SELECT collection_task_id,
+                               COALESCE(
+                                   array_agg(
+                                       DISTINCT topic ->> 'name' ORDER BY topic ->> 'name'
+                                   ),
+                                   ARRAY[]::text[]
+                               ) AS names
+                        FROM discoveries,
+                             jsonb_array_elements(
+                                 COALESCE(preflight_json #> '{discovery,topics}', '[]'::jsonb)
+                             ) topic
+                        WHERE topic ->> 'name' IS NOT NULL
+                        GROUP BY collection_task_id
                     )
-                    SELECT now(), counts.received_count, counts.pass_count,
-                           counts.risk_count, counts.reject_count,
-                           duration_facts.captured_duration_seconds,
-                           duration_facts.duration_observed_package_count,
-                           duration_facts.duration_unknown_package_count,
-                           COALESCE((
-                               SELECT array_agg(DISTINCT source_id ORDER BY source_id)
-                               FROM (
-                                   SELECT preflight_json #>> '{identifiers,robot_id}' AS source_id
-                                   FROM discoveries
-                                   UNION
-                                   SELECT preflight_json
-                                              #>> '{identifiers,pico_instance_id}' AS source_id
-                                   FROM discoveries
-                               ) sources
-                               WHERE source_id IS NOT NULL AND source_id <> ''
-                           ), ARRAY[]::text[]),
-                           COALESCE((
-                               SELECT array_agg(DISTINCT camera->>'camera_id'
-                                                ORDER BY camera->>'camera_id')
-                               FROM discoveries,
-                                    jsonb_array_elements(
-                                        COALESCE(
-                                            preflight_json #> '{discovery,cameras}',
-                                            '[]'::jsonb
-                                        )
-                                    ) camera
-                               WHERE camera->>'camera_id' IS NOT NULL
-                           ), ARRAY[]::text[]),
-                           COALESCE((
-                               SELECT array_agg(DISTINCT topic->>'name' ORDER BY topic->>'name')
-                               FROM discoveries,
-                                    jsonb_array_elements(
-                                        COALESCE(
-                                            preflight_json #> '{discovery,topics}',
-                                            '[]'::jsonb
-                                        )
-                                    ) topic
-                               WHERE topic->>'name' IS NOT NULL
-                           ), ARRAY[]::text[])
-                    FROM counts
-                    CROSS JOIN duration_facts
+                    SELECT t.collection_task_id, now(),
+                           COALESCE(c.received_count, 0), COALESCE(c.pass_count, 0),
+                           COALESCE(c.risk_count, 0), COALESCE(c.reject_count, 0),
+                           df.captured_duration_seconds,
+                           COALESCE(df.duration_observed_package_count, 0),
+                           COALESCE(df.duration_unknown_package_count, 0),
+                           COALESCE(s.ids, ARRAY[]::text[]),
+                           COALESCE(cam.ids, ARRAY[]::text[]),
+                           COALESCE(tn.names, ARRAY[]::text[])
+                    FROM targets t
+                    LEFT JOIN counts c ON c.collection_task_id = t.collection_task_id
+                    LEFT JOIN duration_facts df ON df.collection_task_id = t.collection_task_id
+                    LEFT JOIN source_ids s ON s.collection_task_id = t.collection_task_id
+                    LEFT JOIN camera_ids cam ON cam.collection_task_id = t.collection_task_id
+                    LEFT JOIN topic_names tn ON tn.collection_task_id = t.collection_task_id
                     """,
                     (
+                        target_tids,
+                        target_dids,
+                        target_vids,
                         project_id,
-                        collection_task_id,
                         region_code,
                         organization_id,
                         project_id,
                         region_code,
-                        dataset_id,
-                        version_id,
-                        collection_task_id,
                     ),
                 )
-                row = cursor.fetchone()
-                if row is None:
-                    raise RuntimeError("progress aggregate did not return a row")
+                rows_by_task = {str(row[0]): row for row in cursor.fetchall()}
                 from .capture_facts import combine_capture_facts
                 from .captures import read_captures
 
-                captures = read_captures(
-                    cursor, organization_id, project_id, region_code, collection_task_id
+                all_captures = (
+                    read_captures(
+                        cursor,
+                        organization_id,
+                        project_id,
+                        region_code,
+                        collection_task_ids[0],
+                    )
+                    if len(collection_task_ids) == 1
+                    else read_captures(
+                        cursor,
+                        organization_id,
+                        project_id,
+                        region_code,
+                        task_ids=target_tids,
+                    )
                 )
-                return combine_capture_facts(
-                    ProgressFacts(
-                        as_of=row[0],
-                        received_package_count=int(row[1]),
-                        pass_count=int(row[2]),
-                        risk_count=int(row[3]),
-                        reject_count=int(row[4]),
+                captures_by_task: dict[str, list[Any]] = {}
+                for capture in all_captures:
+                    captures_by_task.setdefault(capture.collection_task_id, []).append(capture)
+
+                result: dict[str, tuple[CollectionTaskRecord, ProgressFacts]] = {}
+                for task in tasks:
+                    row = rows_by_task.get(task.collection_task_id)
+                    if row is None:
+                        continue
+                    legacy = ProgressFacts(
+                        as_of=row[1],
+                        received_package_count=int(row[2]),
+                        pass_count=int(row[3]),
+                        risk_count=int(row[4]),
+                        reject_count=int(row[5]),
                         captured_duration_seconds=None
-                        if row[7] or row[5] is None
-                        else float(row[5]),
-                        duration_observed_package_count=int(row[6]),
-                        duration_unknown_package_count=int(row[7]),
-                        device_ids=tuple(map(str, row[8])),
-                        camera_ids=tuple(map(str, row[9])),
-                        topic_names=tuple(map(str, row[10])),
-                    ),
-                    captures,
-                )
+                        if row[8] or row[6] is None
+                        else float(row[6]),
+                        duration_observed_package_count=int(row[7]),
+                        duration_unknown_package_count=int(row[8]),
+                        device_ids=tuple(map(str, row[9])),
+                        camera_ids=tuple(map(str, row[10])),
+                        topic_names=tuple(map(str, row[11])),
+                    )
+                    task_captures = tuple(captures_by_task.get(task.collection_task_id, ()))
+                    result[task.collection_task_id] = (
+                        task,
+                        combine_capture_facts(legacy, task_captures),
+                    )
+                return result
         finally:
             connection.close()
 

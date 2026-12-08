@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid5
@@ -15,6 +16,7 @@ from hc_data_platform.security.idempotency import (
 from hc_data_platform.security.versioning import ResourceVersion
 
 from .models import (
+    BatchCollectionTaskProgressResponse,
     CollectionTaskAttainment,
     CollectionTaskAttainmentStatus,
     CollectionTaskPackageList,
@@ -145,12 +147,18 @@ class CollectionTaskService:
         status: CollectionTaskStatus | None,
         limit: int,
         cursor: str | None,
+        q: str | None = None,
+        notes: str | None = None,
     ) -> CollectionTaskPage:
+        normalized_q = q.strip() if q and q.strip() else None
+        normalized_notes = notes.strip() if notes and notes.strip() else None
         after = self._decode_cursor(
             cursor,
             organization_id=organization_id,
             project_id=project_id,
             status=status,
+            q=normalized_q,
+            notes=normalized_notes,
         )
         records, has_more = self.repository.list(
             organization_id=organization_id,
@@ -158,20 +166,25 @@ class CollectionTaskService:
             status=status,
             limit=limit,
             after=after,
+            q=normalized_q,
+            notes=normalized_notes,
         )
         next_cursor = None
         if has_more and records:
             last = records[-1]
-            next_cursor = self._cursor.encode(
-                {
-                    "v": _CURSOR_VERSION,
-                    "organization_id": organization_id,
-                    "project_id": project_id,
-                    "status": None if status is None else status.value,
-                    "created_at": last.created_at.isoformat(),
-                    "collection_task_id": last.collection_task_id,
-                }
-            )
+            cursor_payload: dict[str, object] = {
+                "v": _CURSOR_VERSION,
+                "organization_id": organization_id,
+                "project_id": project_id,
+                "status": None if status is None else status.value,
+                "created_at": last.created_at.isoformat(),
+                "collection_task_id": last.collection_task_id,
+            }
+            if normalized_q is not None:
+                cursor_payload["q"] = normalized_q
+            if normalized_notes is not None:
+                cursor_payload["notes"] = normalized_notes
+            next_cursor = self._cursor.encode(cursor_payload)
         return CollectionTaskPage(
             items=tuple(record.public() for record in records),
             next_cursor=next_cursor,
@@ -400,13 +413,41 @@ class CollectionTaskService:
             collection_task_id,
             region_code,
         )
+        return self._build_progress(task, facts)
+
+    def batch_progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_ids: Sequence[str],
+        region_code: str,
+    ) -> BatchCollectionTaskProgressResponse:
+        deduplicated = tuple(dict.fromkeys(collection_task_ids))
+        if not deduplicated:
+            return BatchCollectionTaskProgressResponse(items={})
+        facts_by_task = self.repository.batch_progress(
+            organization_id,
+            project_id,
+            deduplicated,
+            region_code,
+        )
+        items = {
+            task_id: self._build_progress(*facts_by_task[task_id])
+            for task_id in deduplicated
+            if task_id in facts_by_task
+        }
+        return BatchCollectionTaskProgressResponse(items=items)
+
+    def _build_progress(
+        self, task: CollectionTaskRecord, facts: ProgressFacts
+    ) -> CollectionTaskProgress:
         evaluated = facts.evaluated_count
         if facts.pending_count < 0:
             raise RuntimeError("QC facts cannot exceed received package facts")
         return CollectionTaskProgress(
-            collection_task_id=collection_task_id,
-            organization_id=organization_id,
-            project_id=project_id,
+            collection_task_id=task.collection_task_id,
+            organization_id=task.organization_id,
+            project_id=task.project_id,
             status=task.status,
             as_of=facts.as_of,
             captures=facts.captures,
@@ -572,6 +613,8 @@ class CollectionTaskService:
         organization_id: str,
         project_id: str,
         status: CollectionTaskStatus | None,
+        q: str | None = None,
+        notes: str | None = None,
     ) -> tuple[datetime, str] | None:
         if cursor is None:
             return None
@@ -583,6 +626,8 @@ class CollectionTaskService:
                 or payload["organization_id"] != organization_id
                 or payload["project_id"] != project_id
                 or payload["status"] != expected_status
+                or payload.get("q") != q
+                or payload.get("notes") != notes
             ):
                 raise ValueError
             created_at = datetime.fromisoformat(str(payload["created_at"]))

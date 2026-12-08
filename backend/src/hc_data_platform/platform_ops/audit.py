@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 from hc_data_platform.core.errors import problem
 from hc_data_platform.core.pagination import CursorCodec
 from hc_data_platform.security.auth import AuthContext
@@ -267,10 +267,9 @@ class PostgresPlatformAuditRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> Any:
-            import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(normalized, row_factory=dict_row)
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)
 
         return cls(connect)
 

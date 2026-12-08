@@ -9,8 +9,7 @@ const auditScope = z
     organization_id: id,
     project_id: id.nullable(),
     region_code: z.string().min(1).max(64).nullable(),
-  })
-  .strict();
+  });
 
 const blockedReason = z
   .object({
@@ -18,8 +17,7 @@ const blockedReason = z
     code: z.string().min(1),
     message: z.string().optional(),
     message_key: z.string().optional(),
-  })
-  .strict();
+  });
 
 const safeScalar = z.union([
   z.string().max(512),
@@ -67,8 +65,7 @@ export const auditEventWireSchema = z
         display_name: z.string().min(1).max(256),
         role_ids: z.array(z.string().min(1).max(128)),
         delegated_by_principal_id: id.nullable().optional(),
-      })
-      .strict(),
+      }),
     scope: auditScope,
     resource: z
       .object({
@@ -76,10 +73,9 @@ export const auditEventWireSchema = z
         id,
         display_name: z.string().min(1).max(256),
         parent_refs: z
-          .array(z.object({ type: z.string().min(1).max(128), id }).strict())
+          .array(z.object({ type: z.string().min(1).max(128), id }))
           .max(20),
-      })
-      .strict(),
+      }),
     request: z
       .object({
         request_id: id,
@@ -87,21 +83,18 @@ export const auditEventWireSchema = z
         client_type: z.string().min(1).max(64),
         ip_address: z.string().max(64).nullable(),
         device_summary: z.string().max(256).nullable(),
-      })
-      .strict(),
+      }),
     outcome: z
       .object({
         status: z.string().min(1).max(64),
         reason_code: z.string().max(128).nullable(),
         http_status: z.number().int().min(100).max(599).nullable(),
-      })
-      .strict(),
+      }),
     risk: z
       .object({
         level: z.string().min(1).max(64),
         signal_codes: z.array(z.string().min(1).max(128)).max(100),
-      })
-      .strict(),
+      }),
     change: z
       .object({
         summary_code: z.string().min(1).max(128),
@@ -110,7 +103,6 @@ export const auditEventWireSchema = z
         after: safeObject,
         omitted_field_classes: z.array(z.string().min(1).max(128)).max(100),
       })
-      .strict()
       .nullable(),
     relationships: z
       .object({
@@ -124,41 +116,35 @@ export const auditEventWireSchema = z
                 id,
                 display_name: z.string().min(1),
                 parent_refs: z.array(
-                  z.object({ type: z.string(), id }).strict(),
+                  z.object({ type: z.string(), id }),
                 ),
-              })
-              .strict(),
+              }),
           )
           .max(100),
-      })
-      .strict(),
+      }),
     retention: z
       .object({
         class: z.string().min(1),
         policy_version: z.string().min(1),
         retain_until: instant.nullable(),
         legal_hold: z.boolean(),
-      })
-      .strict(),
+      }),
     integrity: z
       .object({
         status: z.string().min(1),
         version: z.string().min(1),
         record_digest: z.string().max(512).nullable(),
         checkpoint_id: id.nullable(),
-      })
-      .strict(),
+      }),
     producer: z
       .object({
         service: z.string().min(1).max(128),
         producer_event_id: id,
         contract_version: z.string().min(1),
-      })
-      .strict(),
+      }),
     allowed_actions: z.array(z.string().min(1)),
     blocked_reasons: z.array(blockedReason),
-  })
-  .strict();
+  });
 
 export const auditBootstrapWireSchema = z
   .object({
@@ -171,21 +157,18 @@ export const auditBootstrapWireSchema = z
             high_risk: decimal,
             failed: decimal,
             active_actors: decimal,
-          })
-          .strict(),
+          }),
         as_of: instant,
         catalog_version: z.string().min(1),
         policy_version: z.string().min(1),
         integrity: z.enum(["PASSED", "FAILED", "UNKNOWN"]),
         allowed_actions: z.array(z.string().min(1)),
         blocked_reasons: z.array(blockedReason),
-      })
-      .strict(),
+      }),
     scope: auditScope,
     request_id: id,
     contract_version: z.literal("v1"),
-  })
-  .strict();
+  });
 
 export const auditFacetsWireSchema = z
   .object({
@@ -196,13 +179,11 @@ export const auditFacetsWireSchema = z
         resource_types: z.array(z.string().min(1).max(128)),
         outcomes: z.array(z.enum(["SUCCEEDED", "DENIED", "FAILED", "PARTIAL"])),
         risk_levels: z.array(z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"])),
-      })
-      .strict(),
+      }),
     scope: auditScope,
     request_id: id,
     contract_version: z.literal("v1"),
-  })
-  .strict();
+  });
 
 export const auditEventPageWireSchema = z
   .object({
@@ -213,20 +194,17 @@ export const auditEventPageWireSchema = z
         has_previous_page: z.boolean(),
         start_cursor: z.string().nullable(),
         end_cursor: z.string().nullable(),
-      })
-      .strict(),
+      }),
     snapshot_at: instant,
     redaction: z
       .object({
         policy_version: z.string().min(1),
         omitted_field_classes: z.array(z.string().max(128)),
-      })
-      .strict(),
+      }),
     scope: auditScope,
     request_id: id,
     contract_version: z.literal("v1"),
-  })
-  .strict();
+  });
 
 export const auditEventEnvelopeWireSchema = z
   .object({
@@ -234,8 +212,7 @@ export const auditEventEnvelopeWireSchema = z
     scope: auditScope,
     request_id: id,
     contract_version: z.literal("v1"),
-  })
-  .strict();
+  });
 
 export const auditIntegrityWireSchema = z
   .object({
@@ -247,13 +224,11 @@ export const auditIntegrityWireSchema = z
         checked_event_count: safeInteger,
         checked_chain_count: safeInteger,
         verified_through: instant.nullable(),
-      })
-      .strict(),
+      }),
     scope: auditScope,
     request_id: id,
     contract_version: z.literal("v1"),
-  })
-  .strict();
+  });
 
 export const auditRetentionPolicyWireSchema = z
   .object({
@@ -264,8 +239,7 @@ export const auditRetentionPolicyWireSchema = z
     etag: z.string().min(3).max(256),
     updated_by: id,
     updated_at: instant,
-  })
-  .strict();
+  });
 
 export const auditLegalHoldWireSchema = z
   .object({
@@ -279,16 +253,14 @@ export const auditLegalHoldWireSchema = z
     created_at: instant,
     released_by: id.nullable(),
     released_at: instant.nullable(),
-  })
-  .strict();
+  });
 
 const auditExportArtifactWireSchema = z
   .object({
     media_type: z.literal("application/x-ndjson"),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     size_bytes: decimal,
-  })
-  .strict();
+  });
 
 export const auditExportJobWireSchema = z
   .object({
@@ -299,8 +271,7 @@ export const auditExportJobWireSchema = z
       .object({
         exported_event_count: z.number().int().nonnegative(),
         scanned_page_count: z.number().int().nonnegative(),
-      })
-      .strict(),
+      }),
     occurred_from: instant,
     occurred_to: instant,
     created_by: id,
@@ -309,8 +280,7 @@ export const auditExportJobWireSchema = z
     artifact: auditExportArtifactWireSchema.nullable(),
     error_code: z.string().max(128).nullable(),
     error_message: z.string().max(512).nullable(),
-  })
-  .strict();
+  });
 
 export const auditExportDownloadAuthorizationWireSchema = z
   .object({
@@ -318,8 +288,7 @@ export const auditExportDownloadAuthorizationWireSchema = z
     download_url: z.string().url().max(16_384),
     expires_at: instant,
     artifact: auditExportArtifactWireSchema,
-  })
-  .strict();
+  });
 
 export type AuditEventWire = z.infer<typeof auditEventWireSchema>;
 export type AuditBootstrapWire = z.infer<typeof auditBootstrapWireSchema>;

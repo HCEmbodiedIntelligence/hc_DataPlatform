@@ -31,6 +31,7 @@ class PrefixedOssBucket:
             "list_parts",
             "complete_multipart_upload",
             "abort_multipart_upload",
+            "upload_part_copy",
         }
     )
     _BUCKET_METHODS = frozenset({"get_bucket_info", "get_bucket_stat"})
@@ -103,6 +104,32 @@ class PrefixedOssBucket:
             self.read_key(source_key),
             self.physical_key(target_key, create_alias=True),
             *args,
+            **kwargs,
+        )
+
+    def upload_part_copy(
+        self,
+        source_bucket_name: str,
+        source_key: str,
+        byte_range: tuple[int, int] | None,
+        target_key: str,
+        upload_id: str,
+        part_number: int,
+        headers=None,
+        params=None,
+    ):
+        if source_bucket_name != self.bucket_name:
+            raise ValueError("cross-bucket copies are not supported by the scoped adapter")
+        kwargs = {"headers": headers}
+        if params is not None:
+            kwargs["params"] = params
+        return self._delegate.upload_part_copy(
+            source_bucket_name,
+            self.read_key(source_key),
+            byte_range,
+            self.physical_key(target_key, create_alias=True),
+            upload_id,
+            part_number,
             **kwargs,
         )
 

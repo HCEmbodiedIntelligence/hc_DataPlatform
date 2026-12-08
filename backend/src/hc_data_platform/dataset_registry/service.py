@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 from uuid import NAMESPACE_URL, uuid5
 
 from hc_data_platform.core.errors import problem
@@ -100,10 +100,14 @@ from .repository import (
     DatasetPageAuditEvent,
     DatasetPageDuplicateError,
     DatasetPageEpisodeFilters,
+    DatasetPageEpisodeKey,
+    DatasetPageFacetRow,
     DatasetPageFilters,
     DatasetPagePreconditionError,
+    DatasetPageRecordKey,
     DatasetPageRepository,
     DatasetPageSourceProvenanceFilters,
+    DatasetPageSummaryCounts,
     DatasetPageVersionFilters,
     InMemoryDatasetPageRepository,
 )
@@ -242,16 +246,41 @@ class DatasetPageService:
                 title="Invalid page size",
                 detail="Page size must be one of 20, 50, or 100.",
             )
-        records = self._sort(self._repository.list_records(scope=scope, filters=normalized), sort)
-        visible, page_info = self._page(
-            records,
-            scope=scope,
-            filters=normalized,
-            sort=sort,
-            after=after,
-            before=before,
-            limit=limit,
-        )
+        list_keys = getattr(self._repository, "list_record_keys", None)
+        get_by_ids = getattr(self._repository, "get_records_by_ids", None)
+        if callable(list_keys) and callable(get_by_ids):
+            keyed = self._sort(list_keys(scope=scope, filters=normalized), sort)
+            visible_keys, page_info = self._page(
+                keyed,
+                scope=scope,
+                filters=normalized,
+                sort=sort,
+                after=after,
+                before=before,
+                limit=limit,
+            )
+            by_id = get_by_ids(
+                scope=scope,
+                dataset_ids=tuple(item.dataset_id for item in visible_keys),
+            )
+            visible = tuple(
+                by_id[item.dataset_id] for item in visible_keys if item.dataset_id in by_id
+            )
+            snapshot_source: tuple[DatasetPageRecord | DatasetPageRecordKey, ...] = keyed
+        else:
+            records = self._sort(
+                self._repository.list_records(scope=scope, filters=normalized), sort
+            )
+            visible, page_info = self._page(
+                records,
+                scope=scope,
+                filters=normalized,
+                sort=sort,
+                after=after,
+                before=before,
+                limit=limit,
+            )
+            snapshot_source = records
         now = self._clock()
         self._audit(
             auth=auth,
@@ -266,7 +295,7 @@ class DatasetPageService:
             items=tuple(self._list_item(record, auth) for record in visible),
             page_info=page_info,
             snapshot_at=now,
-            snapshot_id=_snapshot_id(records, normalized),
+            snapshot_id=_snapshot_id(snapshot_source, normalized),
             scope=scope,
             request_id=request_id,
         )
@@ -288,7 +317,24 @@ class DatasetPageService:
             region_code=region_code,
         )
         normalized = _validated_filters(filters)
-        records = self._repository.list_records(scope=scope, filters=normalized)
+        summarize_records = getattr(self._repository, "summarize_records", None)
+        if callable(summarize_records):
+            counts: DatasetPageSummaryCounts = summarize_records(scope=scope, filters=normalized)
+        else:
+            records = self._repository.list_records(scope=scope, filters=normalized)
+            counts = DatasetPageSummaryCounts(
+                dataset_count=len(records),
+                episode_count=sum(int(record.episode_count) for record in records),
+                pending_review_version_count=sum(
+                    int(record.pending_review_version_count) for record in records
+                ),
+                returned_version_count=sum(
+                    int(record.returned_version_count) for record in records
+                ),
+                actionable_draft_count=sum(
+                    int(record.actionable_draft_count) for record in records
+                ),
+            )
         now = self._clock()
         self._audit(
             auth=auth,
@@ -301,17 +347,11 @@ class DatasetPageService:
         return DatasetPageSummaryEnvelope(
             data=DatasetPageSummary(
                 scope=scope,
-                dataset_count=str(len(records)),
-                episode_count=str(sum(int(record.episode_count) for record in records)),
-                pending_review_version_count=str(
-                    sum(int(record.pending_review_version_count) for record in records)
-                ),
-                returned_version_count=str(
-                    sum(int(record.returned_version_count) for record in records)
-                ),
-                actionable_draft_count=str(
-                    sum(int(record.actionable_draft_count) for record in records)
-                ),
+                dataset_count=str(counts.dataset_count),
+                episode_count=str(counts.episode_count),
+                pending_review_version_count=str(counts.pending_review_version_count),
+                returned_version_count=str(counts.returned_version_count),
+                actionable_draft_count=str(counts.actionable_draft_count),
                 normalized_filters=_filters_document(normalized),
             ),
             meta=self._meta(request_id=request_id, now=now),
@@ -334,7 +374,25 @@ class DatasetPageService:
             region_code=region_code,
         )
         normalized = _validated_filters(filters)
-        records = self._repository.list_records(scope=scope, filters=normalized)
+        list_facet_rows = getattr(self._repository, "list_facet_rows", None)
+        if callable(list_facet_rows):
+            facet_rows: tuple[DatasetPageFacetRow, ...] = list_facet_rows(
+                scope=scope, filters=normalized
+            )
+        else:
+            facet_rows = tuple(
+                DatasetPageFacetRow(
+                    robot_id=record.metadata.robot_id,
+                    robot_model_id=record.metadata.robot_model_id,
+                    task=record.metadata.task,
+                    labels=tuple(record.labels),
+                    scene=record.metadata.scene,
+                    asset_state=record.metadata.asset_state,
+                    storage_class=record.metadata.storage_class,
+                    channels=tuple(record.metadata.channels),
+                )
+                for record in self._repository.list_records(scope=scope, filters=normalized)
+            )
         now = self._clock()
         self._audit(
             auth=auth,
@@ -348,16 +406,14 @@ class DatasetPageService:
             data=DatasetPageFacets(
                 scope=scope,
                 normalized_filters=_filters_document(normalized),
-                robots=_facets(record.metadata.robot_id for record in records),
-                robot_models=_facets(record.metadata.robot_model_id for record in records),
-                tasks=_facets(record.metadata.task for record in records),
-                tags=_facets(label for record in records for label in record.labels),
-                scenes=_facets(record.metadata.scene for record in records),
-                asset_states=_facets(record.metadata.asset_state for record in records),
-                storage_classes=_facets(record.metadata.storage_class for record in records),
-                channels=_facets(
-                    channel for record in records for channel in record.metadata.channels
-                ),
+                robots=_facets(row.robot_id for row in facet_rows),
+                robot_models=_facets(row.robot_model_id for row in facet_rows),
+                tasks=_facets(row.task for row in facet_rows),
+                tags=_facets(label for row in facet_rows for label in row.labels),
+                scenes=_facets(row.scene for row in facet_rows),
+                asset_states=_facets(row.asset_state for row in facet_rows),
+                storage_classes=_facets(row.storage_class for row in facet_rows),
+                channels=_facets(channel for row in facet_rows for channel in row.channels),
             ),
             meta=self._meta(request_id=request_id, now=now),
         )
@@ -797,26 +853,65 @@ class DatasetPageService:
             )
         normalized = _validated_episode_filters(filters)
         _require_page_limit(limit, allowed={10, 20, 50, 100})
-        records = self._sort_episodes(
-            self._repository.list_episodes(
+        list_episode_keys = getattr(self._repository, "list_episode_keys", None)
+        get_episodes_by_ids = getattr(self._repository, "get_episodes_by_ids", None)
+        if callable(list_episode_keys) and callable(get_episodes_by_ids):
+            keyed_episodes = self._sort_episodes(
+                list_episode_keys(
+                    scope=scope,
+                    dataset_id=dataset_id,
+                    version_id=version_id,
+                    filters=normalized,
+                ),
+                sort,
+            )
+            visible_ep_keys, page_info = self._projection_page(
+                keyed_episodes,
+                kind="p06-episodes",
+                scope=scope,
+                filters=_episode_filters_document(normalized),
+                sort=sort,
+                after=after,
+                before=before,
+                limit=limit,
+                identifier=lambda item: item.episode_id,
+            )
+            ep_by_id = get_episodes_by_ids(
                 scope=scope,
                 dataset_id=dataset_id,
                 version_id=version_id,
-                filters=normalized,
-            ),
-            sort,
-        )
-        visible, page_info = self._projection_page(
-            records,
-            kind="p06-episodes",
-            scope=scope,
-            filters=_episode_filters_document(normalized),
-            sort=sort,
-            after=after,
-            before=before,
-            limit=limit,
-            identifier=lambda item: item.episode_id,
-        )
+                episode_ids=tuple(item.episode_id for item in visible_ep_keys),
+            )
+            visible = tuple(
+                ep_by_id[item.episode_id] for item in visible_ep_keys if item.episode_id in ep_by_id
+            )
+            ep_identifiers = tuple(
+                f"{item.episode_id}:{item.revision_id}" for item in keyed_episodes
+            )
+        else:
+            records = self._sort_episodes(
+                self._repository.list_episodes(
+                    scope=scope,
+                    dataset_id=dataset_id,
+                    version_id=version_id,
+                    filters=normalized,
+                ),
+                sort,
+            )
+            visible, page_info = self._projection_page(
+                records,
+                kind="p06-episodes",
+                scope=scope,
+                filters=_episode_filters_document(normalized),
+                sort=sort,
+                after=after,
+                before=before,
+                limit=limit,
+                identifier=lambda item: item.episode_id,
+            )
+            ep_identifiers = tuple(
+                f"{item.episode_id}:{item.selected_revision.revision_id}" for item in records
+            )
         now = self._clock()
         self._audit(
             auth=auth,
@@ -834,9 +929,7 @@ class DatasetPageService:
             snapshot_id=_projection_snapshot_id(
                 kind="p06-episodes",
                 filters=_episode_filters_document(normalized),
-                identifiers=tuple(
-                    f"{item.episode_id}:{item.selected_revision.revision_id}" for item in records
-                ),
+                identifiers=ep_identifiers,
             ),
             scope=scope,
             request_id=request_id,
@@ -1075,6 +1168,7 @@ class DatasetPageService:
         revision_id: str,
         snapshot_token: str,
         request_id: str,
+        audit: bool = True,
     ) -> DatasetPageEpisodeRevisionEnvelope:
         scope = self._authorize_episode_read(
             auth=auth,
@@ -1107,21 +1201,22 @@ class DatasetPageService:
                 title="Episode revision not found",
                 detail="The selected revision is not part of this immutable version snapshot.",
             )
-        return self._episode_revision_response(auth, scope, revision, request_id)
+        return self._episode_revision_response(auth, scope, revision, request_id, audit=audit)
 
     def _episode_revision_response(
         self, auth: AuthContext, scope: DatasetPageScope, revision: DatasetPageEpisodeRevision,
-        request_id: str,
+        request_id: str, *, audit: bool = True,
     ) -> DatasetPageEpisodeRevisionEnvelope:
         now = self._clock()
-        self._audit(
-            auth=auth,
-            scope=scope,
-            action="dataset.episode_revision_viewed",
-            resource_id=revision.revision_id,
-            request_id=request_id,
-            outcome="SUCCEEDED",
-        )
+        if audit:
+            self._audit(
+                auth=auth,
+                scope=scope,
+                action="dataset.episode_revision_viewed",
+                resource_id=revision.revision_id,
+                request_id=request_id,
+                outcome="SUCCEEDED",
+            )
         return DatasetPageEpisodeRevisionEnvelope(
             data=revision,
             meta=self._meta(request_id=request_id, now=now),
@@ -2410,8 +2505,9 @@ class DatasetPageService:
 
     @staticmethod
     def _sort_episodes(
-        records: tuple[DatasetPageEpisodeRecord, ...], sort: DatasetEpisodeSort
-    ) -> tuple[DatasetPageEpisodeRecord, ...]:
+        records: tuple[DatasetPageEpisodeKey, ...] | tuple[DatasetPageEpisodeRecord, ...],
+        sort: DatasetEpisodeSort,
+    ) -> tuple[Any, ...]:
         if sort == "started_at_ns:desc,episode_id:desc":
             return tuple(
                 sorted(
@@ -2427,7 +2523,12 @@ class DatasetPageService:
         return tuple(
             sorted(
                 records,
-                key=lambda item: (item.selected_revision.ordinal, item.episode_id),
+                key=lambda item: (
+                    item.ordinal
+                    if isinstance(item, DatasetPageEpisodeKey)
+                    else item.selected_revision.ordinal,
+                    item.episode_id,
+                ),
             )
         )
 
@@ -3084,8 +3185,9 @@ class DatasetPageService:
 
     @staticmethod
     def _sort(
-        records: tuple[DatasetPageRecord, ...], sort: DatasetSort
-    ) -> tuple[DatasetPageRecord, ...]:
+        records: tuple[DatasetPageRecord, ...] | tuple[DatasetPageRecordKey, ...],
+        sort: DatasetSort,
+    ) -> tuple[Any, ...]:
         if sort == "name:asc,dataset_id:asc":
             return tuple(
                 sorted(records, key=lambda record: (record.name.casefold(), record.dataset_id))
@@ -3653,7 +3755,10 @@ def _facets(values: Iterable[object]) -> tuple[DatasetPageFacetValue, ...]:
     )
 
 
-def _snapshot_id(records: tuple[DatasetPageRecord, ...], filters: DatasetPageFilters) -> str:
+def _snapshot_id(
+    records: tuple[DatasetPageRecord | DatasetPageRecordKey, ...],
+    filters: DatasetPageFilters,
+) -> str:
     payload = {
         "filters": _filters_document(filters),
         "records": [f"{record.dataset_id}:{record.etag}" for record in records],

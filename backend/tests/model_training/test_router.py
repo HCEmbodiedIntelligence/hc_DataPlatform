@@ -228,3 +228,81 @@ def test_external_execution_profiles_and_runs(
         ).status_code
         == 403
     )
+
+
+def test_shared_http_client_reused_and_closable(client, monkeypatch):
+    import asyncio
+
+    from hc_data_platform.model_training.router import close_training_http_client
+
+    seen_clients: list[object] = []
+
+    async def respond(self, request):
+        seen_clients.append(client.app.state._training_http_client)
+        return httpx.Response(200, json={"items": []})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    assert client.get(BASE + "/datasets").status_code == 200
+    assert client.get(BASE + "/datasets").status_code == 200
+    assert len(seen_clients) == 2
+    assert seen_clients[0] is seen_clients[1]
+    asyncio.run(close_training_http_client(client.app))
+    assert getattr(client.app.state, "_training_http_client", None) is None
+
+
+def test_shared_http_client_thread_safe_and_closed_on_app_shutdown(monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from types import SimpleNamespace
+
+    from hc_data_platform.core.app import create_app
+    from hc_data_platform.core.config import Settings
+    from hc_data_platform.model_training.router import _shared_training_http_client
+    from hc_data_platform.security.auth import AuthContext
+    from hc_data_platform.security.http import require_auth_context
+
+    # 1. Concurrent lazy initialization produces a single AsyncClient instance.
+    fake_app = SimpleNamespace(state=SimpleNamespace())
+    barrier = Barrier(6)
+
+    def _get_client(_idx: int):
+        barrier.wait(timeout=5.0)
+        return _shared_training_http_client(fake_app)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        created = list(pool.map(_get_client, range(6)))
+    assert len({id(item) for item in created}) == 1
+    assert not created[0].is_closed
+
+    # 2. App lifespan shutdown closes the shared training AsyncClient.
+    app = create_app(
+        settings=Settings(
+            environment="test",
+            runtime_backend="memory",
+            training_service_url="https://training.invalid",
+            training_service_token="secret",
+        )
+    )
+    app.dependency_overrides[require_auth_context] = lambda: AuthContext(
+        subject_id="trainer-shutdown",
+        project_ids=frozenset({"project"}),
+        region_codes=frozenset({"region"}),
+        capabilities=frozenset({"training.read"}),
+        scope_pairs=frozenset({("project", "region")}),
+        organization_ids=frozenset({"org-1"}),
+        organization_scope_triples=frozenset({("org-1", "project", "region")}),
+    )
+
+    async def respond(self, request):
+        return httpx.Response(200, json={"items": []})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    with TestClient(app) as http:
+        resp = http.get(BASE + "/datasets", headers={"X-Organization-Id": "org-1"})
+        assert resp.status_code == 200
+        shared_client = app.state._training_http_client
+        assert isinstance(shared_client, httpx.AsyncClient)
+        assert not shared_client.is_closed
+
+    assert shared_client.is_closed
+    assert getattr(app.state, "_training_http_client", None) is None

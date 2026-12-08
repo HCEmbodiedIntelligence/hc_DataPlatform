@@ -11,8 +11,13 @@ import {
 } from "antd";
 import { useState } from "react";
 import { Activity, Camera, ListTree } from "lucide-react";
-import type { Feature, SchemeDocument } from "./contracts";
-import { newFeature } from "./editor-model";
+import type { Feature, MetadataFeatureKey, SchemeDocument } from "./contracts";
+import {
+  METADATA_FEATURE_OPTIONS,
+  newFeature,
+  normalizeAdapters,
+  standard22TopicPreset,
+} from "./editor-model";
 import { JointFields } from "./JointFields";
 import styles from "./definition.module.css";
 
@@ -266,6 +271,30 @@ export function DefinitionFields({
           </Tag>
           <Tag>{cameras.length} 路相机</Tag>
           <Tag>{auxiliary.length} 项辅助数据</Tag>
+          {!disabled && (
+            <Button
+              size="small"
+              onClick={() => {
+                const preset = standard22TopicPreset();
+                onChange(
+                  normalizeAdapters({
+                    ...doc,
+                    output: {
+                      ...doc.output,
+                      algorithm:
+                        doc.output.algorithm === "capture-structure/v1"
+                          ? "capture-structure/v2"
+                          : doc.output.algorithm,
+                      features: preset.features,
+                      metadata_features: preset.metadata_features,
+                    },
+                  }),
+                );
+              }}
+            >
+              载入 22 话题标准模板
+            </Button>
+          )}
         </Space>
       </div>
       {missingUnits && (
@@ -292,6 +321,32 @@ export function DefinitionFields({
           当前方案不要求相机画面，可用于只采集关节数据。
         </p>
       )}
+      <details className={styles.details} open={doc.output.metadata_features.length > 0 || undefined}>
+        <summary>相机内参与外参元数据 · {doc.output.metadata_features.length} 项</summary>
+        <p className={styles.hint}>
+          声明随 MCAP 保留的相机标定内参（camera_info）与外参（extrinsics）元数据。
+        </p>
+        <Checkbox.Group
+          disabled={disabled}
+          value={doc.output.metadata_features}
+          options={[
+            ...METADATA_FEATURE_OPTIONS,
+            ...doc.output.metadata_features.filter((value) => !METADATA_FEATURE_OPTIONS.includes(value)),
+          ].map((value) => ({ value, label: value }))}
+          onChange={(values) => {
+            const nextMeta = values as MetadataFeatureKey[];
+            onChange(
+              normalizeAdapters({
+                ...doc,
+                output: {
+                  ...doc.output,
+                  metadata_features: nextMeta,
+                },
+              }),
+            );
+          }}
+        />
+      </details>
       {auxiliary.length > 0 && (
         <details className={styles.auxiliary}>
           <summary>

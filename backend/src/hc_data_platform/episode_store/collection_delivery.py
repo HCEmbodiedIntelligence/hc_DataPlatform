@@ -1,6 +1,7 @@
 """Collection freezing/archiving on the existing scoped Episode delivery outbox."""
 
 import hashlib
+import inspect
 import io
 import time
 import zipfile
@@ -44,7 +45,7 @@ class CollectionDelivery:
             self.owner.verify_export_filter(body.export_filter, [m.data for m in body.members], auth)
         adapter = body.adapter
         modalities = "rgbd" if body.modalities == "auto" else body.modalities
-        members, sources = [], []
+        members, sources, preselected = [], [], {}
         records = episode_records(self.owner.repository, scope_key(), [m.data for m in body.members], body.export_filter)
         for selected in sorted(body.members, key=lambda m: m.data.data_version_id):
             data = selected.data
@@ -56,7 +57,7 @@ class CollectionDelivery:
             if adapter.name in {"mcap", "holobrain"}:
                 from .normalized_export import selected_source
 
-                selected_source(package, holobrain=adapter.name == "holobrain")
+                selected_source(package, holobrain=adapter.name == "holobrain", storage=self.owner.storage)
             if adapter.name == "hc_lerobot":
                 from .original_export import require_original_mcap
 
@@ -93,7 +94,9 @@ class CollectionDelivery:
                     auth,
                 )
                 annotation = selection.plan
-            _, depth, _ = selected_info(package, modalities)
+            sel_tuple = selected_info(package, modalities)
+            preselected[id(package)] = sel_tuple
+            _, depth, _ = sel_tuple
             evidence = package.document("hc/modalities.json")["depth"]
             profiles = {
                 feature: package.document(evidence[feature]["evidence_path"] + "/profile.json")[
@@ -123,7 +126,10 @@ class CollectionDelivery:
 
             has_intervals = any(m.annotation and m.annotation.binding.track.annotation_ids for m in members)
             _, _, metadata = preflight(
-                sources, modalities, processor_version=selected_processor if has_intervals else None
+                sources,
+                modalities,
+                processor_version=selected_processor if has_intervals else None,
+                preselected=preselected,
             )
         return (
             CollectionDeliveryPlan(
@@ -150,7 +156,8 @@ class CollectionDelivery:
     def sources(self, plan):
         from .export_formats import from_archive
 
-        if not from_archive(plan.archive_format).homogeneous and plan.contract_sha256 != digest(
+        adapter = from_archive(plan.archive_format)
+        if not adapter.homogeneous and plan.contract_sha256 != digest(
             [{"data": m.data.data_version_id, "manifest": m.manifest_sha256} for m in plan.members]
         ):
             raise PackageConflict("export source inventory differs from frozen contract")
@@ -166,7 +173,7 @@ class CollectionDelivery:
             scope_pairs=frozenset({(project, region)}),
             organization_scope_triples=frozenset({(organization, project, region)}),
         )
-        result = []
+        result, preselected = [], {}
         for member in plan.members:
             package = self.owner.packages.files.open(
                 member.data.identity, member.data.data_version_id
@@ -191,7 +198,9 @@ class CollectionDelivery:
                     if selected.submission
                     else None,
                 }
-            _, depth, _ = selected_info(package, plan.modalities)
+            sel_tuple = selected_info(package, plan.modalities)
+            preselected[id(package)] = sel_tuple
+            _, depth, _ = sel_tuple
             evidence = package.document("hc/modalities.json")["depth"]
             profiles = {
                 feature: package.document(evidence[feature]["evidence_path"] + "/profile.json")[
@@ -209,9 +218,12 @@ class CollectionDelivery:
             result.append(
                 CollectionSource(package, annotation, track, review, member.camera_calibration)
             )
-        if from_archive(plan.archive_format).homogeneous:
+        if adapter.homogeneous:
             _, _, metadata = preflight(
-                result, plan.modalities, processor_version=plan.processor_version
+                result,
+                plan.modalities,
+                processor_version=plan.processor_version,
+                preselected=preselected,
             )
             if digest(contract(metadata.info)) != plan.contract_sha256:
                 raise PackageConflict("collection contract differs from frozen plan")
@@ -223,19 +235,23 @@ class CollectionDelivery:
         from .export_formats import MCAP_PAYLOAD_ARCHIVES, from_archive
 
         adapter = from_archive(plan.archive_format)
-        private_files = cache_receipt and plan.archive_format == "mcap_collection_zip/9"
+        mcap_payload = plan.archive_format in MCAP_PAYLOAD_ARCHIVES
+        omit_manifest = adapter.standalone_dataset or mcap_payload
+        private_files = plan.archive_format in {"mcap_collection_zip/9", *MCAP_PAYLOAD_ARCHIVES}
+        skip_writer_hash = private_files or (
+            omit_manifest and "hash_files" in inspect.signature(adapter.writer).parameters
+        )
         manifest, _ = adapter.writer(
             root,
             self.sources(plan),
             storage=self.owner.storage,
             modalities=plan.modalities,
             checkpoint=checkpoint,
-            **({"hash_files": False} if private_files else {}),
+            **({"hash_files": False} if skip_writer_hash else {}),
             **({"processor_version": plan.processor_version} if adapter.homogeneous else {}),
         )
         prefix = "" if adapter.standalone_dataset else "collection/"
-        mcap_payload = plan.archive_format in MCAP_PAYLOAD_ARCHIVES
-        extra = {} if adapter.standalone_dataset or mcap_payload else {
+        extra = {} if omit_manifest else {
             "collection/hc/collection_manifest.json": canonical(manifest),
             "delivery.json": inventory_document(plan),
         }
@@ -243,7 +259,12 @@ class CollectionDelivery:
         if records and not mcap_payload:
             extra["collection_records.json"] = record_document(records)
         inventory = [
-            (prefix + entry["path"], entry["size"], None if private_files else entry["sha256"], root / entry["path"])
+            (
+                prefix + entry["path"],
+                entry["size"],
+                None if (private_files or omit_manifest) else entry.get("sha256"),
+                root / entry["path"],
+            )
             for entry in manifest["files"]
         ] + [
             (name, len(body), hashlib.sha256(body).hexdigest(), body)

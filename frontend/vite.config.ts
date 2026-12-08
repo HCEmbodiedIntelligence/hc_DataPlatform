@@ -48,6 +48,13 @@ export default defineConfig({
             return "react-platform";
           if (normalized.includes("/node_modules/@tanstack/"))
             return "query-platform";
+          if (
+            normalized.includes("/node_modules/antd/") ||
+            normalized.includes("/node_modules/@ant-design/") ||
+            normalized.includes("/node_modules/@rc-component/") ||
+            normalized.includes("/node_modules/rc-")
+          )
+            return "ui-vendor";
           if (normalized.includes("/node_modules/zod/")) return "contracts";
           // Avoid dozens of tiny icon requests on high-latency public routes.
           if (normalized.includes("/node_modules/lucide-react/")) return "icons";

@@ -33,11 +33,14 @@ def test_storage_fragment_matches_runtime_and_exposes_guarded_execution_paths() 
     assert _operations(fragment) == _operations(runtime)
 
     paths = fragment["paths"]
-    assert any(path.endswith("lifecycle-executions:dry-run") for path in paths)
-    assert any(path.endswith(":approve") for path in paths)
-    assert any(path.endswith(":start") for path in paths)
-    assert any(path.endswith(":restore") for path in paths)
-    assert any(path.endswith(":abort") for path in paths)
+    persistent = "/api/v1/projects/{project_id}/storage/persistent-exports"
+    assert persistent in paths
+    assert {"get", "delete"}.issubset(paths[persistent])
+    assert any(path.endswith("/storage/lifecycle-policies") for path in paths)
+    assert any(path.endswith("/storage/capacity") for path in paths)
+    assert any(path.endswith("/storage/task-usage") for path in paths)
+    assert "/api/v1/projects/{project_id}/storage/cache-cleanup/preview" in paths
+    assert "/api/v1/projects/{project_id}/storage/cache-cleanup:run" in paths
 
     category = fragment["components"]["schemas"]["BusinessCapacityCategory"]
     assert category["enum"] == [

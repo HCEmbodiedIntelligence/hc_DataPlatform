@@ -107,3 +107,32 @@ for prefix in ('hc_data_platform.ingest', 'hc_data_platform.runtime',
     assert not any(n == prefix or n.startswith(prefix + '.') for n in sys.modules), prefix
 """
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
+def test_timing_span_and_routed_bucket_protocol() -> None:
+    from contextlib import contextmanager
+
+    from hc_data_platform.object_storage.immutable import reset_timing_span, set_timing_span, span
+    from hc_data_platform.object_storage.ports import RoutedOssBucket
+    from types import SimpleNamespace
+
+    from hc_data_platform.storage.local_cache import CacheRoutingBucket
+
+    recorded: list[str] = []
+
+    @contextmanager
+    def hook(stage: str):
+        recorded.append(stage)
+        yield
+
+    token = set_timing_span(hook)
+    try:
+        with span("UPLOAD_PART"):
+            pass
+    finally:
+        reset_timing_span(token)
+    assert recorded == ["UPLOAD_PART"]
+    routed = CacheRoutingBucket(
+        SimpleNamespace(bucket_name="b", key_prefix=""), SimpleNamespace()
+    )
+    assert isinstance(routed, RoutedOssBucket)

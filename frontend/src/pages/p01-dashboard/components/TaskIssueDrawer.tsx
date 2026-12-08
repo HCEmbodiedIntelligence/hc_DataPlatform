@@ -20,6 +20,12 @@ const OriginalSourceBrowser = lazy(
 const DuplicateIssueActions = lazy(() => import("./DuplicateIssueActions"));
 const ResumeProcessingAction = lazy(() => import("./ResumeProcessingAction"));
 
+function issuePackageLabel(issue: DashboardDataIssue): string {
+  if (issue.source_file_name) return issue.source_file_name;
+  if (issue.source_episode_index != null) return `Episode ${issue.source_episode_index}`;
+  return issue.data_package_id;
+}
+
 function rowKey(issue: DashboardDataIssue) {
   return JSON.stringify([issue.task_id, issue.rollout_id, issue.recording_id]);
 }
@@ -59,7 +65,7 @@ export default function TaskIssueDrawer({
   const checkedKeys = new Set(checked);
   const chosen = candidates.filter(issue => checkedKeys.has(rowKey(issue)));
   const targets = [...new Map(chosen.map(issue => [issue.recording_id!, {
-    id: issue.recording_id!, label: issue.data_package_id,
+    id: issue.recording_id!, label: issuePackageLabel(issue),
   }])).values()];
   const [previewOpen, setPreviewOpen] = useState(false);
   const selected = issues.find(
@@ -122,8 +128,17 @@ export default function TaskIssueDrawer({
               {
                 key: "package",
                 label: "数据包",
-                children: selected.data_package_id,
+                children: selected.source_file_name ?? selected.data_package_id,
               },
+              ...(selected.source_file_name
+                ? [
+                    {
+                      key: "package_id",
+                      label: "数据包 ID",
+                      children: selected.data_package_id,
+                    },
+                  ]
+                : []),
               {
                 key: "episode",
                 label: "Episode",
@@ -288,10 +303,8 @@ export default function TaskIssueDrawer({
                 title: "数据包 / Episode",
                 key: "episode",
                 render: (_, item) => (
-                  <span title={item.data_package_id}>
-                    {item.source_episode_index != null
-                      ? `Episode ${item.source_episode_index}`
-                      : item.data_package_id}
+                  <span title={item.source_file_name ? `${item.source_file_name} (${item.data_package_id})` : item.data_package_id}>
+                    {issuePackageLabel(item)}
                   </span>
                 ),
               },
@@ -313,7 +326,7 @@ export default function TaskIssueDrawer({
                 render: (_, item) => (
                   <Button
                     type="link"
-                    aria-label={`查看 ${item.source_episode_index != null ? `Episode ${item.source_episode_index}` : item.data_package_id} 详情`}
+                    aria-label={`查看 ${issuePackageLabel(item)} 详情`}
                     onClick={() => setSelectedIssue(item)}
                   >
                     查看详情

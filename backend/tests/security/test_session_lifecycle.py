@@ -941,3 +941,187 @@ def test_second_service_resolve_audits_ttl_crossing_with_request_id(path: str) -
     expiry_events = [event for event in repository._audit if event.action == "auth.session.expired"]
     assert len(expiry_events) == 1
     assert expiry_events[0].request_id == response.headers["x-request-id"]
+
+
+def test_postgres_resolve_session_avoids_for_update_on_valid_reads_and_n_plus_1() -> None:
+    from hc_data_platform.security.access_postgres import PostgresAccessRepository
+
+    now = datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc)
+    queries: list[str] = []
+
+    class _FakeCursor:
+        def __init__(self) -> None:
+            self._rows: list[tuple[object, ...]] = []
+
+        def execute(self, sql: str, params: object = ()) -> None:
+            del params
+            normalized = " ".join(sql.split())
+            queries.append(normalized)
+            if "FROM access_control.sessions AS s" in normalized:
+                self._rows = [
+                    (
+                        "11111111-1111-4111-8111-111111111111",
+                        "22222222-2222-4222-8222-222222222222",
+                        "tok",
+                        1,
+                        now - timedelta(minutes=5),
+                        now - timedelta(seconds=120),
+                        None,
+                        None,
+                        "alice",
+                        "Alice",
+                        "ACTIVE",
+                        now - timedelta(days=1),
+                        3,
+                        1,
+                        now,
+                    )
+                ]
+            elif "FROM access_control.platform_capability_grants" in normalized:
+                self._rows = []
+            elif "FROM access_control.memberships membership" in normalized:
+                self._rows = [
+                    ("org-1", "Org 1", "proj-a", "Project A", False, ["episode.read"]),
+                    ("org-1", "Org 1", "proj-b", "Project B", True, ["episode.read"]),
+                ]
+            elif "FROM access_control.organization_memberships" in normalized:
+                self._rows = [("org-1", False)]
+            else:
+                self._rows = []
+            if self._rows and "FROM access_control.sessions AS s" in normalized:
+                cols = [
+                    "session_id", "principal_id", "token_hash",
+                    "session_credential_revision", "issued_at", "last_seen_at",
+                    "revoked_at", "revocation_reason", "username", "display_name",
+                    "status", "created_at", "capability_revision",
+                    "account_credential_revision", "checked_at",
+                ]
+            elif self._rows and "FROM access_control.memberships membership" in normalized:
+                cols = [
+                    "organization_id", "organization_name", "project_id",
+                    "project_name", "is_project_admin", "capability_keys",
+                ]
+            elif self._rows and "FROM access_control.organization_memberships" in normalized:
+                cols = ["organization_id", "is_administrator"]
+            else:
+                cols = []
+            self.description = [(c,) for c in cols] if cols else None
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return list(self._rows)
+
+        def close(self) -> None:
+            return None
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def commit(self) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    repo = PostgresAccessRepository(lambda: _FakeConn(), session_touch_interval_seconds=60)
+    resolved = repo.resolve_session("tok", request_id="req-1")
+    assert resolved is not None
+    assert [s.project_name for s in resolved.scopes] == ["Project A", "Project B"]
+    assert "role.project_admin" in resolved.scopes[1].capabilities
+    assert not any("FOR SHARE" in q for q in queries)
+    # Only SKIP LOCKED touch update may touch sessions; initial session+account read is lock-free.
+    for_updates = [q for q in queries if "FOR UPDATE" in q]
+    assert len(for_updates) == 1 and "SKIP LOCKED" in for_updates[0]
+    assert not any("FROM registry.organization_projects WHERE" in q for q in queries)
+
+
+def test_resolve_session_skips_admin_reset_on_base_exception() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from hc_data_platform.security.access_postgres import PostgresAccessRepository
+
+    class _AbortQuery(BaseException):
+        pass
+
+    now = datetime(2026, 4, 2, tzinfo=timezone.utc)
+    queries: list[str] = []
+
+    class _FakeCursor:
+        description = None
+
+        def __init__(self) -> None:
+            self._rows: list[tuple[object, ...]] = []
+
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            del params
+            normalized = " ".join(query.split())
+            queries.append(normalized)
+            if "FROM access_control.sessions AS s" in normalized:
+                self._rows = [(
+                    "11111111-1111-1111-1111-111111111111",
+                    "22222222-2222-2222-2222-222222222222",
+                    "tok-hash",
+                    1,
+                    now - timedelta(minutes=5),
+                    now,
+                    None,
+                    None,
+                    "alice",
+                    "Alice",
+                    "ACTIVE",
+                    now - timedelta(days=1),
+                    1,
+                    1,
+                    now,
+                )]
+                cols = [
+                    "session_id", "principal_id", "token_hash",
+                    "session_credential_revision", "issued_at", "last_seen_at",
+                    "revoked_at", "revocation_reason", "username", "display_name",
+                    "status", "created_at", "capability_revision",
+                    "account_credential_revision", "checked_at",
+                ]
+                self.description = [(c,) for c in cols]
+            elif "FROM access_control.organization_memberships" in normalized:
+                self._rows = []
+                self.description = [("organization_id",), ("is_administrator",)]
+            elif "FROM access_control.memberships membership" in normalized:
+                raise _AbortQuery("cancelled")
+            else:
+                self._rows = []
+                self.description = None
+
+        def fetchone(self) -> tuple[object, ...] | None:
+            return self._rows[0] if self._rows else None
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return list(self._rows)
+
+        def close(self) -> None:
+            return None
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def commit(self) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    repo = PostgresAccessRepository(lambda: _FakeConn(), session_touch_interval_seconds=60)
+    with pytest.raises(_AbortQuery):
+        repo.resolve_session("tok", request_id="req-abort")
+
+    assert any("set_config('app.platform_admin', 'true', true)" in q for q in queries)
+    assert not any("set_config('app.platform_admin', 'false', true)" in q for q in queries)

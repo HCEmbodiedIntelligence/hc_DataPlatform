@@ -88,15 +88,43 @@ class ProcessingCacheLifecycle:
             rows = db.execute(
                 """SELECT r.recording_id FROM ingest.continuous_recordings r
                 WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
-                AND r.status='SLICED' ORDER BY r.recording_id""",
+                AND r.status='SLICED'
+                AND EXISTS (
+                    SELECT 1 FROM ingest.recording_upload_assets a
+                    WHERE a.organization_id=r.organization_id
+                      AND a.project_id=r.project_id
+                      AND a.region_code=r.region_code
+                      AND a.upload_id=r.recording_upload_id
+                      AND a.status='COMMITTED'
+                      AND a.multipart_upload_id='platform-derived'
+                      AND (
+                          a.asset_path IN (
+                              'source/selected.mcap',
+                              'source/normalization.json',
+                              'restored.mcap'
+                          )
+                          OR (
+                              starts_with(a.asset_path, 'videos/')
+                              AND right(a.asset_path, 4) = '.mp4'
+                          )
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM ingest.recording_cache_retirements c
+                          WHERE (c.organization_id,c.project_id,c.region_code,c.object_key)
+                              = (a.organization_id,a.project_id,a.region_code,a.object_key)
+                      )
+                )
+                ORDER BY r.recording_id""",
                 scope,
             ).fetchall()
         ids = [row[0] for row in rows]
         self.retire_failed(scope)
+        self.retire_qc_failed(scope)
         if not ids:
             return
         start = self._cursor.get(raw_scope, 0) % len(ids)
-        for offset in range(min(2, len(ids))):
+        batch_size = min(100, len(ids))
+        for offset in range(batch_size):
             recording_id = ids[(start + offset) % len(ids)]
             try:
                 if self.authorize(scope, recording_id) is None:
@@ -122,7 +150,7 @@ class ProcessingCacheLifecycle:
                     "processing cache retained: verification or policy guard did not pass",
                     extra={"recording_id": recording_id},
                 )
-        self._cursor[raw_scope] = (start + 2) % len(ids)
+        self._cursor[raw_scope] = (start + batch_size) % len(ids)
 
     def audit(self, scope, item):
         policy = item["lifecycle"]
@@ -151,7 +179,6 @@ class ProcessingCacheLifecycle:
         from types import SimpleNamespace
 
         from hc_data_platform.lerobot_imports.mcap_retention import purge_failed
-        from hc_data_platform.object_storage.immutable import verify_object
 
         policy = enabled_policy(self.repository, scope[1])
         if policy is None:
@@ -208,9 +235,9 @@ class ProcessingCacheLifecycle:
                     prefix = "/".join(("derived-mcap", *scope, ident)) + "/"
                     if not any(self.storage.list_object_keys(prefix)):
                         continue
-                    verify_object(
-                        self.storage, original["object_key"], original["size"], original["sha256"]
-                    )
+                    orig_head = self.storage.head(original["object_key"])
+                    if orig_head is None or orig_head.size != original["size"]:
+                        raise ValueError("original raw source unavailable or size mismatch")
                     reclaimed = purge_failed(
                         SimpleNamespace(connections=self.connections, storage=self.storage),
                         scope,
@@ -233,7 +260,6 @@ class ProcessingCacheLifecycle:
                                 },
                             },
                         )
-                        return
                 except Exception:
                     logger.warning(
                         "failed processing cache purge deferred",
@@ -242,3 +268,137 @@ class ProcessingCacheLifecycle:
                     )
                 finally:
                     lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (token,))
+
+    def retire_qc_failed(self, scope):
+        """Expire derived caches of old QC_FAILED recordings while keeping raw/ and DB rows."""
+        from hc_data_platform.object_storage.providers import OssObjectStorage
+        from hc_data_platform.storage.local_cache import CacheRoutingBucket, cleanup_cache_for
+        from hc_data_platform.storage.superseded_batches import old_previews, receipt
+
+        policy = enabled_policy(self.repository, scope[1])
+        if policy is None:
+            return
+        cutoff = self.clock() - timedelta(days=policy.minimum_age_days)
+        with self.connections() as db:
+            rows = db.execute(
+                """SELECT r.recording_id, m.processing_id, m.source_document
+                FROM ingest.continuous_recordings r
+                JOIN ingest.mcap_processing_files m
+                  USING (organization_id, project_id, region_code, recording_id)
+                WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
+                  AND r.status='QC_FAILED'
+                  AND r.updated_at <= %s
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ingest.recording_episode_processing e
+                      WHERE (e.organization_id,e.project_id,e.region_code,e.recording_id)
+                          = (r.organization_id,r.project_id,r.region_code,r.recording_id)
+                        AND (e.status NOT IN ('FAILED', 'DISCARDED') OR e.data_ref IS NOT NULL)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM annotation.annotation_tasks a
+                      WHERE (a.organization_id,a.project_id,a.region_code)
+                          = (r.organization_id,r.project_id,r.region_code)
+                        AND split_part(a.rollout_id, ':', 1) = r.recording_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM episode_store.versions v
+                      WHERE (v.organization_id,v.project_id,v.region_code)
+                          = (r.organization_id,r.project_id,r.region_code)
+                        AND split_part(
+                          v.input_document->'identity'->>'rollout_id', ':', 1
+                      ) = r.recording_id
+                  )
+                ORDER BY r.updated_at
+                LIMIT 50""",
+                (*scope, cutoff),
+            ).fetchall()
+        bucket = getattr(self.storage, "_bucket", None)
+        remote_store = (
+            OssObjectStorage(bucket.remote)
+            if isinstance(bucket, CacheRoutingBucket)
+            else self.storage
+        )
+        local_cache = cleanup_cache_for(self.storage)
+        for recording_id, ident, original in rows:
+            with self.connections() as lock:
+                token = "mcap:" + ident
+                if not lock.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s,0))", (token,)
+                ).fetchone()[0]:
+                    continue
+                try:
+                    current_policy = enabled_policy(self.repository, scope[1])
+                    if current_policy is None:
+                        continue
+                    with self.connections() as db:
+                        row = db.execute(
+                            """SELECT updated_at FROM ingest.continuous_recordings
+                            WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                              AND recording_id=%s AND status='QC_FAILED' """,
+                            (*scope, recording_id),
+                        ).fetchone()
+                    if row is None or not expired(current_policy, row[0], self.clock()):
+                        continue
+                    if isinstance(original, dict) and original.get("object_key"):
+                        orig_head = self.storage.head(original["object_key"])
+                        if orig_head is None or orig_head.size != original.get("size"):
+                            continue
+                    prefix = "/".join(("derived-mcap", *scope, ident)) + "/"
+                    parsed_receipt = None
+                    try:
+                        parsed_receipt = receipt(self.storage, prefix)
+                    except Exception:
+                        parsed_receipt = None
+                    preview_keys = old_previews(parsed_receipt)
+                    reclaimed = 0
+                    remote_keys = list(remote_store.list_object_keys(prefix))
+                    for pkey in preview_keys:
+                        if pkey not in remote_keys:
+                            remote_keys.append(pkey)
+                    for key in dict.fromkeys(remote_keys):
+                        if key.startswith("raw/"):
+                            continue
+                        head = remote_store.head(key)
+                        if head is not None:
+                            remote_store.delete_object(key)
+                            reclaimed += head.size
+                    if local_cache is not None and local_cache is not bucket:
+                        local_keys = [item.key for item in local_cache.listing(prefix, sweep=False)]
+                        for pkey in preview_keys:
+                            if pkey not in local_keys:
+                                local_keys.append(pkey)
+                        for key in dict.fromkeys(local_keys):
+                            if key.startswith("raw/"):
+                                continue
+                            try:
+                                meta = local_cache.head_object(key)
+                            except Exception:
+                                meta = None
+                            if meta is not None:
+                                local_cache.delete_object(key)
+                                reclaimed += int(meta.content_length)
+                    if reclaimed > 0:
+                        self.audit(
+                            scope,
+                            {
+                                "recording_id": recording_id,
+                                "key": prefix,
+                                "size": reclaimed,
+                                "rebuild_verified": False,
+                                "audit_action": "storage.qc_failed_cache.expired",
+                                "lifecycle": {
+                                    "policy_id": current_policy.policy_id,
+                                    "policy_version": current_policy.version,
+                                    "minimum_age_days": current_policy.minimum_age_days,
+                                },
+                            },
+                        )
+                except Exception:
+                    logger.warning(
+                        "qc_failed processing cache purge deferred",
+                        extra={"recording_id": recording_id, "processing_id": ident},
+                        exc_info=True,
+                    )
+                finally:
+                    lock.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))", (token,))
+

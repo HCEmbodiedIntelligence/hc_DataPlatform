@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { episodeDataReferenceWireSchema } from "../../datasets/api/episode-package-wire";
+import { episodeDataReferenceWireSchema, sameEpisodeDataReference } from "../../datasets/api/episode-package-wire";
 import { request } from "../../../shared/api/http-client";
 import { parseWire } from "../../../shared/api/validate";
 import { datasetDataError } from "../../datasets/episodes/errors";
@@ -16,11 +16,7 @@ type Binding = {
 };
 
 export function sameAnnotationDataRef(left: unknown, right: unknown): boolean {
-  if (left == null || right == null) return left == null && right == null;
-  return (
-    JSON.stringify(episodeDataReferenceWireSchema.parse(left)) ===
-    JSON.stringify(episodeDataReferenceWireSchema.parse(right))
-  );
+  return sameEpisodeDataReference(left, right);
 }
 
 export function sameAnnotationBinding(left: Binding, right: Binding): boolean {

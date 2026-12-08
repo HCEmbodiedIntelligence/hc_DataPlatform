@@ -147,7 +147,11 @@ class InMemoryCollectionTaskRepository:
         status: CollectionTaskStatus | None,
         limit: int,
         after: tuple[datetime, str] | None,
+        q: str | None = None,
+        notes: str | None = None,
     ) -> tuple[tuple[CollectionTaskRecord, ...], bool]:
+        q_needle = q.strip().casefold() if q and q.strip() else None
+        notes_needle = notes.strip().casefold() if notes and notes.strip() else None
         with self._lock:
             records = [
                 item
@@ -155,6 +159,20 @@ class InMemoryCollectionTaskRepository:
                 if saved_organization == organization_id
                 and saved_project == project_id
                 and (status is None or item.status is status)
+                and (
+                    q_needle is None
+                    or q_needle in item.name.casefold()
+                    or q_needle in item.task_code.casefold()
+                )
+                and (
+                    notes_needle is None
+                    or notes_needle in item.description.casefold()
+                    or notes_needle in item.collection_description.casefold()
+                    or any(
+                        notes_needle in note.casefold()
+                        for note in item.upload_day_notes.values()
+                    )
+                )
             ]
             records.sort(key=lambda item: (item.created_at, item.collection_task_id), reverse=True)
             if after is not None:
@@ -346,35 +364,66 @@ class InMemoryCollectionTaskRepository:
         collection_task_id: str,
         region_code: str,
     ) -> ProgressFacts:
-        key = (organization_id, project_id, collection_task_id)
+        batch = self.batch_progress(
+            organization_id,
+            project_id,
+            (collection_task_id,),
+            region_code,
+        )
+        entry = batch.get(collection_task_id)
+        if entry is None:
+            raise task_not_found()
+        return entry[1]
+
+    def batch_progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_ids: tuple[str, ...],
+        region_code: str,
+    ) -> dict[str, tuple[CollectionTaskRecord, ProgressFacts]]:
+        result: dict[str, tuple[CollectionTaskRecord, ProgressFacts]] = {}
         with self._lock:
-            if key not in self._tasks:
-                raise task_not_found()
-            package_facts = tuple(
-                fact
-                for (saved_region, _), fact in self._packages[key].items()
-                if saved_region == region_code
-            )
-            outcomes = tuple(fact[0] for fact in package_facts)
-            durations = tuple(fact[4] for fact in package_facts if fact[5])
-            unknown_duration_count = sum(item is None for item in durations)
-            return ProgressFacts(
-                as_of=utc_now(),
-                received_package_count=len(outcomes),
-                pass_count=outcomes.count(QcOutcome.PASS),
-                risk_count=outcomes.count(QcOutcome.RISK),
-                reject_count=outcomes.count(QcOutcome.REJECT),
-                captured_duration_seconds=(
-                    None
-                    if not package_facts or unknown_duration_count
-                    else float(sum(item for item in durations if item is not None))
-                ),
-                duration_observed_package_count=len(durations) - unknown_duration_count,
-                duration_unknown_package_count=unknown_duration_count,
-                device_ids=tuple(sorted({item for fact in package_facts for item in fact[1]})),
-                camera_ids=tuple(sorted({item for fact in package_facts for item in fact[2]})),
-                topic_names=tuple(sorted({item for fact in package_facts for item in fact[3]})),
-            )
+            for collection_task_id in collection_task_ids:
+                key = (organization_id, project_id, collection_task_id)
+                task = self._tasks.get(key)
+                if task is None:
+                    continue
+                package_facts = tuple(
+                    fact
+                    for (saved_region, _), fact in self._packages[key].items()
+                    if saved_region == region_code
+                )
+                outcomes = tuple(fact[0] for fact in package_facts)
+                durations = tuple(fact[4] for fact in package_facts if fact[5])
+                unknown_duration_count = sum(item is None for item in durations)
+                result[collection_task_id] = (
+                    task,
+                    ProgressFacts(
+                        as_of=utc_now(),
+                        received_package_count=len(outcomes),
+                        pass_count=outcomes.count(QcOutcome.PASS),
+                        risk_count=outcomes.count(QcOutcome.RISK),
+                        reject_count=outcomes.count(QcOutcome.REJECT),
+                        captured_duration_seconds=(
+                            None
+                            if not package_facts or unknown_duration_count
+                            else float(sum(item for item in durations if item is not None))
+                        ),
+                        duration_observed_package_count=len(durations) - unknown_duration_count,
+                        duration_unknown_package_count=unknown_duration_count,
+                        device_ids=tuple(
+                            sorted({item for fact in package_facts for item in fact[1]})
+                        ),
+                        camera_ids=tuple(
+                            sorted({item for fact in package_facts for item in fact[2]})
+                        ),
+                        topic_names=tuple(
+                            sorted({item for fact in package_facts for item in fact[3]})
+                        ),
+                    ),
+                )
+        return result
 
     def packages(
         self,

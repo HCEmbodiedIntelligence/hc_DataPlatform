@@ -58,6 +58,7 @@ def candidates():
     collections.current.return_value = collections.get.return_value = snapshot
     repository = Mock()
     repository.approved_data_versions.return_value = (entries[40], entries[43])
+    repository.source_file_names.return_value = {}
     service = EpisodeDeliveryService(
         SimpleNamespace(collections=collections, files=SimpleNamespace(storage=Mock())),
         repository,
@@ -150,3 +151,63 @@ def test_export_read_can_list_jobs_without_dataset_or_download_privileges(candid
     service.repository.list_jobs.assert_called_once_with(include_annotated=False)
     with pytest.raises(ProblemException, match="CAPABILITY_REQUIRED"):
         service.list(replace(auth, capabilities=frozenset()))
+
+
+
+def test_candidates_expose_source_file_names_for_current_page(candidates):
+    service, auth, entries = candidates
+    service.repository.source_file_names.return_value = {
+        entries[0].data_version_id: "teleop_20261118_091410.mcap",
+    }
+    page = service.candidates("dataset", auth, limit=2)
+    service.repository.source_file_names.assert_called_once_with(
+        [entries[0].data_version_id, entries[1].data_version_id]
+    )
+    assert page.source_file_names == {
+        entries[0].data_version_id: "teleop_20261118_091410.mcap",
+    }
+
+
+def test_resolve_source_file_names_decodes_and_filters_empty_paths():
+    from hc_data_platform.episode_store.upload_candidates import (
+        UploadCandidate,
+        resolve_source_file_names,
+    )
+
+    cursor = Mock()
+    assert resolve_source_file_names(cursor, ("org", "project", "region"), []) == {}
+    cursor.execute.assert_not_called()
+
+    cursor.fetchall.return_value = [
+        ("dv-1", "mcap/teleop_20261118_091410.mcap"),
+        ("dv-2", None),
+        ("dv-3", "source/original/teleop%20v2.mcap"),
+    ]
+    resolved = resolve_source_file_names(
+        cursor, ("org", "project", "region"), ["dv-1", "dv-2", "dv-3"]
+    )
+    assert resolved == {
+        "dv-1": "teleop_20261118_091410.mcap",
+        "dv-3": "teleop v2.mcap",
+    }
+    candidate = UploadCandidate(
+        data={
+            "identity": {
+                "organization_id": "org",
+                "project_id": "project",
+                "region_code": "region",
+                "dataset_id": "dataset",
+                "episode_id": "episode-1",
+                "rollout_id": "rollout-1",
+            },
+            "data_version_id": "dv-1",
+            "version": 1,
+            "content_hash": "a" * 64,
+            "schema_snapshot_id": "schema",
+            "package_prefix": "episodes/1",
+            "frame_count": 10,
+        },
+        batch_numbers=(1,),
+        source_file_name=resolved["dv-1"],
+    )
+    assert candidate.source_file_name == "teleop_20261118_091410.mcap"

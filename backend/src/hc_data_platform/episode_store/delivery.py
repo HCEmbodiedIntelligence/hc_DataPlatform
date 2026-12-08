@@ -251,14 +251,21 @@ class EpisodeDeliveryService:
             # Bind approval to the exact data version, before counting or paginating.
             episodes = tuple(e for e in episodes if approved.get(e.data_version_id) == e)
         entries = [e for e in episodes if e.storage_format == "lerobot_v3"]
+        page_items = tuple(entries[offset : offset + limit])
+        file_names = (
+            self.repository.source_file_names([item.data_version_id for item in page_items])
+            if page_items
+            else {}
+        )
         return EpisodeDeliveryCandidates(
             dataset_id=dataset_id,
             collection_version_id=snapshot.collection_version_id,
             version=snapshot.version,
-            items=tuple(entries[offset : offset + limit]),
+            items=page_items,
             total=len(entries),
             legacy_episode_count=len(episodes) - len(entries),
             next_offset=offset + limit if offset + limit < len(entries) else None,
+            source_file_names=file_names,
         )
 
     def _authorize_plan(self, plan, auth, *, metadata_only=False):
@@ -291,6 +298,27 @@ class EpisodeDeliveryService:
         return public_job(self.repository.command(job_id, generation, auth.subject_id, retry=retry))
 
     def _verify_artifact(self, row, checkpoint=lambda: None):
+        from .delivery_cache import cache_for
+
+        cache = cache_for(self)
+        if cache is not None and "read_chunks" not in vars(self.storage):
+            from hc_data_platform.storage.local_cache import CacheError
+
+            checkpoint()
+            try:
+                head = cache.head_object(row["artifact_key"])
+                payload_path = cache.directory(row["artifact_key"]) / "payload"
+                if (
+                    head.content_length != row["size_bytes"]
+                    or not payload_path.is_file()
+                    or payload_path.stat().st_size != row["size_bytes"]
+                ):
+                    raise PackageConflict("object missing or wrong size")
+            except (CacheError, FileNotFoundError) as exc:
+                raise PackageConflict("object missing or wrong size") from exc
+            if head.headers.get("x-oss-meta-sha256") != row["artifact_sha256"]:
+                raise PackageConflict("object hash mismatch; existing objects are never overwritten")
+            return
         try:
             verify_object(
                 self.storage,

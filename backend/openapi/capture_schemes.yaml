@@ -446,6 +446,11 @@ components:
             $ref: '#/components/schemas/PointCloudQualityProfileV1'
           title: Feature Point Clouds
           type: object
+        feature_synchronization:
+          additionalProperties:
+            $ref: '#/components/schemas/CaptureSynchronizationRules'
+          title: Feature Synchronization
+          type: object
         feature_timing:
           additionalProperties:
             $ref: '#/components/schemas/CaptureTimingRules'
@@ -1193,12 +1198,12 @@ components:
           title: Maximum Duplicate Timestamps Risk
           type: integer
         maximum_gap_ns_reject:
-          default: 25000000
+          default: 1000000000
           minimum: 0.0
           title: Maximum Gap Ns Reject
           type: integer
         maximum_gap_ns_risk:
-          default: 25000000
+          default: 100000000
           minimum: 0.0
           title: Maximum Gap Ns Risk
           type: integer
@@ -1334,8 +1339,13 @@ components:
           default: []
           items:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
             type: string
           title: Metadata Features
           type: array
@@ -1636,10 +1646,10 @@ components:
       description: Immutable position/clock semantics for the HC TJ full-body profile.
       properties:
         camera_mode:
-          default: legacy_reference
+          default: calibrated
           enum:
-          - legacy_reference
           - calibrated
+          - legacy_reference
           title: Camera Mode
           type: string
         capture_clock:
@@ -1658,8 +1668,10 @@ components:
           title: Clock Evidence
           type: string
         hand_encoding:
-          const: independent_ban_command
-          default: independent_ban_command
+          default: independent_gripper_command
+          enum:
+          - independent_gripper_command
+          - independent_ban_command
           title: Hand Encoding
           type: string
         invalid_action:
@@ -1777,6 +1789,14 @@ components:
           - FIXED_GRID
           title: Alignment Policy
           type: string
+        camera_quality_policy:
+          anyOf:
+          - enum:
+            - source-age-strict/1
+            - lerobot-cache/1
+            type: string
+          - type: 'null'
+          title: Camera Quality Policy
         cameras:
           default: []
           items:
@@ -1837,8 +1857,13 @@ components:
             type: string
           propertyNames:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
           title: Metadata Sources
           type: object
         normalization:
@@ -1967,8 +1992,13 @@ components:
           default: []
           items:
             enum:
+            - head.camera_info
             - head.calibration
             - head.extrinsics
+            - left_wrist.camera_info
+            - left_wrist.extrinsics
+            - right_wrist.camera_info
+            - right_wrist.extrinsics
             type: string
           title: Metadata Features
           type: array

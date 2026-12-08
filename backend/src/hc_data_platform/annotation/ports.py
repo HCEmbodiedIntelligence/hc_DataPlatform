@@ -64,12 +64,21 @@ class AnnotationRepositoryPort(Protocol):
 
     def get(self, task_id: str) -> AnnotationAggregate | None: ...
 
+    def get_task(self, task_id: str) -> AnnotationTask | None: ...
+
     def find_by_rollout(
         self, *, project_id: str, rollout_id: str
     ) -> AnnotationAggregate | None: ...
 
     def list_task_rows(
-        self, project_id: str, status: AnnotationStatus | None = None
+        self,
+        project_id: str,
+        status: AnnotationStatus | None = None,
+        *,
+        assignee_id: str | None = None,
+        collection_task_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[AnnotationTask, ...]: ...
 
     def list_for_project(self, project_id: str) -> tuple[AnnotationAggregate, ...]: ...
@@ -170,10 +179,6 @@ class AnnotationReadPort(Protocol):
 class EffectiveExclusionPort(Protocol):
     """Consumer port matching preview's project-scoped immutable-revision lookup."""
 
-    def effective_ranges(
-        self, *, project_id: str, rollout_id: str, annotation_revision: int
-    ) -> Sequence[ExclusionRange]: ...
-
     def effective_exclusions(
         self,
         task_id: str,
@@ -262,6 +267,10 @@ class AnnotationQueuePort(Protocol):
         project_id: str,
         actor: ActorContext,
         status: AnnotationStatus | None = None,
+        assignee_id: str | None = None,
+        collection_task_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[AnnotationTask, ...]: ...
 
 

@@ -70,7 +70,7 @@ def test_formal_fragment_matches_runtime_router_and_resolves_local_refs() -> Non
     app.include_router(router)
     generated = app.openapi()
     assert operations(fragment) == operations(generated)
-    assert len(operations(fragment)) == 11
+    assert len(operations(fragment)) == 12
 
     aggregate = aggregate_fragments(BACKEND / "openapi")
     # Task commands reuse the shared capture references rather than owning a
@@ -243,6 +243,7 @@ def test_explicit_task_lifecycle_operations_include_permanent_deletion() -> None
         "reopenCollectionTask",
         "deleteCollectionTask",
         "getCollectionTaskProgress",
+        "batchGetCollectionTaskProgress",
         "listCollectionTaskPackages",
         "listCaptureProgress",
     }

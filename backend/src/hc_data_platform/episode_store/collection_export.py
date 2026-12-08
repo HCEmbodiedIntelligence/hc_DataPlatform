@@ -5,8 +5,13 @@ Callers must freeze authorized package/revision selections and queue the work.
 """
 
 import copy
+import hashlib
 import json
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -192,7 +197,15 @@ def differing_field(left, right, path):
     return path
 
 
-def preflight(selections, modalities, *, processor_version=None, preserve_committed=False, strip_hc_columns=False):
+def _preflight_details(
+    selections,
+    modalities,
+    *,
+    processor_version=None,
+    preserve_committed=False,
+    strip_hc_columns=False,
+    preselected=None,
+):
     if modalities not in {"rgb", "rgbd"} or not 1 <= len(selections) <= 10000:
         raise ValueError("collection requires 1..10000 Episodes and explicit rgb/rgbd selection")
     sources = sorted(selections, key=lambda s: s.package.receipt.data.data_version_id)
@@ -205,7 +218,13 @@ def preflight(selections, modalities, *, processor_version=None, preserve_commit
         raise ValueError("unsupported collection processor")
     for selection in sources:
         assert_scope(selection.package.receipt.data.identity)
-    selected = [selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns) for s in sources]
+    preselected = preselected or {}
+    selected = [
+        preselected[id(s.package)]
+        if id(s.package) in preselected
+        else selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
+        for s in sources
+    ]
     infos = [item[0] for item in selected]
     selected_capture = all(info.get("hc.capture_contract", {}).get("algorithm") == "capture-structure/v3" for info in infos)
     if processor_version == LEGACY_SELECTED_PROCESSOR and not selected_capture:
@@ -227,7 +246,9 @@ def preflight(selections, modalities, *, processor_version=None, preserve_commit
         processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR} and selected_capture
     ) or (
         processor_version is None
-        and any(contract(info) != contract(infos[0]) for info in infos[1:])
+        and len(infos) > 1
+        and (first_contract := contract(infos[0])) is not None
+        and any(contract(info) != first_contract for info in infos[1:])
     ):
         normalization = normalize_capture_metadata(sources, infos)
         if processor_version == NORMALIZED_PROCESSOR and normalization is None:
@@ -235,8 +256,8 @@ def preflight(selections, modalities, *, processor_version=None, preserve_commit
     processor_version = processor_version or (NORMALIZED_PROCESSOR if normalization else PROCESSOR)
     baseline, profiles, tasks = None, None, set()
     for selection, (info, depth, _) in zip(sources, selected, strict=True):
-        package = selection.package
         current = contract(info)
+        package = selection.package
         if baseline is None:
             baseline = current
         for field, value in current.items():
@@ -261,17 +282,34 @@ def preflight(selections, modalities, *, processor_version=None, preserve_commit
         if not rows or len({row["task_index"] for row in rows}) != len(rows):
             raise CollectionIncompatible("task table")
         tasks.update(row["task"] for row in rows)
-    return sources, sorted(tasks), CollectionMetadata(infos[0], processor_version, normalization)
+    selected_by_source = {id(s): sel for s, sel in zip(sources, selected, strict=True)}
+    return sources, sorted(tasks), CollectionMetadata(infos[0], processor_version, normalization), selected_by_source
+
+
+def preflight(selections, modalities, *, processor_version=None, preserve_committed=False, strip_hc_columns=False, preselected=None):
+    sources, tasks, metadata, _ = _preflight_details(
+        selections,
+        modalities,
+        processor_version=processor_version,
+        preserve_committed=preserve_committed,
+        strip_hc_columns=strip_hc_columns,
+        preselected=preselected,
+    )
+    return sources, tasks, metadata
 
 
 def copy_member(root, view, entry, relative, checkpoint):
     target = root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
+    checksum = hashlib.sha256()
+    written = 0
     with view.file(entry.path) as origin, origin.open("rb") as source, target.open("xb") as output:
         for block in iter(lambda: source.read(1024**2), b""):
             checkpoint()
+            written += len(block)
+            checksum.update(block)
             output.write(block)
-    if target.stat().st_size != entry.size or file_hash(target) != entry.sha256:
+    if written != entry.size or checksum.hexdigest() != entry.sha256:
         raise ValueError("copied collection member differs from its frozen inventory")
 
 
@@ -302,7 +340,7 @@ def write_collection(
     Selected views compact media and preserve parent frame mappings before
     collection assembly. Legacy frozen plans retain their original behavior.
     """
-    sources, tasks, metadata = preflight(
+    sources, tasks, metadata, selected_by_source = _preflight_details(
         selections, modalities, processor_version=processor_version, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns
     )
     root = Path(root)
@@ -346,40 +384,97 @@ def write_collection(
                     with source.package.file("meta/tasks.parquet") as path:
                         selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
             tasks = sorted(selected_tasks)
-        for selection in sources:
-            checkpoint()
-            with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version) as views:
-              for view in views:
-                index = len(members)
-                member, episode, segments = write_member(
-                    root,
-                    index,
-                    offset,
-                    subtask_offset,
-                    selection,
-                    view,
-                    modalities,
-                    tasks,
-                    info,
-                    numeric,
-                    videos,
-                    mapping,
-                    annotated,
-                    checkpoint,
-                    preserve_committed,
-                    strip_hc_columns,
-                )
-                calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
-                if selection.camera_calibration is not None:
-                    write_json(root, calibration_path, selection.camera_calibration.model_dump(mode="json"))
-                    member["camera_calibration"] = calibration_path
-                else:
-                    member["camera_calibration"] = None
-                members.append(member)
-                episodes.append(episode)
-                subtask_rows.extend(segments)
-                offset += episode["length"]
-                subtask_offset += len(segments)
+        def append_view(selection, view, source_selected):
+            nonlocal offset, subtask_offset
+            index = len(members)
+            member, episode, segments = write_member(
+                root,
+                index,
+                offset,
+                subtask_offset,
+                selection,
+                view,
+                modalities,
+                tasks,
+                info,
+                numeric,
+                videos,
+                mapping,
+                annotated,
+                checkpoint,
+                preserve_committed,
+                strip_hc_columns,
+                source_selected=source_selected,
+            )
+            calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
+            if selection.camera_calibration is not None:
+                write_json(root, calibration_path, selection.camera_calibration.model_dump(mode="json"))
+                member["camera_calibration"] = calibration_path
+            else:
+                member["camera_calibration"] = None
+            members.append(member)
+            episodes.append(episode)
+            subtask_rows.extend(segments)
+            offset += episode["length"]
+            subtask_offset += len(segments)
+
+        workers = min(4, len(sources))
+        if workers <= 1:
+            for selection in sources:
+                checkpoint()
+                source_selected = selected_by_source[id(selection)]
+                with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version) as views:
+                    for view in views:
+                        append_view(selection, view, source_selected)
+        else:
+            abort = threading.Event()
+            slots = {}
+            next_submit = 0
+
+            def produce_views(sel, q: queue.Queue):
+                try:
+                    with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version) as views:
+                        for view in views:
+                            if abort.is_set():
+                                return
+                            done = threading.Event()
+                            q.put((True, view, done))
+                            while not done.wait(timeout=0.05):
+                                if abort.is_set():
+                                    return
+                    q.put((False, None, None))
+                except BaseException as exc:
+                    q.put((None, exc, None))
+
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                try:
+                    for idx, selection in enumerate(sources):
+                        checkpoint()
+                        while next_submit < len(sources) and next_submit < idx + workers:
+                            q = queue.Queue()
+                            fut = pool.submit(copy_context().run, produce_views, sources[next_submit], q)
+                            slots[next_submit] = (q, fut)
+                            next_submit += 1
+                        q, fut = slots.pop(idx)
+                        source_selected = selected_by_source[id(selection)]
+                        while True:
+                            kind, payload, done = q.get()
+                            if kind is False:
+                                fut.result()
+                                break
+                            if kind is None:
+                                raise payload
+                            try:
+                                append_view(selection, payload, source_selected)
+                            finally:
+                                done.set()
+                finally:
+                    abort.set()
+                    for _, fut in slots.values():
+                        try:
+                            fut.result()
+                        except BaseException:
+                            pass
     if not offset:
         raise ValueError("LEROBOT_NO_SELECTED_FRAMES")
     statistics = {key: moments.document() for key, moments in numeric.items() if moments.count}
@@ -522,10 +617,16 @@ def write_member(
     checkpoint,
     preserve_committed,
     strip_hc_columns=False,
+    *,
+    source_selected=None,
 ):
     parent = selection.package
     data = parent.receipt.data
-    source_info, depth, excluded_columns = selected_info(parent, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
+    source_info, depth, excluded_columns = (
+        source_selected
+        if source_selected is not None
+        else selected_info(parent, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
+    )
     excluded = depth if modalities == "rgb" else set()
     attachment = f"hc/episodes/{index:06d}"
     local_info = view.document("meta/info.json")

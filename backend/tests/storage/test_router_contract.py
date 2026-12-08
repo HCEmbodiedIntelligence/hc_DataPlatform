@@ -233,43 +233,33 @@ def test_runtime_openapi_has_storage_object_and_approval_bound_execution_contrac
     assert set(storage_paths) == {
         "/api/v1/projects/{project_id}/storage/task-usage",
         "/api/v1/projects/{project_id}/storage/task-usage/files",
+        "/api/v1/projects/{project_id}/storage/persistent-exports",
+        "/api/v1/projects/{project_id}/storage/cache-cleanup/preview",
+        "/api/v1/projects/{project_id}/storage/cache-cleanup:run",
         "/api/v1/projects/{project_id}/storage/capacity",
         "/api/v1/projects/{project_id}/storage/capacity/history",
         "/api/v1/projects/{project_id}/storage/capacity/portfolio",
         "/api/v1/projects/{project_id}/storage/inventory",
         "/api/v1/projects/{project_id}/storage/lifecycle-audit",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}/logs",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:approve",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:cancel",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:retry",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions/{execution_id}:start",
-        "/api/v1/projects/{project_id}/storage/lifecycle-executions:dry-run",
         "/api/v1/projects/{project_id}/storage/lifecycle-policies",
         "/api/v1/projects/{project_id}/storage/lifecycle-policies/{policy_id}",
         "/api/v1/projects/{project_id}/storage/lifecycle-policies/{policy_id}/enable",
         "/api/v1/projects/{project_id}/storage/lifecycle-policies/{policy_id}/pause",
-        "/api/v1/projects/{project_id}/storage/lifecycle-schedules",
-        "/api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}",
-        "/api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}/enable",
-        "/api/v1/projects/{project_id}/storage/lifecycle-schedules/{schedule_id}/pause",
-        "/api/v1/projects/{project_id}/storage/multipart-uploads/{multipart_id}:abort",
-        "/api/v1/projects/{project_id}/storage/objects",
-        "/api/v1/projects/{project_id}/storage/objects/{object_id}",
-        "/api/v1/projects/{project_id}/storage/objects/{object_id}:download",
-        "/api/v1/projects/{project_id}/storage/objects/{object_id}:restore",
-        "/api/v1/projects/{project_id}/storage/objects/{object_id}:transition",
-        "/api/v1/projects/{project_id}/storage/objects/{object_id}:trash",
     }
     serialized = str(storage_paths).lower()
     forbidden_fragments = ("simulat", "impact-preview")
     assert all(fragment not in serialized for fragment in forbidden_fragments)
     assert (
-        storage_paths["/api/v1/projects/{project_id}/storage/lifecycle-executions:dry-run"]["post"][
+        storage_paths["/api/v1/projects/{project_id}/storage/persistent-exports"]["get"][
             "operationId"
         ]
-        == "createLifecycleExecutionDryRun"
+        == "listPersistentExports"
+    )
+    assert (
+        storage_paths["/api/v1/projects/{project_id}/storage/persistent-exports"]["delete"][
+            "operationId"
+        ]
+        == "deletePersistentExport"
     )
 
     history = storage_paths["/api/v1/projects/{project_id}/storage/capacity/history"]["get"]
@@ -298,3 +288,127 @@ def test_runtime_openapi_has_storage_object_and_approval_bound_execution_contrac
     # Keep the assertion tied to runtime OpenAPI, not an external frontend draft.
     router_source = Path(__file__).resolve().parents[2] / "src/hc_data_platform/storage/router.py"
     assert router_source.is_file()
+
+
+def test_lifecycle_policies_route_accepts_query_filters() -> None:
+    service = StorageGovernanceService(
+        InMemoryStorageRepository(), cursor_secret="router-filter-test"
+    )
+    auth = AuthContext(
+        subject_id="storage-manager",
+        organization_ids=frozenset({"organization-a"}),
+        project_ids=frozenset({"project-a"}),
+        region_codes=frozenset(),
+        capabilities=frozenset({"storage.lifecycle.read", "storage.lifecycle.manage"}),
+        scope_pairs=frozenset({("project-a", None)}),
+        organization_scope_triples=frozenset({("organization-a", "project-a", None)}),
+        organization_scoped_capabilities=frozenset(
+            {
+                ("organization-a", "project-a", "storage.lifecycle.read"),
+                ("organization-a", "project-a", "storage.lifecycle.manage"),
+            }
+        ),
+    )
+    app = app_with_auth(auth)
+    app.dependency_overrides[get_storage_governance_service] = lambda: service
+    client = TestClient(app)
+    headers = {
+        "X-Organization-Id": "organization-a",
+        "X-Project-Id": "project-a",
+    }
+    created = client.post(
+        "/api/v1/projects/project-a/storage/lifecycle-policies",
+        headers={**headers, "Idempotency-Key": "create-filter-policy"},
+        json={
+            "name": "Preview Cache Policy",
+            "business_category": "PENDING_ANNOTATION",
+            "object_role": "REBUILDABLE_DERIVATIVE",
+            "action": "CLEAN_REBUILDABLE_CACHE",
+            "minimum_age_days": 7,
+            "priority": 10,
+        },
+    )
+    assert created.status_code == 201
+
+    matched = client.get(
+        "/api/v1/projects/project-a/storage/lifecycle-policies",
+        headers=headers,
+        params={"q": "preview", "state": "DRAFT", "object_role": "REBUILDABLE_DERIVATIVE"},
+    )
+    assert matched.status_code == 200
+    assert len(matched.json()["items"]) == 1
+
+    unmatched = client.get(
+        "/api/v1/projects/project-a/storage/lifecycle-policies",
+        headers=headers,
+        params={"state": "ENABLED"},
+    )
+    assert unmatched.status_code == 200
+    assert unmatched.json()["items"] == []
+
+
+def test_cache_cleanup_routes_enforce_capabilities_and_headers() -> None:
+    service = StorageGovernanceService(
+        InMemoryStorageRepository(), cursor_secret="router-cleanup-test"
+    )
+    read_only_auth = AuthContext(
+        subject_id="storage-reader",
+        organization_ids=frozenset({"organization-a"}),
+        project_ids=frozenset({"project-a"}),
+        region_codes=frozenset({"global"}),
+        capabilities=frozenset({"storage.lifecycle.read"}),
+        scope_pairs=frozenset({("project-a", "global")}),
+        organization_scope_triples=frozenset({("organization-a", "project-a", "global")}),
+        organization_scoped_capabilities=frozenset(
+            {("organization-a", "project-a", "storage.lifecycle.read")}
+        ),
+    )
+    headers = {
+        "X-Organization-Id": "organization-a",
+        "X-Project-Id": "project-a",
+        "X-Region-Code": "global",
+    }
+
+    app_read = app_with_auth(read_only_auth)
+    app_read.dependency_overrides[get_storage_governance_service] = lambda: service
+    client_read = TestClient(app_read)
+
+    preview = client_read.get(
+        "/api/v1/projects/project-a/storage/cache-cleanup/preview",
+        headers=headers,
+    )
+    assert preview.status_code == 200
+    assert preview.headers["cache-control"] == "private, no-store"
+    assert len(preview.json()["categories"]) == 5
+
+    denied_run = client_read.post(
+        "/api/v1/projects/project-a/storage/cache-cleanup:run",
+        headers=headers,
+    )
+    assert denied_run.status_code == 403
+    assert denied_run.json()["code"] == "CAPABILITY_REQUIRED"
+
+    manage_auth = AuthContext(
+        subject_id="storage-manager",
+        organization_ids=frozenset({"organization-a"}),
+        project_ids=frozenset({"project-a"}),
+        region_codes=frozenset({"global"}),
+        capabilities=frozenset({"storage.lifecycle.read", "storage.lifecycle.manage"}),
+        scope_pairs=frozenset({("project-a", "global")}),
+        organization_scope_triples=frozenset({("organization-a", "project-a", "global")}),
+        organization_scoped_capabilities=frozenset(
+            {
+                ("organization-a", "project-a", "storage.lifecycle.read"),
+                ("organization-a", "project-a", "storage.lifecycle.manage"),
+            }
+        ),
+    )
+    app_manage = app_with_auth(manage_auth)
+    app_manage.dependency_overrides[get_storage_governance_service] = lambda: service
+    run_resp = TestClient(app_manage).post(
+        "/api/v1/projects/project-a/storage/cache-cleanup:run",
+        headers=headers,
+    )
+    assert run_resp.status_code == 200
+    assert run_resp.headers["cache-control"] == "private, no-store"
+    assert run_resp.json()["project_id"] == "project-a"

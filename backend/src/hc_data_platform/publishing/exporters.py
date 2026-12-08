@@ -89,6 +89,7 @@ def _publish_validated(
     build: Callable[[], bytes],
     validate: Callable[[bytes], None],
     staging_attempt_id: str | None = None,
+    validate_staged: Callable[[bytes], None] | None = None,
 ) -> ExportResultV1:
     existing = sink.get_published(artifact_uri)
     if existing is not None:
@@ -120,7 +121,7 @@ def _publish_validated(
     sink.stage_attempt(stage_id, content)
     staged = sink.read_attempt(stage_id)
     digest = hashlib.sha256(staged).hexdigest()
-    validate(staged)
+    (validate_staged or validate)(staged)
     download_uri = sink.publish_attempt(
         attempt_id=stage_id,
         artifact_uri=artifact_uri,
@@ -338,4 +339,7 @@ class LeRobotV3Exporter:
             media_type="application/zip",
             build=archive.build,
             validate=archive.validate,
+            validate_staged=lambda staged: archive.validate(
+                staged, validated_media=archive.built_media
+            ),
         )

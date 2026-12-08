@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Scope } from "../../../shared/scope/model";
-import { episodeDataReferenceWireSchema as dataWire } from "../api/episode-package-wire";
+import { episodeDataReferenceWireSchema as dataWire, sameEpisodeDataReference } from "../api/episode-package-wire";
 import { request } from "../../../shared/api/http-client";
 import { sha256File } from "../../../shared/lib/browser-crypto";
 import type { ReviewDataRef } from "./data-reviews";
@@ -223,10 +223,7 @@ export type DetailSelection = {
 };
 
 function same(left: ReviewDataRef, right: ReviewDataRef) {
-  return (
-    JSON.stringify(dataWire.parse(left)) ===
-    JSON.stringify(dataWire.parse(right))
-  );
+  return sameEpisodeDataReference(left, right);
 }
 function checkMigration(
   value: EpisodeAnnotationMigration,

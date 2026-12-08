@@ -36,8 +36,7 @@ export const stepRecordWireSchema = z
     valid: z.record(z.string(), z.boolean()),
     repeated: z.record(z.string(), z.boolean()),
     sample_valid: z.boolean(),
-  })
-  .strict();
+  });
 
 function clamp(value: bigint, low: bigint, high: bigint): bigint {
   return value < low ? low : value > high ? high : value;

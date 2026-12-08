@@ -203,8 +203,16 @@ export function useClockText(clock: PlaybackClock, hz = 10): string {
       lastCommitAt = monotonicNow();
       setText(pending);
     };
-    const unsubscribe = clock.subscribe((ns) => {
+    const unsubscribe = clock.subscribe((ns, update) => {
       pending = ns;
+      if (update.reason !== "tick") {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        commit();
+        return;
+      }
       const remaining = intervalMs - (monotonicNow() - lastCommitAt);
       if (remaining <= 0) commit();
       else if (timer === null) timer = setTimeout(commit, remaining);

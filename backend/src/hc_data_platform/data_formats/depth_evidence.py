@@ -22,7 +22,7 @@ import pyarrow.parquet as pq
 from numpy.typing import ArrayLike, NDArray
 from PIL import Image
 
-from hc_data_platform.core.ingest_timing import timed
+from .video import timed
 
 from .depth_source import profile_hash, require_depth_source
 from .holobrain_depth import DEFAULT_PROFILE, DepthProfile, DepthVideo, parallel_decode, quantize

@@ -24,7 +24,7 @@ from hc_data_platform.backup.contracts import (
     verify_signed_manifest,
 )
 from hc_data_platform.backup.repository import BackupManifestRepository
-from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 
 CatalogStatus = Literal[
     "CREATING",
@@ -879,10 +879,9 @@ class PostgresBackupCatalogRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> DbApiConnection:
-            import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)  # type: ignore[return-value]
 
         return cls(connect)
 

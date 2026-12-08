@@ -37,10 +37,14 @@ PURPOSES = {
     "episode-deliveries": (
         "数据导出包",
         "CONDITIONAL",
-        "可在数据版本和标注保留时重新生成；下载或交付仍需使用时保留。",
+        "包含导出分片缓存（parts/）与成品导出包；过期后按策略回收，下次下载或导出时可按需重建。",
     ),
     "exports": ("持久化导出文件", "KEEP", "用户已保存到 OSS 的导出文件。"),
-    "runtime-cache-overflow": ("OSS 缓存溢出文件", "CONDITIONAL", "本地缓存空间不足时写入 OSS 的缓存内容，由对应缓存的生命周期管理。"),
+    "runtime-cache-overflow": (
+        "OSS 缓存溢出文件",
+        "CONDITIONAL",
+        "本地缓存空间不足时写入 OSS 的缓存内容，由对应缓存的生命周期管理。",
+    ),
     "oss-smoke": (
         "接入测试副本",
         "CONDITIONAL",
@@ -95,7 +99,16 @@ def purpose(key: str) -> str:
     root = key.split("/", 1)[0]
     if root == "derived-mcap" and "/" in key:
         relative = key.split("/", 1)[1]
-        return "derived-mcap" if "/source/selected.mcap/" in relative + "/" or ("/videos/" in relative and any(part.endswith(".mp4") for part in relative.split("/"))) else "derived-evidence"
+        return (
+            "derived-mcap"
+            if "/source/selected.mcap/" in relative + "/"
+            or "/restored.mcap/" in relative + "/"
+            or (
+                "/videos/" in relative
+                and any(part.endswith(".mp4") for part in relative.split("/"))
+            )
+            else "derived-evidence"
+        )
     if root.startswith("annotation"):
         return "annotations"
     return root if root in PURPOSES else "other"
@@ -113,7 +126,7 @@ def row(key, size, *, local=False):
 
 
 def scan_local(root, *, minio=False, cache=False, seen=None):
-    """Allocated bytes including directories; follow the configured root, skip nested symlink targets.
+    """Allocated bytes including directories; follow configured root, skip symlink targets.
 
     MinIO layout is bucket/object/physical-files. Include storage overhead in its
     purpose. An inaccessible subtree makes this root unknown, never silently zero.
@@ -196,7 +209,8 @@ def storage_locations(*, objects, provider, object_scope, local_roots, database_
             }:
                 local_rows[index] = item.model_copy(
                     update={
-                        "description": "OSS 版本的预览与导出缓存保存在本地；保留时间在生命周期页面配置，"
+                        "description": "OSS 版本的预览与导出缓存保存在本地；"
+                        "保留时间在生命周期页面配置，"
                         "过期后再次访问会重新生成。"
                         "本地版和 OSS 版分别读取各自的生命周期策略。"
                     }

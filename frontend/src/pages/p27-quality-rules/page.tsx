@@ -1,4 +1,5 @@
 import { Alert, Button, Input, Select, Space, Table, Tag } from "antd";
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useQualityRules } from "../../features/capture-schemes/api";
 import { captureError } from "../../features/capture-schemes/presentation";
@@ -122,14 +123,26 @@ function Library({ org }: { org: string }) {
         ],
         description:
           "查看各阶段的检查项。自定义规则保存到当前组织，应用到采集方案并发布后生效。",
-        actions: rights.has("quality.manage") && (
-          <Button
-            type="primary"
-            disabled={!data}
-            onClick={() => setAdding(true)}
-          >
-            新增质检规则
-          </Button>
+        actions: (
+          <Space>
+            <Button
+              icon={<RefreshCw aria-hidden="true" size={16} />}
+              loading={list.isFetching}
+              disabled={!rights.has("robot.read")}
+              onClick={() => void list.refetch()}
+            >
+              刷新
+            </Button>
+            {rights.has("quality.manage") && (
+              <Button
+                type="primary"
+                disabled={!data}
+                onClick={() => setAdding(true)}
+              >
+                新增质检规则
+              </Button>
+            )}
+          </Space>
         ),
       }}
       filters={

@@ -51,3 +51,36 @@ export const episodePackageBindingWireSchema = z
 export type EpisodePackageBinding = z.infer<
   typeof episodePackageBindingWireSchema
 >;
+
+
+export function sameEpisodeDataReference(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (left == null || right == null) return left == null && right == null;
+  if (typeof left !== "object" || typeof right !== "object") return false;
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  if (
+    a.data_version_id !== b.data_version_id ||
+    a.version !== b.version ||
+    a.content_hash !== b.content_hash ||
+    a.storage_format !== b.storage_format ||
+    a.schema_snapshot_id !== b.schema_snapshot_id ||
+    a.package_prefix !== b.package_prefix ||
+    a.frame_count !== b.frame_count
+  ) {
+    return false;
+  }
+  const idA = a.identity as Record<string, unknown> | undefined;
+  const idB = b.identity as Record<string, unknown> | undefined;
+  if (!idA || !idB || typeof idA !== "object" || typeof idB !== "object") {
+    return false;
+  }
+  return (
+    idA.organization_id === idB.organization_id &&
+    idA.project_id === idB.project_id &&
+    idA.region_code === idB.region_code &&
+    idA.dataset_id === idB.dataset_id &&
+    idA.episode_id === idB.episode_id &&
+    idA.rollout_id === idB.rollout_id
+  );
+}

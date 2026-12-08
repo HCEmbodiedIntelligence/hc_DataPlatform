@@ -4,15 +4,18 @@ import importlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, BinaryIO
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urlparse, urlsplit
 
 from hc_data_platform.core.context import retain_current_writer_permit
 
-from hc_data_platform.storage.oss_zip import is_member
-
 from .checksums import normalize_etag
 from .models import CompletedPartReference, MultipartPart, ObjectMetadata
+from .ports import RoutedOssBucket
 from .validation import validate_completion_parts
+
+
+OSS_SINGLE_COPY_LIMIT = 512 * 1024 * 1024
+OSS_COPY_PART_SIZE = 64 * 1024 * 1024
 
 
 class S3ObjectStorage:
@@ -277,11 +280,10 @@ class OssObjectStorage:
         self._part_info_factory = part_info_factory or _oss_part_info
 
     def immutable_write_target(self, key, size, sha256):
-        from hc_data_platform.storage.local_cache import CacheRoutingBucket
         from .models import ObjectIntegrityError
 
         bucket = self._bucket
-        if not isinstance(bucket, CacheRoutingBucket) or not bucket.remote_only:
+        if not isinstance(bucket, RoutedOssBucket) or not bucket.remote_only:
             return None
         legacy = bucket.legacy_metadata_if_remote_missing(key)
         if legacy:
@@ -297,23 +299,18 @@ class OssObjectStorage:
         return tuple(item.key for item in oss2.ObjectIteratorV2(self._bucket, prefix=prefix))
 
     def persistent_oss_uri(self, key: str) -> str:
-        from hc_data_platform.storage.oss_reference import reference_uri
-
-        return reference_uri(self._bucket.bucket_name, self._bucket.physical_key(key))
+        return _reference_uri(self._bucket.bucket_name, self._bucket.physical_key(key))
 
     def inspect_reference(self, uri: str, *, max_files: int = 10000) -> dict[str, Any]:
-        from hc_data_platform.storage.oss_prefix import normalize_prefix
-        from hc_data_platform.storage.oss_reference import reference_key, reference_uri
-
         bucket = self._bucket.bucket_name
-        prefix = normalize_prefix(getattr(self._bucket, "key_prefix", ""))
+        prefix = _normalize_prefix(getattr(self._bucket, "key_prefix", ""))
         if self.zip_sources and self.zip_sources.allows(uri):
             parsed = urlparse(uri)
-            managed = parsed.netloc == bucket and reference_key(uri, bucket).startswith(prefix)
+            managed = parsed.netloc == bucket and _reference_key(uri, bucket).startswith(prefix)
             inventory = self.zip_sources.inventory(uri, managed=managed)
             if inventory is not None:
                 return inventory
-        key = reference_key(uri, bucket, prefix)
+        key = _reference_key(uri, bucket, prefix)
         logical = key[len(prefix) :]
         exact = None if key.endswith("/") else self.head(logical)
         root = key.rpartition("/")[0] if exact else key.rstrip("/")
@@ -322,7 +319,7 @@ class OssObjectStorage:
             files.append(
                 dict(
                     path=key.rsplit("/", 1)[-1],
-                    object_key=reference_uri(bucket, key),
+                    object_key=_reference_uri(bucket, key),
                     size=exact.size,
                     etag=exact.etag,
                 )
@@ -340,7 +337,7 @@ class OssObjectStorage:
                     files.append(
                         dict(
                             path=physical[len(root) + 1 :],
-                            object_key=reference_uri(bucket, physical),
+                            object_key=_reference_uri(bucket, physical),
                             size=int(item.size),
                             etag=normalize_etag(str(item.etag)),
                         )
@@ -356,13 +353,116 @@ class OssObjectStorage:
         if not files:
             raise ValueError("OSS 地址下没有文件，请检查地址和读取权限。")
         return dict(
-            source_uri=reference_uri(bucket, key) + ("/" if not exact else ""),
-            source_prefix=reference_uri(bucket, root),
+            source_uri=_reference_uri(bucket, key) + ("/" if not exact else ""),
+            source_prefix=_reference_uri(bucket, root),
             files=sorted(files, key=lambda f: f["path"]),
         )
 
     def delete_object(self, key: str) -> None:
         self._bucket.delete_object(key)
+
+    def can_server_copy(self, key: str) -> bool:
+        if "read_chunks" in vars(self):
+            return False
+        if self.zip_sources and _is_zip_member(self.zip_sources, key):
+            return False
+        bucket = self._bucket
+        if hasattr(bucket, "remote") and hasattr(bucket, "local_key"):
+            if getattr(bucket, "cache", None) is not None and (
+                bucket.local_key(key) is not None or bucket.legacy_metadata_if_remote_missing(key) is not None
+            ):
+                return False
+            bucket = bucket.remote
+        delegate = getattr(bucket, "_delegate", bucket)
+        return bool(getattr(bucket, "bucket_name", None)) and (
+            callable(getattr(delegate, "copy_object", None))
+            or callable(getattr(delegate, "upload_part_copy", None))
+        )
+
+    def copy_object(self, src_key: str, dst_key: str) -> str:
+        bucket = getattr(self._bucket, "remote", self._bucket)
+        bucket_name = getattr(bucket, "bucket_name", None)
+        if not bucket_name:
+            raise RuntimeError("OSS bucket adapter does not expose its bucket name")
+        meta = self.head(src_key)
+        if meta is None:
+            raise _object_reference_not_found()
+        if self.head(dst_key) is not None:
+            raise _immutable_object_exists()
+        delegate = getattr(bucket, "_delegate", bucket)
+        if meta.size <= OSS_SINGLE_COPY_LIMIT and callable(getattr(delegate, "copy_object", None)):
+            try:
+                result = bucket.copy_object(
+                    bucket_name,
+                    src_key,
+                    dst_key,
+                    headers={"x-oss-forbid-overwrite": "true"},
+                )
+            except Exception as exc:
+                if _precondition_failed(exc):
+                    raise _immutable_object_exists() from exc
+                raise
+            etag = getattr(result, "etag", None)
+            if not etag:
+                head = self.head(dst_key)
+                etag = head.etag if head is not None else ""
+            return normalize_etag(str(etag))
+
+        part_size = max(OSS_COPY_PART_SIZE, (meta.size + 9999) // 10000)
+        try:
+            upload_id = str(
+                bucket.init_multipart_upload(
+                    dst_key,
+                    headers={"x-oss-forbid-overwrite": "true"},
+                ).upload_id
+            )
+        except Exception as exc:
+            if _precondition_failed(exc):
+                raise _immutable_object_exists() from exc
+            raise
+        try:
+            part_infos = []
+            part_number = 1
+            start = 0
+            while start < meta.size:
+                end = min(start + part_size, meta.size)
+                res = bucket.upload_part_copy(
+                    bucket_name,
+                    src_key,
+                    (start, end - 1),
+                    dst_key,
+                    upload_id,
+                    part_number,
+                )
+                part_infos.append(
+                    self._part_info_factory(
+                        part_number,
+                        normalize_etag(str(res.etag)),
+                        end - start,
+                    )
+                )
+                start = end
+                part_number += 1
+            try:
+                comp = bucket.complete_multipart_upload(
+                    dst_key,
+                    upload_id,
+                    part_infos,
+                    headers={"x-oss-forbid-overwrite": "true"},
+                )
+            except Exception as exc:
+                if _precondition_failed(exc):
+                    raise _immutable_object_exists() from exc
+                raise
+            upload_id = None
+            etag = getattr(comp, "etag", None)
+            if not etag:
+                head = self.head(dst_key)
+                etag = head.etag if head is not None else ""
+            return normalize_etag(str(etag))
+        finally:
+            if upload_id is not None:
+                bucket.abort_multipart_upload(dst_key, upload_id)
 
     def create_multipart(self, key: str) -> str:
         if self.head(key) is not None:
@@ -492,7 +592,7 @@ class OssObjectStorage:
         return metadata
 
     def head(self, key: str) -> ObjectMetadata | None:
-        if self.zip_sources and is_member(key):
+        if self.zip_sources and _is_zip_member(self.zip_sources, key):
             return self.zip_sources.head(key)
         try:
             result = self._bucket.get_object_meta(key)
@@ -519,7 +619,7 @@ class OssObjectStorage:
         return self.zip_sources.chunks(key, 8 * 1024**2, expected_version=(etag, size))
 
     def read_chunks(self, key: str, chunk_size: int = 8 * 1024 * 1024) -> Iterable[bytes]:
-        if self.zip_sources and is_member(key):
+        if self.zip_sources and _is_zip_member(self.zip_sources, key):
             yield from self.zip_sources.chunks(key, chunk_size)
             return
         result = self._bucket.get_object(key)
@@ -536,7 +636,7 @@ class OssObjectStorage:
             raise ValueError("invalid object byte range")
         if start == end:
             return b""
-        if self.zip_sources and is_member(key):
+        if self.zip_sources and _is_zip_member(self.zip_sources, key):
             return b"".join(self.zip_sources.chunks(key, 1024**2, start=start, end=end))
         result = self._bucket.get_object(key, byte_range=(start, end - 1))
         try:
@@ -551,9 +651,8 @@ class OssObjectStorage:
     ) -> str:
         if expires_seconds < 1:
             raise ValueError("expires_seconds must be positive")
-        if self.zip_sources and is_member(key):
-            from hc_data_platform.storage.oss_zip_download import download_url
-            return download_url(key, expires_seconds, download_name)
+        if self.zip_sources and _is_zip_member(self.zip_sources, key):
+            return self.zip_sources.presign_member(key, expires_seconds, download_name)
         return str(
             self._presign_bucket.sign_url(
                 "GET",
@@ -692,3 +791,45 @@ def _immutable_object_exists() -> Exception:
         title="Immutable object already exists",
         detail="Raw and manifest objects cannot be overwritten.",
     )
+
+
+def _is_zip_member(zip_sources: Any, key: str) -> bool:
+    check = getattr(zip_sources, "is_member", None)
+    if callable(check):
+        return bool(check(key))
+    return key.startswith("oss://") and "#zip=" in key
+
+
+def _normalize_prefix(value: str) -> str:
+    value = value.rstrip("/")
+    if not value:
+        return ""
+    if (
+        "\\" in value
+        or any(ord(c) < 32 for c in value)
+        or any(p in {"", ".", ".."} for p in value.split("/"))
+    ):
+        raise ValueError("invalid OSS key prefix")
+    return value + "/"
+
+
+def _reference_uri(bucket: str, key: str) -> str:
+    return f"oss://{bucket}/{quote(key, safe='/')}".rstrip("/")
+
+
+def _reference_key(uri: str, bucket: str, prefix: str = "") -> str:
+    parsed = urlsplit(uri)
+    key = unquote(parsed.path.lstrip("/"))
+    if (
+        parsed.scheme != "oss"
+        or parsed.netloc != bucket
+        or parsed.query
+        or parsed.fragment
+        or not key
+        or "\\" in key
+        or any(ord(c) < 32 for c in key)
+        or any(p in {"", ".", ".."} for p in key.rstrip("/").split("/"))
+        or (prefix and not key.startswith(prefix))
+    ):
+        raise ValueError("地址必须属于平台已配置的 OSS Bucket 和存储目录，且不能包含签名参数。")
+    return key

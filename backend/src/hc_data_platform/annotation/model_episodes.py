@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
@@ -43,7 +44,7 @@ _EPISODES = (
 , queue AS ({_QUEUE})
 SELECT q.task_id,q.data_ref #>> '{{identity,episode_id}}',q.queue_ordinal,q.queue_task_code,
        q.collection_task_id,q.status,q.assignee_id,coalesce(jsonb_array_length(r.tags),0),
-       labels.names,u.upload_batches
+       labels.names,u.upload_batches,q.queue_source_path
 FROM queue q
 LEFT JOIN uploads u ON u.data_ref=q.data_ref
 LEFT JOIN annotation.annotation_revisions r ON r.task_id=q.task_id AND r.revision=q.current_revision
@@ -60,7 +61,11 @@ def model_episodes(repository, organization, project, region):
             ModelEpisode(
                 task_id=task,
                 episode_id=episode,
-                label=annotation_task_label(ordinal, code) if ordinal is not None else episode,
+                label=(
+                    annotation_task_label(ordinal, code, decoded_source_name(source_path))
+                    if ordinal is not None or decoded_source_name(source_path) is not None
+                    else episode
+                ),
                 collection_task_id=collection,
                 collection_task_code=code,
                 status=status,
@@ -70,6 +75,6 @@ def model_episodes(repository, organization, project, region):
                 uploads=uploads or (),
             )
             for (
-                task, episode, ordinal, code, collection, status, assignee, count, names, uploads
+                task, episode, ordinal, code, collection, status, assignee, count, names, uploads, source_path
             ) in cursor.fetchall()
         ]

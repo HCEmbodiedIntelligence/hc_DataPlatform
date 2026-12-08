@@ -189,3 +189,67 @@ def test_fenced_connection_works_with_pooled_connection(
     assert any("platform.assert_writer_permit" in sql for sql, _ in created[0].executed)
     assert created[0].commits == 1
     assert ("DISCARD ALL", None) in created[0].executed
+
+
+def test_psycopg_connection_factory_uses_single_checkout_roundtrip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.core.dbapi import psycopg_connection_factory
+    from hc_data_platform.core.errors import ProblemException
+
+    created = _install_fake_psycopg(monkeypatch)
+    token = bind_request_context(
+        RequestContext(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn",
+            subject_id="user-1",
+            request_id=str(uuid4()),
+            platform_admin=False,
+        )
+    )
+    try:
+        conn = psycopg_connection_factory("postgresql://localhost/checkout")()
+        assert len(created[0].executed) == 1
+        sql, _ = created[0].executed[0]
+        assert "directory_retired" in sql and "set_config('app.organization_id'" in sql
+        conn.close()
+    finally:
+        reset_request_context(token)
+
+    class _RetiredConn(_FakeConnection):
+        def execute(self, sql: str, params: object = None) -> SimpleNamespace:
+            super().execute(sql, params)
+            return SimpleNamespace(fetchone=lambda: (True,))
+
+    retired_created: list[_RetiredConn] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "psycopg",
+        SimpleNamespace(
+            Connection=_RetiredConn,
+            connect=lambda _dsn, **_kw: (
+                retired_created.append(_RetiredConn()) or retired_created[-1]
+            ),
+            pq=SimpleNamespace(TransactionStatus=_FakeTxStatus),
+        ),
+    )
+    close_all_connection_pools()
+    token = bind_request_context(
+        RequestContext(
+            organization_id="org-retired",
+            project_id="proj-1",
+            request_id=str(uuid4()),
+        )
+    )
+    try:
+        with pytest.raises(ProblemException):
+            psycopg_connection_factory("postgresql://localhost/retired")()
+        assert len(retired_created[0].executed) == 2  # 1 checkout + 1 DISCARD ALL on release
+    finally:
+        reset_request_context(token)

@@ -8,7 +8,7 @@ import { request } from "../../shared/api/http-client";
 import { OrganizationStoragePolicies } from "./OrganizationStoragePolicies";
 
 const switchScope = vi.hoisted(() => vi.fn());
-vi.mock("../../app/providers/ScopeProvider", () => ({ useScope: () => ({ switchScope }) }));
+vi.mock("../../shared/scope/scope-context", () => ({ useScope: () => ({ switchScope }) }));
 vi.mock("../../features/account/session/runtime-scope", () => ({ loadRuntimeAuthorization: vi.fn() }));
 vi.mock("../../shared/api/http-client", async (original) => ({
   ...(await original<typeof import("../../shared/api/http-client")>()), request: vi.fn(),

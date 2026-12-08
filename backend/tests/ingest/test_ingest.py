@@ -157,6 +157,9 @@ def test_upload_session_listing_uses_scope_bound_cursor_pagination() -> None:
         )
     assert_problem(wrong_filter, "INVALID_CURSOR")
 
+    substring = service.list_sessions("p1", "cn-hz", data_package_id="ACKAGE-1")
+    assert [item.data_package_id for item in substring.items] == ["package-1"]
+
 
 def test_upload_acknowledgement_retry_preserves_a_persisted_legacy_workflow(monkeypatch):
     from hc_data_platform.ingest import service as module

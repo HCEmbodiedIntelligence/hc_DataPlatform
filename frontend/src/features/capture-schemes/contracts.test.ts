@@ -8,6 +8,7 @@ import {
   mcapConfiguration,
   newFeature,
   normalizeAdapters,
+  standard22TopicPreset,
 } from "./editor-model";
 import {
   presenceLabel,
@@ -139,15 +140,16 @@ it("uses the backend frequency policy default for sparse MCAP semantic outputs",
 
 it.each([
   {},
-  { "head.calibration": "/camera/info" },
+  { "head.camera_info": "/camera/info" },
   { "head.extrinsics": "/tf_static" },
-  { "head.calibration": "/camera/info", "head.extrinsics": "/tf_static" },
+  { "head.camera_info": "/camera/info", "head.extrinsics": "/tf_static" },
+  { "left_wrist.camera_info": "/left/info", "right_wrist.extrinsics": "/right/extrinsics" },
 ])("preserves the configured subset of camera metadata sources %j", (sources) => {
   const config = { ...mcapConfiguration(fixtureDocument()), metadata_sources: sources };
   expect(mcapConfigSchema.parse(config).metadata_sources).toEqual(sources);
 });
 
-it.each([{ unknown: "/topic" }, { "head.extrinsics": 42 }])(
+it.each([{ unknown: "/topic" }, { "head.invalid": "/camera/info" }, { "head.extrinsics": 42 }])(
   "rejects invalid camera metadata sources %j",
   (sources) => {
     const config = { ...mcapConfiguration(fixtureDocument()), metadata_sources: sources };
@@ -274,7 +276,7 @@ it("round-trips the optional hand rule without enabling it in old plans", () => 
     ...cfg,
     numeric_sources: {
       "action.hand.left": {
-        topic: "/action/left_hand/joint_states", fields: ["position.L_ban"], message_type: "sensor_msgs/msg/JointState",
+        topic: "/action/left_hand/joint_states", fields: ["position.gripper"], message_type: "sensor_msgs/msg/JointState",
       },
     },
   };
@@ -295,4 +297,61 @@ it("round-trips short state and action interpolation as an optional rule", () =>
   const saved = postprocessingRulesSchema.parse({ version: 2, rules });
   expect(initialRows({ ...cfg, postprocessing_rules: saved }).filter((r) => r.enabled).map((r) => r.kind))
     .toEqual(["interpolate_short_gaps"]);
+});
+
+
+it("builds 22-topic AUTO defaults and upgrades v1 to v2 when metadata_features are declared", () => {
+  const doc = fixtureDocument();
+  const preset = standard22TopicPreset();
+  doc.input_mode = "AUTO";
+  doc.output.features = preset.features;
+  doc.output.metadata_features = preset.metadata_features;
+  const normalized = normalizeAdapters(doc);
+  expect(normalized.output.algorithm).toBe("capture-structure/v2");
+  const cfg = mcapConfiguration(normalized);
+  const cams = Object.fromEntries(cfg.cameras.map((c) => [c.camera_id, c]));
+  expect(cams.head?.topic).toBe("/observation/cameras/head/color/compressed");
+  expect(cams.left_wrist_depth?.topic).toBe("/observation/cameras/left_wrist/depth/compressed");
+  expect(cams.left_wrist?.required).toBe(false);
+  expect(cfg.numeric_sources?.["observation.left_arm.pose"]?.message_type).toBe("geometry_msgs/msg/PoseStamped");
+  expect(cfg.numeric_sources?.["observation.right_arm.twist"]?.message_type).toBe("geometry_msgs/msg/TwistStamped");
+  expect(cfg.numeric_sources?.["action.hand.right"]).toEqual({
+    topic: "/action/right_hand/joint_states",
+    message_type: "sensor_msgs/msg/JointState",
+    fields: ["position.gripper_bin"],
+  });
+  expect(cfg.metadata_sources).toEqual({
+    "head.camera_info": "/observation/cameras/head/camera_info",
+    "head.extrinsics": "/observation/cameras/head/extrinsics",
+    "left_wrist.camera_info": "/observation/cameras/left_wrist/camera_info",
+    "left_wrist.extrinsics": "/observation/cameras/left_wrist/extrinsics",
+    "right_wrist.camera_info": "/observation/cameras/right_wrist/camera_info",
+    "right_wrist.extrinsics": "/observation/cameras/right_wrist/extrinsics",
+  });
+});
+
+it("accepts legacy independent_ban_command and head.calibration metadata", () => {
+  const doc = fixtureDocument();
+  doc.output.algorithm = "capture-structure/v3";
+  doc.output.metadata_features = ["head.calibration", "head.extrinsics"];
+  doc.output.normalization = {
+    profile: "hc_tj_17dof/v1",
+    clock_domain: "ros_system_time",
+    clock_evidence: "legacy task24",
+    capture_clock: "header_stamp",
+    waist_fallback_ms: 20,
+    invalid_action: "drop",
+    camera_mode: "legacy_reference",
+    hand_encoding: "independent_ban_command",
+  };
+  const cfg = {
+    ...mcapConfiguration(doc),
+    normalization: doc.output.normalization,
+    metadata_sources: {
+      "head.calibration": "/observation/cameras/head/calibration",
+      "head.extrinsics": "/observation/cameras/head/extrinsics",
+    },
+  };
+  expect(mcapConfigSchema.parse(cfg).normalization?.hand_encoding).toBe("independent_ban_command");
+  expect(mcapConfigSchema.parse(cfg).metadata_sources?.["head.calibration"]).toBe("/observation/cameras/head/calibration");
 });

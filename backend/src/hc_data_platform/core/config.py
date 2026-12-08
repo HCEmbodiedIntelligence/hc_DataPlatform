@@ -83,7 +83,9 @@ class Settings(BaseSettings):
     object_store_cache_root: str | None = None
     object_store_cache_ttl_days: int = Field(default=30, ge=1, le=365)
     object_store_compact_paths: bool = False
-    object_store_owner_organization_id: str | None = Field(default=None, min_length=1, max_length=256)
+    object_store_owner_organization_id: str | None = Field(
+        default=None, min_length=1, max_length=256
+    )
     object_store_prefix: str = Field(default="", max_length=512)
     object_store_endpoint: str = Field(default="http://localhost:9000", repr=False)
     object_store_public_endpoint: str = Field(default="http://localhost:9000", repr=False)
@@ -624,6 +626,11 @@ class Settings(BaseSettings):
                 self.object_store_secret_key.strip() or "unconfigured-secret-key"
             )
             self.object_store_region = self.object_store_region.strip() or "cn-hangzhou"
+            if (
+                "object_store_public_endpoint" not in self.model_fields_set
+                and self.object_store_public_endpoint == "http://localhost:9000"
+            ):
+                self.object_store_public_endpoint = self.object_store_endpoint
             endpoints = tuple(
                 endpoint
                 for endpoint in (self.object_store_endpoint, self.object_store_public_endpoint)

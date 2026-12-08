@@ -954,6 +954,37 @@ paths:
           default: false
           title: Include Progress
           type: boolean
+      - in: query
+        name: q
+        required: false
+        schema:
+          maxLength: 256
+          title: Search Query
+          type: string
+      - in: query
+        name: collection_task_id
+        required: false
+        schema:
+          maxLength: 128
+          minLength: 1
+          title: Collection Task Id
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          maximum: 500
+          minimum: 1
+          title: Limit
+          type: integer
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
       responses:
         '200':
           content:

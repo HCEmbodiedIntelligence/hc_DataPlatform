@@ -1,17 +1,16 @@
 import { AssignProjectDialog } from "./AssignProjectDialog";
 import { MemberDetailDrawer } from "./MemberDetailDrawer";
 import { ManagementTree, type ScopeNode } from "./ManagementTree";
-import { useManagementAccess } from "../../shared/auth/use-management-access";
 import ui from "./OrganizationManagement.module.css";
 import { ArrowUpRight, Building2, Folder, Inbox, Network, RefreshCw, Search, Settings2, Users } from "lucide-react";
-import { ObjectStoreConfigurationPanel } from "../p22-platform-operations/page";
+import { ObjectStoreConfigurationPanel } from "../../features/platform-operations/ObjectStoreConfigurationPanel";
 import { useState } from "react";
 import { Alert, Button, Card, Input, Modal, Space, Table, Typography } from "antd";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../shared/api/http-client";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { CreateOrganizationButton, DirectoryActions } from "./DirectoryActions";
+import { CreateOrganizationButton, DirectoryActions } from "../../features/account/DirectoryActions";
 
 type Org = { organization_id: string; organization_name: string; join_code: string | null; can_manage: boolean };
 type Project = { organization_id: string; project_id: string; project_name: string };
@@ -25,10 +24,7 @@ export function useManagementDirectory() {
   return useQuery({ queryKey: ["management-directory", identity], queryFn: ({ signal }) =>
     request<{ organizations: Org[]; projects: Project[] }>({ method: "GET", path: "/account/management-directory", scopeMode: "session", cache: "no-store", signal }) });
 }
-export function ManagementLink() {
-  const access = useManagementAccess();
-  return access.projects ? <Link to={access.organizations ? "/settings/access?tab=organizations" : "/settings/access?tab=projects"}>组织与项目管理</Link> : null;
-}
+export { ManagementLink } from "../../features/account/ManagementLink";
 type ManagementView = "organization" | "project" | "combined";
 export function OrganizationManagementPage() { return <ManagementPage view="organization" />; }
 export function ProjectManagementPage() { return <ManagementPage view="project" />; }

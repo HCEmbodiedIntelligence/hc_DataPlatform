@@ -152,3 +152,127 @@ def test_automatic_policy_requires_positive_retention_and_rebuildable_target():
         CreateLifecyclePolicy(**{**command,'minimum_age_days':0})
     with pytest.raises(ValidationError):
         CreateLifecyclePolicy(**{**command,'object_role':'RAW'})
+
+
+
+def test_remote_only_cleans_legacy_overflow_parts_and_remote_oss(
+    tmp_path, monkeypatch, bound_scope
+):
+    import json
+    from contextlib import contextmanager
+    from io import BytesIO
+
+    from hc_data_platform.episode_store.models import digest
+    from hc_data_platform.object_storage.providers import OssObjectStorage
+    from hc_data_platform.storage.local_cache import CacheError, CacheRoutingBucket
+    from hc_data_platform.storage.oss_prefix import PrefixedOssBucket
+    from tests.storage.test_oss_client import FakeOssBucket
+
+    class RemoteBucket(FakeOssBucket):
+        def head_object(self, key):
+            if key not in self.objects:
+                raise CacheError(404, "NoSuchKey")
+            return super().head_object(key)
+
+        def get_object_meta(self, key):
+            return self.head_object(key)
+
+        def get_object(self, key, byte_range=None):
+            self.head_object(key)
+            return BytesIO(self.objects[key][0])
+
+        def list_objects_v2(self, *, prefix="", **kwargs):
+            items = [
+                SimpleNamespace(key=k, size=len(v[0]), last_modified=self._modified.get(k, 0.0))
+                for k, v in sorted(self.objects.items())
+                if k.startswith(prefix)
+            ]
+            return SimpleNamespace(
+                object_list=items,
+                prefix_list=[],
+                is_truncated=False,
+                next_continuation_token="",
+            )
+
+        def delete_object(self, key):
+            self.objects.pop(key, None)
+
+    monkeypatch.setenv("HC_CACHE_OSS_OVERFLOW_ROOT", str(tmp_path / "overflow"))
+    monkeypatch.setenv("HC_CACHE_LOCAL_RESERVE_BYTES", str(2**60))
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    old = now.timestamp() - 40 * 86400
+    cache = LocalCacheBucket(tmp_path / "cache", "secret")
+    monkeypatch.setattr(cache.overflow, "check_mount", lambda: None)
+
+    scope = ("01", "01", "global")
+    part_key = f"episode-deliveries/{digest(scope)}/parts/" + "a" * 64 + ".zip"
+    cache.put_object(part_key, b"part-zip-bytes")
+    meta_path = cache.directory(part_key) / "meta.json"
+    os.utime(meta_path, (old, old))
+    overflow_target = (cache.directory(part_key) / "payload").resolve()
+    assert overflow_target.exists()
+
+    raw = RemoteBucket()
+    raw._modified = {}
+    remote_part = f"site/episode-deliveries/{digest(scope)}/parts/" + "b" * 64 + ".json"
+    raw.objects[remote_part] = (b"{}", "etag1")
+    raw._modified[remote_part] = old
+    remote_rec_preview = "site/recording-previews/01/01/global/" + "c" * 64 + "/media.mp4"
+    raw.objects[remote_rec_preview] = (b"mp4", "etag2")
+    raw._modified[remote_rec_preview] = old
+
+    storage = OssObjectStorage(
+        CacheRoutingBucket(PrefixedOssBucket(raw, "site"), cache, remote_only=True)
+    )
+    policies = [
+        SimpleNamespace(
+            action=ACTIONS["episode-deliveries"],
+            state=LifecyclePolicyState.ENABLED,
+            minimum_age_days=30,
+            priority=100,
+            policy_id="p-export",
+            version=1,
+        ),
+        SimpleNamespace(
+            action=ACTIONS["recording-previews"],
+            state=LifecyclePolicyState.ENABLED,
+            minimum_age_days=30,
+            priority=100,
+            policy_id="p-rec",
+            version=1,
+        ),
+    ]
+    events = []
+    repo = SimpleNamespace(all_policies=lambda **kw: policies, append_audit=events.append)
+
+    @contextmanager
+    def conns():
+        yield SimpleNamespace(
+            execute=lambda sql, params=(): SimpleNamespace(
+                fetchone=lambda: None, fetchall=lambda: []
+            )
+        )
+
+    collector = CacheLifecycle(conns, storage, repo, clock=lambda: now)
+    orig_rebuildable = collector.rebuildable
+
+    def rebuildable(sc, kind, key):
+        if kind == "recording-previews":
+            return True
+        return orig_rebuildable(sc, kind, key)
+
+    collector.rebuildable = rebuildable
+    collector("01/01/global")
+
+    assert not meta_path.exists()
+    assert not overflow_target.exists()
+    assert remote_part not in raw.objects
+    assert remote_rec_preview not in raw.objects
+    cleaned_keys = {
+        e.details.get("object_key") for e in events if e.action == "storage.cache.expired"
+    }
+    assert {
+        part_key,
+        remote_part.removeprefix("site/"),
+        remote_rec_preview.removeprefix("site/"),
+    } <= cleaned_keys

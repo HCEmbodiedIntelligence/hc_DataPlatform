@@ -1,8 +1,8 @@
 import { ExportTaskList } from "../../features/exports/ExportTaskList";
 import { ExportDestinationProvider } from "../../features/exports/ExportControls";
 import { BatchQCDownload } from "../../features/exports/BatchQCDownload";
-import { lazy, Suspense, useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Button, Card, Checkbox, DatePicker, Radio, Select } from "antd";
 import dayjs from "dayjs";
 import { RefreshCcw } from "lucide-react";
@@ -40,25 +40,6 @@ function listParam(params: URLSearchParams, key: string): string[] {
         .filter(Boolean),
     ),
   ];
-}
-
-async function allPages<T>(
-  fetchPage: (
-    cursor?: string,
-  ) => Promise<{ items: readonly T[]; next?: string | null }>,
-): Promise<T[]> {
-  const items: T[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const page = await fetchPage(cursor);
-    items.push(...page.items);
-    cursor = page.next ?? undefined;
-    if (cursor && seen.has(cursor))
-      throw new Error("分页游标重复，请刷新后重试。");
-    if (cursor) seen.add(cursor);
-  } while (cursor);
-  return items;
 }
 
 const uploadDayFormat = new Intl.DateTimeFormat("sv-SE", {
@@ -170,68 +151,236 @@ export function DataExportPage() {
   );
   const selectedDays = [...batchesByDay.keys()].filter(day => batchesByDay.get(day)!.every(n => selectedBatchNumbers.has(n)));
   const filteredMode = dataStage === "qc_passed" || hasUploadFilter;
-  const datasets = useQuery({
-    queryKey: ["export-datasets", scopeKey],
-    queryFn: ({ signal }) =>
-      allPages<DatasetListItemVm>(async (after) => {
-        const page = await fetchDatasets(
-          { sort: "activityDesc", limit: 100, after },
-          signal,
-        );
-        if (page.pageInfo.hasNextPage && !page.pageInfo.after)
-          throw new Error("数据集分页不完整。");
-        return {
-          items: page.items,
-          next: page.pageInfo.hasNextPage ? page.pageInfo.after : null,
-        };
-      }),
+  const [datasetQueryInput, setDatasetQueryInput] = useState("");
+  const [datasetQuery, setDatasetQuery] = useState("");
+  const [taskQueryInput, setTaskQueryInput] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
+  const [cachedDatasets, setCachedDatasets] = useState<
+    ReadonlyMap<string, DatasetListItemVm>
+  >(() => new Map());
+  const [cachedTasks, setCachedTasks] = useState<
+    ReadonlyMap<string, CollectionTask>
+  >(() => new Map());
+
+  useEffect(() => {
+    setDatasetQueryInput("");
+    setDatasetQuery("");
+    setTaskQueryInput("");
+    setTaskQuery("");
+    setCachedDatasets(new Map());
+    setCachedTasks(new Map());
+  }, [scopeKey]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDatasetQuery(datasetQueryInput), 250);
+    return () => window.clearTimeout(timer);
+  }, [datasetQueryInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTaskQuery(taskQueryInput), 250);
+    return () => window.clearTimeout(timer);
+  }, [taskQueryInput]);
+
+  const datasets = useInfiniteQuery({
+    queryKey: ["export-datasets", scopeKey, datasetQuery || null],
+    queryFn: ({ pageParam, signal }) =>
+      fetchDatasets(
+        {
+          sort: "activityDesc",
+          limit: 100,
+          ...(datasetQuery ? { q: datasetQuery } : {}),
+          ...(pageParam ? { after: pageParam } : {}),
+        },
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) =>
+      page.pageInfo.hasNextPage ? (page.pageInfo.after ?? undefined) : undefined,
+    placeholderData: keepPreviousData,
     enabled: canRead,
     staleTime: 30_000,
   });
-  const collectionTasks = useQuery({
-    queryKey: ["export-collection-tasks", scopeKey],
-    queryFn: ({ signal }) =>
-      allPages<CollectionTask>(async (cursor) => {
-        const page = await collectionTaskGateway.list(
-          { ...scope!, projectId: projectId!, regionCode: scope!.regionCode! },
-          { limit: 100, ...(cursor ? { cursor } : {}) },
-          signal,
-        );
-        return { items: page.items, next: page.next_cursor };
-      }),
+  const collectionTasks = useInfiniteQuery({
+    queryKey: ["export-collection-tasks", scopeKey, taskQuery || null],
+    queryFn: ({ pageParam, signal }) =>
+      collectionTaskGateway.list(
+        { ...scope!, projectId: projectId!, regionCode: scope!.regionCode! },
+        {
+          limit: 100,
+          ...(taskQuery ? { q: taskQuery } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        signal,
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
     enabled: canRead && Boolean(scope && projectId),
     staleTime: 30_000,
   });
+
+  useEffect(() => {
+    if (!datasets.data?.pages.length) return;
+    setCachedDatasets((prev) => {
+      const next = new Map(prev);
+      for (const page of datasets.data.pages) {
+        for (const item of page.items) next.set(item.datasetId, item);
+      }
+      return next;
+    });
+  }, [datasets.data]);
+
+  useEffect(() => {
+    if (!collectionTasks.data?.pages.length) return;
+    setCachedTasks((prev) => {
+      const next = new Map(prev);
+      for (const page of collectionTasks.data.pages) {
+        for (const item of page.items) next.set(item.collection_task_id, item);
+      }
+      return next;
+    });
+  }, [collectionTasks.data]);
+
+  const loadedDatasets = useMemo(() => {
+    const seen = new Set<string>();
+    const items: DatasetListItemVm[] = [];
+    for (const page of datasets.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.datasetId)) continue;
+        seen.add(item.datasetId);
+        items.push(item);
+      }
+    }
+    return items;
+  }, [datasets.data]);
+  const loadedTasks = useMemo(() => {
+    const seen = new Set<string>();
+    const items: CollectionTask[] = [];
+    for (const page of collectionTasks.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.collection_task_id)) continue;
+        seen.add(item.collection_task_id);
+        items.push(item);
+      }
+    }
+    return items;
+  }, [collectionTasks.data]);
+
+  const datasetById = useMemo(() => {
+    const next = new Map(cachedDatasets);
+    for (const item of loadedDatasets) next.set(item.datasetId, item);
+    return next;
+  }, [cachedDatasets, loadedDatasets]);
+
+  const taskById = useMemo(() => {
+    const next = new Map(cachedTasks);
+    for (const item of loadedTasks) next.set(item.collection_task_id, item);
+    return next;
+  }, [cachedTasks, loadedTasks]);
+
   const allSources = useMemo(
-    () => (datasets.data ?? []).map(toSource),
-    [datasets.data],
+    () => loadedDatasets.map(toSource),
+    [loadedDatasets],
   );
-  const taskById = new Map(
-    (collectionTasks.data ?? []).map((task) => [task.collection_task_id, task]),
-  );
+  const datasetOptions = useMemo(() => {
+    const seen = new Set<string>(allSources.map((source) => source.datasetId));
+    const opts: { value: string; label: string }[] = allSources.map((source) => ({
+      value: source.datasetId,
+      label: source.versionId
+        ? `${source.datasetName} · ${source.versionLabel}`
+        : source.datasetName,
+    }));
+    for (const id of appliedDatasetIds) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const cached = datasetById.get(id);
+      if (cached) {
+        const src = toSource(cached);
+        opts.unshift({
+          value: id,
+          label: src.versionId
+            ? `${src.datasetName} · ${src.versionLabel}`
+            : src.datasetName,
+        });
+      } else {
+        opts.unshift({ value: id, label: id });
+      }
+    }
+    return opts;
+  }, [allSources, appliedDatasetIds, datasetById]);
+
+  const taskOptions = useMemo(() => {
+    const matching = loadedTasks.filter(
+      (task) =>
+        appliedDatasetIds.length === 0 ||
+        appliedDatasetIds.includes(task.dataset_id),
+    );
+    const seen = new Set(matching.map((task) => task.collection_task_id));
+    const opts = matching.map((task) => ({
+      value: task.collection_task_id,
+      label: taskNumber(task.task_code),
+    }));
+    for (const id of appliedTasks) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const cached = taskById.get(id);
+      opts.unshift({
+        value: id,
+        label: cached ? taskNumber(cached.task_code) : id,
+      });
+    }
+    return opts;
+  }, [appliedDatasetIds, appliedTasks, loadedTasks, taskById]);
+
   const datasetNumbers = new Map<string, string>();
   const uniqueTasks = new Map<string, string | null>();
   for (const task of taskById.values()) {
     uniqueTasks.set(task.dataset_id, uniqueTasks.has(task.dataset_id) ? null : task.task_code);
   }
-  for (const ds of datasets.data ?? []) {
+  for (const ds of datasetById.values()) {
     const owner = ds.collectionTaskId && taskById.get(ds.collectionTaskId);
     const code = (owner && owner.task_code) || uniqueTasks.get(ds.datasetId);
     if (code) datasetNumbers.set(ds.datasetId, taskNumber(code));
   }
   const activeSourceFilterCount =
     appliedDatasetIds.length + appliedTasks.length;
-  const requestedSources = allSources.filter(
-    (source) =>
-      (appliedDatasetIds.length === 0 ||
-        appliedDatasetIds.includes(source.datasetId)) &&
-      (appliedTasks.length === 0 ||
-        appliedTasks.some(
-          (id) => taskById.get(id)?.dataset_id === source.datasetId,
-        )),
+
+  const taskSelectedDatasetIds = useMemo(
+    () =>
+      appliedTasks
+        .map((id) => taskById.get(id)?.dataset_id)
+        .filter((id): id is string => Boolean(id)),
+    [appliedTasks, taskById],
   );
+  const requestedSources = useMemo(() => {
+    const targetIds =
+      appliedDatasetIds.length > 0
+        ? appliedDatasetIds
+        : appliedTasks.length > 0
+          ? [...new Set(taskSelectedDatasetIds)]
+          : [...datasetById.keys()];
+    return targetIds
+      .filter(
+        (id) =>
+          (appliedDatasetIds.length === 0 || appliedDatasetIds.includes(id)) &&
+          (appliedTasks.length === 0 ||
+            appliedTasks.some((tid) => taskById.get(tid)?.dataset_id === id)),
+      )
+      .map((id) => {
+        const known = datasetById.get(id);
+        return known
+          ? toSource(known)
+          : {
+              datasetId: id,
+              datasetName: id,
+              versionId: null,
+              versionLabel: "待选择数据",
+            };
+      });
+  }, [appliedDatasetIds, appliedTasks, datasetById, taskById, taskSelectedDatasetIds]);
+
   const notesByDay = new Map<string, string[]>();
-  for (const task of collectionTasks.data ?? []) {
+  for (const task of taskById.values()) {
     if (appliedTasks.length && !appliedTasks.includes(task.collection_task_id)) continue;
     if (appliedDatasetIds.length && !appliedDatasetIds.includes(task.dataset_id)) continue;
     for (const [day, note] of Object.entries(task.upload_day_notes ?? {})) {
@@ -292,7 +441,9 @@ export function DataExportPage() {
                   state="forbidden"
                   description="需要数据集读取和导出查看权限。"
                 />
-              ) : datasets.isLoading || collectionTasks.isLoading || capabilities.loading ? (
+              ) : capabilities.loading ||
+                (!datasets.data && datasets.isLoading && !datasetQuery) ||
+                (Boolean(scope && projectId) && !collectionTasks.data && collectionTasks.isLoading && !taskQuery) ? (
                 <PageState state="loading" label="可导出数据" />
               ) : datasets.isError ? (
                 <PageState
@@ -338,15 +489,34 @@ export function DataExportPage() {
                           allowClear
                           showSearch
                           id="export-dataset-filter"
+                          loading={datasets.isFetching}
                           maxTagCount="responsive"
                           mode="multiple"
                           optionFilterProp="label"
-                          options={allSources.map((source) => ({
-                            value: source.datasetId,
-                            label: source.versionId
-                              ? `${source.datasetName} · ${source.versionLabel}`
-                              : source.datasetName,
-                          }))}
+                          searchValue={datasetQueryInput}
+                          onSearch={(value) => setDatasetQueryInput(value.trim())}
+                          popupRender={(menu) =>
+                            datasets.hasNextPage ? (
+                              <>
+                                {menu}
+                                <div style={{ padding: "4px 8px", borderTop: "1px solid #f0f0f0" }}>
+                                  <Button
+                                    block
+                                    size="small"
+                                    type="link"
+                                    loading={datasets.isFetchingNextPage}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onClick={() => void datasets.fetchNextPage()}
+                                  >
+                                    加载更多数据集
+                                  </Button>
+                                </div>
+                              </>
+                            ) : (
+                              menu
+                            )
+                          }
+                          options={datasetOptions}
                           placeholder="全部数据集"
                           value={appliedDatasetIds}
                           onChange={(values) =>
@@ -360,20 +530,34 @@ export function DataExportPage() {
                           allowClear
                           showSearch
                           id="export-task-filter"
-                          loading={collectionTasks.isLoading}
+                          loading={collectionTasks.isFetching}
                           maxTagCount="responsive"
                           mode="multiple"
                           optionFilterProp="label"
-                          options={(collectionTasks.data ?? [])
-                            .filter(
-                              (task) =>
-                                appliedDatasetIds.length === 0 ||
-                                appliedDatasetIds.includes(task.dataset_id),
+                          searchValue={taskQueryInput}
+                          onSearch={(value) => setTaskQueryInput(value.trim())}
+                          popupRender={(menu) =>
+                            collectionTasks.hasNextPage ? (
+                              <>
+                                {menu}
+                                <div style={{ padding: "4px 8px", borderTop: "1px solid #f0f0f0" }}>
+                                  <Button
+                                    block
+                                    size="small"
+                                    type="link"
+                                    loading={collectionTasks.isFetchingNextPage}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onClick={() => void collectionTasks.fetchNextPage()}
+                                  >
+                                    加载更多任务
+                                  </Button>
+                                </div>
+                              </>
+                            ) : (
+                              menu
                             )
-                            .map((task) => ({
-                              value: task.collection_task_id,
-                              label: taskNumber(task.task_code),
-                            }))}
+                          }
+                          options={taskOptions}
                           placeholder="全部任务"
                           value={appliedTasks}
                           onChange={(values) =>

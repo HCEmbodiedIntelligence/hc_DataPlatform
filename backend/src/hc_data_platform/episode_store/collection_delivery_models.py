@@ -150,3 +150,4 @@ class EpisodeDeliveryCandidates(FrozenModel):
     total: int = Field(ge=0)
     legacy_episode_count: int = Field(ge=0)
     next_offset: int | None
+    source_file_names: dict[str, str] = Field(default_factory=dict)

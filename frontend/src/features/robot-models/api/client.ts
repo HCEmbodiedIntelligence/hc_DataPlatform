@@ -20,11 +20,11 @@ const id = z.string().min(1).max(128);
 
 const blockedReasonSchema = z
   .object({ code: z.string(), message: z.string() })
-  .strict();
+;
 
 const scopeSchema = z
   .object({ organization_id: id, project_id: id.optional() })
-  .strict();
+;
 
 const modelWireSchema = z
   .object({
@@ -34,7 +34,7 @@ const modelWireSchema = z
     display_name: z.string(),
     current_published_version_id: id.nullable(),
   })
-  .strict();
+;
 
 const versionWireSchema = z
   .object({
@@ -50,7 +50,7 @@ const versionWireSchema = z
     allowed_actions: z.array(z.string()),
     blocked_reasons: z.array(blockedReasonSchema),
   })
-  .strict();
+;
 
 const pageInfoSchema = z
   .object({
@@ -59,7 +59,7 @@ const pageInfoSchema = z
     start_cursor: z.string().nullable(),
     end_cursor: z.string().nullable(),
   })
-  .strict();
+;
 
 const assetRoleSchema = z.enum([
   "URDF",
@@ -86,7 +86,7 @@ const assetSchema = z
     sha256: z.string().regex(/^[0-9a-f]{64}$/u),
     created_at: z.string().datetime({ offset: true }),
   })
-  .strict();
+;
 
 const assetPageWireSchema = z
   .object({
@@ -94,7 +94,7 @@ const assetPageWireSchema = z
     scope: scopeSchema,
     request_id: id,
   })
-  .strict();
+;
 
 const assetDownloadWireSchema = z
   .object({
@@ -127,11 +127,11 @@ const assetPartAuthorizationWireSchema = z
     url: z.string().min(1),
     expires_at: z.string().datetime({ offset: true }),
   })
-  .strict();
+;
 
 const assetPartAuthorizationPageWireSchema = z
   .object({ items: z.array(assetPartAuthorizationWireSchema) })
-  .strict();
+;
 
 const assetUploadFileWireSchema = z
   .object({
@@ -145,7 +145,7 @@ const assetUploadFileWireSchema = z
     total_parts: z.number().int().min(1).max(10_000),
     part_authorizations: z.array(assetPartAuthorizationWireSchema),
   })
-  .strict();
+;
 
 const robotModelAssetUploadEnvelopeWireSchema = z
   .object({
@@ -163,11 +163,11 @@ const robotModelAssetUploadEnvelopeWireSchema = z
           .nullable()
           .optional(),
       })
-      .strict(),
+,
     scope: scopeSchema,
     request_id: id,
   })
-  .strict();
+;
 
 export type RobotModelAsset = components["schemas"]["RobotModelAsset"];
 
@@ -221,7 +221,7 @@ export const robotModelsPageWireSchema = z
     request_id: id,
     contract_version: z.string(),
   })
-  .strict();
+;
 
 export const robotModelVersionEnvelopeWireSchema = z
   .object({
@@ -230,7 +230,7 @@ export const robotModelVersionEnvelopeWireSchema = z
     request_id: id,
     contract_version: z.string(),
   })
-  .strict();
+;
 
 const lifecycles = ["DRAFT", "PUBLISHED", "DISABLED"] as const;
 
@@ -738,7 +738,7 @@ const jointMappingWireSchema = z
     target_joint_name: z.string().min(1).max(256),
     direction: z.enum(["SAME", "INVERTED"]),
   })
-  .strict();
+;
 
 const jointMappingPageWireSchema = z
   .object({
@@ -750,7 +750,7 @@ const jointMappingPageWireSchema = z
     scope: scopeSchema,
     request_id: id,
   })
-  .strict();
+;
 
 const preflightWireSchema = z
   .object({
@@ -775,15 +775,15 @@ const preflightWireSchema = z
               passed: z.boolean(),
               message: z.string().min(1),
             })
-            .strict(),
+,
         ),
         blockers: z.array(blockedReasonSchema),
       })
-      .strict(),
+,
     scope: scopeSchema,
     request_id: id,
   })
-  .strict();
+;
 
 const bindingWireSchema = z
   .object({
@@ -794,15 +794,15 @@ const bindingWireSchema = z
     bound_at: z.string().datetime({ offset: true }),
     unbound_at: z.string().datetime({ offset: true }).nullable(),
   })
-  .strict();
+;
 
 const bindingPageWireSchema = z
   .object({
     items: z.array(bindingWireSchema),
-    scope: z.object({ organization_id: id }).strict(),
+    scope: z.object({ organization_id: id }),
     request_id: id,
   })
-  .strict();
+;
 
 export async function listRobotModelJointMappings(
   organizationId: string,

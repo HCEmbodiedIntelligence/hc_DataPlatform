@@ -12,24 +12,24 @@ export const scopeWireSchema = z.object({
   organization_id: idWireSchema,
   project_id: idWireSchema,
   region_code: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64),
-}).strict();
+});
 
 export const blockedReasonWireSchema = z.object({
   code: z.string().min(1).max(96),
   message: z.string().min(1).max(2048),
-}).strict();
+});
 
 export const principalSummaryWireSchema = z.object({
   id: idWireSchema,
   display_name: z.string().min(1).max(256),
-}).strict();
+});
 
 export const pageInfoWireSchema = z.object({
   after: z.string().min(1).max(2048).nullable(),
   before: z.string().min(1).max(2048).nullable(),
   has_next: z.boolean(),
   has_previous: z.boolean(),
-}).strict();
+});
 
 export function scopeEnvelopeWireSchema<T extends z.ZodType>(data: T) {
   return z.object({
@@ -37,7 +37,7 @@ export function scopeEnvelopeWireSchema<T extends z.ZodType>(data: T) {
     scope: scopeWireSchema,
     request_id: idWireSchema,
     contract_version: z.literal('manual-cleaning.v1'),
-  }).strict();
+  });
 }
 
 export interface ExpectedCleaningScope {

@@ -14,10 +14,12 @@ import styles from "./CollectionAnnotationChooser.module.css";
 export function CollectionAnnotationChooser({
   scope,
   data,
+  sourceFileName,
   onChange,
 }: {
   scope: Scope;
   data: PackageData;
+  sourceFileName?: string;
   onChange: (value: AnnotationSelection | null) => void;
 }) {
   const [taskId, setTaskId] = useState<string>();
@@ -97,11 +99,13 @@ export function CollectionAnnotationChooser({
     <Space orientation="vertical" style={{ width: "100%" }}>
       <div className={styles.heading}>
         <strong>
-          <ResourceLabel
-            kind="episode"
-            id={data.identity.episode_id}
-            datasetId={data.identity.dataset_id}
-          />
+          {sourceFileName ?? (
+            <ResourceLabel
+              kind="episode"
+              id={data.identity.episode_id}
+              datasetId={data.identity.dataset_id}
+            />
+          )}
         </strong>
         {saved && !loading && !overview.error && !history.error && (
           <span role="status">

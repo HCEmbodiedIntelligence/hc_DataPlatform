@@ -10,8 +10,6 @@ from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.storage.models import (
     BusinessCapacityCategory,
     CreateLifecyclePolicy,
-    LifecycleExecutionCandidate,
-    LifecycleExecutionRequest,
     LifecyclePolicyAction,
     LifecyclePolicyState,
     ObjectRole,
@@ -292,95 +290,191 @@ def test_lifecycle_requires_precise_read_and_manage_capabilities() -> None:
     assert manage_denied.value.problem.code == "CAPABILITY_REQUIRED"
 
 
-def test_execution_guard_requires_bound_approval_and_blocks_every_protected_object() -> None:
-    request = LifecycleExecutionRequest(
-        execution_id="execution-1",
+def test_list_policies_supports_server_side_filters_and_cursor_binding() -> None:
+    target = service()
+    actor = operator()
+    first = target.create_policy(
         project_id="project-a",
-        policy_id="policy-1",
-        policy_version=1,
-        action=LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE,
-        production=True,
-        production_execution_approved=False,
-        candidates=(
-            LifecycleExecutionCandidate(
-                physical_instance_id="raw-object",
-                logical_object_id="raw-logical",
-                object_role=ObjectRole.RAW,
-                rebuild_source_id=None,
-                active_reference_count=1,
-                protection_verified=False,
-            ),
-            LifecycleExecutionCandidate(
-                physical_instance_id="manifest-object",
-                logical_object_id="manifest-logical",
-                object_role=ObjectRole.MANIFEST,
-                protection_verified=True,
-            ),
-            LifecycleExecutionCandidate(
-                physical_instance_id="published-manifest-object",
-                logical_object_id="published-manifest-logical",
-                object_role=ObjectRole.PUBLISHED_MANIFEST,
-                protection_verified=True,
-            ),
+        command=command(
+            name="Alpha Cache Cleanup",
+            category=BusinessCapacityCategory.PENDING_ANNOTATION,
+            role=ObjectRole.REBUILDABLE_DERIVATIVE,
+            action=LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE,
+            priority=10,
         ),
-    )
-
-    result = StorageGovernanceService.validate_execution(request)
-
-    assert result.status == "BLOCKED"
-    assert "LIFECYCLE_APPROVAL_REQUIRED" in result.blocked_reasons
-    assert "PROTECTED_OBJECT:raw-object" in result.blocked_reasons
-    assert "PROTECTED_OBJECT:manifest-object" in result.blocked_reasons
-    assert "PROTECTED_OBJECT:published-manifest-object" in result.blocked_reasons
-
-    approval_bit_without_bound_evidence_is_rejected = request.model_copy(
-        update={
-            "production_execution_approved": True,
-            "candidates": (
-                LifecycleExecutionCandidate(
-                    physical_instance_id="rebuildable-cache",
-                    logical_object_id="rebuildable-logical",
-                    object_role=ObjectRole.REBUILDABLE_DERIVATIVE,
-                    rebuild_source_id="raw-source",
-                    protection_verified=True,
-                ),
-            ),
-        }
-    )
-    approved_result = StorageGovernanceService.validate_execution(
-        approval_bit_without_bound_evidence_is_rejected
-    )
-    assert approved_result.status == "BLOCKED"
-    assert approved_result.blocked_reasons == ("LIFECYCLE_APPROVAL_REQUIRED",)
-    assert result.processed_instance_ids == ()
-
-    bound_approval = approval_bit_without_bound_evidence_is_rejected.model_copy(
-        update={"approval_id": "approval-1", "plan_hash": "a" * 64}
-    )
-    validated = StorageGovernanceService.validate_execution(bound_approval)
-    assert validated.status == "VALIDATED"
-    assert validated.processed_instance_ids == ("rebuildable-cache",)
-
-
-def test_non_production_rebuildable_cache_can_pass_server_guard() -> None:
-    request = LifecycleExecutionRequest(
-        execution_id="execution-safe-sandbox",
+        actor=actor,
+        idempotency_key="filter-create-1",
+        request_id="filter-create-1",
+    ).policy
+    second = target.create_policy(
         project_id="project-a",
-        policy_id="policy-cache",
-        policy_version=1,
-        action=LifecyclePolicyAction.CLEAN_REBUILDABLE_CACHE,
-        production=False,
-        candidates=(
-            LifecycleExecutionCandidate(
-                physical_instance_id="cache-1",
-                logical_object_id="cache-logical-1",
-                object_role=ObjectRole.REBUILDABLE_DERIVATIVE,
-                rebuild_source_id="raw-logical-1",
-                active_reference_count=0,
-                protection_verified=True,
-            ),
+        command=command(
+            name="Beta Raw Review",
+            category=BusinessCapacityCategory.RAW,
+            role=ObjectRole.RAW,
+            action=LifecyclePolicyAction.REVIEW_EXPIRATION,
+            priority=20,
         ),
+        actor=actor,
+        idempotency_key="filter-create-2",
+        request_id="filter-create-2",
+    ).policy
+    third = target.create_policy(
+        project_id="project-a",
+        command=command(
+            name="Alpha Derivative Review",
+            category=BusinessCapacityCategory.PENDING_ANNOTATION,
+            role=ObjectRole.REBUILDABLE_DERIVATIVE,
+            action=LifecyclePolicyAction.REVIEW_EXPIRATION,
+            priority=30,
+        ),
+        actor=actor,
+        idempotency_key="filter-create-3",
+        request_id="filter-create-3",
+    ).policy
+    assert first is not None and second is not None and third is not None
+    target.enable_policy(
+        project_id="project-a",
+        policy_id=first.policy_id,
+        actor=actor,
+        if_match=first.etag,
+        idempotency_key="filter-enable-1",
+        request_id="filter-enable-1",
     )
-    result = StorageGovernanceService.validate_execution(request)
-    assert result.status == "VALIDATED"
-    assert result.processed_instance_ids == ("cache-1",)
+
+    by_name = target.list_policies(project_id="project-a", actor=actor, q="alpha")
+    assert {item.policy_id for item in by_name.items} == {first.policy_id, third.policy_id}
+
+    by_id = target.list_policies(project_id="project-a", actor=actor, q=second.policy_id.upper())
+    assert [item.policy_id for item in by_id.items] == [second.policy_id]
+
+    by_state_and_role = target.list_policies(
+        project_id="project-a",
+        actor=actor,
+        state=LifecyclePolicyState.DRAFT,
+        object_role=ObjectRole.REBUILDABLE_DERIVATIVE,
+    )
+    assert [item.policy_id for item in by_state_and_role.items] == [third.policy_id]
+
+    page_1 = target.list_policies(project_id="project-a", actor=actor, q="alpha", limit=1)
+    assert len(page_1.items) == 1
+    assert page_1.page_info.has_next_page is True
+    assert page_1.page_info.end_cursor is not None
+
+    page_2 = target.list_policies(
+        project_id="project-a",
+        actor=actor,
+        q="alpha",
+        limit=1,
+        cursor=page_1.page_info.end_cursor,
+    )
+    assert len(page_2.items) == 1
+    assert {page_1.items[0].policy_id, page_2.items[0].policy_id} == {
+        first.policy_id,
+        third.policy_id,
+    }
+
+    with pytest.raises(ProblemException) as mismatch:
+        target.list_policies(
+            project_id="project-a",
+            actor=actor,
+            q="beta",
+            limit=1,
+            cursor=page_1.page_info.end_cursor,
+        )
+    assert mismatch.value.problem.code == "CURSOR_SCOPE_MISMATCH"
+
+
+def test_preview_and_run_cache_cleanup_records_audit_and_invalidates_usage() -> None:
+    from hc_data_platform.platform_ops.maintenance import InMemoryMaintenanceWriteGate
+    from hc_data_platform.storage.models import CacheCleanupRunResponse
+
+    class DummyUsageReader:
+        def __init__(self) -> None:
+            self.invalidated: list[str] = []
+
+        def invalidate(self, project_id: str) -> None:
+            self.invalidated.append(project_id)
+
+    repo = InMemoryStorageRepository()
+    usage_reader = DummyUsageReader()
+    gate = InMemoryMaintenanceWriteGate()
+    called_runner: list[str] = []
+
+    def fake_runner(project_id: str) -> CacheCleanupRunResponse:
+        called_runner.append(project_id)
+        return CacheCleanupRunResponse(
+            project_id=project_id,
+            executed_at=NOW,
+            reclaimed_bytes=4096,
+            deleted_objects=3,
+            retired_episodes_cleaned=2,
+            audit_events_recorded=2,
+            duration_ms=12,
+            summary="已清理 3 个缓存对象（释放 4096 字节），回收 2 条退役片段。",
+        )
+
+    target = StorageGovernanceService(
+        repo,
+        cursor_secret="test-secret",
+        clock=lambda: NOW,
+        task_usage_reader=usage_reader,  # type: ignore[arg-type]
+        cache_cleanup_runner=fake_runner,
+        maintenance_gate=gate,
+    )
+    actor = operator()
+
+    preview = target.preview_cache_cleanup(project_id="project-a", actor=actor)
+    assert preview.project_id == "project-a"
+    assert [item.category for item in preview.categories] == [
+        "qc_failed",
+        "retired_episodes",
+        "preview_and_deliveries",
+        "processing",
+        "superseded_batches",
+    ]
+
+    result = target.run_cache_cleanup(
+        project_id="project-a",
+        actor=actor,
+        request_id="req-cleanup-1",
+    )
+    assert result.reclaimed_bytes == 4096
+    assert result.deleted_objects == 3
+    assert result.retired_episodes_cleaned == 2
+    assert called_runner == ["project-a"]
+    assert usage_reader.invalidated == ["project-a"]
+
+    audit = target.list_audit(project_id="project-a", actor=actor)
+    assert any(event.action == "storage.cache_cleanup.manual_run" for event in audit.items)
+
+
+def test_run_cache_cleanup_blocked_during_platform_maintenance() -> None:
+    from hc_data_platform.core.config import get_settings
+    from hc_data_platform.platform_ops.maintenance import InMemoryMaintenanceWriteGate
+
+    gate = InMemoryMaintenanceWriteGate()
+    gate.set_mode(get_settings().platform_environment_id, "READ_ONLY_MAINTENANCE")
+    runner_called = False
+
+    def fake_runner(_project_id: str):  # type: ignore[no-untyped-def]
+        nonlocal runner_called
+        runner_called = True
+        raise AssertionError("runner must not be called during maintenance")
+
+    target = StorageGovernanceService(
+        InMemoryStorageRepository(),
+        cursor_secret="test-secret",
+        clock=lambda: NOW,
+        cache_cleanup_runner=fake_runner,
+        maintenance_gate=gate,
+    )
+    with pytest.raises(ProblemException) as exc:
+        target.run_cache_cleanup(
+            project_id="project-a",
+            actor=operator(),
+            request_id="req-cleanup-maint",
+        )
+    assert exc.value.problem.status == 503
+    assert exc.value.problem.code == "PLATFORM_MAINTENANCE"
+    assert runner_called is False

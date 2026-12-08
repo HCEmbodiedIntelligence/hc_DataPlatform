@@ -12,7 +12,9 @@ from .episode_outcome import selection_outcome
 from .native_plan import NativeFile
 
 
-def selected_source(package, *, holobrain=False):
+def selected_source(package, *, holobrain=False, storage=None):
+    from .x1_aligned import original_mcap_fallback, unaligned_provenance
+
     source = package.document("hc/source.json")
     provenance = source.get("mcap", {})
     selection = provenance.get("selected_mcap", {})
@@ -22,18 +24,27 @@ def selected_source(package, *, holobrain=False):
         from .selected_cache import selected_reference
         found = [selected_reference(provenance).model_dump(mode="json")]
     if len(found) != 1 or found[0]["object"]["sha256"] != selection.get("sha256"):
+        fallback = original_mcap_fallback(package, storage)
+        if fallback is not None:
+            orig_file, _, _ = fallback
+            return orig_file, unaligned_provenance(orig_file)
         from .delivery_errors import failure
         raise failure("MCAP_SELECTION_REQUIRED", "请按所选方案重处理原件后再导出。", 422)
     if holobrain:
         cfg = provenance.get("config", {})
         fields = (cfg.get("semantic_output") or {}).get("features", {})
+        camera_mode = cfg.get("normalization", {}).get("camera_mode")
+        if camera_mode not in {"calibrated", "legacy_reference"}:
+            raise ValueError("HOLOBRAIN_CALIBRATED_EVIDENCE_REQUIRED: dynamic camera pose and RGB-depth registration are unverified")
         missing = {"observation.state", "action", "action.hand.right", "action.hand.left",
                    "observation.images.head", "observation.images.head_depth"} - set(fields)
-        missing |= {"head.calibration", "head.extrinsics"} - set(cfg.get("metadata_sources", {}))
+        meta_keys = set(cfg.get("metadata_sources", {}))
+        required_meta = {"head.camera_info", "head.extrinsics"}
+        if camera_mode == "legacy_reference" and "head.calibration" in meta_keys:
+            required_meta = {"head.calibration", "head.extrinsics"}
+        missing |= required_meta - meta_keys
         if missing or selection.get("format") != "hc-selected-mcap/2":
             raise ValueError(f"HOLOBRAIN_DEPENDENCIES_REQUIRED: {sorted(missing)}; requires normalized 17-axis source")
-        if cfg.get("normalization", {}).get("camera_mode") != "legacy_reference":
-            raise ValueError("HOLOBRAIN_CALIBRATED_EVIDENCE_REQUIRED: dynamic camera pose and RGB-depth registration are unverified")
     return NativeFile.model_validate(found[0]), provenance
 
 
@@ -126,7 +137,7 @@ def windows(rows):
 
 
 def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
-                          compact_invalid=True, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=False, fast_png=False, hash_files=True):
+                          compact_invalid=True, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=False, fast_png=False, hash_files=True, aligned_x1=False):
     from tempfile import TemporaryDirectory
 
     from mcap.reader import make_reader
@@ -147,6 +158,55 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
     members = []
     stems, digests = {}, {}
     with TemporaryDirectory(dir=root.parent) as temporary:
+        if aligned_x1:
+            from .committed_mcap import write_x1_aligned_episodes
+            from .holobrain_export import committed_action_labels
+            from .mcap_upload_names import name_members, upload_stem
+            from .x1_aligned import resolve_mcap_source_and_frames
+
+            for selected in selections:
+                outcome = selection_outcome(selected)
+                resolved = resolve_mcap_source_and_frames(
+                    selected,
+                    storage,
+                    temporary,
+                    checkpoint,
+                    compact_invalid=compact_invalid,
+                    split_annotations=split_annotations,
+                    require_holobrain=False,
+                )
+                if upload_names:
+                    stems[selected.package.receipt.data.data_version_id] = upload_stem(
+                        resolved.provenance,
+                        storage,
+                        checkpoint,
+                        digests,
+                        local_path=resolved.path if resolved.is_unaligned else None,
+                    )
+                action_labels = (
+                    committed_action_labels(selected.package, resolved.frames)
+                    if committed_rows
+                    else {}
+                )
+                write_x1_aligned_episodes(
+                    root,
+                    members,
+                    selected,
+                    resolved.provenance,
+                    resolved.file,
+                    resolved.path,
+                    resolved.frames,
+                    outcome,
+                    checkpoint,
+                    action_labels=action_labels,
+                    legacy_sync=legacy_sync,
+                )
+            if not members:
+                raise ValueError("MCAP_NO_SELECTED_FRAMES")
+            if upload_names:
+                name_members(root, members, stems)
+            return inventory(root, members, "hc-mcap-collection/6", hash_files=hash_files)
+
         for selected in selections:
             outcome = selection_outcome(selected)
             from .native_sources import export_source

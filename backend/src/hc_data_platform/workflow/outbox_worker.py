@@ -20,7 +20,6 @@ from hc_data_platform.platform_ops.maintenance import (
     writer_permit_scope,
 )
 from hc_data_platform.security.outbox import OutboxDispatcher
-from hc_data_platform.storage.dispatch import StorageScheduleEnqueuer
 
 
 def _parse_scope(value: str) -> tuple[str, str, str]:
@@ -36,7 +35,6 @@ async def serve_outbox(
     scopes: tuple[str, ...],
     poll_interval_seconds: float,
     batch_size: int,
-    schedule_enqueuer: StorageScheduleEnqueuer | None = None,
     maintenance_gate: MaintenanceWriteGate | None = None,
     environment_id: EnvironmentId = "local",
     writer_id: SafeActorId = "outbox-worker",
@@ -72,13 +70,6 @@ async def serve_outbox(
                         writer_id=writer_id,
                         writer_kind="outbox_claim",
                     ):
-                        if schedule_enqueuer is not None:
-                            scheduled = schedule_enqueuer.enqueue(
-                                project_id=project_id,
-                                region_code=region_code,
-                                limit=batch_size,
-                            )
-                            dispatched = dispatched or scheduled > 0
                         for _ in range(batch_size):
                             if not await dispatcher.dispatch_one(
                                 organization_id=organization_id,

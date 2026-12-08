@@ -1,5 +1,5 @@
-import { CreateOrganizationButton } from "../../p18-access/DirectoryActions";
-import { ManagementLink } from "../../p18-access/GovernancePage";
+import { CreateOrganizationButton } from "../../../features/account/DirectoryActions";
+import { ManagementLink } from "../../../features/account/ManagementLink";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,

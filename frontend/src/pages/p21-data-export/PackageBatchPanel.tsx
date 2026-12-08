@@ -55,7 +55,7 @@ function formatName(job: PackageJob) {
   const { plan } = job;
   if (plan.archive_format === "original_collection_zip/1") return "原始文件";
   if (plan.archive_format.startsWith("mcap_collection_zip/")) return "MCAP 集合";
-  if (["holobrain_collection_zip/5", "holobrain_collection_zip/6", "holobrain_collection_zip/7", "holobrain_collection_zip/8"].includes(plan.archive_format))
+  if (["holobrain_collection_zip/5", "holobrain_collection_zip/6", "holobrain_collection_zip/7", "holobrain_collection_zip/8", "holobrain_collection_zip/9"].includes(plan.archive_format))
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))
     return "HoloBrain（19维，含腰部）";
@@ -161,6 +161,7 @@ export function PackageBatchPanel({
   const [expandedSelection, setExpandedSelection] = useState(false);
   const selectionLimit = mode === "holobrain" ? undefined : mode === "independent" && !qcBundle ? 100 : MAX_EXPORT_ITEMS;
   const selectedPageBatches = useRef(new Map<string, number[]>());
+  const selectedPageFileNames = useRef(new Map<string, string>());
   const [selectingAll, setSelectingAll] = useState(false);
   const queryClient = useQueryClient();
   const exportDestination = useExportDestination();
@@ -191,6 +192,9 @@ export function PackageBatchPanel({
         items: pages.flatMap((page) => page.items),
         total: pages.reduce((sum, page) => sum + page.total, 0),
         legacy_episode_count: pages.reduce((sum, page) => sum + page.legacy_episode_count, 0),
+        source_file_names: Object.fromEntries(
+          pages.flatMap((page) => Object.entries(page.source_file_names ?? {})),
+        ),
         next: pages.flatMap((page) =>
           page.next_offset !== null && page.collection_version_id
             ? [{ id: page.dataset_id, cursor: { collectionId: page.collection_version_id, offset: page.next_offset } }]
@@ -214,6 +218,22 @@ export function PackageBatchPanel({
   const uploaded = uploadCandidates.data?.pages.flatMap(p => p.items) ?? [];
   const batchLabels = new Map(uploaded.map(row => [row.data.data_version_id,
     row.batch_numbers.length ? row.batch_numbers.map(n => `第 ${n} 次上传`).join("、") : "历史数据 · 无批次编号"]));
+  const sourceFileNames = new Map<string, string>(
+    filter ? selectedPageFileNames.current : [],
+  );
+  if (filter) {
+    for (const row of uploaded) {
+      if (row.source_file_name) {
+        sourceFileNames.set(row.data.data_version_id, row.source_file_name);
+      }
+    }
+  } else {
+    for (const page of candidates.data?.pages ?? []) {
+      for (const [id, name] of Object.entries(page.source_file_names as Record<string, string>)) {
+        sourceFileNames.set(id, name);
+      }
+    }
+  }
   const jobs = useInfiniteQuery({
     queryKey: ["package-batch-jobs", scope, canReadAnnotations],
     initialPageParam: undefined as string | undefined,
@@ -261,6 +281,7 @@ export function PackageBatchPanel({
     : individual && selections.some(d => !annotations[d.data_version_id]);
   const incompatibleFormat = labelFilter.active && !["lerobot", "mcap", "holobrain"].includes(mode);
   function resetSelection() {
+    selectedPageFileNames.current = new Map();
     setSelected({});
     setAnnotations({});
     setShowIndividual(false);
@@ -303,13 +324,17 @@ export function PackageBatchPanel({
     try {
       const next: Record<string, PackageData> = {};
       const allBatches = new Map<string, number[]>();
+      const allFileNames = new Map<string, string>();
       let page = uploadCandidates.data?.pages[0];
       const cursors = new Set<string>();
       while (page) {
-        for (const { data, batch_numbers } of page.items) {
+        for (const { data, batch_numbers, source_file_name } of page.items) {
           if (!canDownloadData(data)) continue;
           next[data.data_version_id] = data;
           allBatches.set(data.data_version_id, batch_numbers);
+          if (source_file_name) {
+            allFileNames.set(data.data_version_id, source_file_name);
+          }
           if (selectionLimit !== undefined && allBatches.size > selectionLimit) {
             throw new Error(`可下载的筛选结果超过每包 ${selectionLimit} 条的上限，请缩小筛选范围。`);
           }
@@ -321,6 +346,7 @@ export function PackageBatchPanel({
       }
       lifetime.current!.signal.throwIfAborted();
       selectedPageBatches.current = allBatches;
+      selectedPageFileNames.current = allFileNames;
       if (Object.keys(next).length) setSelected(next);
       else resetSelection();
     } catch (error) {
@@ -443,7 +469,9 @@ export function PackageBatchPanel({
                 </Checkbox>
               )}
               <div className={styles.candidateList}>
-                {items.map((data) => (
+                {items.map((data) => {
+                  const sourceFileName = sourceFileNames.get(data.data_version_id);
+                  return (
                   <Checkbox
                     className={styles.candidate}
                     key={`candidate-${data.data_version_id}`}
@@ -454,13 +482,15 @@ export function PackageBatchPanel({
                     <span className={styles.candidateContent}>
                       <span
                         className={styles.episodeName}
-                        title={data.identity.episode_id}
+                        title={sourceFileName ?? data.identity.episode_id}
                       >
-                        <ResourceLabel
-                          kind="episode"
-                          id={data.identity.episode_id}
-                          datasetId={data.identity.dataset_id}
-                        />
+                        {sourceFileName ?? (
+                          <ResourceLabel
+                            kind="episode"
+                            id={data.identity.episode_id}
+                            datasetId={data.identity.dataset_id}
+                          />
+                        )}
                       </span>
                       <span className={styles.episodeMeta}>
                         {showDatasetName && <>{datasetNames.get(data.identity.dataset_id)} · </>}
@@ -469,7 +499,8 @@ export function PackageBatchPanel({
                       </span>
                     </span>
                   </Checkbox>
-                ))}
+                  );
+                })}
               </div>
               {items.length === 0 && (
                 <Empty
@@ -499,17 +530,21 @@ export function PackageBatchPanel({
               onToggle={event => setExpandedSelection(event.currentTarget.open)}>
               <summary>查看已选数据（{selections.length}）</summary>
               {expandedSelection && <div className={styles.selectedList} aria-label="已选 Episode">
-                {selections.map((data) => (
+                {selections.map((data) => {
+                  const sourceFileName = sourceFileNames.get(data.data_version_id);
+                  return (
                   <span
                     className={styles.selectedItem}
                     key={`selected-${data.data_version_id}`}
                   >
-                    <span title={data.identity.episode_id}>
-                      <ResourceLabel
-                        kind="episode"
-                        id={data.identity.episode_id}
-                        datasetId={data.identity.dataset_id}
-                      />{" "}
+                    <span title={sourceFileName ?? data.identity.episode_id}>
+                      {sourceFileName ?? (
+                        <ResourceLabel
+                          kind="episode"
+                          id={data.identity.episode_id}
+                          datasetId={data.identity.dataset_id}
+                        />
+                      )}{" "}
                       {showDatasetName && <>· {datasetNames.get(data.identity.dataset_id)} </>}
                       · 数据 v{data.version}
                     </span>
@@ -521,7 +556,8 @@ export function PackageBatchPanel({
                       onClick={() => select(data, false)}
                     />
                   </span>
-                ))}
+                  );
+                })}
               </div>}
             </details>
           )}
@@ -609,6 +645,7 @@ export function PackageBatchPanel({
                 <CollectionAnnotationChooser
                   scope={scope}
                   data={data}
+                  sourceFileName={sourceFileNames.get(data.data_version_id)}
                   onChange={(value) =>
                     setAnnotations((old) => ({
                       ...old,

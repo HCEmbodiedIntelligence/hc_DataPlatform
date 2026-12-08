@@ -146,9 +146,32 @@ def load_migrations(root: Path | None = None) -> tuple[Migration, ...]:
     return tuple(migrations)
 
 
-@lru_cache(maxsize=1)
-def expected_migration_checksums() -> dict[str, str]:
-    return {migration.version: migration.checksum_sha256 for migration in load_migrations()}
+@lru_cache(maxsize=8)
+def _cached_migration_checksums(
+    resolved_root: Path,
+    manifest_mtime_ns: int,
+    manifest_size: int,
+) -> tuple[tuple[str, str], ...]:
+    del manifest_mtime_ns, manifest_size
+    return tuple(
+        (migration.version, migration.checksum_sha256)
+        for migration in load_migrations(resolved_root)
+    )
+
+
+def expected_migration_checksums(root: Path | None = None) -> dict[str, str]:
+    resolved_root = (root or migrations_root()).resolve()
+    manifest_stat = (resolved_root / "manifest.txt").stat()
+    return dict(
+        _cached_migration_checksums(
+            resolved_root,
+            manifest_stat.st_mtime_ns,
+            manifest_stat.st_size,
+        )
+    )
+
+
+expected_migration_checksums.cache_clear = _cached_migration_checksums.cache_clear  # type: ignore[attr-defined]
 
 
 def _asyncpg_dsn(dsn: str) -> str:

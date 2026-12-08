@@ -51,6 +51,7 @@ class StorageInventoryRuntime:
     interval_seconds: float
     scope_provider: Callable[[], tuple[str, ...]] | None = None
     cache_retention: Callable[[str], None] | None = None
+    retired_episode_cleanup: Callable[[str], object] | None = None
     inventory_retention: Callable[[str], object] | None = None
 
 
@@ -68,8 +69,6 @@ def local_inventory_scopes(postgres_dsn: str) -> tuple[str, ...]:
                 SELECT organization_id, project_id, region_code FROM ingest.raw_sources
                 UNION
                 SELECT organization_id, project_id, region_code FROM ingest.rollout_objects
-                UNION
-                SELECT organization_id, project_id, 'global' FROM storage.managed_objects
             ) s JOIN registry.organization_projects p USING (organization_id, project_id)
             WHERE s.region_code IS NOT NULL
             ORDER BY 1, 2, 3
@@ -91,6 +90,7 @@ def run_inventory_cycle(
     scopes: tuple[str, ...],
     strict: bool = False,
     cache_retention: Callable[[str], None] | None = None,
+    retired_episode_cleanup: Callable[[str], object] | None = None,
     inventory_retention: Callable[[str], object] | None = None,
 ) -> tuple[CapacitySnapshot, ...]:
     """Run one exact-scope cycle; deterministic snapshot IDs make retries idempotent."""
@@ -110,6 +110,8 @@ def run_inventory_cycle(
         try:
             if cache_retention is not None:
                 cache_retention(raw_scope)
+            if retired_episode_cleanup is not None:
+                retired_episode_cleanup(raw_scope)
             snapshot = producer.run(project_id=scope.project_id)
             published.append(snapshot)
             if inventory_retention is not None:
@@ -204,6 +206,11 @@ async def serve_inventory(
                     runtime.producer,
                     scopes=tuple(dict.fromkeys((*runtime.scopes, *discovered))),
                     cache_retention=runtime.cache_retention,
+                    **(
+                        {"retired_episode_cleanup": runtime.retired_episode_cleanup}
+                        if runtime.retired_episode_cleanup is not None
+                        else {}
+                    ),
                     inventory_retention=runtime.inventory_retention,
                 )
         except MaintenanceContractError as exc:
@@ -323,6 +330,11 @@ async def _serve_singleton_scope(
                         runtime.producer,
                         scopes=(raw_scope,),
                         cache_retention=runtime.cache_retention,
+                        **(
+                            {"retired_episode_cleanup": runtime.retired_episode_cleanup}
+                            if runtime.retired_episode_cleanup is not None
+                            else {}
+                        ),
                         inventory_retention=runtime.inventory_retention,
                     )
                 delay = asyncio.create_task(asyncio.sleep(next_interval))

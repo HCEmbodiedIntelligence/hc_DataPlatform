@@ -43,12 +43,10 @@ const accountPrincipalWireSchema: z.ZodType<AccountPrincipal> = z
     display_name: z.string().min(1),
     status: z.enum(["ACTIVE", "DISABLED"]),
     created_at: z.string().min(1),
-  })
-  .strict();
+  });
 
 const registrationResultWireSchema: z.ZodType<RegistrationResult> = z
-  .object({ principal: accountPrincipalWireSchema })
-  .strict();
+  .object({ principal: accountPrincipalWireSchema });
 
 const sessionCreatedWireSchema: z.ZodType<SessionCreated> = z
   .object({
@@ -56,8 +54,7 @@ const sessionCreatedWireSchema: z.ZodType<SessionCreated> = z
     token_type: z.literal("Bearer"),
     principal: accountPrincipalWireSchema,
     capability_revision: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 const availableScopeWireSchema: z.ZodType<AvailableScope> = z
   .object({
@@ -68,8 +65,7 @@ const availableScopeWireSchema: z.ZodType<AvailableScope> = z
     region_codes: z.array(z.string().min(1)),
     project_wide: z.boolean(),
     capabilities: z.array(z.string().min(1)),
-  })
-  .strict();
+  });
 
 const availableOrganizationWireSchema: z.ZodType<AvailableOrganization> = z
   .object({
@@ -77,8 +73,7 @@ const availableOrganizationWireSchema: z.ZodType<AvailableOrganization> = z
     organization_name: z.string().min(1),
     member_status: z.literal("ACTIVE"),
     capabilities: z.array(z.string()).optional(),
-  })
-  .strict();
+  });
 
 const sessionBootstrapWireSchema: z.ZodType<SessionBootstrap> = z
   .object({
@@ -89,8 +84,7 @@ const sessionBootstrapWireSchema: z.ZodType<SessionBootstrap> = z
     available_scopes: z.array(availableScopeWireSchema),
     platform_capabilities: z.array(z.string().min(1)).default([]),
     capability_revision: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 const passwordPolicyWireSchema: z.ZodType<PasswordPolicyView> = z
   .object({
@@ -99,7 +93,6 @@ const passwordPolicyWireSchema: z.ZodType<PasswordPolicyView> = z
     disallow_username: z.boolean(),
     blocked_password_count: z.number().int().nonnegative(),
   })
-  .strict()
   .refine((policy) => policy.max_length >= policy.min_length, {
     message: "max_length must be greater than or equal to min_length",
     path: ["max_length"],
@@ -113,16 +106,14 @@ const publicAuthConfigurationWireSchema: z.ZodType<PublicAuthConfiguration> = z
         provider: z.literal("TURNSTILE"),
         site_key: z.string().min(1).max(256),
       })
-      .strict()
       .nullable(),
-  })
-  .strict();
+  });
 
 const passwordRecoveryAcceptedWireSchema: z.ZodType<PasswordRecoveryAccepted> =
-  z.object({ accepted: z.literal(true) }).strict();
+  z.object({ accepted: z.literal(true) });
 
 const passwordRecoveryCompletedWireSchema: z.ZodType<PasswordRecoveryCompleted> =
-  z.object({ sessions_revoked: z.number().int().nonnegative() }).strict();
+  z.object({ sessions_revoked: z.number().int().nonnegative() });
 
 export function toActorSummary(principal: AccountPrincipal): ActorSummary {
   return {

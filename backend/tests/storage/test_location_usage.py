@@ -155,3 +155,37 @@ def test_configured_symlink_root_counts_its_target_only_once(tmp_path):
     seen = set()
     assert scan_local(link, seen=seen) == scan_local(actual)
     assert sum(scan_local(actual, seen=seen).values()) == 0
+
+
+def test_restored_mcap_is_conditional_derived_mcap_and_deliveries_include_parts():
+    from hc_data_platform.storage.location_usage import PURPOSES, purpose
+
+    assert purpose("derived-mcap/org/proj/region/proc-1/restored.mcap") == "derived-mcap"
+    assert purpose("derived-mcap/org/proj/region/proc-1/source/selected.mcap") == "derived-mcap"
+    assert purpose("derived-mcap/org/proj/region/proc-1/videos/cam.mp4") == "derived-mcap"
+    assert purpose("derived-mcap/org/proj/region/proc-1/normalization.json") == "derived-evidence"
+    assert PURPOSES["derived-mcap"][1] == "CONDITIONAL"
+    assert PURPOSES["derived-evidence"][1] == "KEEP"
+    assert "parts/" in PURPOSES["episode-deliveries"][2]
+
+    _, cloud = storage_locations(
+        objects=[
+            SimpleNamespace(
+                object_key="derived-mcap/org/proj/region/proc-1/restored.mcap",
+                physical_bytes=512,
+            ),
+            SimpleNamespace(
+                object_key="derived-mcap/org/proj/region/proc-1/normalization.json",
+                physical_bytes=128,
+            ),
+        ],
+        provider="oss",
+        object_scope="oss://bucket/prefix/",
+        local_roots={},
+        database_bytes=None,
+    )
+    by_cat = {c.category: c for c in cloud.categories}
+    assert by_cat["derived-mcap"].bytes == "512"
+    assert by_cat["derived-mcap"].retention == "CONDITIONAL"
+    assert by_cat["derived-evidence"].bytes == "128"
+    assert by_cat["derived-evidence"].retention == "KEEP"

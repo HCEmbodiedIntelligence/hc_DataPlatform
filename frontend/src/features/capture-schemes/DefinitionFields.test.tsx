@@ -249,3 +249,44 @@ it("shows published fields without allowing edits or reordering", async () => {
   ).not.toBeInTheDocument();
   expect(changed).not.toHaveBeenCalled();
 });
+
+
+it("loads the 22-topic standard preset and edits metadata features and sources", async () => {
+  const user = userEvent.setup();
+  let current: SchemeDocument = { ...fixtureDocument(), input_mode: "AUTO" };
+  function Editor() {
+    const [doc, set] = useState<SchemeDocument>(current);
+    return (
+      <>
+        <DefinitionFields
+          document={doc}
+          onChange={(next) => {
+            current = next;
+            set(next);
+          }}
+        />
+        <AdapterFields
+          document={doc}
+          onChange={(next) => {
+            current = next;
+            set(next);
+          }}
+        />
+      </>
+    );
+  }
+  render(<Editor />);
+  await user.click(screen.getByRole("button", { name: "载入 22 话题标准模板" }));
+  expect(current.output.algorithm).toBe("capture-structure/v2");
+  expect(current.output.metadata_features).toHaveLength(6);
+  expect(Object.keys(current.output.features)).toContain("action.hand.right");
+  expect(Object.keys(current.output.features)).toContain("observation.left_arm.twist");
+  await user.click(screen.getByText("高级来源设置（通常无需修改）"));
+  const headInfoInput = screen.getByLabelText("head.camera_info 元数据话题");
+  expect(headInfoInput).toHaveValue("/observation/cameras/head/camera_info");
+  await user.clear(headInfoInput);
+  await user.type(headInfoInput, "/custom/head/camera_info");
+  const mcap = current.adapters.find((a) => a.source_format === "MCAP");
+  expect(mcap && "configuration" in mcap ? mcap.configuration.metadata_sources?.["head.camera_info"] : undefined)
+    .toBe("/custom/head/camera_info");
+});

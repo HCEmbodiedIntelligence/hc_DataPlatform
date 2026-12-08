@@ -229,3 +229,48 @@ async def test_temporal_launch_event_links_request_to_workflow() -> None:
     assert event["request_id"] == request_id
     assert event["operation_id"] == workflow_id
     assert event["workflow_id"] == workflow_id
+
+
+def test_ingest_timing_hooks_wire_data_formats_and_object_storage_across_threads(
+    tmp_path, monkeypatch
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hc_data_platform.core import ingest_timing
+    from hc_data_platform.data_formats.depth_evidence import file_hash
+    from hc_data_platform.object_storage.immutable import span as storage_span
+
+    payload = tmp_path / "sample.bin"
+    payload.write_bytes(b"timing-probe")
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    timing_logger = logging.getLogger("hc_data_platform.core.ingest_timing")
+    previous_handlers = timing_logger.handlers[:]
+    previous_propagate = timing_logger.propagate
+    previous_level = timing_logger.level
+    timing_logger.handlers = [handler]
+    timing_logger.propagate = False
+    timing_logger.setLevel(logging.INFO)
+    monkeypatch.setattr(ingest_timing, "_ENABLED", True)
+    ingest_timing.configure_ingest_timing_hooks(enabled=True)
+    try:
+
+        @ingest_timing.episode_stage("INGEST", lambda _path: "episode-timing-1")
+        def _run_in_worker(target) -> str:
+            digest = file_hash(target)
+            with storage_span("UPLOAD_PART"):
+                return digest
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            digest = pool.submit(_run_in_worker, payload).result()
+        assert len(digest) == 64
+    finally:
+        ingest_timing.configure_ingest_timing_hooks(enabled=False)
+        timing_logger.handlers = previous_handlers
+        timing_logger.propagate = previous_propagate
+        timing_logger.setLevel(previous_level)
+
+    logged = stream.getvalue().splitlines()
+    assert "INGEST.TIMING.LOCAL_FILE_HASH" in logged
+    assert "INGEST.TIMING.UPLOAD_PART" in logged
+    assert "INGEST.TIMING.INGEST" in logged

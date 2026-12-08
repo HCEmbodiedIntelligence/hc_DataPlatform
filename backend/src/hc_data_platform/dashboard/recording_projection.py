@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass, replace
 
-from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
 from hc_data_platform.collection_tasks.captures import CaptureProgress
+from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 from hc_data_platform.quality.processing_errors import recording_preparation_error
+from hc_data_platform.quality.recording_diagnostics import preparation_problem
 
 from .models import TaskIssueFinding
-from hc_data_platform.quality.recording_diagnostics import preparation_problem
 from .repository import TaskStatusPackageFact
 
 
@@ -23,7 +24,7 @@ class RecordingEpisodeWorkflow:
     failure_stage: str | None = None
 
 
-def read_recording_workflows(cursor, organization_id, project_id, region_code):
+def read_recording_workflows(cursor, organization_id, project_id, region_code, task_id=None):
     """Use each finalized slice's bound task, not the parent recording's rollout."""
     cursor.execute(
         """
@@ -65,15 +66,20 @@ def read_recording_workflows(cursor, organization_id, project_id, region_code):
           ORDER BY decision.created_at DESC, decision.review_id DESC LIMIT 1
         ) review ON true
         WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
+          AND (%s::text IS NULL OR r.collection_task_id=%s)
           AND p.status IS DISTINCT FROM 'DISCARDED'
         ORDER BY r.recording_id,s.ordinal,s.episode_id
         """,
-        (organization_id, project_id, region_code),
+        (organization_id, project_id, region_code, task_id, task_id),
     )
     result = {}
-    for recording, task_id, status, review, published, processing, qc, error, stage in cursor.fetchall():
+    for (
+        recording, task_id, status, review, published, processing, qc, error, stage
+    ) in cursor.fetchall():
         result.setdefault(recording, []).append(
-            RecordingEpisodeWorkflow(task_id, status, review, published, processing, qc, error, stage)
+            RecordingEpisodeWorkflow(
+                task_id, status, review, published, processing, qc, error, stage
+            )
         )
     return {recording: tuple(episodes) for recording, episodes in result.items()}
 
@@ -92,7 +98,9 @@ def _annotation_priority(episode: RecordingEpisodeWorkflow) -> int:
     }.get(episode.annotation_status, 0)
 
 
-def read_preparation_problems(cursor, organization_id, project_id, region_code, captures, selected_id):
+def read_preparation_problems(
+    cursor, organization_id, project_id, region_code, captures, selected_id
+):
     ids = [c.data_package_id for c in captures if c.stage in {"FAILED", "BLOCKED"}
            and not c.recording_id and (selected_id is None or c.collection_task_id == selected_id)]
     if not ids:
@@ -111,13 +119,17 @@ def read_preparation_problems(cursor, organization_id, project_id, region_code, 
     return {key: preparation_problem(*row) for key, *row in cursor.fetchall()}
 
 
-def read_recording_findings(cursor, organization_id, project_id, region_code):
+def read_recording_findings(cursor, organization_id, project_id, region_code, task_id=None):
     cursor.execute(
         """
         SELECT p.recording_id, q.report_document
         FROM ingest.recording_episode_processing p
+        JOIN ingest.continuous_recordings r
+          ON (r.organization_id,r.project_id,r.region_code,r.recording_id)=
+             (p.organization_id,p.project_id,p.region_code,p.recording_id)
         JOIN """ + CURRENT_EPISODE_QC + """ q ON TRUE
         WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
+          AND (%s::text IS NULL OR r.collection_task_id=%s)
           AND (p.status='QC_FAILED' OR (p.status='READY' AND q.status='REJECT'))
         UNION ALL
         SELECT r.recording_id, q.report_document
@@ -126,9 +138,10 @@ def read_recording_findings(cursor, organization_id, project_id, region_code):
              (r.organization_id,r.project_id,r.region_code,r.recording_id,
               r.recording_document->'quality_summary'->>'report_id')
         WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
+          AND (%s::text IS NULL OR r.collection_task_id=%s)
           AND r.status='QC_FAILED'
         """,
-        (organization_id, project_id, region_code) * 2,
+        (organization_id, project_id, region_code, task_id, task_id) * 2,
     )
     result = {}
     for recording, document in cursor.fetchall():
@@ -166,7 +179,11 @@ def recording_package(
 ) -> TaskStatusPackageFact:
     downstream = min(episodes, key=_annotation_priority) if episodes else RecordingEpisodeWorkflow()
     failure_stage = next(
-        (ep.failure_stage for ep in episodes if ep.failure_stage and ep.error_code == capture.error_code),
+        (
+            ep.failure_stage
+            for ep in episodes
+            if ep.failure_stage and ep.error_code == capture.error_code
+        ),
         None,
     ) if capture.stage == "FAILED" and capture.error_code else None
     error_code = recording_preparation_error(capture.error_code)
@@ -180,6 +197,7 @@ def recording_package(
         duplicate_of_rollout_id=capture.canonical_episode_id,
         recording_id=capture.recording_id,
         source_import_id=capture.source_import_id,
+        source_file_name=decoded_source_name(capture.source_path),
         resolution_status="DISCARDED" if capture.stage == "DISCARDED" else None,
         upload_failure_code=capture.error_code if not capture.received else None,
         verification_status=(
@@ -260,7 +278,9 @@ def _episode_fact(
     )
 
 
-def merge_recording_facts(tasks, packages, captures, findings, selected_id, *, workflows=None, problems=None):
+def merge_recording_facts(
+    tasks, packages, captures, findings, selected_id, *, workflows=None, problems=None
+):
     """One package per upload; replace matching legacy facts instead of double counting."""
     visible_tasks = {task.task_id for task in tasks}
     continuous = [
@@ -282,12 +302,21 @@ def merge_recording_facts(tasks, packages, captures, findings, selected_id, *, w
             episodes=(workflows or {}).get(capture.recording_id, ()),
         )
         problem = (problems or {}).get(capture.data_package_id)
-        if not problem and capture.received and not capture.recording_id and capture.stage in {"FAILED", "BLOCKED"}:
+        if (
+            not problem
+            and capture.received
+            and not capture.recording_id
+            and capture.stage in {"FAILED", "BLOCKED"}
+        ):
             previous = by_key.get(key)
             problem = previous.raw_problem if previous else None
             if not problem:
                 problem = preparation_problem(
-                    capture.error_code, capture.source_path or capture.data_package_id, None, None, None
+                    capture.error_code,
+                    capture.source_path or capture.data_package_id,
+                    None,
+                    None,
+                    None,
                 )
         if problem and problem.code == fact.verification_reason_code:
             fact = replace(fact, raw_problem=problem)

@@ -88,6 +88,44 @@ class DatasetPageEpisodeFilters:
 
 
 @dataclass(frozen=True, slots=True)
+class DatasetPageSummaryCounts:
+    dataset_count: int
+    episode_count: int
+    pending_review_version_count: int
+    returned_version_count: int
+    actionable_draft_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetPageFacetRow:
+    robot_id: str | None
+    robot_model_id: str | None
+    task: str | None
+    labels: tuple[str, ...]
+    scene: str | None
+    asset_state: str
+    storage_class: str
+    channels: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetPageRecordKey:
+    dataset_id: str
+    etag: str
+    name: str
+    created_at: datetime
+    activity_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetPageEpisodeKey:
+    episode_id: str
+    revision_id: str
+    ordinal: int
+    started_at_ns: str
+
+
+@dataclass(frozen=True, slots=True)
 class DatasetPageAuditEvent:
     project_id: str
     region_code: str
@@ -372,6 +410,64 @@ class InMemoryDatasetPageRepository:
                 )
             )
 
+    def summarize_records(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> DatasetPageSummaryCounts:
+        records = self.list_records(scope=scope, filters=filters)
+        return DatasetPageSummaryCounts(
+            dataset_count=len(records),
+            episode_count=sum(int(record.episode_count) for record in records),
+            pending_review_version_count=sum(
+                int(record.pending_review_version_count) for record in records
+            ),
+            returned_version_count=sum(int(record.returned_version_count) for record in records),
+            actionable_draft_count=sum(int(record.actionable_draft_count) for record in records),
+        )
+
+    def list_facet_rows(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[DatasetPageFacetRow, ...]:
+        return tuple(
+            DatasetPageFacetRow(
+                robot_id=record.metadata.robot_id,
+                robot_model_id=record.metadata.robot_model_id,
+                task=record.metadata.task,
+                labels=tuple(record.labels),
+                scene=record.metadata.scene,
+                asset_state=record.metadata.asset_state,
+                storage_class=record.metadata.storage_class,
+                channels=tuple(record.metadata.channels),
+            )
+            for record in self.list_records(scope=scope, filters=filters)
+        )
+
+    def list_record_keys(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[DatasetPageRecordKey, ...]:
+        return tuple(
+            DatasetPageRecordKey(
+                dataset_id=record.dataset_id,
+                etag=record.etag,
+                name=record.name,
+                created_at=record.created_at,
+                activity_at=record.activity_at,
+            )
+            for record in self.list_records(scope=scope, filters=filters)
+        )
+
+    def get_records_by_ids(
+        self, *, scope: DatasetPageScope, dataset_ids: Sequence[str]
+    ) -> dict[str, DatasetPageRecord]:
+        if not dataset_ids:
+            return {}
+        with self._lock:
+            result: dict[str, DatasetPageRecord] = {}
+            for dataset_id in dataset_ids:
+                record = self._records.get(_key(scope, dataset_id))
+                if record is not None:
+                    result[dataset_id] = record
+            return result
+
     def get_record(self, *, scope: DatasetPageScope, dataset_id: str) -> DatasetPageRecord | None:
         with self._lock:
             return self._records.get(_key(scope, dataset_id))
@@ -471,6 +567,49 @@ class InMemoryDatasetPageRepository:
                 and item.version_id == version_id
                 and _matches_episode(item, filters)
             )
+
+    def list_episode_keys(
+        self,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version_id: str,
+        filters: DatasetPageEpisodeFilters,
+    ) -> tuple[DatasetPageEpisodeKey, ...]:
+        return tuple(
+            DatasetPageEpisodeKey(
+                episode_id=item.episode_id,
+                revision_id=item.selected_revision.revision_id,
+                ordinal=item.selected_revision.ordinal,
+                started_at_ns=item.started_at_ns,
+            )
+            for item in self.list_episodes(
+                scope=scope,
+                dataset_id=dataset_id,
+                version_id=version_id,
+                filters=filters,
+            )
+        )
+
+    def get_episodes_by_ids(
+        self,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version_id: str,
+        episode_ids: Sequence[str],
+    ) -> dict[str, DatasetPageEpisodeRecord]:
+        if not episode_ids:
+            return {}
+        with self._lock:
+            result: dict[str, DatasetPageEpisodeRecord] = {}
+            for episode_id in episode_ids:
+                item = self._episodes.get(
+                    (*_version_key(scope, dataset_id, version_id), episode_id)
+                )
+                if item is not None:
+                    result[episode_id] = item
+            return result
 
     def content_projection(
         self, *, scope: DatasetPageScope, dataset_id: str, version_id: str
@@ -976,7 +1115,7 @@ def _matches_episode(item: DatasetPageEpisodeRecord, filters: DatasetPageEpisode
             for value in (item.episode_id, item.task or "", item.robot_id or "")
         ):
             return False
-    if filters.task is not None and item.task != filters.task:
+    if filters.task is not None and filters.task.casefold() not in (item.task or "").casefold():
         return False
     if filters.robot_id is not None and item.robot_id != filters.robot_id:
         return False
@@ -1526,24 +1665,29 @@ class PostgresDatasetPageRepository:
             connection.close()
 
     @staticmethod
-    def read_working_version_id(
-        cursor: DbApiCursor, *, scope: DatasetPageScope, dataset_id: str
-    ) -> str | None:
-        """Follow the active storage branch, including a partially projected head.
-
-        Archived newer collections remain explicitly readable after rollback,
-        but must not become the default merely because they have a later date.
-        A pending product projection falls back to its last projected ancestor.
-        """
+    def read_working_version_ids(
+        cursor: DbApiCursor,
+        *,
+        scope: DatasetPageScope,
+        dataset_ids: Sequence[str],
+    ) -> dict[str, str]:
+        """Follow the active storage branch for multiple datasets in one query."""
+        unique_datasets = list(dict.fromkeys(dataset_ids))
+        if not unique_datasets:
+            return {}
         cursor.execute(
-            """WITH RECURSIVE active AS (
+            """WITH RECURSIVE target_datasets AS (
+                SELECT unnest(%s::text[]) AS dataset_id
+            ), active AS (
                 SELECT c.organization_id,c.project_id,c.region_code,c.dataset_id,
                        c.collection_version_id,c.version,c.document,0 AS depth
                 FROM episode_store.collection_heads h
-                JOIN episode_store.collections c USING
-                  (organization_id,project_id,region_code,dataset_id,collection_version_id)
+                JOIN target_datasets td ON td.dataset_id=h.dataset_id
+                JOIN episode_store.collections c
+                  ON c.organization_id=h.organization_id AND c.project_id=h.project_id
+                 AND c.region_code=h.region_code AND c.dataset_id=h.dataset_id
+                 AND c.collection_version_id=h.collection_version_id
                 WHERE h.organization_id=%s AND h.project_id=%s AND h.region_code=%s
-                  AND h.dataset_id=%s
                 UNION ALL
                 SELECT c.organization_id,c.project_id,c.region_code,c.dataset_id,
                        c.collection_version_id,c.version,c.document,a.depth+1
@@ -1561,26 +1705,49 @@ class PostgresDatasetPageRepository:
                        AND ready.version_scope='INTERNAL' AND ready.version_status='READY'
                  )
             ), candidates AS (
-                SELECT v.version_id,a.depth AS priority FROM active a
+                SELECT a.dataset_id,v.version_id,a.depth AS priority FROM active a
                 JOIN dataset_registry.dataset_versions v
                   ON v.organization_id=a.organization_id AND v.project_id=a.project_id
                  AND v.region_code=a.region_code AND v.dataset_id=a.dataset_id
                  AND v.version_id='version_'||a.collection_version_id
                 WHERE v.version_scope='INTERNAL' AND v.version_status='READY'
                 UNION ALL
-                SELECT v.version_id,2147483647 AS priority
-                FROM lance_datasets d JOIN dataset_registry.dataset_versions v
+                SELECT d.dataset_id,v.version_id,2147483647 AS priority
+                FROM lance_datasets d
+                JOIN target_datasets td ON td.dataset_id=d.dataset_id
+                JOIN dataset_registry.dataset_versions v
                   ON v.organization_id=d.organization_id AND v.project_id=d.project_id
                  AND v.dataset_id=d.dataset_id
                  AND v.version_id='version_lance_'||d.current_version::text
                 WHERE v.organization_id=%s AND v.project_id=%s AND v.region_code=%s
-                  AND v.dataset_id=%s AND v.version_scope='INTERNAL'
-                  AND v.version_status='READY'
-            ) SELECT version_id FROM candidates ORDER BY priority LIMIT 1""",
-            (scope.organization_id, scope.project_id, scope.region_code, dataset_id) * 2,
+                  AND v.version_scope='INTERNAL' AND v.version_status='READY'
+            ) SELECT DISTINCT ON (dataset_id) dataset_id, version_id
+              FROM candidates ORDER BY dataset_id, priority""",
+            (
+                unique_datasets,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+            ),
         )
-        row = cast(tuple[str] | None, cursor.fetchone())
-        return None if row is None else row[0]
+        return {str(row[0]): str(row[1]) for row in cursor.fetchall()}
+
+    @staticmethod
+    def read_working_version_id(
+        cursor: DbApiCursor, *, scope: DatasetPageScope, dataset_id: str
+    ) -> str | None:
+        """Follow the active storage branch, including a partially projected head.
+
+        Archived newer collections remain explicitly readable after rollback,
+        but must not become the default merely because they have a later date.
+        A pending product projection falls back to its last projected ancestor.
+        """
+        return PostgresDatasetPageRepository.read_working_version_ids(
+            cursor, scope=scope, dataset_ids=(dataset_id,)
+        ).get(dataset_id)
 
     def get_version(
         self, *, scope: DatasetPageScope, dataset_id: str, version_id: str
@@ -1786,21 +1953,14 @@ class PostgresDatasetPageRepository:
             cursor.close()
             connection.close()
 
-    def list_episodes(
-        self,
-        *,
+    @staticmethod
+    def _episodes_where_clause(
         scope: DatasetPageScope,
         dataset_id: str,
         version_id: str,
         filters: DatasetPageEpisodeFilters,
-    ) -> tuple[DatasetPageEpisodeRecord, ...]:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """
-                SELECT episode_document
-                  FROM dataset_registry.dataset_version_episodes
+    ) -> tuple[str, tuple[object, ...]]:
+        where_sql = """
                  WHERE organization_id = %s
                    AND project_id = %s
                    AND region_code = %s
@@ -1812,7 +1972,7 @@ class PostgresDatasetPageRepository:
                         OR COALESCE(task, '') ILIKE '%%' || %s || '%%'
                         OR COALESCE(robot_id, '') ILIKE '%%' || %s || '%%'
                    )
-                   AND (%s::text IS NULL OR task = %s)
+                   AND (%s::text IS NULL OR strpos(lower(COALESCE(task, '')), lower(%s)) > 0)
                    AND (%s::text IS NULL OR robot_id = %s)
                    AND (%s::text IS NULL OR success_state = %s)
                    AND (%s::timestamptz IS NULL OR started_at >= %s::timestamptz)
@@ -1821,36 +1981,57 @@ class PostgresDatasetPageRepository:
                    AND (cardinality(%s::text[]) = 0 OR review_status = ANY(%s::text[]))
                    AND (%s::boolean IS NULL OR has_finding = %s)
                    AND (cardinality(%s::text[]) = 0 OR change_type = ANY(%s::text[]))
-                """,
+        """
+        params: tuple[object, ...] = (
+            scope.organization_id,
+            scope.project_id,
+            scope.region_code,
+            dataset_id,
+            version_id,
+            filters.query,
+            filters.query,
+            filters.query,
+            filters.query,
+            filters.task,
+            filters.task,
+            filters.robot_id,
+            filters.robot_id,
+            filters.success_state,
+            filters.success_state,
+            filters.started_from,
+            filters.started_from,
+            filters.started_to,
+            filters.started_to,
+            filters.included,
+            filters.included,
+            list(filters.review_statuses),
+            list(filters.review_statuses),
+            filters.has_finding,
+            filters.has_finding,
+            list(filters.change_types),
+            list(filters.change_types),
+        )
+        return where_sql, params
+
+    def list_episodes(
+        self,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version_id: str,
+        filters: DatasetPageEpisodeFilters,
+    ) -> tuple[DatasetPageEpisodeRecord, ...]:
+        where_sql, params = self._episodes_where_clause(scope, dataset_id, version_id, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
                 (
-                    scope.organization_id,
-                    scope.project_id,
-                    scope.region_code,
-                    dataset_id,
-                    version_id,
-                    filters.query,
-                    filters.query,
-                    filters.query,
-                    filters.query,
-                    filters.task,
-                    filters.task,
-                    filters.robot_id,
-                    filters.robot_id,
-                    filters.success_state,
-                    filters.success_state,
-                    filters.started_from,
-                    filters.started_from,
-                    filters.started_to,
-                    filters.started_to,
-                    filters.included,
-                    filters.included,
-                    list(filters.review_statuses),
-                    list(filters.review_statuses),
-                    filters.has_finding,
-                    filters.has_finding,
-                    list(filters.change_types),
-                    list(filters.change_types),
+                    "SELECT episode_document\n"
+                    "  FROM dataset_registry.dataset_version_episodes\n"
+                    f"{where_sql}"
                 ),
+                params,
             )
             return tuple(
                 _episode(_row(cursor, raw)["episode_document"]) for raw in cursor.fetchall()
@@ -1859,16 +2040,89 @@ class PostgresDatasetPageRepository:
             cursor.close()
             connection.close()
 
-    def list_records(
-        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
-    ) -> tuple[DatasetPageRecord, ...]:
+    def list_episode_keys(
+        self,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version_id: str,
+        filters: DatasetPageEpisodeFilters,
+    ) -> tuple[DatasetPageEpisodeKey, ...]:
+        where_sql, params = self._episodes_where_clause(scope, dataset_id, version_id, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT episode_id, revision_id, ordinal, started_at_ns::text AS started_at_ns
+                  FROM dataset_registry.dataset_version_episodes
+                {where_sql}
+                """,
+                params,
+            )
+            keys: list[DatasetPageEpisodeKey] = []
+            for raw in cursor.fetchall():
+                row = _row(cursor, raw)
+                keys.append(
+                    DatasetPageEpisodeKey(
+                        episode_id=str(row["episode_id"]),
+                        revision_id=str(row["revision_id"]),
+                        ordinal=int(cast(int | str, row["ordinal"])),
+                        started_at_ns=str(row["started_at_ns"]),
+                    )
+                )
+            return tuple(keys)
+        finally:
+            cursor.close()
+            connection.close()
+
+    def get_episodes_by_ids(
+        self,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version_id: str,
+        episode_ids: Sequence[str],
+    ) -> dict[str, DatasetPageEpisodeRecord]:
+        if not episode_ids:
+            return {}
         connection = self._connection_factory()
         cursor = connection.cursor()
         try:
             cursor.execute(
                 """
-                SELECT dataset.dataset_document
-                  FROM dataset_registry.datasets AS dataset
+                SELECT episode_id, episode_document
+                  FROM dataset_registry.dataset_version_episodes
+                 WHERE organization_id = %s
+                   AND project_id = %s
+                   AND region_code = %s
+                   AND dataset_id = %s
+                   AND version_id = %s
+                   AND episode_id = ANY(%s)
+                """,
+                (
+                    scope.organization_id,
+                    scope.project_id,
+                    scope.region_code,
+                    dataset_id,
+                    version_id,
+                    list(episode_ids),
+                ),
+            )
+            return {
+                str(row["episode_id"]): _episode(row["episode_document"])
+                for raw in cursor.fetchall()
+                for row in (_row(cursor, raw),)
+            }
+        finally:
+            cursor.close()
+            connection.close()
+
+    @staticmethod
+    def _records_where_clause(
+        scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[str, tuple[object, ...]]:
+        where_sql = """
                  WHERE dataset.organization_id = %s
                    AND dataset.project_id = %s
                    AND dataset.region_code = %s
@@ -1933,46 +2187,215 @@ class PostgresDatasetPageRepository:
                         %s::date IS NULL
                         OR created_at < (%s::date + INTERVAL '1 day')
                    )
+        """
+        params: tuple[object, ...] = (
+            scope.organization_id,
+            scope.project_id,
+            scope.region_code,
+            filters.query,
+            filters.query,
+            filters.query,
+            filters.tag,
+            filters.tag,
+            filters.robot_model_id,
+            filters.robot_model_id,
+            filters.robot_id,
+            filters.robot_id,
+            filters.collection_task_id,
+            filters.collection_task_id,
+            filters.task,
+            filters.task,
+            filters.task,
+            filters.scene,
+            filters.scene,
+            filters.asset_state,
+            filters.asset_state,
+            filters.workflow_state,
+            filters.workflow_state,
+            filters.storage_class,
+            filters.storage_class,
+            list(filters.channels),
+            filters.channel_match,
+            json.dumps(list(filters.channels)),
+            list(filters.channels),
+            filters.created_from,
+            filters.created_from,
+            filters.created_to,
+            filters.created_to,
+        )
+        return where_sql, params
+
+    def list_records(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[DatasetPageRecord, ...]:
+        where_sql, params = self._records_where_clause(scope, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT dataset.dataset_document
+                  FROM dataset_registry.datasets AS dataset
+                {where_sql}
+                """,
+                params,
+            )
+            return tuple(
+                _record(_row(cursor, raw)["dataset_document"]) for raw in cursor.fetchall()
+            )
+        finally:
+            cursor.close()
+            connection.close()
+
+    def summarize_records(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> DatasetPageSummaryCounts:
+        where_sql, params = self._records_where_clause(scope, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT COUNT(*) AS dataset_count,
+                       COALESCE(SUM(dataset.episode_count), 0) AS episode_count,
+                       COALESCE(
+                           SUM(dataset.pending_review_version_count), 0
+                       ) AS pending_review_version_count,
+                       COALESCE(SUM(dataset.returned_version_count), 0) AS returned_version_count,
+                       COALESCE(SUM(dataset.actionable_draft_count), 0) AS actionable_draft_count
+                  FROM dataset_registry.datasets AS dataset
+                {where_sql}
+                """,
+                params,
+            )
+            raw = cursor.fetchone()
+            if raw is None:
+                return DatasetPageSummaryCounts(0, 0, 0, 0, 0)
+            row = _row(cursor, raw)
+            return DatasetPageSummaryCounts(
+                dataset_count=int(cast(int | str, row["dataset_count"])),
+                episode_count=int(cast(int | str, row["episode_count"])),
+                pending_review_version_count=int(
+                    cast(int | str, row["pending_review_version_count"])
+                ),
+                returned_version_count=int(cast(int | str, row["returned_version_count"])),
+                actionable_draft_count=int(cast(int | str, row["actionable_draft_count"])),
+            )
+        finally:
+            cursor.close()
+            connection.close()
+
+    def list_facet_rows(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[DatasetPageFacetRow, ...]:
+        where_sql, params = self._records_where_clause(scope, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT dataset.robot_id,
+                       dataset.robot_model_id,
+                       dataset.task,
+                       dataset.labels,
+                       dataset.scene,
+                       dataset.asset_state,
+                       dataset.storage_class,
+                       dataset.channels
+                  FROM dataset_registry.datasets AS dataset
+                {where_sql}
+                """,
+                params,
+            )
+            rows: list[DatasetPageFacetRow] = []
+            for raw in cursor.fetchall():
+                row = _row(cursor, raw)
+                labels_raw = _decode_json(row["labels"])
+                channels_raw = _decode_json(row["channels"])
+                rows.append(
+                    DatasetPageFacetRow(
+                        robot_id=cast(str | None, row["robot_id"]),
+                        robot_model_id=cast(str | None, row["robot_model_id"]),
+                        task=cast(str | None, row["task"]),
+                        labels=tuple(str(v) for v in labels_raw)
+                        if isinstance(labels_raw, list | tuple)
+                        else (),
+                        scene=cast(str | None, row["scene"]),
+                        asset_state=str(row["asset_state"]),
+                        storage_class=str(row["storage_class"]),
+                        channels=tuple(str(v) for v in channels_raw)
+                        if isinstance(channels_raw, list | tuple)
+                        else (),
+                    )
+                )
+            return tuple(rows)
+        finally:
+            cursor.close()
+            connection.close()
+
+    def list_record_keys(
+        self, *, scope: DatasetPageScope, filters: DatasetPageFilters
+    ) -> tuple[DatasetPageRecordKey, ...]:
+        where_sql, params = self._records_where_clause(scope, filters)
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                f"""
+                SELECT dataset.dataset_id,
+                       dataset.dataset_document ->> 'etag' AS etag,
+                       dataset.name,
+                       dataset.created_at,
+                       dataset.activity_at
+                  FROM dataset_registry.datasets AS dataset
+                {where_sql}
+                """,
+                params,
+            )
+            return tuple(
+                DatasetPageRecordKey(
+                    dataset_id=str(row["dataset_id"]),
+                    etag=str(row["etag"]),
+                    name=str(row["name"]),
+                    created_at=cast(datetime, row["created_at"]),
+                    activity_at=cast(datetime, row["activity_at"]),
+                )
+                for raw in cursor.fetchall()
+                for row in (_row(cursor, raw),)
+            )
+        finally:
+            cursor.close()
+            connection.close()
+
+    def get_records_by_ids(
+        self, *, scope: DatasetPageScope, dataset_ids: Sequence[str]
+    ) -> dict[str, DatasetPageRecord]:
+        if not dataset_ids:
+            return {}
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                """
+                SELECT dataset.dataset_id, dataset.dataset_document
+                  FROM dataset_registry.datasets AS dataset
+                 WHERE dataset.organization_id = %s
+                   AND dataset.project_id = %s
+                   AND dataset.region_code = %s
+                   AND dataset.dataset_id = ANY(%s)
                 """,
                 (
                     scope.organization_id,
                     scope.project_id,
                     scope.region_code,
-                    filters.query,
-                    filters.query,
-                    filters.query,
-                    filters.tag,
-                    filters.tag,
-                    filters.robot_model_id,
-                    filters.robot_model_id,
-                    filters.robot_id,
-                    filters.robot_id,
-                    filters.collection_task_id,
-                    filters.collection_task_id,
-                    filters.task,
-                    filters.task,
-                    filters.task,
-                    filters.scene,
-                    filters.scene,
-                    filters.asset_state,
-                    filters.asset_state,
-                    filters.workflow_state,
-                    filters.workflow_state,
-                    filters.storage_class,
-                    filters.storage_class,
-                    list(filters.channels),
-                    filters.channel_match,
-                    json.dumps(list(filters.channels)),
-                    list(filters.channels),
-                    filters.created_from,
-                    filters.created_from,
-                    filters.created_to,
-                    filters.created_to,
+                    list(dataset_ids),
                 ),
             )
-            return tuple(
-                _record(_row(cursor, raw)["dataset_document"]) for raw in cursor.fetchall()
-            )
+            return {
+                str(row["dataset_id"]): _record(row["dataset_document"])
+                for raw in cursor.fetchall()
+                for row in (_row(cursor, raw),)
+            }
         finally:
             cursor.close()
             connection.close()

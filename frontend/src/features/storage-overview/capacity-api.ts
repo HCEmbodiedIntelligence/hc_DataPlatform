@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import type { Scope } from "../../shared/scope/model";
 import type { components } from "../../shared/api/generated/platform";
@@ -6,7 +6,6 @@ import { createDomainError } from "../../shared/api/domain-error";
 import { request } from "../../shared/api/http-client";
 import { makeQueryKey } from "../../shared/api/query-keys";
 import { parseWire } from "../../shared/api/validate";
-import { useShellStore } from "../../shared/scope/shell-store";
 
 export type BusinessCapacityCategory =
   components["schemas"]["BusinessCapacityCategory"];
@@ -19,12 +18,6 @@ export type CapacityHistory = components["schemas"]["CapacityHistory"];
 export type CapacityHistoryPoint =
   components["schemas"]["CapacityHistoryPoint"];
 export type CapacityPortfolio = components["schemas"]["CapacityPortfolio"];
-export type ManagedStorageObject =
-  components["schemas"]["ManagedStorageObject"];
-export type ManagedStorageObjectPage =
-  components["schemas"]["ManagedStorageObjectPage"];
-export type StorageObjectDownloadGrant =
-  components["schemas"]["StorageObjectDownloadGrant"];
 export type CapacityScope = Scope & { readonly projectId: string };
 
 const byteString = z.string().regex(/^(0|[1-9]\d*)$/u);
@@ -45,38 +38,20 @@ const objectRole = z.enum([
   "REBUILDABLE_DERIVATIVE",
   "OTHER",
 ]);
-const storageTier = z.enum(["HOT", "COLD", "ARCHIVE"]);
-const storageObjectStatus = z.enum([
-  "ACTIVE",
-  "TRASHED",
-  "ARCHIVED",
-  "TRANSITIONING",
-  "FAILED",
-]);
-const storageObjectAction = z.enum([
-  "DOWNLOAD",
-  "TRASH",
-  "RESTORE",
-  "ARCHIVE",
-  "TRANSITION_TO_COLD",
-  "PURGE",
-]);
 const pageInfo = z
   .object({
     has_next_page: z.boolean(),
     has_previous_page: z.boolean(),
     start_cursor: z.string().nullable().optional(),
     end_cursor: z.string().nullable().optional(),
-  })
-  .strict();
+  });
 
 const categoryTotal = z
   .object({
     category: businessCategory,
     candidate_bytes: byteString,
     logical_object_count: z.number().int().nonnegative(),
-  })
-  .strict();
+  });
 
 export const capacitySnapshotWireSchema: z.ZodType<CapacitySnapshot> = z
   .object({
@@ -99,10 +74,8 @@ export const capacitySnapshotWireSchema: z.ZodType<CapacitySnapshot> = z
           "physical_total_bytes = candidate_business_total_bytes + replica_overhead_bytes + temporary_bytes",
         ),
         balanced: z.boolean(),
-      })
-      .strict(),
+      }),
   })
-  .strict()
   .superRefine((value, context) => {
     const expected: readonly BusinessCapacityCategory[] = [
       "RAW",
@@ -162,7 +135,6 @@ export const capacityInventoryFactWireSchema: z.ZodType<CapacityInventoryFact> =
       object_role: objectRole,
       observed_at: instant,
     })
-    .strict()
     .superRefine((value, context) => {
       if (value.disposition === "TEMPORARY") {
         if (value.business_category != null) {
@@ -190,8 +162,7 @@ export const capacityInventoryPageWireSchema: z.ZodType<CapacityInventoryPage> =
       project_id: id,
       items: z.array(capacityInventoryFactWireSchema),
       page_info: pageInfo,
-    })
-    .strict();
+    });
 
 const capacityHistoryPointWireSchema: z.ZodType<CapacityHistoryPoint> = z
   .object({
@@ -199,8 +170,7 @@ const capacityHistoryPointWireSchema: z.ZodType<CapacityHistoryPoint> = z
     observed_at: instant,
     physical_total_bytes: byteString,
     candidate_business_total_bytes: byteString,
-  })
-  .strict();
+  });
 
 const capacityGrowthWireSchema = z
   .object({
@@ -211,8 +181,7 @@ const capacityGrowthWireSchema = z
     candidate_change_bytes: signedByteString,
     elapsed_seconds: z.number().int().positive(),
     candidate_bytes_per_day: signedByteString,
-  })
-  .strict();
+  });
 
 export const capacityHistoryWireSchema: z.ZodType<CapacityHistory> = z
   .object({
@@ -222,7 +191,6 @@ export const capacityHistoryWireSchema: z.ZodType<CapacityHistory> = z
     items: z.array(capacityHistoryPointWireSchema).max(31),
     growth: capacityGrowthWireSchema.nullable(),
   })
-  .strict()
   .superRefine((value, context) => {
     for (let index = 1; index < value.items.length; index += 1) {
       const previous = value.items[index - 1];
@@ -284,7 +252,6 @@ const projectCapacitySummaryWireSchema = z
     categories: z.array(categoryTotal),
     balanced: z.boolean(),
   })
-  .strict()
   .superRefine((value, context) => {
     const expected: readonly BusinessCapacityCategory[] = [
       "RAW",
@@ -320,7 +287,6 @@ export const capacityPortfolioWireSchema: z.ZodType<CapacityPortfolio> = z
     categories: z.array(categoryTotal),
     items: z.array(projectCapacitySummaryWireSchema),
   })
-  .strict()
   .superRefine((value, context) => {
     const expected: readonly BusinessCapacityCategory[] = [
       "RAW",
@@ -406,51 +372,6 @@ export const capacityPortfolioWireSchema: z.ZodType<CapacityPortfolio> = z
       }
     });
   });
-
-export const managedStorageObjectWireSchema: z.ZodType<ManagedStorageObject> = z
-  .object({
-    object_id: id,
-    project_id: id,
-    display_key: z.string().min(1).max(512),
-    physical_bytes: byteString,
-    checksum_sha256: z.string().regex(/^[0-9a-f]{64}$/u),
-    business_category: businessCategory,
-    object_role: objectRole,
-    storage_tier: storageTier,
-    status: storageObjectStatus,
-    active_reference_count: z.number().int().nonnegative(),
-    retention_until: instant.nullable().optional(),
-    legal_hold: z.boolean(),
-    governance_hold: z.boolean(),
-    rebuild_source_id: z.string().max(1024).nullable().optional(),
-    recoverable_until: instant.nullable().optional(),
-    version: z.number().int().positive(),
-    etag: z.string().min(1).max(256),
-    allowed_actions: z.array(storageObjectAction),
-    created_at: instant,
-    updated_at: instant,
-  })
-  .strict();
-
-export const managedStorageObjectPageWireSchema: z.ZodType<ManagedStorageObjectPage> =
-  z
-    .object({
-      project_id: id,
-      items: z.array(managedStorageObjectWireSchema),
-      page_info: pageInfo,
-    })
-    .strict();
-
-const storageObjectDownloadGrantWireSchema: z.ZodType<StorageObjectDownloadGrant> =
-  z
-    .object({
-      object_id: id,
-      url: z.string().min(1).max(8192),
-      expires_at: instant,
-      physical_bytes: byteString,
-      checksum_sha256: z.string().regex(/^[0-9a-f]{64}$/u),
-    })
-    .strict();
 
 function contractMismatch(message: string) {
   return createDomainError({
@@ -564,31 +485,6 @@ export async function getCapacityPortfolio(
   return result;
 }
 
-export async function getManagedStorageObjects(
-  scope: CapacityScope,
-  cursor: string | undefined,
-  limit: number,
-  signal?: AbortSignal,
-): Promise<ManagedStorageObjectPage> {
-  const raw = await request<unknown>({
-    method: "GET",
-    path: `${storageRoot(scope.projectId)}/objects`,
-    scope,
-    query: { cursor, limit },
-    ...(signal ? { signal } : {}),
-  });
-  const result = parseWire(managedStorageObjectPageWireSchema, raw, {
-    endpoint: "listManagedStorageObjects",
-  });
-  if (
-    result.project_id !== scope.projectId ||
-    result.items.some((item) => item.project_id !== scope.projectId)
-  ) {
-    throw contractMismatch("存储对象响应与当前项目不匹配。");
-  }
-  return result;
-}
-
 export const capacityQueryKeys = {
   snapshot: (projectId: string) =>
     makeQueryKey("storage", "capacity", { projectId }),
@@ -613,12 +509,6 @@ export const capacityQueryKeys = {
     makeQueryKey("storage", "capacity-portfolio", {
       projectId,
       projects: projectIds.join(","),
-    }),
-  objects: (projectId: string, cursor: string | undefined, limit: number) =>
-    makeQueryKey("storage", "managed-objects", {
-      projectId,
-      cursor,
-      limit,
     }),
 } as const;
 
@@ -691,107 +581,3 @@ export function useCapacityPortfolio(
   });
 }
 
-export function useManagedStorageObjects(
-  scope: CapacityScope | null,
-  cursor: string | undefined,
-  limit: number,
-  enabled: boolean,
-) {
-  return useQuery({
-    queryKey: scope
-      ? capacityQueryKeys.objects(scope.projectId, cursor, limit)
-      : ["storage", "managed-objects", "disabled"],
-    queryFn: ({ signal }) =>
-      getManagedStorageObjects(scope!, cursor, limit, signal),
-    enabled: enabled && scope !== null,
-  });
-}
-
-export interface StorageObjectMutationIntent {
-  readonly objectId: string;
-  readonly etag: string;
-  readonly idempotencyKey: string;
-  readonly reason: string;
-}
-
-function useInvalidateStorageObjects() {
-  const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: ["storage"] });
-}
-
-export function useAuthorizeStorageObjectDownload() {
-  const scope = useShellStore((state) =>
-    state.scope?.projectId ? (state.scope as CapacityScope) : null,
-  );
-  return useMutation({
-    mutationFn: async ({
-      objectId,
-      idempotencyKey,
-    }: StorageObjectMutationIntent) => {
-      const raw = await request<unknown>({
-        method: "POST",
-        path: `${storageRoot(scope!.projectId)}/objects/${encodeURIComponent(objectId)}:download`,
-        scope: scope!,
-        idempotencyKey,
-        cache: "no-store",
-      });
-      const value = parseWire(storageObjectDownloadGrantWireSchema, raw, {
-        endpoint: "authorizeManagedStorageObjectDownload",
-      });
-      if (value.object_id !== objectId) {
-        throw contractMismatch("下载授权与所选存储对象不匹配。");
-      }
-      return value;
-    },
-  });
-}
-
-function useStorageObjectMutation(action: "trash" | "restore" | "transition") {
-  const scope = useShellStore((state) =>
-    state.scope?.projectId ? (state.scope as CapacityScope) : null,
-  );
-  const invalidate = useInvalidateStorageObjects();
-  return useMutation({
-    mutationFn: async (
-      intent: StorageObjectMutationIntent & {
-        readonly transitionAction?: "ARCHIVE" | "TRANSITION_TO_COLD";
-      },
-    ) => {
-      const body =
-        action === "transition"
-          ? { action: intent.transitionAction, reason: intent.reason }
-          : { reason: intent.reason };
-      const raw = await request<unknown>({
-        method: "POST",
-        path: `${storageRoot(scope!.projectId)}/objects/${encodeURIComponent(intent.objectId)}:${action}`,
-        scope: scope!,
-        body,
-        ifMatch: intent.etag,
-        idempotencyKey: intent.idempotencyKey,
-      });
-      const value = parseWire(managedStorageObjectWireSchema, raw, {
-        endpoint: `${action}ManagedStorageObject`,
-      });
-      if (
-        value.project_id !== scope!.projectId ||
-        value.object_id !== intent.objectId
-      ) {
-        throw contractMismatch("存储对象操作响应与当前对象不匹配。");
-      }
-      return value;
-    },
-    onSuccess: invalidate,
-  });
-}
-
-export function useTrashStorageObject() {
-  return useStorageObjectMutation("trash");
-}
-
-export function useRestoreStorageObject() {
-  return useStorageObjectMutation("restore");
-}
-
-export function useTransitionStorageObject() {
-  return useStorageObjectMutation("transition");
-}

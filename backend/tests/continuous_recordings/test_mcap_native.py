@@ -377,11 +377,11 @@ def test_replay_normalized_window_ignores_late_unselected_topic_and_preloaded_in
                 channels[ch.id] = writer.register_channel(ch.topic, ch.message_encoding, schemas[schema.id], ch.metadata)
             arrival = 10**12 + 10**10 if ch.topic == "/unselected/broken" else msg.log_time
             writer.add_message(channels[ch.id], arrival, msg.data, msg.publish_time, msg.sequence)
-        calibration = writer.register_channel("/head/calibration", "json", writer.register_schema("std_msgs/msg/String","jsonschema",b"{}"))
-        writer.add_message(calibration,10**12+20*10**9,b'{"data":"calibration"}',10**12,0)
+        camera_info = writer.register_channel("/head/camera_info", "json", writer.register_schema("std_msgs/msg/String","jsonschema",b"{}"))
+        writer.add_message(camera_info,10**12+20*10**9,b'{"data":"camera_info"}',10**12,0)
         writer.add_metadata("unselected", {"last_log_time_ns": str(10**12+20*10**9)})
         writer.finish()
-    cfg = config().model_copy(update={"fps": 100, "metadata_sources": {"head.calibration": "/head/calibration"} if physical else {}})
+    cfg = config().model_copy(update={"fps": 100, "metadata_sources": {"head.camera_info": "/head/camera_info"} if physical else {}})
     outputs, evidence = [], []
     for name, options in (("direct", {}), ("registered", dict(
         source_inventory=inspect(raw, selected_topics=set()), source_sha256=file_hash(raw)))):

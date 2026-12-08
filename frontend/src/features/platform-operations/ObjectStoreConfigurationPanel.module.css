@@ -1,0 +1,88 @@
+.dataPanel {
+  padding: 20px;
+  border: 1px solid #dfe5f0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgb(44 57 92 / 6%);
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 17px;
+}
+
+.sectionHeading h2 {
+  margin: 0;
+  color: #172033;
+  font-size: 18px;
+  font-weight: 690;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  display: block;
+  margin-bottom: 5px;
+  color: #6b5bb6;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.13em;
+}
+
+.objectStoreForm {
+  display: grid;
+  gap: 14px;
+}
+
+.objectStoreStatus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  color: #657087;
+  font-size: 12px;
+}
+
+.objectStoreFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e2e7f0;
+  border-radius: 11px;
+  background: #f7f8fb;
+}
+
+.objectStoreFields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.objectStoreFields label > span:first-child {
+  color: #606b80;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.objectStoreForm > :global(.ant-btn) {
+  justify-self: start;
+}
+
+.filterError {
+  margin: 8px 0 0;
+  color: #b42318;
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .dataPanel {
+    padding: 16px;
+  }
+
+  .objectStoreFields {
+    grid-template-columns: 1fr;
+  }
+}

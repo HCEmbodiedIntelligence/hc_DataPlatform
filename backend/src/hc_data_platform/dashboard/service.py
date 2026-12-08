@@ -1360,6 +1360,7 @@ def _data_issues(packages: tuple[TaskStatusPackageFact, ...]) -> tuple[TaskDataI
                 duplicate_of_rollout_id=fact.duplicate_of_rollout_id,
                 source_episode_index=fact.source_episode_index,
                 source_import_id=fact.source_import_id,
+                source_file_name=fact.source_file_name,
                 recording_id=fact.recording_id,
                 qc_status=fact.qc_status,
                 lance_ready=fact.lance_ready,

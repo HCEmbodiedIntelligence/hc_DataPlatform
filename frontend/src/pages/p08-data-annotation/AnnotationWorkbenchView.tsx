@@ -340,25 +340,32 @@ export function AnnotationWorkbenchView(
     stepToTimelineNs(stepCount, frequencyHz),
     props.bundle.task.task_id,
   );
-  const reviewChecks =
-    workspaceMode === "tag-review"
-      ? evaluateAnnotationTags({
-          task: props.bundle.task,
-          schema: props.bundle.schema,
-          tags: props.tags,
-        })
-      : [];
+  const reviewChecks = useMemo(
+    () =>
+      workspaceMode === "tag-review"
+        ? evaluateAnnotationTags({
+            task: props.bundle.task,
+            schema: props.bundle.schema,
+            tags: props.tags,
+          })
+        : [],
+    [props.bundle.schema, props.bundle.task, props.tags, workspaceMode],
+  );
   const reviewIssueRows = useMemo(() => {
     const index = buildTagSchemaIndex(props.bundle.schema);
     return intervalHierarchyRows(props.tags, index).filter((row) =>
       reviewIssueIds.has(row.tag.annotation_id),
     );
   }, [props.bundle.schema, props.tags, reviewIssueIds]);
-  const restoreCandidates = props.bundle.history.revisions
-    .filter(
-      (revision) => revision.revision < props.bundle.task.current_revision,
-    )
-    .toSorted((left, right) => right.revision - left.revision);
+  const restoreCandidates = useMemo(
+    () =>
+      props.bundle.history.revisions
+        .filter(
+          (revision) => revision.revision < props.bundle.task.current_revision,
+        )
+        .toSorted((left, right) => right.revision - left.revision),
+    [props.bundle.history.revisions, props.bundle.task.current_revision],
+  );
   const timelineSelection = useMemo<ViewerTimelineSelection | undefined>(
     () =>
       selection
@@ -493,13 +500,21 @@ export function AnnotationWorkbenchView(
       ...(cameraView === "__quad__" ? { cameraSlotCount: 4 } : {}),
     });
   }, [cameraView, props.bundle, props.scope, workspaceMode]);
-  const displayNames = useResourceNames(
-    props.bundle.tasks.flatMap((task) => [
-      { kind: "annotation_task" as const, id: task.task_id },
-      { kind: "dataset" as const, id: task.dataset_id },
-    ]),
-    props.scope,
-  );
+  const displayNameReferences = useMemo(() => {
+    const datasetIds = new Set<string>();
+    const refs: { kind: "annotation_task" | "dataset"; id: string }[] = [];
+    for (const task of props.bundle.tasks) {
+      if (!task.display_label) {
+        refs.push({ kind: "annotation_task", id: task.task_id });
+      }
+      if (!datasetIds.has(task.dataset_id)) {
+        datasetIds.add(task.dataset_id);
+        refs.push({ kind: "dataset", id: task.dataset_id });
+      }
+    }
+    return refs;
+  }, [props.bundle.tasks]);
+  const displayNames = useResourceNames(displayNameReferences, props.scope);
   const prefetchTask = useCallback((taskId: string) => {
     if (taskId === props.bundle.task.task_id) return;
     void props.onPrepareTask?.(taskId).catch(() => undefined);
@@ -685,13 +700,13 @@ export function AnnotationWorkbenchView(
       }
     }
   }, [pending]);
-  const runPreSubmitCheck = async () => {
+  const runPreSubmitCheck = async (bypassDirtyCheck = false) => {
     if (
       actionInFlightRef.current ||
       pending !== null ||
       dialogDecision !== null ||
       !permissions.canSubmit ||
-      props.dirty
+      (!bypassDirtyCheck && props.dirty)
     )
       return;
     const taskId = props.bundle.task.task_id;
@@ -802,6 +817,29 @@ export function AnnotationWorkbenchView(
     automaticEntryAttempt.current = props.bundle.task.task_id;
     createAnnotation();
   }, [props.mode, permissions.canCreate, props.onCreateAnnotation, props.bundle.task.task_id, createAnnotation]);
+  const { dirty: isDirty, onSave: saveDraft } = props;
+  useEffect(() => {
+    if (workspaceMode !== "annotation" || !permissions.canSave) return;
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "s"
+      )
+        return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[role="dialog"]')) return;
+      event.preventDefault();
+      if (!isDirty || actionInFlightRef.current || pending !== null) return;
+      setPreSubmitCheckState(idlePreSubmitCheck);
+      void invoke("save", saveDraft);
+    };
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, [workspaceMode, permissions.canSave, isDirty, pending, invoke, saveDraft]);
   const reopenAnnotation = () => {
     if (!permissions.canReopen || !props.onReopenAnnotation) return;
     void (async () => {
@@ -1153,6 +1191,15 @@ export function AnnotationWorkbenchView(
                 if (!permissions.canSave || !props.dirty) return;
                 setPreSubmitCheckState(idlePreSubmitCheck);
                 void invoke("save", props.onSave);
+              }}
+              onSaveAndSubmit={() => {
+                if (!permissions.canSave || !permissions.canSubmit || !props.dirty)
+                  return;
+                setPreSubmitCheckState(idlePreSubmitCheck);
+                void (async () => {
+                  const saved = await invoke("save", props.onSave);
+                  if (saved) await runPreSubmitCheck(true);
+                })();
               }}
               onOpenSubmit={() => void runPreSubmitCheck()}
               onRequestMode={requestWorkspaceMode}

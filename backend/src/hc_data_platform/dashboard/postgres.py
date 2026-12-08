@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
+from threading import RLock
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
@@ -700,11 +702,25 @@ class PostgresDashboardRepository:
         connection_factory: ConnectionFactory,
         *,
         statement_timeout_ms: int = 1500,
+        task_status_cache_ttl_seconds: float = 10.0,
+        monotonic_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if statement_timeout_ms < 100 or statement_timeout_ms > 30_000:
             raise ValueError("dashboard statement timeout must be between 100 and 30000 ms")
+        if task_status_cache_ttl_seconds < 0:
+            raise ValueError("dashboard task status cache TTL must be non-negative")
         self._connection_factory = connection_factory
         self._statement_timeout_ms = statement_timeout_ms
+        self._task_status_cache_ttl_seconds = float(task_status_cache_ttl_seconds)
+        self._monotonic_clock = monotonic_clock
+        self._task_status_cache_lock = RLock()
+        self._task_status_cache: dict[
+            tuple[object, ...], tuple[float, TaskStatusProjectionFacts]
+        ] = {}
+
+    def clear_task_status_cache(self) -> None:
+        with self._task_status_cache_lock:
+            self._task_status_cache.clear()
 
     def enforce_scope(self, auth: AuthContext, scope: DashboardScope) -> None:
         enforce_dashboard_scope(auth, scope)
@@ -774,7 +790,11 @@ class PostgresDashboardRepository:
             connection.close()
 
     def analytics(
-        self, auth: AuthContext, scope: DashboardScope, window: DashboardWindow, task_id: str | None = None,
+        self,
+        auth: AuthContext,
+        scope: DashboardScope,
+        window: DashboardWindow,
+        task_id: str | None = None,
     ) -> DashboardAnalytics:
         self.enforce_scope(auth, scope)
         params = (current_request_context().organization_id, scope.project_id,
@@ -899,19 +919,98 @@ class PostgresDashboardRepository:
         task_id: str | None = None,
     ) -> TaskStatusProjectionFacts:
         self.enforce_scope(auth, scope)
-        task_rows = self._read(
-            TASK_STATUS_TASKS_QUERY,
-            (
-                scope.principal_id,
+        organization = current_request_context().organization_id
+        cache_key = (
+            organization,
+            scope.project_id,
+            scope.region_code,
+            scope.principal_id,
+            auth.subject_id,
+            auth.effective_capabilities(scope.project_id, organization),
+            auth.is_platform_admin,
+            task_id,
+        )
+        ttl = self._task_status_cache_ttl_seconds
+        if ttl > 0:
+            now_mono = self._monotonic_clock()
+            with self._task_status_cache_lock:
+                cached = self._task_status_cache.get(cache_key)
+                if cached is not None and cached[0] > now_mono:
+                    return cached[1]
+
+        from hc_data_platform.collection_tasks.captures import read_captures
+
+        from .recording_projection import (
+            merge_recording_facts,
+            read_preparation_problems,
+            read_recording_findings,
+            read_recording_workflows,
+        )
+
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT set_config('statement_timeout', %s, true)",
+                (str(self._statement_timeout_ms),),
+            )
+            cursor.execute(
+                TASK_STATUS_TASKS_QUERY,
+                (
+                    scope.principal_id,
+                    scope.project_id,
+                    scope.region_code,
+                    auth.subject_id,
+                    scope.region_code,
+                    scope.region_code,
+                    scope.region_code,
+                    scope.region_code,
+                ),
+            )
+            task_rows = tuple(_row(cursor, raw) for raw in cursor.fetchall())
+            selected_id = (
+                task_id if task_id is not None else (
+                    str(task_rows[0]["task_id"]) if len(task_rows) == 1 else None
+                )
+            )
+            cursor.execute(
+                TASK_STATUS_PACKAGES_QUERY,
+                (
+                    scope.principal_id,
+                    scope.project_id,
+                    scope.region_code,
+                    auth.subject_id,
+                    selected_id,
+                ),
+            )
+            package_rows = tuple(_row(cursor, raw) for raw in cursor.fetchall())
+            captures = read_captures(
+                cursor,
+                organization,
                 scope.project_id,
                 scope.region_code,
-                auth.subject_id,
+                task_id=selected_id if len(task_rows) <= 1 else None,
+            )
+            problems = read_preparation_problems(
+                cursor, organization, scope.project_id, scope.region_code, captures, selected_id
+            )
+            findings = read_recording_findings(
+                cursor,
+                organization,
+                scope.project_id,
                 scope.region_code,
+                task_id=selected_id,
+            )
+            workflows = read_recording_workflows(
+                cursor,
+                organization,
+                scope.project_id,
                 scope.region_code,
-                scope.region_code,
-                scope.region_code,
-            ),
-        )
+                task_id=selected_id,
+            )
+        finally:
+            cursor.close()
+            connection.close()
         tasks = tuple(
             TaskStatusTaskFact(
                 task_id=str(row["task_id"]),
@@ -935,19 +1034,6 @@ class PostgresDashboardRepository:
                 confirmed_duration_seconds=float(cast(float, row["confirmed_duration_seconds"])),
             )
             for row in task_rows
-        )
-        selected_id = (
-            task_id if task_id is not None else (tasks[0].task_id if len(tasks) == 1 else None)
-        )
-        package_rows = self._read(
-            TASK_STATUS_PACKAGES_QUERY,
-            (
-                scope.principal_id,
-                scope.project_id,
-                scope.region_code,
-                auth.subject_id,
-                selected_id,
-            ),
         )
         packages = tuple(
             TaskStatusPackageFact(
@@ -1036,34 +1122,6 @@ class PostgresDashboardRepository:
             )
             for row in package_rows
         )
-        from hc_data_platform.collection_tasks.captures import read_captures
-
-        from .recording_projection import (
-            merge_recording_facts,
-            read_preparation_problems,
-            read_recording_findings,
-            read_recording_workflows,
-        )
-
-        connection = self._connection_factory()
-        try:
-            cursor = connection.cursor()
-            try:
-                organization = current_request_context().organization_id
-                captures = read_captures(cursor, organization, scope.project_id, scope.region_code)
-                problems = read_preparation_problems(
-                    cursor, organization, scope.project_id, scope.region_code, captures, selected_id
-                )
-                findings = read_recording_findings(
-                    cursor, organization, scope.project_id, scope.region_code
-                )
-                workflows = read_recording_workflows(
-                    cursor, organization, scope.project_id, scope.region_code
-                )
-            finally:
-                cursor.close()
-        finally:
-            connection.close()
         tasks, packages = merge_recording_facts(
             tasks, packages, captures, findings, selected_id, workflows=workflows, problems=problems
         )
@@ -1077,11 +1135,26 @@ class PostgresDashboardRepository:
             )
             else ()
         )
-        return TaskStatusProjectionFacts(
+        facts = TaskStatusProjectionFacts(
             tasks=tasks,
             packages=packages,
             unavailable_sources=unavailable,
         )
+        if ttl > 0:
+            now_mono = self._monotonic_clock()
+            with self._task_status_cache_lock:
+                expired = [
+                    key
+                    for key, (expires_at, _) in self._task_status_cache.items()
+                    if expires_at <= now_mono
+                ]
+                for key in expired:
+                    self._task_status_cache.pop(key, None)
+                while len(self._task_status_cache) >= 256:
+                    oldest = next(iter(self._task_status_cache))
+                    self._task_status_cache.pop(oldest, None)
+                self._task_status_cache[cache_key] = (now_mono + ttl, facts)
+        return facts
 
     def committed_objects(
         self,

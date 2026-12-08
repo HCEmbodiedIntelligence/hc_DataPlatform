@@ -92,12 +92,22 @@ def capture_counts(items):
     )
 
 
-def read_captures(cursor, organization_id, project_id, region_code, task_id=None):
+def read_captures(
+    cursor, organization_id, project_id, region_code, task_id=None, *, task_ids=None
+):
+    if task_ids is not None:
+        scoped_task_ids: list[str] | None = list(dict.fromkeys(task_ids))
+        if not scoped_task_ids:
+            return ()
+    elif task_id is not None:
+        scoped_task_ids = [task_id]
+    else:
+        scoped_task_ids = None
     cursor.execute(
         """
         WITH scope AS (
           SELECT %s::text AS organization_id, %s::text AS project_id,
-                 %s::text AS region_code, %s::text AS task_id
+                 %s::text AS region_code, %s::text[] AS task_ids
         ), uploads AS (
           SELECT u.organization_id,u.project_id,u.region_code,u.upload_id,
                  u.collection_task_id,u.authenticated_robot_id,u.dataset_id,
@@ -105,7 +115,7 @@ def read_captures(cursor, organization_id, project_id, region_code, task_id=None
                  u.capture_mode,u.collection_job_id,u.raw_source_id
           FROM ingest.robot_ingest_uploads u
           JOIN scope USING (organization_id,project_id,region_code)
-          WHERE scope.task_id IS NULL OR u.collection_task_id=scope.task_id
+          WHERE scope.task_ids IS NULL OR u.collection_task_id = ANY(scope.task_ids)
           UNION ALL
           -- A native web import has a committed Raw receipt but no robot upload
           -- or legacy rollout object. Count that receipt once across its Episodes.
@@ -119,7 +129,7 @@ def read_captures(cursor, organization_id, project_id, region_code, task_id=None
           WHERE s.source_format IN ('LEROBOT_V3','MCAP') AND s.raw_status='COMMITTED'
             AND s.collection_task_id IS NOT NULL AND s.dataset_id IS NOT NULL
             AND s.robot_id IS NOT NULL
-            AND (scope.task_id IS NULL OR s.collection_task_id=scope.task_id)
+            AND (scope.task_ids IS NULL OR s.collection_task_id = ANY(scope.task_ids))
             AND NOT EXISTS (
               SELECT 1 FROM ingest.robot_ingest_uploads direct
               WHERE direct.organization_id=s.organization_id
@@ -152,7 +162,8 @@ def read_captures(cursor, organization_id, project_id, region_code, task_id=None
                r.recording_document->>'quality_discarded_at'
         FROM uploads u
         LEFT JOIN LATERAL (
-          SELECT DISTINCT ON (source_path) processing_id,recording_id,status,error,source_path,duplicate_of
+          SELECT DISTINCT ON (source_path) processing_id, recording_id,
+                 status, error, source_path, duplicate_of
           FROM ingest.mcap_processing_files m
           WHERE m.organization_id=u.organization_id AND m.project_id=u.project_id
             AND m.region_code=u.region_code AND m.raw_source_id=u.raw_source_id
@@ -207,7 +218,7 @@ def read_captures(cursor, organization_id, project_id, region_code, task_id=None
         WHERE m.duplicate_of IS NULL
         ORDER BY u.created_at DESC,u.upload_id
         """,
-        (organization_id, project_id, region_code, task_id),
+        (organization_id, project_id, region_code, scoped_task_ids),
     )
     items = tuple(capture_from_row(row) for row in cursor.fetchall())
     cursor.execute(

@@ -92,16 +92,14 @@ const annotationRevisionThreadWireSchema = z
         author_id: z.string().min(1),
         content_hash: z.string().regex(/^[0-9a-f]{64}$/u),
         created_at: z.iso.datetime({ offset: true }),
-      })
-      .strict(),
+      }),
     submitted_revision: z.number().int().nonnegative().nullable().optional(),
     current_submission_id: z.string().min(1).nullable().optional(),
     current_episode_version: z.number().int().positive().nullable().optional(),
     approved_revision: z.number().int().nonnegative().nullable().optional(),
     approved_review_id: z.string().min(1).nullable().optional(),
     updated_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 const annotationRevisionThreadPageWireSchema = z
   .object({
     items: z.array(annotationRevisionThreadWireSchema),
@@ -111,11 +109,9 @@ const annotationRevisionThreadPageWireSchema = z
         has_previous_page: z.boolean(),
         start_cursor: z.string().min(1).nullable().optional(),
         end_cursor: z.string().min(1).nullable().optional(),
-      })
-      .strict(),
+      }),
     snapshot_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 
 export interface RuntimeAnnotationScope {
   readonly projectId: string;

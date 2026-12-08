@@ -24,7 +24,10 @@ export type UpdateCollectionTask =
 
 type ListCollectionTaskQuery = NonNullable<
   operations["listCollectionTasks"]["parameters"]["query"]
->;
+> & {
+  readonly q?: string | null;
+  readonly notes?: string | null;
+};
 
 export interface CollectionTaskScope extends Scope {
   readonly projectId: string;
@@ -34,6 +37,11 @@ export interface CollectionTaskScope extends Scope {
 export interface CollectionTaskSnapshot {
   readonly task: CollectionTask;
   readonly etag: string;
+}
+
+export interface BatchCollectionTaskProgressResponse {
+  readonly schema_version: "1";
+  readonly items: Readonly<Record<string, CollectionTaskProgress>>;
 }
 
 export interface AssignableDataset {
@@ -67,6 +75,11 @@ export interface CollectionTaskGateway {
     collectionTaskId: string,
     signal?: AbortSignal,
   ) => Promise<CollectionTaskProgress>;
+  batchProgress?: (
+    scope: CollectionTaskScope,
+    collectionTaskIds: readonly string[],
+    signal?: AbortSignal,
+  ) => Promise<BatchCollectionTaskProgressResponse>;
   packages: (
     scope: CollectionTaskScope,
     collectionTaskId: string,
@@ -251,6 +264,39 @@ export const collectionTaskGateway: CollectionTaskGateway = {
       });
     }
     return progress;
+  },
+
+  async batchProgress(scope, collectionTaskIds, signal) {
+    const ids = [...new Set(collectionTaskIds)];
+    if (ids.length === 0) {
+      return { schema_version: "1", items: {} };
+    }
+    const response = await request<BatchCollectionTaskProgressResponse>({
+      method: "POST",
+      path: `/projects/${encodeURIComponent(scope.projectId)}/regions/${encodeURIComponent(scope.regionCode)}/collection-tasks:batch-progress`,
+      scope,
+      body: { collection_task_ids: ids },
+      ...(signal ? { signal } : {}),
+    });
+    for (const [taskId, progress] of Object.entries(response.items)) {
+      if (
+        progress.organization_id !== scope.organizationId ||
+        progress.project_id !== scope.projectId ||
+        progress.collection_task_id !== taskId
+      ) {
+        throw createDomainError({
+          code: "CONTRACT_MISMATCH",
+          message: "任务进度响应与当前任务不匹配。",
+          fieldErrors: [],
+          operationErrors: [],
+          blockedReasons: [],
+          requestId: null,
+          retryable: false,
+          httpStatus: null,
+        });
+      }
+    }
+    return response;
   },
 
   async packages(scope, collectionTaskId, signal) {

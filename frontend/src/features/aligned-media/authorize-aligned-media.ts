@@ -33,8 +33,7 @@ const timelineSchema = z
       })
       .nullable()
       .optional(),
-  })
-  .strict();
+  });
 
 const authorizationSchema = z
   .object({
@@ -58,8 +57,7 @@ const authorizationSchema = z
     alignment_version: z.string().min(1),
     profile_id: z.string().min(1),
     profile_version: z.string().min(1),
-  })
-  .strict();
+  });
 
 export type AlignedMediaAuthorization = z.infer<typeof authorizationSchema>;
 

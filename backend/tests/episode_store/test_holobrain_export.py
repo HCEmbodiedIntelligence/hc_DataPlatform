@@ -10,7 +10,12 @@ from mcap.writer import Writer
 from PIL import Image
 
 from hc_data_platform.capture_schemes.hc_tj import configuration
-from hc_data_platform.continuous_recordings.joint_normalization import HANDS, JOINTS
+from hc_data_platform.continuous_recordings.joint_normalization import (
+    HANDS,
+    HAND_BIN_FIELD,
+    HAND_SOURCE_FIELD,
+    JOINTS,
+)
 from hc_data_platform.continuous_recordings.mcap_selection import ALIASES, select_mcap
 from hc_data_platform.episode_store.holobrain_export import write_dataset
 from hc_data_platform.episode_store.holobrain_validation import validate
@@ -22,11 +27,25 @@ def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=Fals
     rgb, depth = io.BytesIO(), io.BytesIO()
     Image.new("RGB", (640, 400), (50, 100, 150)).save(rgb, "JPEG")
     Image.fromarray(np.full((400, 640), 321, dtype=np.uint16)).save(depth, "PNG")
-    calibration = {"resolution": {k: {"width": 640, "height": 400} for k in ("color", "depth")},
-                   "rgb": {"fx": 400, "fy": 401, "cx": 320, "cy": 200,
-                           "distortion_order": ["k1", "k2", "p1", "p2", "k3"], "distortion_coefficients": [0] * 5}}
-    extrinsics = {"transforms": [{"parent_frame": "zhi_Link", "child_frame": "camera_head",
-                                  "translation_m": [0.1, 0.2, 0.3], "rotation_xyzw": [0, 0, 0, 1]}]}
+    camera_info = {
+        "height": 400,
+        "width": 640,
+        "distortion_model": "plumb_bob",
+        "d": [0.0] * 5,
+        "k": [400.0, 0.0, 320.0, 0.0, 401.0, 200.0, 0.0, 0.0, 1.0],
+        "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        "p": [400.0, 0.0, 320.0, 0.0, 0.0, 401.0, 200.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        "binning_x": 0,
+        "binning_y": 0,
+        "roi": {"x_offset": 0, "y_offset": 0, "height": 0, "width": 0, "do_rectify": False},
+    }
+    extrinsics = {
+        "child_frame_id": "camera_head",
+        "transform": {
+            "translation": {"x": 0.1, "y": 0.2, "z": 0.3},
+            "rotation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0},
+        },
+    }
     with raw.open("wb") as stream:
         w = Writer(stream)
         w.start(profile="ros2")
@@ -35,7 +54,15 @@ def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=Fals
             from mcap_ros2._dynamic import serialize_dynamic
             from hc_data_platform.episode_store.committed_mcap import _ROS_DEFINITIONS
         for topic in (cfg.state_topic, cfg.action_topic, *HANDS, *(c.topic for c in cfg.cameras), *cfg.metadata_sources.values()):
-            kind = "sensor_msgs/msg/JointState" if topic in {cfg.state_topic, cfg.action_topic, *HANDS} else "sensor_msgs/msg/CompressedImage" if topic.endswith("compressed") else "std_msgs/msg/String"
+            kind = (
+                "sensor_msgs/msg/JointState"
+                if topic in {cfg.state_topic, cfg.action_topic, *HANDS}
+                else "sensor_msgs/msg/CompressedImage"
+                if topic.endswith("compressed")
+                else "sensor_msgs/msg/CameraInfo"
+                if topic.endswith("camera_info")
+                else "geometry_msgs/msg/TransformStamped"
+            )
             alias = ALIASES[topic][0] if old else topic
             if cdr:
                 definition = _ROS_DEFINITIONS[kind]
@@ -56,12 +83,23 @@ def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=Fals
                     value = {"header": header, "name": names,
                              "position": [JOINTS.index(n) + i / 10 for n in names], "velocity": [], "effort": []}
                 elif topic in HANDS:
-                    value = {"header": header, "name": [HANDS[topic], "discarded_finger"], "position": [i % 2, 123], "velocity": [], "effort": []}
+                    value = {
+                        "header": header,
+                        "name": [HAND_SOURCE_FIELD, HAND_BIN_FIELD, "discarded_finger"],
+                        "position": [float(i % 2), float(i % 2), 123.0],
+                        "velocity": [],
+                        "effort": [],
+                    }
                 elif topic.endswith("compressed"):
                     value = {"header": header, "format": "16UC1; png" if "depth" in topic else "jpeg",
                              "data": list(depth.getvalue() if "depth" in topic else rgb.getvalue())}
+                elif topic.endswith("camera_info"):
+                    value = {"header": header, **camera_info}
                 else:
-                    value = {"data": json.dumps(calibration if topic.endswith("calibration") else extrinsics)}
+                    value = {
+                        "header": {"stamp": header["stamp"], "frame_id": "base_link"},
+                        **extrinsics,
+                    }
                 payload = encoders[topic](value) if cdr else json.dumps(value).encode()
                 arrival = stamp
                 if rgb_arrival_offsets and "color/compressed" in topic:

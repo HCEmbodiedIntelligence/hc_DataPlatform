@@ -16,20 +16,26 @@ from .asset_models import EpisodeProcessing, EpisodeProcessingStatus, RetryEpiso
 from .models import (
     ContinuousRecording,
     EpisodeSlice,
+    RecordingQualityEvidence,
     RecordingScope,
-    RecordingStatus,
     RecordingSliceRevision,
+    RecordingStatus,
     SliceRevisionStatus,
 )
-from .quality import discard_failed_recording, enqueue_quality, prepare_quality_retry, quality_request, save_quality_state
+from .quality import (
+    discard_failed_recording,
+    enqueue_quality,
+    prepare_quality_retry,
+    quality_request,
+    save_quality_state,
+)
 from .retry import prepare_retry, retry_event_id, retry_postgres
 
 
-from .models import RecordingQualityEvidence
-
-
 class ContinuousRecordingRepository(Protocol):
-    def quality_evidence(self, recording: ContinuousRecording) -> RecordingQualityEvidence | None: ...
+    def quality_evidence(
+        self, recording: ContinuousRecording
+    ) -> RecordingQualityEvidence | None: ...
 
     def discard_quality(self, scope, recording_id, report_sha256, actor) -> ContinuousRecording: ...
 
@@ -63,6 +69,18 @@ class ContinuousRecordingRepository(Protocol):
     def present(
         self, items: tuple[ContinuousRecording, ...]
     ) -> tuple[ContinuousRecording, ...]: ...
+
+    def list_presented(
+        self,
+        scope: RecordingScope,
+        *,
+        allowed_tasks: frozenset[str] | None = None,
+        status: RecordingStatus | None = None,
+        collection_task_id: str | None = None,
+        q: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[tuple[ContinuousRecording, ...], int]: ...
 
     def get_revision(
         self, scope: RecordingScope, recording_id: str, revision: int
@@ -226,6 +244,51 @@ class InMemoryContinuousRecordingRepository:
             )
         )
 
+    def list_presented(
+        self,
+        scope: RecordingScope,
+        *,
+        allowed_tasks: frozenset[str] | None = None,
+        status: RecordingStatus | None = None,
+        collection_task_id: str | None = None,
+        q: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[tuple[ContinuousRecording, ...], int]:
+        if allowed_tasks is not None and not allowed_tasks:
+            return (), 0
+        items = self.list(scope)
+        if allowed_tasks is not None:
+            items = tuple(item for item in items if item.collection_task_id in allowed_tasks)
+        if status is not None:
+            items = tuple(item for item in items if item.status == status)
+        if collection_task_id is not None:
+            items = tuple(item for item in items if item.collection_task_id == collection_task_id)
+        needle = q.strip().lower() if q else ""
+        if needle:
+            items = tuple(
+                item
+                for item in items
+                if any(
+                    needle in value.lower()
+                    for value in (
+                        item.recording_id,
+                        item.rollout_id,
+                        item.data_package_id,
+                        item.collection_task_id,
+                        item.robot_id,
+                        item.file_name,
+                        item.source_file_name,
+                        item.robot_name,
+                        item.task_code,
+                    )
+                    if value
+                )
+            )
+        total = len(items)
+        end = None if limit is None else offset + limit
+        return self.present(items[offset:end]), total
+
     def get_revision(
         self, scope: RecordingScope, recording_id: str, revision: int
     ) -> RecordingSliceRevision | None:
@@ -322,7 +385,11 @@ class PostgresContinuousRecordingRepository:
                 """SELECT report_document FROM ingest.recording_quality_reports
                    WHERE (organization_id, project_id, region_code, recording_id, report_id)
                        = (%s, %s, %s, %s, %s)""",
-                (*_scope_values(recording.scope), recording.recording_id, recording.quality_summary.report_id),
+                (
+                    *_scope_values(recording.scope),
+                    recording.recording_id,
+                    recording.quality_summary.report_id,
+                ),
             )
             row = cursor.fetchone()
         if row is None:
@@ -498,21 +565,160 @@ class PostgresContinuousRecordingRepository:
         finally:
             connection.close()
 
+    def _query_recording_page(
+        self,
+        cursor: Any,
+        scope: RecordingScope,
+        *,
+        allowed_tasks: frozenset[str] | None = None,
+        status: RecordingStatus | None = None,
+        collection_task_id: str | None = None,
+        q: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[tuple[ContinuousRecording, ...], int]:
+        if allowed_tasks is not None and not allowed_tasks:
+            return (), 0
+        clauses = [
+            "r.organization_id = %s",
+            "r.project_id = %s",
+            "r.region_code = %s",
+            "r.superseded_by_processing_id IS NULL",
+        ]
+        params: list[object] = [*_scope_values(scope)]
+        if allowed_tasks is not None:
+            clauses.append("r.collection_task_id = ANY(%s)")
+            params.append(sorted(allowed_tasks))
+        if status is not None:
+            clauses.append("r.status = %s")
+            params.append(status.value)
+        if collection_task_id is not None:
+            clauses.append("r.collection_task_id = %s")
+            params.append(collection_task_id)
+        needle = q.strip() if q else ""
+        if needle:
+            escaped = (
+                needle.replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_")
+            )
+            like = f"%{escaped}%"
+            clauses.append(
+                """(
+                    r.recording_id ILIKE %s ESCAPE '!'
+                    OR r.rollout_id ILIKE %s ESCAPE '!'
+                    OR r.data_package_id ILIKE %s ESCAPE '!'
+                    OR r.collection_task_id ILIKE %s ESCAPE '!'
+                    OR r.robot_id ILIKE %s ESCAPE '!'
+                    OR EXISTS (
+                        SELECT 1 FROM collection_tasks.collection_tasks t
+                        WHERE t.organization_id = r.organization_id
+                          AND t.project_id = r.project_id
+                          AND t.collection_task_id = r.collection_task_id
+                          AND t.upload_region_code = r.region_code
+                          AND (
+                              t.task_code ILIKE %s ESCAPE '!'
+                              OR t.name ILIKE %s ESCAPE '!'
+                          )
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM robotics.robot_assets robot
+                        WHERE robot.organization_id = r.organization_id
+                          AND robot.robot_id = r.robot_id
+                          AND robot.display_name ILIKE %s ESCAPE '!'
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM ingest.mcap_processing_files m
+                        WHERE m.organization_id = r.organization_id
+                          AND m.project_id = r.project_id
+                          AND m.region_code = r.region_code
+                          AND m.recording_id = r.recording_id
+                          AND m.source_path ILIKE %s ESCAPE '!'
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM ingest.recording_upload_assets a
+                        WHERE a.organization_id = r.organization_id
+                          AND a.project_id = r.project_id
+                          AND a.region_code = r.region_code
+                          AND a.upload_id = r.recording_upload_id
+                          AND lower(a.asset_path) LIKE '%%.mcap'
+                          AND a.asset_path ILIKE %s ESCAPE '!'
+                    )
+                )"""
+            )
+            params.extend([like] * 10)
+        where_sql = " AND ".join(clauses)
+        page_sql = f"""
+            SELECT r.recording_document, COUNT(*) OVER() AS total_count
+            FROM ingest.continuous_recordings r
+            WHERE {where_sql}
+            ORDER BY r.created_at DESC, r.recording_id DESC
+        """
+        page_params = list(params)
+        if limit is not None:
+            page_sql += "\n            LIMIT %s"
+            page_params.append(limit)
+        if offset > 0:
+            page_sql += "\n            OFFSET %s"
+            page_params.append(offset)
+        cursor.execute(page_sql, tuple(page_params))
+        rows = cursor.fetchall()
+        page_items = tuple(ContinuousRecording.model_validate(row[0]) for row in rows)
+        if rows:
+            total = int(rows[0][1])
+        elif offset == 0:
+            total = 0
+        else:
+            cursor.execute(
+                f"SELECT COUNT(*) FROM ingest.continuous_recordings r WHERE {where_sql}",
+                tuple(params),
+            )
+            count_row = cursor.fetchone()
+            total = int(count_row[0]) if count_row else 0
+        return page_items, total
+
     def list(self, scope: RecordingScope) -> tuple[ContinuousRecording, ...]:
         connection = self._connection_factory()
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT recording_document FROM ingest.continuous_recordings
-                    WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                      AND superseded_by_processing_id IS NULL
-                    ORDER BY created_at DESC, recording_id DESC
-                    """,
-                    _scope_values(scope),
+                items, _ = self._query_recording_page(cursor, scope)
+                return items
+        finally:
+            connection.close()
+
+    def list_presented(
+        self,
+        scope: RecordingScope,
+        *,
+        allowed_tasks: frozenset[str] | None = None,
+        status: RecordingStatus | None = None,
+        collection_task_id: str | None = None,
+        q: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[tuple[ContinuousRecording, ...], int]:
+        from .presentation import present_recordings
+
+        if allowed_tasks is not None and not allowed_tasks:
+            return (), 0
+        connection = self._connection_factory()
+        try:
+            with connection.cursor() as cursor:
+                page_items, total = self._query_recording_page(
+                    cursor,
+                    scope,
+                    allowed_tasks=allowed_tasks,
+                    status=status,
+                    collection_task_id=collection_task_id,
+                    q=q,
+                    limit=limit,
+                    offset=offset,
                 )
-                return tuple(
-                    ContinuousRecording.model_validate(row[0]) for row in cursor.fetchall()
+                if not page_items:
+                    return (), total
+                return (
+                    present_recordings(self._connection_factory, page_items, cursor=cursor),
+                    total,
                 )
         finally:
             connection.close()
@@ -553,13 +759,16 @@ class PostgresContinuousRecordingRepository:
                 # A repeated click or a racing quality worker already finished this recording.
                 cursor.execute(
                     """SELECT revision_document FROM ingest.recording_slice_revisions
-                       WHERE (organization_id,project_id,region_code,recording_id,revision)=(%s,%s,%s,%s,%s)""",
+                       WHERE (organization_id, project_id, region_code, recording_id, revision)
+                           = (%s, %s, %s, %s, %s)""",
                     (*_scope_values(scope), recording_id, current.finalized_revision),
                 )
                 return current, RecordingSliceRevision.model_validate(cursor.fetchone()[0])
             if current.etag != if_match:
                 raise _version_conflict(current.etag)
-            return finalize_previous(cursor, current, storage=storage, actor_id=actor_id, request_id=request_id)
+            return finalize_previous(
+                cursor, current, storage=storage, actor_id=actor_id, request_id=request_id
+            )
 
     def save_revision(
         self,
@@ -578,8 +787,14 @@ class PostgresContinuousRecordingRepository:
                     raise _not_found()
                 if current.current_revision != expected_version:
                     raise _version_conflict(current.etag)
-                self.write_revision(cursor, recording=recording, revision=revision,
-                                    expected_version=expected_version, actor_id=actor_id, request_id=request_id)
+                self.write_revision(
+                    cursor,
+                    recording=recording,
+                    revision=revision,
+                    expected_version=expected_version,
+                    actor_id=actor_id,
+                    request_id=request_id,
+                )
             connection.commit()
             return recording
         except Exception:
@@ -589,7 +804,12 @@ class PostgresContinuousRecordingRepository:
             connection.close()
 
     @classmethod
-    def write_revision(cls, cursor: Any, *, recording: ContinuousRecording, revision: RecordingSliceRevision,
+    def write_revision(
+        cls,
+        cursor: Any,
+        *,
+        recording: ContinuousRecording,
+        revision: RecordingSliceRevision,
                        expected_version: int, actor_id: str, request_id: str) -> None:
         cursor.execute(
             """

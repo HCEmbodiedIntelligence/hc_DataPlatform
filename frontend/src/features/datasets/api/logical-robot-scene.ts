@@ -170,31 +170,32 @@ export async function authorizeLogicalRobotAsset(
   return validateAssetGrant(raw, endpoint, view, asset);
 }
 
-function validateAssetGrant(
-  raw: unknown,
+function checkAssetGrantMatch(
+  grant: z.infer<typeof assetGrantWire>,
   endpoint: string,
   view: LogicalRobotScene,
   asset: Schemas["RobotModelAsset"],
 ) {
-  const grant = parseWire(
-    assetGrantWire.refine(
-      (value) =>
-        value.snapshot_id === view.snapshot_id &&
-        value.scene_sha256 === view.scene_sha256 &&
-        value.asset.asset_id === asset.asset_id &&
-        value.asset.sha256 === asset.sha256 &&
-        value.asset.relative_path === asset.relative_path &&
-        value.asset.role === asset.role &&
-        value.asset.size_bytes === asset.size_bytes &&
-        value.asset.media_type === asset.media_type &&
-        value.authorization.asset_id === asset.asset_id &&
-        value.authorization.sha256 === asset.sha256 &&
-        value.authorization.media_type === asset.media_type &&
-        Date.parse(value.authorization.expires_at) > Date.now(),
-    ),
-    raw,
-    { endpoint },
-  );
+  if (
+    grant.snapshot_id !== view.snapshot_id ||
+    grant.scene_sha256 !== view.scene_sha256 ||
+    grant.asset.asset_id !== asset.asset_id ||
+    grant.asset.sha256 !== asset.sha256 ||
+    grant.asset.relative_path !== asset.relative_path ||
+    grant.asset.role !== asset.role ||
+    grant.asset.size_bytes !== asset.size_bytes ||
+    grant.asset.media_type !== asset.media_type ||
+    grant.authorization.asset_id !== asset.asset_id ||
+    grant.authorization.sha256 !== asset.sha256 ||
+    grant.authorization.media_type !== asset.media_type ||
+    Date.parse(grant.authorization.expires_at) <= Date.now()
+  ) {
+    return parseWire(
+      assetGrantWire.refine(() => false),
+      grant,
+      { endpoint },
+    );
+  }
   const api = new URL(
     getRuntimeConfig().apiBaseUrl,
     globalThis.location?.origin ?? "http://localhost",
@@ -207,6 +208,16 @@ function validateAssetGrant(
   )
     throw new Error("固定模型资产下载地址无效");
   return { ...grant.authorization, download_url: url.toString() };
+}
+
+function validateAssetGrant(
+  raw: unknown,
+  endpoint: string,
+  view: LogicalRobotScene,
+  asset: Schemas["RobotModelAsset"],
+) {
+  const grant = parseWire(assetGrantWire, raw, { endpoint });
+  return checkAssetGrantMatch(grant, endpoint, view, asset);
 }
 
 /** One authorization round trip for the exact frozen viewer assets. */
@@ -235,9 +246,10 @@ export function validateLogicalRobotAssets(raw: unknown, view: LogicalRobotScene
     raw,
     { endpoint },
   );
+  const assetsById = new Map(assets.map((asset) => [asset.asset_id, asset]));
   for (const value of grants) {
-    const asset = assets.find((asset) => asset.asset_id === value.asset.asset_id)!;
-    validateAssetGrant(value, endpoint, view, asset);
+    const asset = assetsById.get(value.asset.asset_id)!;
+    checkAssetGrantMatch(value, endpoint, view, asset);
   }
   return validateRobotModelViewerAssets(grants, assets, endpoint);
 }

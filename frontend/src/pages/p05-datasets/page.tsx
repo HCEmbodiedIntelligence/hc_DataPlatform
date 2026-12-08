@@ -4,7 +4,7 @@ import {
 } from "../../shared/lib/resource-labels";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Tag, Typography } from "antd";
-import { Plus } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { DatasetId } from "../../entities/dataset";
@@ -830,15 +830,38 @@ export function DatasetsPage() {
             { key: "assets", label: "数据资产", to: routes.datasets.build() },
             { key: "datasets", label: "数据集" },
           ],
-          actions: collectionTaskId ? undefined : (
-            <Button
-              type="primary"
-              icon={<Plus aria-hidden="true" size={16} />}
-              disabled={!canCreate}
-              onClick={openCreate}
-            >
-              创建数据集
-            </Button>
+          actions: (
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button
+                icon={<RefreshCw aria-hidden="true" size={16} />}
+                loading={
+                  query.isFetching ||
+                  (collectionTaskId ? packageQuery.isFetching : summary.isFetching)
+                }
+                disabled={unscopedAccount || !canRead}
+                onClick={() => {
+                  void query.refetch();
+                  if (collectionTaskId) {
+                    void packageQuery.refetch();
+                  } else {
+                    void summary.refetch();
+                    void facets.refetch();
+                  }
+                }}
+              >
+                刷新
+              </Button>
+              {!collectionTaskId ? (
+                <Button
+                  type="primary"
+                  icon={<Plus aria-hidden="true" size={16} />}
+                  disabled={!canCreate}
+                  onClick={openCreate}
+                >
+                  创建数据集
+                </Button>
+              ) : null}
+            </div>
           ),
         }}
         summary={undefined}
@@ -852,7 +875,7 @@ export function DatasetsPage() {
                 capabilities.failed ||
                 (!canRead && !unscopedAccount)
               }
-              busy={query.isFetching || summary.isFetching || facets.isFetching}
+              busy={query.isPending || summary.isPending}
               onApply={change}
               onReset={() =>
                 void navigate(

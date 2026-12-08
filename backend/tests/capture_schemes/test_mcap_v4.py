@@ -157,3 +157,335 @@ def test_absent_action_topic_uses_state_frames_only_if_selected(tmp_path):
         assert positions("/action/joint_states") == positions("/observation/joint_states")
     audit = json.loads(target.with_suffix(".audit.json").read_bytes())
     assert all(row["generated_from_state"] for row in audit["messages"])
+
+
+def test_x1_normalization_contract_defaults_and_validators():
+    from pydantic import ValidationError
+    from hc_data_platform.continuous_recordings.joint_normalization import (
+        HANDS,
+        HAND_BIN_FIELD,
+        HAND_SOURCE_FIELD,
+        HOLOBRAIN_JOINTS,
+        X1_AUX_TOPICS,
+        X1_CAMERAS,
+        X1_CAMERA_NAMES,
+        X1_METADATA_FEATURES,
+    )
+    from hc_data_platform.continuous_recordings.mcap_contracts import JointNormalization
+
+    assert HANDS == {
+        "/action/right_hand/joint_states": "right_gripper",
+        "/action/left_hand/joint_states": "left_gripper",
+    }
+    assert HAND_SOURCE_FIELD == "gripper"
+    assert HAND_BIN_FIELD == "gripper_bin"
+    assert HOLOBRAIN_JOINTS == JOINTS[:7] + ("right_gripper",) + JOINTS[7:14] + ("left_gripper",) + JOINTS[14:]
+    assert X1_CAMERA_NAMES == ("head", "left_wrist", "right_wrist")
+    assert len(X1_AUX_TOPICS) == 6
+    assert len(X1_METADATA_FEATURES) == 6
+    assert set(X1_CAMERAS) == set(X1_CAMERA_NAMES)
+
+    policy = JointNormalization(clock_domain="ros_system_time", clock_evidence="x1")
+    assert policy.camera_mode == "calibrated"
+    assert policy.hand_encoding == "independent_gripper_command"
+
+    cfg, output = configuration(holobrain=True, clock_evidence="x1", wrist_cameras=True)
+    assert cfg.normalization.camera_mode == "calibrated"
+    assert cfg.normalization.hand_encoding == "independent_gripper_command"
+    assert set(cfg.metadata_sources) == set(X1_METADATA_FEATURES)
+    assert set(output.metadata_features) == set(X1_METADATA_FEATURES)
+    assert [c.camera_id for c in cfg.cameras] == [
+        "head", "head_depth", "left_wrist", "left_wrist_depth", "right_wrist", "right_wrist_depth",
+    ]
+    assert [c.required for c in cfg.cameras] == [True, True, False, False, False, False]
+    assert output.features["observation.images.left_wrist"].shape == (480, 640, 3)
+    assert output.features["observation.images.left_wrist"].required is False
+    assert cfg.numeric_sources["action.hand.right"].fields == ("position.gripper_bin",)
+    assert cfg.numeric_sources["action.hand.left"].fields == ("position.gripper_bin",)
+
+    bad = cfg.model_dump()
+    bad["numeric_sources"]["action.hand.right"]["fields"] = ["position.R_ban"]
+    with pytest.raises(ValidationError, match="gripper"):
+        type(cfg).model_validate(bad)
+
+
+def test_x1_hand_projection_and_22_topic_selection(tmp_path):
+    encoder = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
+    raw = tmp_path / "x1_22.mcap"
+    stamp = 10**12 + 120 * 10**6
+    with raw.open("wb") as stream:
+        writer = Writer(stream, enable_crcs=True, enable_data_crcs=True)
+        writer.start(profile="ros2")
+        j_schema = writer.register_schema("sensor_msgs/msg/JointState", "ros2msg", JOINT.encode())
+        s_schema = writer.register_schema("std_msgs/msg/String", "jsonschema", b"{}")
+        for topic in ("/observation/joint_states", "/action/joint_states"):
+            ch = writer.register_channel(topic, "cdr", j_schema)
+            obj = dict(header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="body"),
+                       name=list(JOINTS), position=[float(i) for i in range(len(JOINTS))], velocity=[], effort=[])
+            writer.add_message(ch, stamp, encoder(obj), stamp, 0)
+        # Right hand includes both continuous gripper and gripper_bin plus an extra axis; left has only gripper.
+        rh = writer.register_channel("/action/right_hand/joint_states", "cdr", j_schema)
+        writer.add_message(rh, stamp, encoder(dict(
+            header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="hand"),
+            name=["gripper", "gripper_bin", "extra_finger"], position=[0.35, 0.0, 99.0], velocity=[], effort=[],
+        )), stamp, 0)
+        lh = writer.register_channel("/action/left_hand/joint_states", "cdr", j_schema)
+        writer.add_message(lh, stamp, encoder(dict(
+            header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="hand"),
+            name=["gripper", "extra_finger"], position=[0.75, 42.0], velocity=[], effort=[],
+        )), stamp, 0)
+        from hc_data_platform.continuous_recordings.joint_normalization import X1_AUX_TOPICS, X1_CAMERAS
+        for cam in X1_CAMERAS.values():
+            for topic in cam.values():
+                ch = writer.register_channel(topic, "json", s_schema)
+                writer.add_message(ch, stamp, b'{"data":"ok"}', stamp, 0)
+        for topic in X1_AUX_TOPICS:
+            ch = writer.register_channel(topic, "json", s_schema)
+            writer.add_message(ch, stamp, b'{"data":"aux"}', stamp, 0)
+        writer.finish()
+
+    cfg, _ = configuration(holobrain=True, clock_evidence="x1", wrist_cameras=True)
+    out = tmp_path / "selected.mcap"
+    result = select_mcap(raw, out, cfg)
+    assert len(result["source_topics"]) == 22
+    decoder = McapRos2DecoderProbe()
+    with out.open("rb") as stream:
+        msgs = list(make_reader(stream, validate_crcs=True).iter_messages())
+    assert len({c.topic for _, c, _ in msgs}) == 22
+    rh_val = [decoded(s, c, m, decoder) for s, c, m in msgs if c.topic == "/action/right_hand/joint_states"][0]
+    lh_val = [decoded(s, c, m, decoder) for s, c, m in msgs if c.topic == "/action/left_hand/joint_states"][0]
+    assert list(rh_val.name) == ["gripper", "gripper_bin"]
+    assert list(rh_val.position) == pytest.approx([0.35, 0.0])
+    assert list(lh_val.name) == ["gripper"]
+    assert list(lh_val.position) == pytest.approx([0.75])
+
+
+def test_x1_optional_wrist_and_hand_no_waist_fallback(tmp_path):
+    encoder = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
+    raw = tmp_path / "head_only.mcap"
+    stamp = 10**12 + 120 * 10**6
+    with raw.open("wb") as stream:
+        writer = Writer(stream, enable_crcs=True, enable_data_crcs=True)
+        writer.start(profile="ros2")
+        j_schema = writer.register_schema("sensor_msgs/msg/JointState", "ros2msg", JOINT.encode())
+        s_schema = writer.register_schema("std_msgs/msg/String", "jsonschema", b"{}")
+        for topic in ("/observation/joint_states", "/action/joint_states"):
+            ch = writer.register_channel(topic, "cdr", j_schema)
+            writer.add_message(ch, stamp, encoder(dict(
+                header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="body"),
+                name=list(JOINTS), position=[0.1] * len(JOINTS), velocity=[], effort=[],
+            )), stamp, 0)
+        for topic in ("/action/right_hand/joint_states", "/action/left_hand/joint_states"):
+            ch = writer.register_channel(topic, "cdr", j_schema)
+            writer.add_message(ch, stamp, encoder(dict(
+                header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="hand"),
+                name=["gripper"], position=[0.5], velocity=[], effort=[],
+            )), stamp, 0)
+        from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERAS
+        for topic in X1_CAMERAS["head"].values():
+            ch = writer.register_channel(topic, "json", s_schema)
+            writer.add_message(ch, stamp, b'{"data":"ok"}', stamp, 0)
+        writer.finish()
+
+    cfg, _ = configuration(holobrain=True, clock_evidence="x1", wrist_cameras=True)
+    result = select_mcap(raw, tmp_path / "selected.mcap", cfg)
+    assert len(result["source_topics"]) == 8
+
+    # Missing required head.camera_info still fails.
+    no_info = tmp_path / "no_info.mcap"
+    with raw.open("rb") as src, no_info.open("wb") as dst:
+        w = Writer(dst, enable_crcs=True, enable_data_crcs=True)
+        w.start(profile="ros2")
+        schemas, channels = {}, {}
+        for s, c, m in make_reader(src).iter_messages():
+            if c.topic == "/observation/cameras/head/camera_info":
+                continue
+            if s.id not in schemas:
+                schemas[s.id] = w.register_schema(s.name, s.encoding, s.data)
+            if c.id not in channels:
+                channels[c.id] = w.register_channel(c.topic, c.message_encoding, schemas[s.id], c.metadata)
+            w.add_message(channels[c.id], m.log_time, m.data, m.publish_time, m.sequence)
+        w.finish()
+    with pytest.raises(ValueError, match="MCAP_SELECTED_SOURCE_MISSING"):
+        select_mcap(no_info, tmp_path / "err.mcap", cfg)
+
+    # Hand topic missing gripper fails with MCAP_JOINT_LAYOUT_MISMATCH (no waist fallback).
+    from hc_data_platform.continuous_recordings.joint_normalization import normalize
+    from types import SimpleNamespace
+    msg = SimpleNamespace(log_time=stamp, publish_time=stamp, sequence=0)
+    with pytest.raises(ValueError, match="MCAP_JOINT_LAYOUT_MISMATCH"):
+        normalize({"header": {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": "hand"},
+                   "name": ["other"], "position": [0.5]}, ["gripper"],
+                  topic="/action/right_hand/joint_states", message=msg, ordinal=0,
+                  states=[({"leg_1": 0.0}, {})], state_times=[stamp], action=True)
+
+
+def test_standard_recording_configuration_and_v2_non_normalized_selection(tmp_path):
+    from hc_data_platform.capture_schemes.hc_tj import standard_recording_configuration
+    from hc_data_platform.capture_schemes.models import OutputContract
+    from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessingConfig
+
+    std_cfg, std_out = standard_recording_configuration(clock_evidence="standard")
+    assert len(std_cfg.cameras) == 6
+    assert "observation.left_arm.pose" in std_cfg.numeric_sources
+    assert "observation.right_arm.twist" in std_cfg.numeric_sources
+    assert std_out.features["action.left_arm.pose"].required is False
+
+    # Non-17-DOF capture-structure/v2 scheme without normalization still preserves gripper_bin and X1_AUX_TOPICS.
+    axes = ("j1", "j2")
+    features = {
+        "observation.state": dict(dtype="float64", shape=[2], names=axes, units=["rad", "rad"], role="state",
+                                  required_axes=axes, validity_feature="observation.state.valid"),
+        "action": dict(dtype="float64", shape=[2], names=axes, units=["rad", "rad"], role="action",
+                       required_axes=axes, validity_feature="action.valid"),
+        "observation.state.valid": dict(dtype="bool", shape=[2], names=axes, role="validity"),
+        "action.valid": dict(dtype="bool", shape=[2], names=axes, role="validity"),
+        "action.hand.right": dict(dtype="float64", shape=[1], names=["right_gripper"], units=["command"], role="numeric"),
+        "observation.images.head": dict(dtype="video", shape=[24, 32, 3], names=["height", "width", "channels"], role="rgb"),
+        "observation.images.left_wrist": dict(dtype="video", shape=[24, 32, 3], names=["height", "width", "channels"], role="rgb", required=False),
+    }
+    output = OutputContract(
+        algorithm="capture-structure/v2",
+        time_source="FRAME_TIMESTAMP",
+        metadata_features=("head.camera_info", "left_wrist.camera_info"),
+        features=features,
+    )
+    v2_cfg = McapProcessingConfig(
+        collection_mode="RGB",
+        time_source="STATE_LOG_TIME",
+        state_topic="/observation/joint_states",
+        action_topic="/action/joint_states",
+        state_joint_names=axes,
+        action_joint_names=axes,
+        state_joint_units=("rad", "rad"),
+        action_joint_units=("rad", "rad"),
+        cameras=[
+            dict(camera_id="head", topic="/observation/cameras/head/color/compressed", message_type="sensor_msgs/msg/CompressedImage"),
+            dict(camera_id="left_wrist", topic="/observation/cameras/left_wrist/color/compressed", message_type="sensor_msgs/msg/CompressedImage", required=False),
+        ],
+        numeric_sources={
+            "action.hand.right": dict(topic="/action/right_hand/joint_states", message_type="sensor_msgs/msg/JointState", fields=["position.gripper"]),
+        },
+        metadata_sources={
+            "head.camera_info": "/observation/cameras/head/camera_info",
+            "left_wrist.camera_info": "/observation/cameras/left_wrist/camera_info",
+        },
+        postprocessing_rules={"version": 2, "rules": [{"kind": "forward_fill_hands", "enabled": True}]},
+        semantic_output=output.model_dump(mode="json"),
+    )
+    encoder = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
+    raw = tmp_path / "v2_non17.mcap"
+    stamp = 10**12 + 120 * 10**6
+    with raw.open("wb") as stream:
+        w = Writer(stream, enable_crcs=True, enable_data_crcs=True)
+        w.start(profile="ros2")
+        j_schema = w.register_schema("sensor_msgs/msg/JointState", "ros2msg", JOINT.encode())
+        s_schema = w.register_schema("std_msgs/msg/String", "jsonschema", b"{}")
+        for topic in ("/observation/joint_states", "/action/joint_states"):
+            ch = w.register_channel(topic, "cdr", j_schema)
+            w.add_message(ch, stamp, encoder(dict(
+                header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="arm"),
+                name=list(axes), position=[0.1, 0.2], velocity=[], effort=[],
+            )), stamp, 0)
+        rh = w.register_channel("/action/right_hand/joint_states", "cdr", j_schema)
+        w.add_message(rh, stamp, encoder(dict(
+            header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="hand"),
+            name=["gripper", "gripper_bin", "extra"], position=[0.42, 1.0, 9.0], velocity=[], effort=[],
+        )), stamp, 0)
+        for topic in ("/observation/cameras/head/color/compressed", "/observation/cameras/head/camera_info", "/observation/left_arm/pose"):
+            ch = w.register_channel(topic, "json", s_schema)
+            w.add_message(ch, stamp, b'{"data":"ok"}', stamp, 0)
+        w.finish()
+
+    out = tmp_path / "selected_v2.mcap"
+    res = select_mcap(raw, out, v2_cfg)
+    assert "/observation/left_arm/pose" in res["source_topics"]
+    decoder = McapRos2DecoderProbe()
+    with out.open("rb") as stream:
+        rh_val = [decoded(s, c, m, decoder) for s, c, m in make_reader(stream, validate_crcs=True).iter_messages() if c.topic == "/action/right_hand/joint_states"][0]
+    assert list(rh_val.name) == ["gripper", "gripper_bin"]
+    assert list(rh_val.position) == pytest.approx([0.42, 1.0])
+
+
+
+def test_x1_10finger_plus_gripper_bin_and_bidirectional_compatibility(tmp_path):
+    from hc_data_platform.continuous_recordings.joint_normalization import (
+        LEFT_HAND_FINGER_JOINTS,
+        RIGHT_HAND_FINGER_JOINTS,
+    )
+
+    encoder = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
+    stamp = 10**12 + 120 * 10**6
+    hdr = dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="body")
+
+    def build_hand_raw(path, *, right_names, right_pos, left_names, left_pos):
+        with path.open("wb") as stream:
+            w = Writer(stream, enable_crcs=True, enable_data_crcs=True)
+            w.start(profile="ros2")
+            j_schema = w.register_schema("sensor_msgs/msg/JointState", "ros2msg", JOINT.encode())
+            s_schema = w.register_schema("std_msgs/msg/String", "jsonschema", b"{}")
+            for topic in ("/observation/joint_states", "/action/joint_states"):
+                ch = w.register_channel(topic, "cdr", j_schema)
+                w.add_message(ch, stamp, encoder(dict(
+                    header=hdr, name=list(JOINTS), position=[float(i) for i in range(len(JOINTS))], velocity=[], effort=[],
+                )), stamp, 0)
+            rh = w.register_channel("/action/right_hand/joint_states", "cdr", j_schema)
+            w.add_message(rh, stamp, encoder(dict(
+                header=hdr, name=list(right_names), position=list(right_pos), velocity=[], effort=[],
+            )), stamp, 0)
+            lh = w.register_channel("/action/left_hand/joint_states", "cdr", j_schema)
+            w.add_message(lh, stamp, encoder(dict(
+                header=hdr, name=list(left_names), position=list(left_pos), velocity=[], effort=[],
+            )), stamp, 0)
+            from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERAS
+            for topic in X1_CAMERAS["head"].values():
+                ch = w.register_channel(topic, "json", s_schema)
+                w.add_message(ch, stamp, b'{"data":"ok"}', stamp, 0)
+            w.finish()
+
+    # Case 1: New X1 10 physical fingers + gripper_bin (no `gripper`), selected with new default scheme
+    raw_new = tmp_path / "x1_new_hands.mcap"
+    r_names = [*RIGHT_HAND_FINGER_JOINTS, "gripper_bin", "extra_noise"]
+    r_pos = [0.05 * i for i in range(len(RIGHT_HAND_FINGER_JOINTS))] + [1.0, 99.0]
+    l_names = [*LEFT_HAND_FINGER_JOINTS, "gripper_bin"]
+    l_pos = [0.04 * i for i in range(len(LEFT_HAND_FINGER_JOINTS))] + [0.0]
+    build_hand_raw(raw_new, right_names=r_names, right_pos=r_pos, left_names=l_names, left_pos=l_pos)
+
+    cfg_new, _ = configuration(holobrain=True, clock_evidence="x1", wrist_cameras=True)
+    sel_new = tmp_path / "sel_new.mcap"
+    select_mcap(raw_new, sel_new, cfg_new)
+    decoder = McapRos2DecoderProbe()
+    with sel_new.open("rb") as stream:
+        msgs = list(make_reader(stream, validate_crcs=True).iter_messages())
+    rh_val = [decoded(s, c, m, decoder) for s, c, m in msgs if c.topic == "/action/right_hand/joint_states"][0]
+    lh_val = [decoded(s, c, m, decoder) for s, c, m in msgs if c.topic == "/action/left_hand/joint_states"][0]
+    assert list(rh_val.name) == [*RIGHT_HAND_FINGER_JOINTS, "gripper_bin"]
+    assert list(lh_val.name) == [*LEFT_HAND_FINGER_JOINTS, "gripper_bin"]
+    assert rh_val.position[-1] == pytest.approx(1.0)
+
+    # Case 2: Bidirectional compatibility: new scheme (position.gripper_bin) on legacy gripper-only MCAP
+    raw_legacy = tmp_path / "x1_legacy_gripper.mcap"
+    build_hand_raw(
+        raw_legacy,
+        right_names=["gripper", "extra_noise"], right_pos=[0.33, 9.0],
+        left_names=["gripper"], left_pos=[0.66],
+    )
+    sel_legacy = tmp_path / "sel_legacy.mcap"
+    select_mcap(raw_legacy, sel_legacy, cfg_new)
+    with sel_legacy.open("rb") as stream:
+        rh_legacy = [decoded(s, c, m, decoder) for s, c, m in make_reader(stream, validate_crcs=True).iter_messages()
+                     if c.topic == "/action/right_hand/joint_states"][0]
+    assert list(rh_legacy.name) == ["gripper"]
+    assert list(rh_legacy.position) == pytest.approx([0.33])
+
+    # Case 3: Legacy scheme (position.gripper) on new gripper_bin-only MCAP
+    cfg_old_dump = cfg_new.model_dump(mode="json")
+    cfg_old_dump["numeric_sources"]["action.hand.right"]["fields"] = ["position.gripper"]
+    cfg_old_dump["numeric_sources"]["action.hand.left"]["fields"] = ["position.gripper"]
+    cfg_old = type(cfg_new).model_validate(cfg_old_dump)
+    sel_rev = tmp_path / "sel_rev.mcap"
+    select_mcap(raw_new, sel_rev, cfg_old)
+    with sel_rev.open("rb") as stream:
+        rh_rev = [decoded(s, c, m, decoder) for s, c, m in make_reader(stream, validate_crcs=True).iter_messages()
+                  if c.topic == "/action/right_hand/joint_states"][0]
+    assert list(rh_rev.name) == [*RIGHT_HAND_FINGER_JOINTS, "gripper_bin"]

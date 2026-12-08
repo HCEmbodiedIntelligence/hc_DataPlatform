@@ -34,7 +34,7 @@ from tests.episode_store.test_http_services import register_and_grant
 def queued(pair, target):  # noqa: F811
     source, first, second = pair
     auth = auth_for(first.receipt.data)
-    auth = replace(auth, capabilities=auth.capabilities | {"export.create"})
+    auth = replace(auth, capabilities=auth.capabilities | {"export.create", "export.read"})
     body = RequestCollectionDelivery.model_validate(
         {
             "modalities": "rgbd",
@@ -132,7 +132,7 @@ def test_normal_http_collection_worker_download_and_revocation(queued, tmp_path,
             client,
             service.repository,
             ident,
-            capabilities=["dataset_version.read", "export.create", "export.download"],
+            capabilities=["dataset_version.read", "export.create", "export.read", "export.download"],
         )
         base = f"/api/v1/projects/{ident.project_id}/regions/{ident.region_code}/episode-deliveries"
         try:
@@ -321,3 +321,78 @@ def test_collection_binds_annotation_and_rechecks_permissions_on_cached_archive(
             b"".join(service.storage.read_chunks(row["artifact_key"]))
         )
         (evidence / "job.json").write_text(ready.model_dump_json(indent=2))
+
+
+@pytest.mark.parametrize(
+    ("archive_format", "standalone", "expect_hash_files_kw"),
+    [
+        ("mcap_collection_zip/10", False, False),
+        ("mcap_collection_zip/9", False, False),
+        ("holobrain_collection_zip/9", True, None),
+    ],
+)
+def test_collection_build_skips_redundant_hashes_for_payload_and_standalone_formats(
+    tmp_path, monkeypatch, archive_format, standalone, expect_hash_files_kw
+):
+    from types import SimpleNamespace
+    import zipfile
+    from hc_data_platform.episode_store.collection_delivery import CollectionDelivery
+    from hc_data_platform.episode_store import export_formats
+
+    recorded_kwargs = []
+
+    def fake_mcap_writer(root, _sources, *, storage, modalities, checkpoint, hash_files=True, **_kw):
+        recorded_kwargs.append({"hash_files": hash_files})
+        root.mkdir(parents=True, exist_ok=True)
+        payload = root / "ep.mcap"
+        payload.write_bytes(b"mcap-bytes")
+        return {"files": [{"path": "ep.mcap", "size": len(b"mcap-bytes")}], "members": []}, None
+
+    def fake_holobrain_writer(root, _sources, *, storage, modalities, checkpoint):
+        recorded_kwargs.append({"called": True})
+        root.mkdir(parents=True, exist_ok=True)
+        payload = root / "data.arrow"
+        payload.write_bytes(b"arrow-bytes")
+        return {
+            "files": [{"path": "data.arrow", "size": len(b"arrow-bytes"), "sha256": "deadbeef" * 8}],
+            "members": [],
+        }, None
+
+    adapter = export_formats.ExportFormat(
+        "holobrain" if standalone else "mcap",
+        archive_format,
+        "test",
+        False,
+        fake_holobrain_writer if standalone else fake_mcap_writer,
+        standalone_dataset=standalone,
+    )
+    monkeypatch.setattr(export_formats, "from_archive", lambda fmt: adapter)
+
+    owner = SimpleNamespace(
+        storage=SimpleNamespace(),
+        repository=SimpleNamespace(
+            phase=lambda *_a: None,
+            pin_totals=lambda *_a: None,
+            progress=lambda *_a: None,
+        ),
+    )
+    delivery = CollectionDelivery(owner)
+    monkeypatch.setattr(delivery, "sources", lambda _plan: [])
+
+    plan = SimpleNamespace(
+        archive_format=archive_format,
+        modalities="rgbd",
+        processor_version="hc-export/1",
+        members=(),
+    )
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    archive_path = tmp_path / "out.zip"
+    checksum, size = delivery.build(plan, work_dir, archive_path, {}, lambda: None, cache_receipt=False)
+
+    assert checksum is not None and size > 0
+    assert zipfile.ZipFile(archive_path).testzip() is None
+    if expect_hash_files_kw is not None:
+        assert recorded_kwargs == [{"hash_files": expect_hash_files_kw}]
+    else:
+        assert recorded_kwargs == [{"called": True}]

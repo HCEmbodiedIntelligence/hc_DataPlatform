@@ -33,17 +33,27 @@ export const featureSchema = z.object({
     .default({}),
 });
 export type Feature = z.infer<typeof featureSchema>;
+export const metadataFeatureSchema = z.enum([
+  "head.camera_info",
+  "head.calibration",
+  "head.extrinsics",
+  "left_wrist.camera_info",
+  "left_wrist.extrinsics",
+  "right_wrist.camera_info",
+  "right_wrist.extrinsics",
+]);
+export type MetadataFeatureKey = z.infer<typeof metadataFeatureSchema>;
 const normalizationSchema = z.object({
   profile: z.literal("hc_tj_17dof/v1"),
   clock_domain: z.string(), clock_evidence: z.string(),
   capture_clock: z.literal("header_stamp"), waist_fallback_ms: z.union([z.literal(20), z.literal(JOINT_MATCH_MS)]),
   invalid_action: z.literal("drop"), camera_mode: z.enum(["legacy_reference", "calibrated"]),
-  hand_encoding: z.literal("independent_ban_command"),
+  hand_encoding: z.enum(["independent_gripper_command", "independent_ban_command"]),
 });
 export const outputSchema = z.object({
   algorithm: z.enum(["capture-structure/v1", "capture-structure/v2", "capture-structure/v3"]),
   normalization: normalizationSchema.nullable().optional(),
-  metadata_features: z.array(z.enum(["head.calibration", "head.extrinsics"])).default([]),
+  metadata_features: z.array(metadataFeatureSchema).default([]),
   frequency_hz: z.number().positive().max(1000).nullable().default(null),
   frequency_policy: z.literal("PRESERVE").default("PRESERVE"),
   time_source: z.enum(["FRAME_TIMESTAMP", "STATE_LOG_TIME", "RGB_LOG_TIME"]),
@@ -81,7 +91,7 @@ export const postprocessingRulesSchema = z.discriminatedUnion("version", [
 export const mcapConfigSchema = z.object({
   postprocessing_rules: postprocessingRulesSchema.nullable().optional(),
   normalization: normalizationSchema.nullable().optional(),
-  metadata_sources: z.partialRecord(z.enum(["head.calibration", "head.extrinsics"]), z.string()).optional(),
+  metadata_sources: z.partialRecord(metadataFeatureSchema, z.string()).optional(),
   collection_mode: z.enum(["RGB", "JOINT_ONLY"]),
   time_source: z.enum(["RGB_LOG_TIME", "STATE_LOG_TIME"]),
   cameras: z.array(

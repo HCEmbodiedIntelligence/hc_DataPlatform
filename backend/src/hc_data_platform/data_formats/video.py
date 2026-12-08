@@ -5,18 +5,52 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from fractions import Fraction
+from functools import wraps
 from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
-from hc_data_platform.core.ingest_timing import timed
-
 from .errors import format_error
+
+_UNSET: Any = object()
+_DEFAULT_TIMING_HOOK: Callable[[str], AbstractContextManager[Any]] | None = None
+_TIMING_HOOK: ContextVar[Any] = ContextVar("data_formats_timing_hook", default=_UNSET)
+
+
+def configure_timing_hook(hook: Callable[[str], AbstractContextManager[Any]] | None) -> None:
+    global _DEFAULT_TIMING_HOOK
+    _DEFAULT_TIMING_HOOK = hook
+
+
+def set_timing_hook(hook: Callable[[str], AbstractContextManager[Any]] | None) -> Any:
+    return _TIMING_HOOK.set(hook)
+
+
+def reset_timing_hook(token: Any) -> None:
+    _TIMING_HOOK.reset(token)
+
+
+def timed(stage: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def measured(*args: Any, **kwargs: Any) -> Any:
+            current = _TIMING_HOOK.get()
+            hook = _DEFAULT_TIMING_HOOK if current is _UNSET else current
+            if hook is None:
+                return fn(*args, **kwargs)
+            with hook(stage):
+                return fn(*args, **kwargs)
+
+        return measured
+
+    return decorate
+
 
 RGB_STATISTICS_HISTOGRAM = "uint8-histogram/1"
 

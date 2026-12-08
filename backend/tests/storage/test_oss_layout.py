@@ -143,3 +143,67 @@ def test_oss_readable_episode_uses_bindings_before_commit_and_background_scope(m
     assert scoped_group("postgresql://unused", group) == rendered
     with pytest.raises(RuntimeError):
         scoped_group("postgresql://unused", "episodes/only-two")
+
+
+def test_postgres_aliases_uses_pk_lookup_and_caches_all():
+    executed = []
+
+    class FakeConn:
+        def __init__(self, store):
+            self._store = store
+            self._rows = []
+
+        def cursor(self):
+            return self
+
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+            if "logical_prefix = ANY" in sql:
+                wanted = set(params[2])
+                self._rows = [(k, v) for k, v in self._store.items() if k in wanted]
+                return self
+            self._rows = list(self._store.items())
+            return self
+
+        def fetchall(self):
+            return self._rows
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class StubAliases(PostgresOssPrefixAliases):
+        def __init__(self, store):
+            super().__init__("postgresql://unused", "test-bucket", "hc_root")
+            self.store = store
+
+        def _connect(self):
+            return FakeConn(self.store)
+
+    group = (
+        "episodes/id-org/id-proj/cn-hz/20260828/robot-1/task-1/ep-1/id-dv_" + "a" * 64
+    )
+    aliases = StubAliases({
+        "_layout/readable-directories-v1": "_layout/readable-directories-v1",
+        group: "episodes/readable-task/rec/seg",
+    })
+    assert (
+        aliases.physical(group + "/meta/info.json")
+        == "episodes/readable-task/rec/seg/meta/info.json"
+    )
+    assert len(executed) == 1
+    assert "logical_prefix = ANY" in executed[0][0]
+    # Second call hits in-memory cache with zero SQL queries
+    assert (
+        aliases.physical(group + "/data/part.parquet")
+        == "episodes/readable-task/rec/seg/data/part.parquet"
+    )
+    assert len(executed) == 1
+
+    # all() caches within TTL
+    first = aliases.all()
+    second = aliases.all()
+    assert first is second
+    assert len(executed) == 2

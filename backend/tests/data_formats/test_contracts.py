@@ -88,3 +88,28 @@ def test_uint16_mm_histogram_matches_every_reference_field_and_quantile():
         np.testing.assert_array_equal(fast.codes, ref.codes)
         np.testing.assert_array_equal(fast.flags, ref.flags)
         assert fast.error_report() == ref.error_report(DEFAULT_PROFILE)
+
+
+def test_data_formats_timing_hook() -> None:
+    from contextlib import contextmanager
+
+    from hc_data_platform.data_formats.video import reset_timing_hook, set_timing_hook, timed
+
+    stages: list[str] = []
+
+    @contextmanager
+    def capture(stage: str):
+        stages.append(stage)
+        yield
+
+    @timed("TEST_STAGE")
+    def work(value: int) -> int:
+        return value + 1
+
+    assert work(1) == 2 and stages == []
+    token = set_timing_hook(capture)
+    try:
+        assert work(2) == 3
+    finally:
+        reset_timing_hook(token)
+    assert stages == ["TEST_STAGE"]

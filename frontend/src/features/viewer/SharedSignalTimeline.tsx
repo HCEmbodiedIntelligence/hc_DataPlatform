@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -12,7 +13,6 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { PlaybackClock } from "./PlaybackClock";
-import { useClockText } from "./PlaybackClock";
 import { memo } from "react";
 import {
   directSeek,
@@ -70,9 +70,12 @@ function SharedSignalTimelineInner({
   const boundsStart = BigInt(clock.startNs);
   const boundsEnd = BigInt(clock.endNs);
   const duration = boundsEnd - boundsStart;
-  const currentText = useClockText(clock, 10);
-  const current = BigInt(currentText);
+  const initialCurrent = BigInt(clock.currentNs());
   const filmstripRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const sharedPlayheadRef = useRef<HTMLDivElement>(null);
+  const readoutRef = useRef<HTMLElement>(null);
+  const tracksRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const suppressClickRef = useRef<string | null>(null);
@@ -404,8 +407,10 @@ function SharedSignalTimelineInner({
 
   const setBoundaryAtPlayhead = (boundary: "start" | "end") => {
     if (!rangeEditing) return;
+    const currentNs = clock.currentNs();
+    const current = BigInt(currentNs);
     const fallbackWidth = duration / 20n > 0n ? duration / 20n : 1n;
-    const existingStart = BigInt(preview?.startNs ?? currentText);
+    const existingStart = BigInt(preview?.startNs ?? currentNs);
     const existingEnd = BigInt(
       preview?.endNs ??
         clampNs(current + fallbackWidth, boundsStart + 1n, boundsEnd),
@@ -430,6 +435,32 @@ function SharedSignalTimelineInner({
     commitRange(next);
   };
 
+  useLayoutEffect(() => {
+    const syncPlayhead = (ns: string) => {
+      const value = BigInt(ns);
+      const pct = timelinePercent(value, boundsStart, boundsEnd);
+      const formatted = formatElapsedNs(value, boundsStart);
+      if (readoutRef.current) readoutRef.current.textContent = formatted;
+      if (playheadRef.current) playheadRef.current.style.left = `${pct}%`;
+      if (sharedPlayheadRef.current)
+        sharedPlayheadRef.current.style.left = `${pct}%`;
+      if (filmstripRef.current) {
+        filmstripRef.current.setAttribute("aria-valuenow", String(pct));
+        filmstripRef.current.setAttribute("aria-valuetext", formatted);
+      }
+      if (tracksRef.current) {
+        for (const el of tracksRef.current.querySelectorAll<HTMLElement>("[data-start-ns][data-end-ns]")) {
+          const segStart = BigInt(el.dataset.startNs!);
+          const segEnd = BigInt(el.dataset.endNs!);
+          if (value >= segStart && value < segEnd)
+            el.setAttribute("aria-current", "time");
+          else el.removeAttribute("aria-current");
+        }
+      }
+    };
+    return clock.subscribe(syncPlayhead);
+  }, [boundsEnd, boundsStart, clock]);
+
   const selectionStyle: CSSProperties | undefined = preview
     ? {
         left: `${timelinePercent(BigInt(preview.startNs), boundsStart, boundsEnd)}%`,
@@ -437,7 +468,7 @@ function SharedSignalTimelineInner({
       }
     : undefined;
   const playheadStyle: CSSProperties = {
-    left: `${timelinePercent(current, boundsStart, boundsEnd)}%`,
+    left: `${timelinePercent(initialCurrent, boundsStart, boundsEnd)}%`,
   };
 
   return (
@@ -464,7 +495,7 @@ function SharedSignalTimelineInner({
     >
       <header className="viewer-timeline__toolbar">
         <div className="viewer-timeline__readout">
-          <strong>{formatElapsedNs(current, boundsStart)}</strong>
+          <strong ref={readoutRef}>{formatElapsedNs(initialCurrent, boundsStart)}</strong>
           <span>
             {preview
               ? `选区 ${formatElapsedNs(BigInt(preview.endNs) - BigInt(preview.startNs), 0n)}`
@@ -547,8 +578,8 @@ function SharedSignalTimelineInner({
             }
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={timelinePercent(current, boundsStart, boundsEnd)}
-            aria-valuetext={formatElapsedNs(current, boundsStart)}
+            aria-valuenow={timelinePercent(initialCurrent, boundsStart, boundsEnd)}
+            aria-valuetext={formatElapsedNs(initialCurrent, boundsStart)}
             onKeyDown={(event) => {
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
@@ -646,6 +677,7 @@ function SharedSignalTimelineInner({
               </div>
             ) : null}
             <div
+              ref={playheadRef}
               className="viewer-timeline__playhead"
               style={playheadStyle}
               aria-hidden="true"
@@ -654,7 +686,7 @@ function SharedSignalTimelineInner({
             </div>
           </div>
           {tracks.length ? (
-            <div className="viewer-timeline__tracks" aria-label="同步信号轨道">
+            <div ref={tracksRef} className="viewer-timeline__tracks" aria-label="同步信号轨道">
               {tracks.map((track) => (
                 <div
                   className="viewer-timeline__track"
@@ -687,7 +719,8 @@ function SharedSignalTimelineInner({
                         );
                         const isPoint = !segment.endNs;
                         const isCurrent =
-                          current >= segmentStart && current < segmentEnd;
+                          initialCurrent >= segmentStart &&
+                          initialCurrent < segmentEnd;
                         const width = isPoint
                           ? 0
                           : Math.max(
@@ -723,6 +756,8 @@ function SharedSignalTimelineInner({
                               Boolean(segment.editing && !disabled) || undefined
                             }
                             data-segment-id={segment.id}
+                            data-start-ns={segmentStart.toString()}
+                            data-end-ns={segmentEnd.toString()}
                             aria-keyshortcuts={
                               segment.editing && !disabled ? "Delete" : undefined
                             }
@@ -810,6 +845,7 @@ function SharedSignalTimelineInner({
           {variant === "signals" ? (
             <div className="viewer-timeline__cursor-layer" aria-hidden="true">
               <div
+                ref={sharedPlayheadRef}
                 className="viewer-timeline__shared-playhead"
                 style={playheadStyle}
               >

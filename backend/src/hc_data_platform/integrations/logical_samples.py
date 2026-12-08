@@ -26,23 +26,41 @@ def _descriptor(stream, binding):
     )
 
 
+def _public_modality_value(item):
+    if isinstance(item, (bytes, bytearray, memoryview)):
+        return {
+            "$type": "binary",
+            "byte_length": len(item),
+            "transport": "aligned_media",
+        }
+    if isinstance(item, dict):
+        return {str(key): _public_modality_value(child) for key, child in item.items()}
+    if isinstance(item, (list, tuple)):
+        return [_public_modality_value(child) for child in item]
+    return item
+
+
 def _samples(stream, binding, rows):
     key = getattr(binding, "modality_key", stream.channel_path)
+    is_media = getattr(binding, "value_kind", None) is None
     result = []
     for row in rows:
         index = row.step_index - binding.start_step
         # Existing serializers already bound binary data. Media storage locators
         # never become logical sample values or browser-owned dispatch decisions.
-        values = row.model_dump(mode="json")["modalities"]
-        if key not in values:
+        modalities = getattr(row, "modalities", None)
+        if not isinstance(modalities, dict):
+            modalities = row.model_dump(mode="json")["modalities"]
+        if key not in modalities:
             raise ValueError("committed sample is missing the bound logical stream")
-        value = values[key]
-        if getattr(binding, "value_kind", None) is None:
+        if is_media:
             value = {
                 "kind": "media_frame",
                 "stream_id": stream.episode_stream_id,
                 "sample_index": index,
             }
+        else:
+            value = _public_modality_value(modalities[key])
         result.append(
             LogicalSample(
                 sample_id=f"{stream.episode_stream_id}/{index}",

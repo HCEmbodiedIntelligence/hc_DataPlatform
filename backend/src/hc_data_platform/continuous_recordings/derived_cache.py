@@ -9,7 +9,9 @@ from hc_data_platform.episode_store.original_export import copy_original
 
 
 def evictable(path):
-    return path == "source/selected.mcap" or (path.startswith("videos/") and path.endswith(".mp4"))
+    return path in {"source/selected.mcap", "source/normalization.json", "restored.mcap"} or (
+        path.startswith("videos/") and path.endswith(".mp4")
+    )
 
 
 def link_cached(storage, key, size, sha256, destination):

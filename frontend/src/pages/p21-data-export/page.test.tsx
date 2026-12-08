@@ -12,7 +12,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { setupServer } from "msw/node";
 import { http, HttpResponse } from "msw";
-import { datasetIds } from "../../mocks/fixtures/datasets/core";
+import { datasetIds, datasetListFixture } from "../../mocks/fixtures/datasets/core";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import {
   afterAll,
@@ -178,6 +178,8 @@ function SelectedBatchQuery() {
   const values = new URLSearchParams(useLocation().search).getAll("uploadBatch");
   return <output data-testid="selected-batches">{values.sort().join(",")}</output>;
 }
+
+import { collectionTaskGateway } from "../../features/collection-tasks/api";
 
 describe("P21 data export page", () => {
   it("shows delivery history with only the export status permission", async () => {
@@ -660,4 +662,107 @@ describe("P21 data export page", () => {
     expect(postedExports).toHaveLength(0);
   });
 
+  it("loads only the first page of datasets and collection tasks on mount without eager cursor waterfalls", async () => {
+    rawDownloadSession();
+    let datasetCalls = 0;
+    const listSpy = vi.spyOn(collectionTaskGateway, "list").mockResolvedValue({
+      items: [
+        {
+          schema_version: "1",
+          collection_task_id: "assembly",
+          organization_id: "org_fx_01",
+          project_id: "prj_fx_01",
+          dataset_id: datasetIds.dataset,
+          name: "Assembly task",
+          task_code: "00000012",
+          type: "COLLECTION",
+          scenario: "s",
+          description: "",
+          collection_description: "",
+          upload_day_notes: {},
+          target: null,
+          quality_threshold: null,
+          status: "ACTIVE",
+        },
+      ],
+      next_cursor: "task-next-cursor",
+    });
+    server.use(
+      http.get("*/datasets", () => {
+        datasetCalls += 1;
+        return HttpResponse.json({
+          ...datasetListFixture,
+          page_info: {
+            ...datasetListFixture.page_info,
+            has_next: true,
+            after: "ds-next-cursor",
+          },
+        });
+      }),
+    );
+
+    render(
+      <ProviderHarness>
+        <MemoryRouter initialEntries={["/exports"]}>
+          <DataExportPage />
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+
+    expect(await screen.findByRole("combobox", { name: "数据集" })).toBeVisible();
+    await waitFor(() => expect(datasetCalls).toBe(1));
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ limit: 100 }),
+      expect.any(AbortSignal),
+    );
+  });
+  it("keeps the filter input mounted and preserves selected datasets across remote search", async () => {
+    rawDownloadSession();
+    const candidateQueries: string[] = [];
+    let releaseSearch!: () => void;
+    const searchGate = new Promise<void>((resolve) => {
+      releaseSearch = resolve;
+    });
+    server.use(
+      http.get("*/datasets", async ({ request }) => {
+        const q = new URL(request.url).searchParams.get("q");
+        if (q === "other-query") {
+          await searchGate;
+          return HttpResponse.json({
+            ...datasetListFixture,
+            items: [],
+            page_info: { ...datasetListFixture.page_info, has_next: false, after: null },
+          });
+        }
+        return HttpResponse.json(datasetListFixture);
+      }),
+      http.get("*/episode-deliveries/upload-candidates", ({ request }) => {
+        candidateQueries.push(new URL(request.url).searchParams.getAll("dataset_id").join(","));
+        return HttpResponse.json({ items: [], total: 0, next_after: null });
+      }),
+      http.get("*/episode-deliveries", () => HttpResponse.json([])),
+    );
+
+    const user = userEvent.setup();
+    render(
+      <ProviderHarness>
+        <MemoryRouter initialEntries={[`/exports?datasetId=${datasetIds.dataset}`]}>
+          <DataExportPage />
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+
+    const datasetSelect = await screen.findByRole("combobox", { name: "数据集" });
+    await user.click(datasetSelect);
+    await user.type(datasetSelect, "other-query");
+    expect(screen.getByRole("combobox", { name: "数据集" })).toBe(datasetSelect);
+
+    releaseSearch();
+    await waitFor(() =>
+      expect(candidateQueries.some((ids) => ids.includes(datasetIds.dataset))).toBe(true),
+    );
+    expect(screen.getByRole("combobox", { name: "数据集" })).toBe(datasetSelect);
+  });
 });

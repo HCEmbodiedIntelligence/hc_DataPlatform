@@ -8,6 +8,7 @@ import shutil
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
@@ -38,7 +39,9 @@ def category_totals(files):
         sizes[file.category] += int(file.bytes)
         counts[file.category] += 1
     return tuple(
-        TaskStorageCategory(category=category, bytes=str(sizes[category]), file_count=counts[category])
+        TaskStorageCategory(
+            category=category, bytes=str(sizes[category]), file_count=counts[category]
+        )
         for category in USAGE_CATEGORIES
     )
 
@@ -135,7 +138,11 @@ class TaskStorageUsageReader:
     def _scan(self, project_id):
         provider, bucket_objects = self.provider, None
         with ThreadPoolExecutor(max_workers=1) as pool:
-            snapshot = pool.submit(copy_context().run, self.inventory_snapshot) if self.inventory_snapshot else None
+            snapshot = (
+                pool.submit(copy_context().run, self.inventory_snapshot)
+                if self.inventory_snapshot
+                else None
+            )
             labels = load_task_inventory(self.connections, project_id)
             entries = self.catalog.entries(project_id=project_id)
             if snapshot is not None:
@@ -153,9 +160,15 @@ class TaskStorageUsageReader:
             )
             owner = labels.owners.get(entry.identity, unknown_owner)
             if not objects and entry.required:
-                kind = {"episode": "成片目录", "episode-preview": "成片预览", "annotation-file": "标注文件",
-                        "episode-delivery": "导出包"}.get(entry.identity.split(":")[0], "登记文件或目录")
-                task = "、".join(labels.tasks[t]["task_code"].strip().lstrip("0") or "0" for t in owner.task_ids)
+                kind = {
+                    "episode": "成片目录",
+                    "episode-preview": "成片预览",
+                    "annotation-file": "标注文件",
+                    "episode-delivery": "导出包",
+                }.get(entry.identity.split(":")[0], "登记文件或目录")
+                task = "、".join(
+                    labels.tasks[t]["task_code"].strip().lstrip("0") or "0" for t in owner.task_ids
+                )
                 missing[(task, kind)] += 1
             for obj in objects:
                 previous = selected.get(obj.object_key)
@@ -169,6 +182,8 @@ class TaskStorageUsageReader:
                     selected[obj.object_key] = (entry, obj, owner, task_ids)
                 elif task_ids != previous[3]:
                     selected[obj.object_key] = (prev_entry, prev_obj, prev_owner, task_ids)
+        if bucket_objects is None and self.bucket_usage_provider:
+            bucket_objects = self.bucket_usage_provider()
         grouped, related = defaultdict(list), defaultdict(list)
         for key, (entry, obj, owner, task_ids) in selected.items():
             group = (
@@ -198,6 +213,27 @@ class TaskStorageUsageReader:
             grouped[group].append(file)
             for task in task_ids:
                 related[f"task:{task}"].append(file)
+        for obj in bucket_objects or ():
+            if obj.object_key in selected or obj.object_key.startswith("runtime-cache-overflow/"):
+                continue
+            basename = obj.object_key.rpartition("/")[2]
+            if basename in ("", "."):
+                basename = PurePosixPath(obj.object_key).name
+            grouped["unassigned"].append(
+                TaskStorageFile(
+                    file_id=hashlib.sha256(obj.object_key.encode()).hexdigest(),
+                    category="OTHER",
+                    name=basename,
+                    relative_path=obj.object_key,
+                    record_name="未登记对象",
+                    robot_name="—",
+                    status="未归属",
+                    bytes=str(obj.physical_bytes),
+                    updated_at=obj.observed_at,
+                    shared=False,
+                    related_task_names=(),
+                )
+            )
         for group in ("unassigned", "shared"):
             related[group] = grouped[group]
         tasks = []
@@ -235,8 +271,6 @@ class TaskStorageUsageReader:
         tasks.sort(key=lambda t: (-int(t.total_bytes), t.task_code or "", t.task_name))
         files = [file for group in grouped.values() for file in group]
         observed = datetime.now(timezone.utc)
-        if bucket_objects is None and self.bucket_usage_provider:
-            bucket_objects = self.bucket_usage_provider()
         disk, disks = local_disk_usage(self.disk_path, self.local_usage_roots)
         overview = ProjectTaskStorage(
             project_id=project_id,
@@ -269,6 +303,18 @@ class TaskStorageUsageReader:
         )
         return overview, related
 
+    def invalidate(self, project_id: str) -> None:
+        with self.lock:
+            try:
+                scope = current_request_context()
+                self.cache.pop((scope.organization_id, project_id, scope.region_code), None)
+            except RuntimeError:
+                for key in [k for k in self.cache if k[1] == project_id]:
+                    self.cache.pop(key, None)
+        if self.reports is not None:
+            with suppress(OSError):
+                self.reports.path(project_id).unlink(missing_ok=True)
+
     def overview(self, project_id, *, refresh=False):
         if self.reports:
             return self.reports.overview(project_id, refresh=refresh)
@@ -285,7 +331,14 @@ class TaskStorageUsageReader:
         limit: int = 50,
     ) -> TaskStorageFilePage:
         if self.reports:
-            return self.reports.files(project_id, group_id=group_id, category=category, search=search, offset=offset, limit=limit)
+            return self.reports.files(
+                project_id,
+                group_id=group_id,
+                category=category,
+                search=search,
+                offset=offset,
+                limit=limit,
+            )
         overview, grouped = self.load(project_id)
         if group_id not in {t.group_id for t in overview.tasks}:
             raise problem(

@@ -103,8 +103,8 @@ def add_committed_mcap_rows(selected, monkeypatch):
     names = {
         "observation.state": list(JOINTS),
         "action": list(JOINTS),
-        "action.hand.left": ["L_ban"],
-        "action.hand.right": ["R_ban"],
+        "action.hand.left": ["left_gripper"],
+        "action.hand.right": ["right_gripper"],
     }
     with selected.package.file(DATA_PATH) as path:
         rows = pq.read_table(path).to_pylist()
@@ -222,8 +222,9 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
                 "timestamp_max",
             ):
                 assert row[key] == full[index][key]
-        report = json.loads((downloaded / "conversion_report.json").read_bytes())
-        assert report["episode_count"] == 3 and report["total_frames"] == 3
+        assert {p.name for p in downloaded.iterdir()} == {
+            "data-00000-of-00001.arrow", "dataset_info.json", "state.json", "meta_db.duckdb",
+        }
     else:
         downloaded = tmp_path / "download/collection"
         files = sorted(downloaded.rglob("*.mcap"))
@@ -242,6 +243,5 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
                     )
                 )
             assert len(messages) == 1
-            assert list(messages[0].decoded_message.position) == [float(index)] * 17
-            frame_map = json.loads(path.with_name(path.stem + "-frames.json").read_bytes())
-            assert [r["parent_frame_index"] for r in frame_map] == [index]
+            assert list(messages[0].decoded_message.position) == [float(j) + index / 10 for j in range(17)]
+            assert not path.with_name(path.stem + "-frames.json").exists()

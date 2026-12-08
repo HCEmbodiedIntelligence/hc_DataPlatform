@@ -1,33 +1,6 @@
 import { captureProblemLabels } from "../../../features/capture-schemes/presentation";
-import { copyText } from "../../../shared/lib/copy-text";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Empty,
-  Flex,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Select,
-  Skeleton,
-  Tag,
-  Typography,
-} from "antd";
-import {
-  Bot,
-  Check,
-  ChevronRight,
-  CircleOff,
-  Copy,
-  Fingerprint,
-  KeyRound,
-  RotateCcw,
-  ShieldCheck,
-  Trash2,
-  UploadCloud,
-} from "lucide-react";
+import { Alert, Button, Empty, Flex, Skeleton, Tag, Typography } from "antd";
+import { Bot, KeyRound, Trash2, UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createMutationIntentKey } from "../../../features/ingest/mutation-machine";
 import { useSuccessfulVolume } from "../../../features/robot-ingest/onboarding";
@@ -49,175 +22,22 @@ import {
 import type {
   IssuedRobotCredential,
   RobotIdentity,
-  RobotUploadPolicy,
 } from "../../../features/robot-ingest/model";
 import { useScopedRobots } from "../../../features/robots/api/hooks";
-import { isDomainError } from "../../../shared/api/domain-error";
 import { routes } from "../../../features/ingest/routing";
 import { formatStorageSize } from "../../../shared/lib/metric-presentation";
+import { RobotIdentityModals } from "./RobotIdentityModals";
+import {
+  AuthChain,
+  draftFrom,
+  errorMessage,
+  formatDuration,
+  Metric,
+  shortDate,
+  StatusDot,
+  type PolicyDraft,
+} from "./robot-identity-helpers";
 import styles from "../styles.module.css";
-
-const formatOptions = [
-  { label: "LeRobot v3", value: "LEROBOT_V3" },
-  { label: "连续采集包", value: "CAPTURE_BUNDLE" },
-  { label: "MCAP", value: "MCAP" },
-];
-
-const bytesPerGiB = 1024 ** 3;
-
-interface PolicyDraft {
-  readonly allowedFormats: readonly string[];
-  readonly maxAssetGiB: number;
-  readonly maxBatchGiB: number;
-  readonly maxAssets: number;
-  readonly partAuthorizationMinutes: number;
-  readonly retentionHours: number;
-  readonly requireSha256: boolean;
-  readonly requireCrc64: boolean;
-}
-
-function draftFrom(identity: RobotIdentity): PolicyDraft {
-  return {
-    allowedFormats: identity.allowed_formats,
-    maxAssetGiB: identity.upload_policy.max_asset_size_bytes / bytesPerGiB,
-    maxBatchGiB: identity.upload_policy.max_batch_size_bytes / bytesPerGiB,
-    maxAssets: identity.upload_policy.max_assets,
-    partAuthorizationMinutes:
-      identity.upload_policy.part_authorization_ttl_seconds / 60,
-    retentionHours: identity.upload_policy.session_retention_hours,
-    requireSha256: identity.upload_policy.require_sha256,
-    requireCrc64: identity.upload_policy.require_crc64,
-  };
-}
-
-function policyFrom(
-  identity: RobotIdentity,
-  draft: PolicyDraft,
-): RobotUploadPolicy {
-  return {
-    ...identity.upload_policy,
-    max_asset_size_bytes: Math.round(draft.maxAssetGiB * bytesPerGiB),
-    max_batch_size_bytes: Math.round(draft.maxBatchGiB * bytesPerGiB),
-    max_assets: draft.maxAssets,
-    part_authorization_ttl_seconds: Math.round(
-      draft.partAuthorizationMinutes * 60,
-    ),
-    session_retention_hours: draft.retentionHours,
-    require_sha256: draft.requireSha256,
-    require_crc64: draft.requireCrc64,
-  };
-}
-
-function shortDate(value: string | null): string {
-  if (!value) return "暂无";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(parsed);
-}
-
-function formatDuration(nanoseconds: number): string {
-  const hours = nanoseconds / 3_600_000_000_000;
-  if (hours >= 1) return `${hours.toFixed(hours >= 10 ? 0 : 1)} 小时`;
-  return `${Math.round(nanoseconds / 60_000_000_000)} 分钟`;
-}
-
-function errorMessage(error: unknown): string | null {
-  if (!error) return null;
-  if (!isDomainError(error)) return "操作未完成，请稍后重试。";
-  return error.requestId
-    ? `${error.message}（请求 ID：${error.requestId}）`
-    : error.message;
-}
-
-function StatusDot({ active }: { readonly active: boolean }) {
-  return (
-    <span
-      className={active ? styles.identityDotActive : styles.identityDotMuted}
-      aria-hidden="true"
-    />
-  );
-}
-
-function AuthChain({ identity }: { readonly identity: RobotIdentity | null }) {
-  const steps = [
-    {
-      icon: <Fingerprint size={17} />,
-      label: "组织级身份",
-      value: identity
-        ? identity.state === "ENABLED"
-          ? "已启用"
-          : "已停用"
-        : "选择机器人",
-      active: identity?.state === "ENABLED",
-    },
-    {
-      icon: <KeyRound size={17} />,
-      label: "平台凭据",
-      value: identity
-        ? identity.credential_revision > 0
-          ? `版本 v${identity.credential_revision}`
-          : "待签发"
-        : "—",
-      active: Boolean(identity && identity.credential_revision > 0),
-    },
-    {
-      icon: <ShieldCheck size={17} />,
-      label: "任务解析",
-      value: "Task ID 定位归属",
-      active: true,
-    },
-    {
-      icon: <UploadCloud size={17} />,
-      label: "Raw 直传",
-      value: "分片可恢复",
-      active: true,
-    },
-  ];
-  return (
-    <div className={styles.identityChain} aria-label="机器人上传认证链">
-      {steps.map((step, index) => (
-        <div className={styles.identityChainStep} key={step.label}>
-          <span className={styles.identityChainIcon} aria-hidden="true">
-            {step.icon}
-          </span>
-          <span>
-            <small>{step.label}</small>
-            <strong>{step.value}</strong>
-          </span>
-          <StatusDot active={step.active} />
-          {index < steps.length - 1 ? (
-            <ChevronRight
-              className={styles.identityChainArrow}
-              size={15}
-              aria-hidden="true"
-            />
-          ) : null}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function Metric({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: string;
-}) {
-  return (
-    <div className={styles.robotMetric}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
 
 export function RobotIdentityConsole({
   scope,
@@ -831,514 +651,58 @@ export function RobotIdentityConsole({
         <Alert type="error" showIcon title={errorMessage(activeError)} />
       ) : null}
 
-      <Modal
-        open={createOpen}
-        title="新建机器人上传身份"
-        footer={null}
-        destroyOnHidden
-        mask={{ closable: false }}
-        onCancel={() => {
-          if (createIdentity.isPending) return;
+      <RobotIdentityModals
+        scope={scope}
+        canManage={canManage}
+        selectedIdentity={selectedIdentity}
+        availableRobots={availableRobots}
+        robotsLoading={organizationRobots.isPending}
+        createOpen={createOpen}
+        setCreateOpen={setCreateOpen}
+        createRobotId={createRobotId}
+        setCreateRobotId={setCreateRobotId}
+        createFormats={createFormats}
+        setCreateFormats={setCreateFormats}
+        createIdentity={createIdentity}
+        onCreatedIdentity={(nextId) => {
+          setSelectedIdentityId(nextId);
           setCreateOpen(false);
-          createIdentity.reset();
+          openCredential("issue");
         }}
-      >
-        <form
-          className={styles.robotIdentityForm}
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            const displayName = String(data.get("displayName") ?? "").trim();
-            if (!createRobotId || createFormats.length === 0) return;
-            createIdentity.mutate(
-              {
-                scope,
-                robotId: createRobotId,
-                displayName: displayName || null,
-                allowedFormats: createFormats,
-                allowedTransports: ["HTTPS"],
-              },
-              {
-                onSuccess: (envelope) => {
-                  setSelectedIdentityId(envelope.data.ingest_identity_id);
-                  setCreateOpen(false);
-                  openCredential("issue");
-                },
-              },
-            );
-          }}
-        >
-          <Alert
-            type="info"
-            showIcon
-            title="身份仅绑定组织与 robot_id"
-            description="项目归属不会写入身份；上传时由 collection_task_id 决定。"
-          />
-          <Form.Item label="Robot ID" required>
-            <Select
-              showSearch
-              value={createRobotId}
-              loading={organizationRobots.isPending}
-              placeholder="选择组织中的 ACTIVE 机器人"
-              optionFilterProp="label"
-              options={availableRobots.map((robot) => ({
-                value: robot.id,
-                label: `${robot.displayName} · ${robot.id}`,
-              }))}
-              notFoundContent="没有尚未绑定身份的 ACTIVE 机器人"
-              onChange={setCreateRobotId}
-            />
-          </Form.Item>
-          <Form.Item label="显示名称">
-            <Input name="displayName" autoComplete="off" maxLength={200} />
-          </Form.Item>
-          <Form.Item label="允许格式" required>
-            <Select
-              mode="tags"
-              value={createFormats}
-              options={formatOptions}
-              onChange={setCreateFormats}
-              tokenSeparators={[","]}
-            />
-          </Form.Item>
-          <Flex justify="end" gap="small">
-            <Button
-              disabled={createIdentity.isPending}
-              onClick={() => setCreateOpen(false)}
-            >
-              取消
-            </Button>
-            <Button
-              type="primary"
-              htmlType="submit"
-              loading={createIdentity.isPending}
-            >
-              创建并签发凭据
-            </Button>
-          </Flex>
-        </form>
-      </Modal>
-
-      <Modal
-        open={policyDraft !== null}
-        title="格式与上传策略"
-        footer={null}
-        destroyOnHidden
-        mask={{ closable: false }}
-        onCancel={() => {
-          if (!updateIdentity.isPending) setPolicyDraft(null);
-        }}
-      >
-        {selectedIdentity && policyDraft ? (
-          <form
-            className={styles.robotIdentityForm}
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (policyDraft.allowedFormats.length === 0) return;
-              updateIdentity.mutate(
-                {
-                  scope,
-                  identityId: selectedIdentity.ingest_identity_id,
-                  allowedFormats: policyDraft.allowedFormats,
-                  allowedTransports: selectedIdentity.allowed_transports,
-                  uploadPolicy: policyFrom(selectedIdentity, policyDraft),
-                },
-                { onSuccess: () => setPolicyDraft(null) },
-              );
-            }}
-          >
-            <Form.Item label="允许格式" required>
-              <Select
-                mode="tags"
-                value={policyDraft.allowedFormats}
-                options={formatOptions}
-                tokenSeparators={[","]}
-                onChange={(allowedFormats) =>
-                  setPolicyDraft((current) =>
-                    current ? { ...current, allowedFormats } : current,
-                  )
-                }
-              />
-            </Form.Item>
-            <div className={styles.robotPolicyGrid}>
-              <Form.Item label="单资产上限（GiB）" required>
-                <InputNumber
-                  min={0.001}
-                  step={1}
-                  value={policyDraft.maxAssetGiB}
-                  onChange={(value) =>
-                    setPolicyDraft((current) =>
-                      current && value
-                        ? { ...current, maxAssetGiB: value }
-                        : current,
-                    )
-                  }
-                />
-              </Form.Item>
-              <Form.Item label="单批上限（GiB）" required>
-                <InputNumber
-                  min={0.001}
-                  step={1}
-                  value={policyDraft.maxBatchGiB}
-                  onChange={(value) =>
-                    setPolicyDraft((current) =>
-                      current && value
-                        ? { ...current, maxBatchGiB: value }
-                        : current,
-                    )
-                  }
-                />
-              </Form.Item>
-              <Form.Item label="最多资产数" required>
-                <InputNumber
-                  min={1}
-                  max={4096}
-                  value={policyDraft.maxAssets}
-                  onChange={(value) =>
-                    setPolicyDraft((current) =>
-                      current && value
-                        ? { ...current, maxAssets: value }
-                        : current,
-                    )
-                  }
-                />
-              </Form.Item>
-              <Form.Item label="分片授权有效期（分钟）" required>
-                <InputNumber
-                  min={1}
-                  max={1440}
-                  value={policyDraft.partAuthorizationMinutes}
-                  onChange={(value) =>
-                    setPolicyDraft((current) =>
-                      current && value
-                        ? { ...current, partAuthorizationMinutes: value }
-                        : current,
-                    )
-                  }
-                />
-              </Form.Item>
-              <Form.Item label="会话保留（小时）" required>
-                <InputNumber
-                  min={1}
-                  max={8760}
-                  value={policyDraft.retentionHours}
-                  onChange={(value) =>
-                    setPolicyDraft((current) =>
-                      current && value
-                        ? { ...current, retentionHours: value }
-                        : current,
-                    )
-                  }
-                />
-              </Form.Item>
-            </div>
-            <Flex gap="large" wrap="wrap">
-              <Checkbox
-                checked={policyDraft.requireSha256}
-                onChange={(event) =>
-                  setPolicyDraft((current) =>
-                    current
-                      ? { ...current, requireSha256: event.target.checked }
-                      : current,
-                  )
-                }
-              >
-                必须校验 SHA-256
-              </Checkbox>
-              <Checkbox
-                checked={policyDraft.requireCrc64}
-                onChange={(event) =>
-                  setPolicyDraft((current) =>
-                    current
-                      ? { ...current, requireCrc64: event.target.checked }
-                      : current,
-                  )
-                }
-              >
-                必须校验 CRC64
-              </Checkbox>
-            </Flex>
-            <Flex justify="end" gap="small">
-              <Button
-                disabled={updateIdentity.isPending}
-                onClick={() => setPolicyDraft(null)}
-              >
-                取消
-              </Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={updateIdentity.isPending}
-              >
-                保存策略
-              </Button>
-            </Flex>
-          </form>
-        ) : null}
-      </Modal>
-
-      <Modal
-        open={credentialMode !== null && issuedCredential === null}
-        title={credentialMode === "rotate" ? "轮换平台凭据" : "签发平台凭据"}
-        okText={credentialMode === "rotate" ? "轮换并撤销旧凭据" : "签发凭据"}
-        cancelText="取消"
-        confirmLoading={issueCredential.isPending}
-        mask={{ closable: false }}
-        onCancel={() => {
-          if (issueCredential.isPending) return;
+        policyDraft={policyDraft}
+        setPolicyDraft={setPolicyDraft}
+        updateIdentity={updateIdentity}
+        credentialMode={credentialMode}
+        setCredentialMode={setCredentialMode}
+        credentialExpiry={credentialExpiry}
+        setCredentialExpiry={setCredentialExpiry}
+        credentialKey={credentialKey}
+        issuedCredential={issuedCredential}
+        setIssuedCredential={setIssuedCredential}
+        copied={copied}
+        setCopied={setCopied}
+        closeCredential={closeCredential}
+        issueCredential={issueCredential}
+        deleteTarget={deleteTarget}
+        setDeleteTarget={setDeleteTarget}
+        deleteIdentity={deleteIdentity}
+        onDeletedIdentity={() => {
+          setSelectedIdentityId(null);
+          setIssuedCredential(null);
           setCredentialMode(null);
-          setCredentialExpiry("");
           issueCredential.reset();
         }}
-        onOk={() => {
-          if (!selectedIdentity || !credentialMode) return;
-          const expiresAt = credentialExpiry
-            ? new Date(credentialExpiry).toISOString()
-            : null;
-          issueCredential.mutate(
-            {
-              scope,
-              identityId: selectedIdentity.ingest_identity_id,
-              idempotencyKey: credentialKey,
-              rotate: credentialMode === "rotate",
-              expiresAt,
-            },
-            {
-              onSuccess: ({ credential }) => {
-                setIssuedCredential(credential);
-                setCopied(false);
-              },
-            },
-          );
-        }}
-      >
-        <Alert
-          type={credentialMode === "rotate" ? "warning" : "info"}
-          showIcon
-          title={
-            credentialMode === "rotate"
-              ? "旧的活动凭据会立即撤销"
-              : "凭据加密保存，可在列表中再次查看和复制"
-          }
-        />
-        <Form.Item
-          label="到期时间（可选）"
-          className={styles.credentialExpiryField}
-        >
-          <Input
-            type="datetime-local"
-            value={credentialExpiry}
-            onChange={(event) => setCredentialExpiry(event.target.value)}
-          />
-        </Form.Item>
-      </Modal>
-
-      <Modal
-        open={issuedCredential !== null}
-        title="机器人上传凭据"
-        footer={null}
-        destroyOnHidden
-        mask={{ closable: false }}
-        onCancel={closeCredential}
-      >
-        {issuedCredential ? (
-          <div className={styles.credentialReveal}>
-            <Alert
-              type="info"
-              showIcon
-              title="可随时再次查看"
-              description="关闭后可从凭据列表重新查看和复制。"
-            />
-            <Input.TextArea
-              value={issuedCredential.token}
-              readOnly
-              autoSize={{ minRows: 3, maxRows: 5 }}
-              data-sensitive="credential"
-              aria-label="机器人平台凭据"
-            />
-            <Flex justify="space-between" gap="small" wrap="wrap">
-              <Button
-                icon={
-                  copied ? (
-                    <Check size={16} aria-hidden="true" />
-                  ) : (
-                    <Copy size={16} aria-hidden="true" />
-                  )
-                }
-                onClick={() => {
-                  void copyText(issuedCredential.token).then(setCopied);
-                }}
-              >
-                {copied ? "已复制" : "复制 Token"}
-              </Button>
-              <Button type="primary" onClick={closeCredential}>
-                关闭
-              </Button>
-            </Flex>
-          </div>
-        ) : null}
-      </Modal>
-
-      <Modal
-        open={
-          deleteTarget !== null &&
-          deleteTarget.scope.organizationId === scope.organizationId &&
-          deleteTarget.scope.projectId === scope.projectId &&
-          deleteTarget.scope.regionCode === scope.regionCode
-        }
-        title="移除上传身份"
-        okText="仅移除上传身份"
-        cancelText="取消"
-        okButtonProps={{ danger: true, disabled: !canManage }}
-        cancelButtonProps={{ disabled: deleteIdentity.isPending }}
-        confirmLoading={deleteIdentity.isPending}
-        closable={!deleteIdentity.isPending}
-        keyboard={!deleteIdentity.isPending}
-        maskClosable={!deleteIdentity.isPending}
-        onCancel={() => setDeleteTarget(null)}
-        onOk={() => {
-          if (!deleteTarget || !canManage || deleteIdentity.isPending) return;
-          deleteIdentity.mutate(
-            {
-              scope: deleteTarget.scope,
-              identityId: deleteTarget.identity.ingest_identity_id,
-            },
-            {
-              onSuccess: () => {
-                setDeleteTarget(null);
-                setSelectedIdentityId(null);
-                setIssuedCredential(null);
-                setCredentialMode(null);
-                issueCredential.reset();
-              },
-            },
-          );
-        }}
-      >
-        <p>
-          确定移除“
-          {deleteTarget?.identity.display_name ||
-            deleteTarget?.identity.robot_id}
-          ”的上传身份？
-        </p>
-        <Alert
-          type="warning"
-          showIcon
-          title="删除后旧凭据永久失效，机器人将无法继续使用该身份上传。"
-          description="这不会删除机器人实例。已上传的数据、采集任务和历史记录保留。要删除整台机器人，请使用详情右上角的“删除机器人”。"
-        />
-        {deleteIdentity.error ? (
-          <Alert
-            type="error"
-            showIcon
-            title="删除未完成"
-            description={errorMessage(deleteIdentity.error)}
-          />
-        ) : null}
-      </Modal>
-
-      <Modal
-        open={stateConfirmation}
-        title={
-          selectedIdentity?.state === "ENABLED"
-            ? "确认停用身份"
-            : "确认启用身份"
-        }
-        okText={selectedIdentity?.state === "ENABLED" ? "确认停用" : "确认启用"}
-        okButtonProps={{ danger: selectedIdentity?.state === "ENABLED" }}
-        confirmLoading={enableIdentity.isPending || disableIdentity.isPending}
-        onCancel={() => setStateConfirmation(false)}
-        onOk={() => {
-          if (!selectedIdentity) return;
-          const mutation =
-            selectedIdentity.state === "ENABLED"
-              ? disableIdentity
-              : enableIdentity;
-          mutation.mutate(
-            { scope, identityId: selectedIdentity.ingest_identity_id },
-            { onSuccess: () => setStateConfirmation(false) },
-          );
-        }}
-      >
-        <Alert
-          type={selectedIdentity?.state === "ENABLED" ? "warning" : "info"}
-          showIcon
-          icon={
-            selectedIdentity?.state === "ENABLED" ? (
-              <CircleOff size={18} />
-            ) : (
-              <ShieldCheck size={18} />
-            )
-          }
-          title={
-            selectedIdentity?.state === "ENABLED"
-              ? "停用后所有该机器人凭据立即拒绝新请求"
-              : "启用后仍需有效凭据和有效采集任务才能上传"
-          }
-        />
-      </Modal>
-
-      <Modal
-        open={deleteCredentialId !== null}
-        title="删除上传凭据"
-        okText="确认删除凭据"
-        cancelText="取消"
-        okButtonProps={{ danger: true, disabled: !canManage }}
-        confirmLoading={deleteCredential.isPending}
-        cancelButtonProps={{ disabled: deleteCredential.isPending }}
-        closable={!deleteCredential.isPending}
-        mask={{ closable: false }}
-        onCancel={() => setDeleteCredentialId(null)}
-        onOk={() => {
-          if (
-            !selectedIdentity ||
-            !deleteCredentialId ||
-            deleteCredential.isPending
-          )
-            return;
-          deleteCredential.mutate(
-            {
-              scope,
-              identityId: selectedIdentity.ingest_identity_id,
-              credentialId: deleteCredentialId,
-            },
-            { onSuccess: () => setDeleteCredentialId(null) },
-          );
-        }}
-      >
-        <p>删除这份已失效凭据并从列表移除。历史上传记录会保留。</p>
-        {deleteCredential.error && (
-          <Alert type="error" title={errorMessage(deleteCredential.error)} />
-        )}
-      </Modal>
-
-      <Modal
-        open={revokeCredentialId !== null}
-        title="撤销平台凭据"
-        okText="确认撤销"
-        okButtonProps={{ danger: true }}
-        confirmLoading={revokeCredential.isPending}
-        onCancel={() => setRevokeCredentialId(null)}
-        onOk={() => {
-          if (!selectedIdentity || !revokeCredentialId) return;
-          revokeCredential.mutate(
-            {
-              scope,
-              identityId: selectedIdentity.ingest_identity_id,
-              credentialId: revokeCredentialId,
-            },
-            { onSuccess: () => setRevokeCredentialId(null) },
-          );
-        }}
-      >
-        <Alert
-          type="warning"
-          showIcon
-          icon={<RotateCcw size={18} />}
-          title="撤销立即生效且不可恢复"
-          description="历史认证、上传与 Raw 归属事实不会被删除。"
-        />
-      </Modal>
+        stateConfirmation={stateConfirmation}
+        setStateConfirmation={setStateConfirmation}
+        enableIdentity={enableIdentity}
+        disableIdentity={disableIdentity}
+        deleteCredentialId={deleteCredentialId}
+        setDeleteCredentialId={setDeleteCredentialId}
+        deleteCredential={deleteCredential}
+        revokeCredentialId={revokeCredentialId}
+        setRevokeCredentialId={setRevokeCredentialId}
+        revokeCredential={revokeCredential}
+      />
     </section>
   );
 }

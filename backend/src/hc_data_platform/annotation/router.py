@@ -589,9 +589,21 @@ def list_annotation_tasks(
     service: ServiceDependency,
     auth: AuthDependency,
     status: StatusQuery = None,
+    assignee_id: Annotated[str | None, Query(min_length=1, max_length=256)] = None,
+    collection_task_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> tuple[AnnotationTask, ...]:
     _no_store(response)
-    return service.list_tasks(project_id=project_id, actor=auth, status=status)
+    return service.list_tasks(
+        project_id=project_id,
+        actor=auth,
+        status=status,
+        assignee_id=assignee_id,
+        collection_task_id=collection_task_id,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(

@@ -139,3 +139,42 @@ it("prepares one thousand and one selected Episodes in pages and publishes one o
     store.clearSensitiveState();
   }
 });
+
+it("streams a single-episode MCAP zip directly from /bundle without client re-zip", async () => {
+  const http = await import("../../shared/api/http-client");
+  const { useShellStore } = await import("../../shared/scope/shell-store");
+  const { packageDeliveryFixture } = await import("../../pages/p21-data-export/testing/package-delivery-fixture");
+  const { downloadEpisodeBundle } = await import("./package-deliveries");
+  const { data, scope } = packageDeliveryFixture();
+  const partId = "c".repeat(64);
+  const partZip = await fixture("single");
+  const file = { write: vi.fn(), close: vi.fn(), abort: vi.fn() };
+  const picker = vi.fn(async () => testDownloadFolder(file).directory);
+  const session = useShellStore.getState();
+  session.setSession({ actorId: "reader", displayName: "Reader", roleIds: [] }, "mcap-single-test");
+  session.setScope(scope);
+  session.setSessionScopes([{ ...scope, regionCodes: [scope.regionCode], projectWide: false, capabilities: [] }], 1);
+  vi.stubGlobal("window", { showDirectoryPicker: picker });
+  const filter = { stage: "qc_passed" as const, all_batches: true };
+  const mock = vi.spyOn(http, "request").mockImplementation(async options => {
+    if (options.path.endsWith("/bundle-parts")) {
+      await new Response(JSON.stringify({ index: 0, part_id: partId, reused: true }) + "\n").body!.pipeTo(options.downloadTo!);
+      return undefined as never;
+    }
+    expect(options.path).toMatch(/\/bundle$/);
+    expect(options.body).toMatchObject({ part_ids: [partId], export_filter: filter });
+    await partZip.stream().pipeTo(options.downloadTo!);
+    return undefined as never;
+  });
+  try {
+    await expect(downloadEpisodeBundle(scope, [data], "mcap", filter, new AbortController().signal, vi.fn()))
+      .resolves.toMatchObject({ kind: "saved", filename: expect.stringMatching(/^mcap_.*\.zip$/u) });
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(file.close).toHaveBeenCalledOnce();
+    expect(file.abort).not.toHaveBeenCalled();
+  } finally {
+    mock.mockRestore();
+    session.clearSensitiveState();
+    vi.unstubAllGlobals();
+  }
+});

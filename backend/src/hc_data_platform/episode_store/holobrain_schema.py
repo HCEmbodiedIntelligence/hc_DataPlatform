@@ -12,14 +12,32 @@ from hc_data_platform.continuous_recordings.joint_normalization import HOLOBRAIN
 # Historical archives append the three waist axes after both arm/hand groups.
 JOINT_LAYOUTS = {"16dof": HOLOBRAIN_JOINTS[:16], "19dof": HOLOBRAIN_JOINTS}
 CONTRACT = json.loads(Path(__file__).with_name("holobrain_contract.json").read_text())
-FEATURES = CONTRACT["features"]
+METADATA_FEATURES = {k: v for k, v in CONTRACT["features"].items() if v.get("_type") == "Value"}
+
+
+def camera_columns(active_cameras=("head",)):
+    return [col for cam in active_cameras for col in (cam, f"{cam}_depth")]
+
+
+def features_for(active_cameras=("head",)):
+    features = {
+        "joints": {"_type": "BatchJointsStateFeature"},
+        "actions": {"_type": "BatchJointsStateFeature"},
+    }
+    for col in camera_columns(active_cameras):
+        features[col] = {"_type": "BatchCameraDataEncodedFeature"}
+    features.update(METADATA_FEATURES)
+    return features
+
+
+FEATURES = features_for(("head",))
 
 
 def profile_name(config_name):
-    return f"hc_tj_{config_name}_robo_orchard_0.1.0/v1"
+    return f"hc_tj_{config_name}_robo_orchard_0.1.0/v2"
 
 
-def schema():
+def schema(active_cameras=("head",)):
     tensor = pa.struct([("data", pa.list_(pa.float32())), ("shape", pa.list_(pa.int32()))])
     times = pa.list_(pa.int64())
     joint = pa.struct([(f, tensor) for f in ("position", "velocity", "effort")] +
@@ -33,9 +51,14 @@ def schema():
         ("pose", pose), ("sensor_data", pa.list_(pa.binary())), ("format", pa.string()),
         ("timestamps", times),
     ])
-    return pa.schema([("joints", joint), ("actions", joint), ("head", camera), ("head_depth", camera)] +
-                     [(key, pa.int64()) for key in list(FEATURES)[4:]],
-                     metadata={b"huggingface": json.dumps({"info": {"features": FEATURES}}).encode()})
+    cam_cols = camera_columns(active_cameras)
+    features = features_for(active_cameras)
+    return pa.schema(
+        [("joints", joint), ("actions", joint)]
+        + [(col, camera) for col in cam_cols]
+        + [(key, pa.int64()) for key in METADATA_FEATURES],
+        metadata={b"huggingface": json.dumps({"info": {"features": features}}).encode()},
+    )
 
 
 def tensor(values, shape):

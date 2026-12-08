@@ -1472,6 +1472,43 @@ paths:
   /api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings:
     get:
       operationId: listContinuousRecordings
+      parameters:
+      - in: query
+        name: status
+        required: false
+        schema:
+          $ref: '#/components/schemas/RecordingStatus'
+      - in: query
+        name: collection_task_id
+        required: false
+        schema:
+          maxLength: 128
+          minLength: 1
+          title: Collection Task Id
+          type: string
+      - in: query
+        name: q
+        required: false
+        schema:
+          maxLength: 256
+          title: Search Query
+          type: string
+      - in: query
+        name: limit
+        required: false
+        schema:
+          maximum: 500
+          minimum: 1
+          title: Limit
+          type: integer
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
       responses:
         '200':
           content:

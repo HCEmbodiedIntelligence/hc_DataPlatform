@@ -10,6 +10,8 @@ from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 from .captures import CaptureProgressPage
 from .deletion import TaskDeletionResult
 from .models import (
+    BatchCollectionTaskProgressRequest,
+    BatchCollectionTaskProgressResponse,
     CollectionTask,
     CollectionTaskPackageList,
     CollectionTaskPage,
@@ -97,8 +99,16 @@ def delete_collection_task(
     idempotency_key: IdempotencyKey,
 ) -> TaskDeletionResult:
     authorize_scope(
-        auth, project_id, auth.resource_action("collection_task.delete", (collection_task_id,), project_id, organization_id),
-        organization_id=organization_id, region_code=region_code
+        auth,
+        project_id,
+        auth.resource_action(
+            "collection_task.delete",
+            (collection_task_id,),
+            project_id,
+            organization_id,
+        ),
+        organization_id=organization_id,
+        region_code=region_code,
     )
     if service.deletion is None:
         from hc_data_platform.core.errors import problem
@@ -169,6 +179,8 @@ def list_collection_tasks(
     auth: VerifiedAuth,
     organization_id: OrganizationId,
     status: Annotated[CollectionTaskStatus | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    notes: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: Annotated[str | None, Query(min_length=1, max_length=16_384)] = None,
 ) -> CollectionTaskPage:
@@ -178,6 +190,8 @@ def list_collection_tasks(
         organization_id=organization_id,
         project_id=project_id,
         status=status,
+        q=q,
+        notes=notes,
         limit=limit,
         cursor=cursor,
     )
@@ -340,6 +354,36 @@ def get_collection_task_progress(
     return service.progress(organization_id, project_id, collection_task_id, region_code)
 
 
+@router.post(
+    "/projects/{project_id}/regions/{region_code}/collection-tasks:batch-progress",
+    response_model=BatchCollectionTaskProgressResponse,
+    operation_id="batchGetCollectionTaskProgress",
+)
+def batch_get_collection_task_progress(
+    project_id: Identifier,
+    region_code: Identifier,
+    command: BatchCollectionTaskProgressRequest,
+    response: Response,
+    service: Service,
+    auth: VerifiedAuth,
+    organization_id: OrganizationId,
+) -> BatchCollectionTaskProgressResponse:
+    authorize_scope(
+        auth,
+        project_id,
+        "collection_task.read",
+        region_code,
+        organization_id=organization_id,
+    )
+    _no_store(response)
+    return service.batch_progress(
+        organization_id,
+        project_id,
+        command.collection_task_ids,
+        region_code,
+    )
+
+
 @router.get(
     "/projects/{project_id}/collection-tasks/{collection_task_id}/packages",
     response_model=CollectionTaskPackageList,
@@ -384,7 +428,13 @@ def list_capture_progress(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> CaptureProgressPage:
-    authorize_scope(auth, project_id, "collection_task.read", region_code, organization_id=organization_id)
+    authorize_scope(
+        auth,
+        project_id,
+        "collection_task.read",
+        region_code,
+        organization_id=organization_id,
+    )
     _no_store(response)
     return service.captures(
         organization_id,

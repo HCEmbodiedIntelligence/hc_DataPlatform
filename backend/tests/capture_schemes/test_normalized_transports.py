@@ -68,7 +68,7 @@ def test_hc_metadata_requires_observed_topics_and_compatible_policy(tmp_path):
     path = tmp_path / "hc/source.json"
     write_json(path, source)
     assert normalized_lerobot_evidence(tmp_path, 0, info, output)["metadata_message_counts"] == {
-        "head.calibration": 3, "head.extrinsics": 3,
+        "head.camera_info": 3, "head.extrinsics": 3,
     }
     source["mcap"]["selected_mcap"]["message_counts"].clear()
     write_json(path, source)
@@ -172,3 +172,27 @@ def test_normalized_bundle_rejects_explicit_motion_source(tmp_path):
         writer.finish()
     with pytest.raises(ValueError, match="MCAP_MOTION_SOURCE_CONFLICT"):
         restore(tmp_path, tmp_path / "restored.mcap", normalized=True)
+
+
+def test_hc_metadata_optional_wrist_allowed_when_camera_absent_and_required_when_present(tmp_path):
+    cfg, output = configuration(clock_evidence="fixture", wrist_cameras=True)
+    info = {"total_episodes": 1, "hc.capture_contract": output.model_dump(mode="json")}
+    source = receipt(cfg)
+    # Only head camera and head metadata present; optional wrist cameras & wrist metadata absent.
+    source["mcap"]["selected_mcap"]["message_counts"] = {
+        "/observation/cameras/head/color/compressed": 3,
+        "/observation/cameras/head/camera_info": 3,
+        "/observation/cameras/head/extrinsics": 3,
+    }
+    path = tmp_path / "hc/source.json"
+    write_json(path, source)
+    counts = normalized_lerobot_evidence(tmp_path, 0, info, output)["metadata_message_counts"]
+    assert counts["head.camera_info"] == 3
+    assert counts["left_wrist.camera_info"] == 0
+    assert counts["right_wrist.extrinsics"] == 0
+
+    # If left_wrist camera WAS collected, its camera_info/extrinsics metadata is required.
+    source["mcap"]["selected_mcap"]["message_counts"]["/observation/cameras/left_wrist/color/compressed"] = 3
+    write_json(path, source)
+    with pytest.raises(ProblemException, match="CAPTURE_STRUCTURE_MISMATCH"):
+        normalized_lerobot_evidence(tmp_path, 0, info, output)

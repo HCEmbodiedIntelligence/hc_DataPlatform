@@ -424,7 +424,7 @@ function RuntimeAnnotationTaskPage({
     initializedBaseline.current = baseline;
     setTags(tagsForBundle(bundle, mode));
     setEpisodeOutcome(outcomeForBundle(bundle, mode));
-    setDirty(mode === "annotation" && !!bundle.draft && !["success", "fail"].includes(bundle.draft.episode_outcome));
+    setDirty(false);
     setRecoveryDraft(
       recoveryIdentity ? loadAnnotationDraftRecovery(recoveryIdentity) : null,
     );

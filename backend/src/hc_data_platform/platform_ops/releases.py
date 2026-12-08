@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Protocol
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 from hc_data_platform.platform_control.release_feed import (
     ReleaseFeedError,
     ReleaseFeedVerifier,
@@ -536,10 +536,9 @@ class PostgresReleaseRepository:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> Any:
-            import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(normalized, row_factory=dict_row)
+            return pooled_psycopg_connect(normalized, row_factory=dict_row)
 
         return cls(connect)
 

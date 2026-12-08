@@ -498,46 +498,6 @@
   font-size: 12px;
 }
 
-.objectStoreForm {
-  display: grid;
-  gap: 14px;
-}
-
-.objectStoreStatus {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  color: var(--ops-muted);
-  font-size: 12px;
-}
-
-.objectStoreFields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid #e2e7f0;
-  border-radius: 11px;
-  background: #f7f8fb;
-}
-
-.objectStoreFields label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.objectStoreFields label > span:first-child {
-  color: #606b80;
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.objectStoreForm > :global(.ant-btn) {
-  justify-self: start;
-}
-
 .backupItem {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -775,7 +735,6 @@
   .logFilters,
   .projectFields,
   .projectDirectory li,
-  .objectStoreFields,
   .releaseHistoryItem,
   .approvalRow {
     grid-template-columns: 1fr;

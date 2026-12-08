@@ -65,26 +65,6 @@ export const logicalSnapshotWire = z.object({
     streams: z.array(streamWire),
   }),
 }) satisfies z.ZodType<LogicalSnapshot>;
-const sampleWire = z.object({
-  sample_id: id,
-  sample_index: index,
-  timestamp_ns: ns.nullish(),
-  value: z.unknown(),
-  valid: z.boolean(),
-  repeated: z.boolean(),
-  source_timestamps_ns: z.array(ns),
-  time_error_ns: z
-    .string()
-    .regex(/^-?[0-9]+$/u)
-    .nullish(),
-}) satisfies z.ZodType<LogicalSample>;
-const batchWire = z.object({
-  snapshot_id: snapshotId,
-  stream_id: id,
-  start: index,
-  end: index,
-  samples: z.array(sampleWire),
-}) satisfies z.ZodType<Schemas["LogicalSampleBatch"]>;
 const mediaWire = z.object({
   snapshot_id: snapshotId,
   stream_id: id,
@@ -182,27 +162,64 @@ export async function fetchLogicalSamples(
       end,
     },
   });
-  const batch = parseWire(batchWire, raw, { endpoint: path });
+  if (raw == null || typeof raw !== "object") {
+    parseWire(z.object({ samples: z.array(z.unknown()) }), raw, {
+      endpoint: path,
+    });
+  }
+  const candidate = raw as {
+    snapshot_id?: unknown;
+    stream_id?: unknown;
+    start?: unknown;
+    end?: unknown;
+    samples?: unknown;
+  };
   if (
-    batch.snapshot_id !== view.snapshot_id ||
-    batch.stream_id !== stream.stream_id ||
-    batch.start !== start ||
-    batch.end !== end ||
-    batch.samples.length !== end - start ||
-    new Set(batch.samples.map((s) => s.sample_id)).size !==
-      batch.samples.length ||
-    batch.samples.some(
-      (s, i) =>
-        s.sample_index !== start + i ||
-        (stream.temporal
-          ? s.timestamp_ns == null ||
-            BigInt(s.timestamp_ns) < BigInt(stream.start_ns!) ||
-            BigInt(s.timestamp_ns) >= BigInt(stream.end_ns!)
-          : s.timestamp_ns != null),
-    )
-  )
+    candidate.snapshot_id !== view.snapshot_id ||
+    candidate.stream_id !== stream.stream_id ||
+    candidate.start !== start ||
+    candidate.end !== end ||
+    !Array.isArray(candidate.samples) ||
+    candidate.samples.length !== end - start
+  ) {
     mismatch("样本响应未完整覆盖所选快照和窗口。");
-  return batch.samples;
+  }
+  const samples = candidate.samples as LogicalSample[];
+  const seenIds = new Set<string>();
+  const streamStartNs = stream.temporal ? BigInt(stream.start_ns!) : null;
+  const streamEndNs = stream.temporal ? BigInt(stream.end_ns!) : null;
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i];
+    if (
+      !s ||
+      typeof s !== "object" ||
+      typeof s.sample_id !== "string" ||
+      !s.sample_id ||
+      seenIds.has(s.sample_id) ||
+      s.sample_index !== start + i ||
+      typeof s.valid !== "boolean" ||
+      typeof s.repeated !== "boolean" ||
+      !Array.isArray(s.source_timestamps_ns)
+    ) {
+      mismatch("样本响应未完整覆盖所选快照和窗口。");
+    }
+    seenIds.add(s.sample_id);
+    if (stream.temporal) {
+      if (
+        typeof s.timestamp_ns !== "string" ||
+        !/^(0|[1-9][0-9]*)$/u.test(s.timestamp_ns)
+      ) {
+        mismatch("样本响应未完整覆盖所选快照和窗口。");
+      }
+      const ts = BigInt(s.timestamp_ns);
+      if (ts < streamStartNs! || ts >= streamEndNs!) {
+        mismatch("样本响应未完整覆盖所选快照和窗口。");
+      }
+    } else if (s.timestamp_ns != null) {
+      mismatch("样本响应未完整覆盖所选快照和窗口。");
+    }
+  }
+  return samples;
 }
 export async function authorizeLogicalMedia(
   selection: LogicalSelection,

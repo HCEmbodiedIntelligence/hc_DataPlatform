@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+import inspect
+from typing import Any, Protocol
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Query, Response
 from fastapi.responses import JSONResponse
 
 from hc_data_platform.core.errors import problem
 from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
-from .models import ProblemLocation, ActionGapSegment, AutoQualityProblemListV1, AutoQualityProblemV1, QcReportV1, QualityProfileV1
+from .models import (
+    ActionGapSegment,
+    AutoQualityProblemListV1,
+    AutoQualityProblemV1,
+    ProblemLocation,
+    QcReportV1,
+    QualityProfileV1,
+)
 
 
 class QualityRepository(Protocol):
@@ -31,7 +39,13 @@ class QualityRepository(Protocol):
                     report_sha256: str) -> list[ActionGapSegment] | None: ...
 
     def list_problem_reports(
-        self, *, project_id: str, region_code: str, include_discarded: bool = False
+        self,
+        *,
+        project_id: str,
+        region_code: str,
+        include_discarded: bool = False,
+        include_progress: bool = False,
+        collection_task_id: str | None = None,
     ) -> tuple[AutoQualityProblemV1, ...]: ...
 
 
@@ -133,6 +147,24 @@ def get_rollout_quality(
     return report
 
 
+def _matches_quality_query(item: AutoQualityProblemV1, needle: str) -> bool:
+    fields = (
+        item.id,
+        item.rollout_id,
+        item.recording_id,
+        item.recording_episode_id,
+        item.data_package_id,
+        item.source_file_name,
+        item.collection_task_id,
+        item.session_id,
+        item.source_import_id,
+        item.message,
+        *item.finding_codes,
+        *item.topics,
+    )
+    return any(needle in value.lower() for value in fields if value)
+
+
 @router.get(
     "/projects/{project_id}/regions/{region_code}/quality-problems",
     response_model=AutoQualityProblemListV1,
@@ -145,23 +177,50 @@ def list_auto_quality_problems(
     auth: VerifiedAuth,
     include_discarded: bool = False,
     include_progress: bool = False,
+    q: str | None = Query(default=None, max_length=256),
+    collection_task_id: str | None = Query(default=None, min_length=1, max_length=128),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> AutoQualityProblemListV1 | Response:
     """Expose latest RISK/REJECT reports as read-only unified issue-center rows."""
 
     _no_store(response)
     authorize_scope(auth, project_id, "upload.read", region_code)
-    items = _required_repository().list_problem_reports(
-        **({"include_discarded": True} if include_discarded else {}),
+    repository = _required_repository()
+    repo_kwargs: dict[str, Any] = {}
+    params = inspect.signature(repository.list_problem_reports).parameters
+    if include_discarded:
+        repo_kwargs["include_discarded"] = True
+    if include_progress and "include_progress" in params:
+        repo_kwargs["include_progress"] = True
+    if collection_task_id is not None and "collection_task_id" in params:
+        repo_kwargs["collection_task_id"] = collection_task_id
+    items = repository.list_problem_reports(
+        **repo_kwargs,
         project_id=project_id,
         region_code=region_code,
     )
+    if not include_progress:
+        items = tuple(item for item in items if item.progress in {"OPEN", "DISCARDED"})
+    if collection_task_id is not None:
+        items = tuple(item for item in items if item.collection_task_id == collection_task_id)
+    normalized_q = q.strip().lower() if q else ""
+    if normalized_q:
+        items = tuple(item for item in items if _matches_quality_query(item, normalized_q))
+    total = len(items)
+    if offset > 0 or limit is not None:
+        end = None if limit is None else offset + limit
+        paged = items[offset:end]
+    else:
+        paged = items
+    body = AutoQualityProblemListV1(items=paged, total=total)
     if include_progress:
-        return AutoQualityProblemListV1(items=items, total=len(items))
+        return body
     # Older clients use a strict v1 schema and only understand open and discarded rows.
-    legacy = tuple(item for item in items if item.progress in {"OPEN", "DISCARDED"})
-    body = AutoQualityProblemListV1(items=legacy, total=len(legacy))
-    return JSONResponse(body.model_dump(mode="json", exclude={"items": {"__all__": {"progress"}}}),
-                        headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        body.model_dump(mode="json", exclude={"items": {"__all__": {"progress"}}}),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get(
@@ -172,7 +231,9 @@ def get_action_gaps(project_id: str, region_code: str, recording_id: str, report
                     response: Response, auth: VerifiedAuth):
     _no_store(response)
     authorize_scope(auth, project_id, "upload.read", region_code)
-    result = _required_repository().action_gaps(project_id, region_code, recording_id, report_sha256)
+    result = _required_repository().action_gaps(
+        project_id, region_code, recording_id, report_sha256
+    )
     if result is None:
         raise problem(status=404, code="ACTION_GAPS_NOT_FOUND", title="未找到这份报告的问题片段",
                       detail="请刷新问题数据后重试。")

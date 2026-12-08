@@ -201,3 +201,72 @@ def test_cache_service_uid_is_checked_before_creating_files(tmp_path, monkeypatc
     cache = LocalCacheBucket(root, "test")
     cache.put_object(KEY, b"data")
     assert cache.head_object(KEY).content_length == 4
+
+
+
+def test_cleanup_cache_for_remote_only_and_sweep_orphans(tmp_path, monkeypatch):
+    import os
+
+    from hc_data_platform.storage.local_cache import cleanup_cache_for, local_cache_for
+
+    remote = tmp_path / "oss"
+    monkeypatch.setenv("HC_CACHE_OSS_OVERFLOW_ROOT", str(remote))
+    monkeypatch.setenv("HC_CACHE_LOCAL_RESERVE_BYTES", str(2**60))
+    now = [1800000000.0]
+    cache = LocalCacheBucket(tmp_path / "cache", "key", clock=lambda: now[0])
+    monkeypatch.setattr(cache.overflow, "check_mount", lambda: None)
+
+    storage = OssObjectStorage(
+        CacheRoutingBucket(
+            SimpleNamespace(bucket_name="b", key_prefix=""),
+            cache,
+            remote_only=True,
+        )
+    )
+    assert local_cache_for(storage) is None
+    assert cleanup_cache_for(storage) is cache
+
+    # Linked overflow payload must be kept
+    cache.put_object(KEY, b"linked-payload")
+    linked_target = (cache.directory(KEY) / "payload").resolve()
+
+    # Unlinked old orphan overflow payload must be removed
+    orphan_dir = remote / "ab"
+    orphan_dir.mkdir(parents=True, exist_ok=True)
+    orphan_file = orphan_dir / ("a" * 32)
+    orphan_file.write_bytes(b"orphan-bytes")
+    old_ts = now[0] - 7200
+    os.utime(orphan_file, (old_ts, old_ts))
+
+    # Recovery index & recent orphan must be preserved
+    idx_dir = remote / ".recovery-index-v1"
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    idx_file = idx_dir / "index.jsonl.gz"
+    idx_file.write_bytes(b"idx")
+    os.utime(idx_file, (old_ts, old_ts))
+
+    recent_file = remote / "cd" / ("b" * 32)
+    recent_file.parent.mkdir(parents=True, exist_ok=True)
+    recent_file.write_bytes(b"fresh")
+    os.utime(recent_file, (now[0], now[0]))
+
+    # Old .uploads and .work dirs must be cleaned
+    stale_upload = cache.root / ".uploads" / ("f" * 32)
+    stale_upload.mkdir(parents=True, exist_ok=True)
+    (stale_upload / "owner.json").write_text("{}")
+    os.utime(stale_upload / "owner.json", (old_ts, old_ts))
+    stale_work = cache.root / ".work" / "stale-dir"
+    stale_work.mkdir(parents=True, exist_ok=True)
+    os.utime(stale_work, (old_ts, old_ts))
+
+    stats = cache.sweep_orphans(grace_seconds=3600.0)
+    assert stats["orphan_overflow_files"] == 1
+    assert stats["orphan_overflow_bytes"] == len(b"orphan-bytes")
+    assert stats["orphan_uploads"] == 1
+    assert stats["orphan_work_dirs"] == 1
+    assert not orphan_file.exists()
+    assert not stale_upload.exists()
+    assert not stale_work.exists()
+    assert linked_target.exists()
+    assert idx_file.exists()
+    assert recent_file.exists()

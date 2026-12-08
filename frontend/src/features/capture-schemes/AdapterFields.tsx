@@ -408,6 +408,25 @@ function InputSourceFields({
                 }
               />
             </Form.Item>
+            {doc.output.metadata_features.map((field) => (
+              <Form.Item key={field} label={`元数据话题 · ${field}`}>
+                <Input
+                  aria-label={`${field} 元数据话题`}
+                  value={adapter.configuration.metadata_sources?.[field] ?? ""}
+                  onChange={(e) =>
+                    changeMcap(
+                      {
+                        metadata_sources: {
+                          ...adapter.configuration.metadata_sources,
+                          [field]: e.target.value,
+                        },
+                      },
+                      adapter.source_format,
+                    )
+                  }
+                />
+              </Form.Item>
+            ))}
             {adapter.configuration.cameras.some((c) => c.kind === "depth") && (
               <>
                 <Form.Item label="深度单位换算（米/原始单位）">

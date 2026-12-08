@@ -6,17 +6,10 @@ import {
   releaseScopedResources,
 } from "../../shared/api/transport-lifecycle";
 import { useJobCenterStore } from "../../shared/jobs/job-center-store";
+import type { ScopeSwitchHooks } from "../../shared/scope/scope-context";
 import { getShellState, useShellStore } from "../../shared/scope/shell-store";
 
-export interface ScopeSwitchHooks {
-  clearPageState?: () => void | Promise<void>;
-  reloadNavigation?: (
-    scope: Scope,
-    signal: AbortSignal,
-  ) => void | Promise<void>;
-  resolveLegalPath?: (snapshot: AuthorizationSnapshot) => string | null;
-  navigate?: (path: string) => void;
-}
+export type { ScopeSwitchHooks };
 
 export async function executeScopeSwitch(
   queryClient: QueryClient,

@@ -602,3 +602,185 @@ def test_missing_durable_workflow_outcome_is_unknown_not_lance_success_or_failur
     assert response.selected is not None
     assert response.selected.main_state_counts == {TaskPackageMainState.UNKNOWN: 1}
     assert response.selected.standardization.unavailable == 1
+
+
+def test_recording_queries_push_collection_task_id_filter_when_selected() -> None:
+    from hc_data_platform.dashboard.recording_projection import (
+        read_recording_findings,
+        read_recording_workflows,
+    )
+
+    executed: list[tuple[str, tuple[object, ...]]] = []
+
+    class _Cursor:
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            executed.append((query, params))
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return []
+
+    cursor = _Cursor()
+    assert read_recording_workflows(cursor, "org-a", "project-a", "cn-east", task_id="task-9") == {}
+    assert read_recording_findings(cursor, "org-a", "project-a", "cn-east", task_id="task-9") == {}
+    assert len(executed) == 2
+
+    wf_sql, wf_params = executed[0]
+    assert "r.collection_task_id=%s" in wf_sql
+    assert wf_params == ("org-a", "project-a", "cn-east", "task-9", "task-9")
+
+    rf_sql, rf_params = executed[1]
+    assert rf_sql.count("r.collection_task_id=%s") == 2
+    assert "JOIN ingest.continuous_recordings r" in rf_sql
+    assert rf_params == ("org-a", "project-a", "cn-east", "task-9", "task-9") * 2
+
+
+def test_postgres_task_status_projection_reuses_connection_caches_ttl_and_audits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.dashboard import postgres as dashboard_pg
+    from hc_data_platform.dashboard.repository import DashboardScope
+
+    connect_calls = 0
+    executed_queries: list[str] = []
+    audit_inserts: list[str] = []
+    now_mono = [100.0]
+
+    class _Cursor:
+        description: list[tuple[str]] | None = None
+
+        def __init__(self) -> None:
+            self._rows: list[tuple[object, ...]] = []
+
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> None:
+            executed_queries.append(query)
+            if "INSERT INTO core.audit_events" in query:
+                audit_inserts.append(str(params[7]))
+                self.description = None
+                self._rows = []
+            elif "set_config" in query:
+                self.description = [("set_config",)]
+                self._rows = [("1500",)]
+            elif "FROM collection_tasks.collection_tasks" in query:
+                self.description = [
+                    ("task_id",),
+                    ("task_code",),
+                    ("name",),
+                    ("lifecycle",),
+                    ("target_package_count",),
+                    ("target_duration_seconds",),
+                    ("registered_count",),
+                    ("received_count",),
+                    ("device_captured_count",),
+                    ("device_saved_count",),
+                    ("confirmed_duration_seconds",),
+                ]
+                self._rows = [("task-a", "00000001", "Task A", "ACTIVE", 1, None, 1, 1, 0, 0, 0.0)]
+            else:
+                self.description = []
+                self._rows = []
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self._rows
+
+        def close(self) -> None:
+            return None
+
+    class _Conn:
+        def cursor(self) -> _Cursor:
+            return _Cursor()
+
+        def commit(self) -> None:
+            return None
+
+        def rollback(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    def factory() -> _Conn:
+        nonlocal connect_calls
+        connect_calls += 1
+        return _Conn()
+
+    monkeypatch.setattr(
+        "hc_data_platform.collection_tasks.captures.read_captures",
+        lambda *_args, **_kwargs: (),
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_preparation_problems",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_findings",
+        lambda *_args, **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.dashboard.recording_projection.read_recording_workflows",
+        lambda *_args, **_kwargs: {},
+    )
+
+    repo = dashboard_pg.PostgresDashboardRepository(
+        factory,
+        task_status_cache_ttl_seconds=10.0,
+        monotonic_clock=lambda: now_mono[0],
+    )
+    service = DashboardService(repo, clock=lambda: NOW)
+    actor_a = auth()
+    actor_b = AuthContext(
+        subject_id="operator-b",
+        project_ids=frozenset({"project-a"}),
+        region_codes=frozenset({"cn-east"}),
+        scope_pairs=frozenset({("project-a", "cn-east")}),
+        scoped_capabilities=frozenset({("project-a", CAPABILITY_DASHBOARD_READ)}),
+    )
+
+    token = bind_request_context(
+        RequestContext(
+            organization_id="org-a",
+            project_id="project-a",
+            region_code="cn-east",
+            subject_id="operator-a",
+        )
+    )
+    try:
+        # 1st call: cache miss -> opens 1 read connection + 1 audit connection
+        service.task_status(auth=actor_a, project_id="project-a", region_code="cn-east")
+        assert connect_calls == 2
+        assert len(audit_inserts) == 1
+
+        # 2nd call within TTL: cache hit (0 read connections) + still writes audit (total +1)
+        now_mono[0] = 105.0
+        service.task_status(auth=actor_a, project_id="project-a", region_code="cn-east")
+        assert connect_calls == 3
+        assert len(audit_inserts) == 2
+
+        # Different task_id bypasses cache key
+        repo.task_status_projection(
+            auth=actor_a,
+            scope=DashboardScope("operator-a", "project-a", "cn-east"),
+            task_id="task-a",
+        )
+        assert connect_calls == 4
+
+        # After TTL expiry: cache miss
+        now_mono[0] = 111.0
+        repo.task_status_projection(
+            auth=actor_a,
+            scope=DashboardScope("operator-a", "project-a", "cn-east"),
+        )
+        assert connect_calls == 5
+
+        # Different principal bypasses cache key
+        repo.task_status_projection(
+            auth=actor_b,
+            scope=DashboardScope("operator-b", "project-a", "cn-east"),
+        )
+        assert connect_calls == 6
+    finally:
+        reset_request_context(token)

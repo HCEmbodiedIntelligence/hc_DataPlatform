@@ -77,6 +77,11 @@ class TaskInventoryLabels:
         if org and project and region:
             self._extra("persistent-exports", f"exports/{org}/{project}/{region}/",
                         FileOwner(category="EXPORT", record_name="持久化 OSS 导出", status="已导出"))
+            self._extra(
+                "episode-delivery-parts",
+                f"episode-deliveries/{digest((org, project, region))}/parts/",
+                FileOwner(category="EXPORT", record_name="导出分片缓存", status="导出分片缓存"),
+            )
         for task_id in self.tasks:
             self._extra(
                 f"task-upload:{task_id}",
@@ -192,6 +197,35 @@ class TaskInventoryLabels:
                 f"episode-previews/{digest(key)}/{version['data_version_id']}/",
                 FileOwner(task_ids, "PROCESSING", name, owner.robot_name, "预览文件"),
             )
+        for version in self.rows.get("retired_versions", ()):
+            source = version["input_document"]
+            identity = source["identity"]
+            task_ids = self.task_ids({**identity, "task_id": source.get("task_id")})
+            name = f"已丢弃成片 · 版本 {version['version']}"
+            robot_name = self.robots.get(source.get("robot_id"), "未登记机器人")
+            owner = FileOwner(task_ids, "EPISODE", name, robot_name, "已丢弃待回收")
+            self.owners[f"retired-episode:{version['data_version_id']}"] = owner
+            if version.get("package_prefix"):
+                self._extra(
+                    f"retired-episode-package:{version['data_version_id']}",
+                    version["package_prefix"],
+                    owner,
+                )
+            key = tuple(
+                identity[k]
+                for k in (
+                    "organization_id",
+                    "project_id",
+                    "region_code",
+                    "dataset_id",
+                    "episode_id",
+                )
+            )
+            self._extra(
+                f"retired-episode-preview-cache:{version['data_version_id']}",
+                f"episode-previews/{digest(key)}/{version['data_version_id']}/",
+                FileOwner(task_ids, "PROCESSING", name, robot_name, "已丢弃待回收"),
+            )
         for preview in self.rows["previews"]:
             owner = versions.get(preview["data_version_id"], FileOwner())
             identity = (
@@ -285,6 +319,11 @@ def load_task_inventory(connection_factory, project_id: str) -> TaskInventoryLab
         "SELECT FROM episode_store.qc_retired_versions r WHERE "
         "(r.organization_id,r.project_id,r.region_code,r.data_version_id)="
         "(t.organization_id,t.project_id,t.region_code,t.data_version_id)) ORDER BY dataset_id,episode_id,version",
+        "retired_versions": "SELECT v.data_version_id, v.version, v.input_document, "
+        "rtrim(v.receipt_document->'data'->>'package_prefix', '/') || '/' AS package_prefix "
+        "FROM episode_store.versions v JOIN episode_store.qc_retired_versions r "
+        "USING (organization_id, project_id, region_code, data_version_id) "
+        "WHERE v.project_id=%s AND v.status='COMMITTED' ORDER BY v.dataset_id, v.episode_id, v.version",
         "bindings": "SELECT current_data_version_id FROM episode_store.bindings t WHERE project_id=%s",
         "previews": "SELECT data_version_id, feature, profile_id FROM episode_store.media_previews t "
         "WHERE project_id=%s AND status='READY'",

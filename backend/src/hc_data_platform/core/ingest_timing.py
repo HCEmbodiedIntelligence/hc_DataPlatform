@@ -70,3 +70,21 @@ def episode_stage(stage, identity):
 
 def dataset_episode_id(rollout_id):
     return "episode_" + sha256(rollout_id.encode()).hexdigest()[:32]
+
+
+def configure_ingest_timing_hooks(*, enabled: bool | None = None) -> None:
+    """Wire ingest timing spans into neutral format/storage modules without reverse imports."""
+    active = _ENABLED if enabled is None else enabled
+    if not active and enabled is None:
+        return
+
+    from hc_data_platform.data_formats.video import configure_timing_hook
+    from hc_data_platform.object_storage.immutable import configure_timing_span
+
+    hook = span if active else None
+    configure_timing_hook(hook)
+    configure_timing_span(hook)
+
+
+if _ENABLED:
+    configure_ingest_timing_hooks()

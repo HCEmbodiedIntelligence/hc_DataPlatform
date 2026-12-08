@@ -132,3 +132,12 @@ def test_postgres_returns_task_numbers_description_source_and_excludes_other_sco
             refs[:1],
         )
         assert region_result == ()
+
+
+def test_annotation_task_label_prefers_source_name_and_keeps_task_prefix():
+    from hc_data_platform.continuous_recordings.presentation import decoded_source_name
+    from hc_data_platform.dataset_registry.display_labels import annotation_task_label
+
+    source = decoded_source_name("capture_bundle/teleop_20261203_151207/raw.mcap")
+    assert annotation_task_label(956, "00000031", source) == "任务 31 · teleop_20261203_151207/raw.mcap"
+    assert annotation_task_label(956, "00000031") == "任务 31 · Episode 957"

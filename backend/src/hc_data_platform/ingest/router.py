@@ -285,7 +285,6 @@ async def create_upload_session(
 def list_upload_sessions(
     project_id: str,
     region_code: str,
-    request: Request,
     response: Response,
     auth: Auth,
     status: UploadStatus | None = None,
@@ -293,20 +292,7 @@ def list_upload_sessions(
     cursor: str | None = Query(default=None, min_length=16, max_length=16_384),
     limit: int = Query(default=50, ge=1, le=100),
 ) -> UploadSessionListV1:
-    unknown_query_fields = set(request.query_params) - {
-        "status",
-        "data_package_id",
-        "cursor",
-        "limit",
-    }
-    if unknown_query_fields:
-        raise problem(
-            status=422,
-            code="REQUEST_VALIDATION_FAILED",
-            title="Request validation failed",
-            detail="The upload-session query contains unsupported fields.",
-            details={"fields": sorted(unknown_query_fields)},
-        )
+
     _no_store(response)
     _authorize(auth, project_id, region_code, listing=True)
     org = current_request_context().organization_id

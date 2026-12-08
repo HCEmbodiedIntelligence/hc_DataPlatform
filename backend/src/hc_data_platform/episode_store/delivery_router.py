@@ -14,7 +14,7 @@ from hc_data_platform.core.errors import problem
 from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
 from hc_data_platform.lerobot_imports.source_archive import OriginalArchiveRequest
-from hc_data_platform.storage.export_archive import publish_archive
+from hc_data_platform.storage.export_archive import copy_archive, publish_archive
 
 from .annotation_options import EpisodeAnnotationOptions, RequestAnnotationOptions, annotation_options
 from .models import FrozenModel
@@ -309,10 +309,16 @@ def export_archive_to_oss(
 
         row, name = service.ready_archive(body.job_id, auth, body.export_filter)
         context = copy_context()
-        return publish_archive(service.storage, scope, name,
-                               service.storage.read_chunks(row["artifact_key"]),
-                               item_count=len(row["plan"]["members"]), expected_sha256=row["artifact_sha256"],
-                               on_complete=lambda: context.run(service.record_archive_access, row, name, auth))
+        return copy_archive(
+            service.storage,
+            scope,
+            name,
+            row["artifact_key"],
+            item_count=len(row["plan"]["members"]),
+            size=row.get("size_bytes"),
+            sha256=row["artifact_sha256"],
+            on_complete=lambda: context.run(service.record_archive_access, row, name, auth),
+        )
 
 
 @router.get(BASE + "/{job_id}", response_model=EpisodeDeliveryJob)

@@ -9,6 +9,17 @@ from typing_extensions import Self
 from hc_data_platform.alignment.timing import JOINT_MATCH_MS
 
 
+MetadataFeatureKey = Literal[
+    "head.camera_info",
+    "head.calibration",
+    "head.extrinsics",
+    "left_wrist.camera_info",
+    "left_wrist.extrinsics",
+    "right_wrist.camera_info",
+    "right_wrist.extrinsics",
+]
+
+
 class JointNormalization(BaseModel):
     """Immutable position/clock semantics for the HC TJ full-body profile."""
 
@@ -19,8 +30,8 @@ class JointNormalization(BaseModel):
     capture_clock: Literal["header_stamp"] = "header_stamp"
     waist_fallback_ms: Literal[20, 25] = JOINT_MATCH_MS
     invalid_action: Literal["drop"] = "drop"
-    camera_mode: Literal["legacy_reference", "calibrated"] = "legacy_reference"
-    hand_encoding: Literal["independent_ban_command"] = "independent_ban_command"
+    camera_mode: Literal["calibrated", "legacy_reference"] = "calibrated"
+    hand_encoding: Literal["independent_gripper_command", "independent_ban_command"] = "independent_gripper_command"
 
 
 class ActionPostprocessingRules(BaseModel):
@@ -196,7 +207,7 @@ class McapDraftConfig(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     # Selected calibration evidence is retained without becoming a tensor column.
-    metadata_sources: dict[Literal["head.calibration", "head.extrinsics"], str] = Field(default_factory=dict)
+    metadata_sources: dict[MetadataFeatureKey, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def axes(self) -> Self:
@@ -253,16 +264,29 @@ class McapDraftConfig(BaseModel):
             if rules.version == 1 and self.layout("state") != self.layout("action"):
                 raise ValueError("state fallback requires matching state/action joints and units")
         if self.normalization:
-            from .joint_normalization import JOINTS
+            from .joint_normalization import HAND_BIN_FIELD, HAND_SOURCE_FIELD, JOINTS
 
             if any(self.layout(role)[0] != JOINTS for role in ("state", "action")):
                 raise ValueError("hc_tj_17dof/v1 requires ordered complete 17-axis state/action")
             if self.derive_action_from_next_state or not self.action_topic:
                 raise ValueError("hc_tj_17dof/v1 requires independent absolute action commands")
-            for side, joint in (("right", "R_ban"), ("left", "L_ban")):
-                mapping = self.numeric_sources.get("action.hand." + side)
-                if mapping and (mapping.topic != f"/action/{side}_hand/joint_states" or mapping.fields != ("position." + joint,)):
-                    raise ValueError("hand commands require their independent named ban source")
+            if self.normalization.hand_encoding == "independent_ban_command":
+                for side, legacy_joint in (("right", "R_ban"), ("left", "L_ban")):
+                    mapping = self.numeric_sources.get("action.hand." + side)
+                    if mapping and (
+                        mapping.topic != f"/action/{side}_hand/joint_states"
+                        or mapping.fields != (f"position.{legacy_joint}",)
+                    ):
+                        raise ValueError("hand commands require their independent named ban source")
+            else:
+                allowed_hand_fields = {(f"position.{HAND_BIN_FIELD}",), (f"position.{HAND_SOURCE_FIELD}",)}
+                for side in ("right", "left"):
+                    mapping = self.numeric_sources.get("action.hand." + side)
+                    if mapping and (
+                        mapping.topic != f"/action/{side}_hand/joint_states"
+                        or mapping.fields not in allowed_hand_fields
+                    ):
+                        raise ValueError("hand commands require their independent named gripper source")
         if self.joint_units and len(self.joint_units) != len(self.joint_names):
             raise ValueError("joint names/units must have equal length")
         if len(set(self.joint_names)) != len(self.joint_names):

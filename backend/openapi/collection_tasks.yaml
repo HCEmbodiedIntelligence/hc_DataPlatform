@@ -41,6 +41,12 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/CollectionTaskIdentifier'
+    CollectionTaskPathRegionCode:
+      in: path
+      name: region_code
+      required: true
+      schema:
+        $ref: '#/components/schemas/CollectionTaskIdentifier'
     CollectionTaskProjectId:
       in: path
       name: project_id
@@ -371,6 +377,28 @@ components:
       minLength: 1
       pattern: ^[A-Za-z0-9._-]+$
       type: string
+    BatchCollectionTaskProgressRequest:
+      additionalProperties: false
+      properties:
+        collection_task_ids:
+          default: []
+          items:
+            $ref: '#/components/schemas/CollectionTaskIdentifier'
+          maxItems: 100
+          type: array
+      type: object
+    BatchCollectionTaskProgressResponse:
+      additionalProperties: false
+      properties:
+        items:
+          additionalProperties:
+            $ref: '#/components/schemas/CollectionTaskProgress'
+          type: object
+        schema_version:
+          default: '1'
+          pattern: ^1$
+          type: string
+      type: object
     CollectionTaskPackage:
       additionalProperties: false
       properties:
@@ -1251,5 +1279,34 @@ paths:
           description: If-Match does not identify the current inactive version.
       tags:
       - collection-tasks
+  /api/v1/projects/{project_id}/regions/{region_code}/collection-tasks:batch-progress:
+    post:
+      operationId: batchGetCollectionTaskProgress
+      parameters:
+      - $ref: '#/components/parameters/CollectionTaskProjectId'
+      - $ref: '#/components/parameters/CollectionTaskPathRegionCode'
+      - $ref: '#/components/parameters/CollectionTaskOrganizationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchCollectionTaskProgressRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchCollectionTaskProgressResponse'
+          description: Read-only progress snapshots keyed by collection_task_id.
+        '401':
+          description: A verified access token is required.
+        '403':
+          description: Project, organization, or region read permission is missing.
+        '422':
+          description: Validation error.
+      tags:
+      - collection-tasks
+
 security:
 - bearerAuth: []

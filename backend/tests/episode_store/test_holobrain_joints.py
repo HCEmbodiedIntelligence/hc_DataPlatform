@@ -4,13 +4,13 @@ from collections import Counter
 
 import pytest
 
-from hc_data_platform.continuous_recordings.joint_normalization import HANDS, JOINTS
+from hc_data_platform.continuous_recordings.joint_normalization import HANDS, HAND_SOURCE_FIELD, JOINTS
 from hc_data_platform.episode_store.holobrain_export import joints
 
 
 def inputs():
     value = {"name": list(JOINTS), "position": list(range(17)), "velocity": [], "effort": []}
-    hands = {name: ({"name": [name], "position": [20 + i]}, {})
+    hands = {name: ({"name": [HAND_SOURCE_FIELD], "position": [0.25 + 0.5 * i]}, {})
              for i, name in enumerate(HANDS.values())}
     return value, hands
 
@@ -25,8 +25,8 @@ def test_extra_axes_and_hand_fields_are_ignored_and_required_axes_reordered():
         hand["name"] = ["unused", *hand["name"], "unused"]
         hand["position"] = [float("nan"), *hand["position"], "invalid extra"]
     actual = joints((value, {"capture_time_ns": 123}), hands, Counter())
-    assert actual["names"] == [*JOINTS[:7], "R_ban", *JOINTS[7:14], "L_ban"]
-    assert actual["position"]["data"] == [*range(7), 20, *range(7, 14), 21]
+    assert actual["names"] == [*JOINTS[:7], "right_gripper", *JOINTS[7:14], "left_gripper"]
+    assert actual["position"]["data"] == [*range(7), 0.25, *range(7, 14), 0.75]
     assert actual["velocity"]["data"] == [*range(7), 0, *range(7, 14), 0]
     assert actual["effort"] == actual["velocity"]
     assert actual["position"]["shape"] == [1, 16]
@@ -69,10 +69,38 @@ def test_required_hand_defects_still_fail(defect):
     if defect == "missing":
         del hands[name]
     elif defect == "duplicate":
-        hand["name"].append(name)
+        hand["name"].append(HAND_SOURCE_FIELD)
     elif defect == "missing_position":
         hand["position"] = []
     else:
         hand["position"] = [float("nan")]
     with pytest.raises(ValueError, match="HOLOBRAIN_"):
+        joints((value, {"capture_time_ns": 123}), hands, Counter())
+
+
+
+def test_gripper_bin_fallback_with_physical_finger_joints():
+    from hc_data_platform.continuous_recordings.joint_normalization import (
+        HAND_BIN_FIELD,
+        LEFT_HAND_FINGER_JOINTS,
+        RIGHT_HAND_FINGER_JOINTS,
+    )
+
+    value = {"name": list(JOINTS), "position": list(range(17)), "velocity": [], "effort": []}
+    hands = {
+        "right_gripper": (
+            {"name": [*RIGHT_HAND_FINGER_JOINTS, HAND_BIN_FIELD], "position": [0.1] * 10 + [1.0]},
+            {},
+        ),
+        "left_gripper": (
+            {"name": [*LEFT_HAND_FINGER_JOINTS, HAND_BIN_FIELD], "position": [0.2] * 10 + [0.0]},
+            {},
+        ),
+    }
+    actual = joints((value, {"capture_time_ns": 123}), hands, Counter())
+    assert actual["position"]["data"][7] == 1.0
+    assert actual["position"]["data"][15] == 0.0
+
+    hands["right_gripper"][0]["name"].append(HAND_BIN_FIELD)
+    with pytest.raises(ValueError, match="HOLOBRAIN_HAND_SOURCE_INVALID"):
         joints((value, {"capture_time_ns": 123}), hands, Counter())

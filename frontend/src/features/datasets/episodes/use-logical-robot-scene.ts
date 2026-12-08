@@ -45,7 +45,7 @@ export function useLogicalRobotScene(
       enabled: target !== null && !target.robot,
       queryFn: ({ signal }) =>
         loadLogicalRobotScene(target!.selection, target!.view, signal),
-      staleTime: 0,
+      staleTime: 300_000,
       retry: false,
     },
   );

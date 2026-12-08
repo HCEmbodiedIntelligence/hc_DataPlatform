@@ -51,8 +51,7 @@ const wire = z
         display_name: z.string().min(1),
         new_episode_id: z.string().min(1),
         new_data_version_id: z.string().regex(/^dv_[0-9a-f]{64}$/u),
-      })
-      .strict(),
+      }),
     committed_data: episodeDataReferenceWireSchema.nullable(),
     collection_version_id: z.string().nullable(),
     viewer_target: z
@@ -68,14 +67,12 @@ const wire = z
           z.custom<import("../../entities/episode").EpisodeId>(isEpisodeId),
         revision_id: z.string().min(1),
       })
-      .strict()
       .nullable(),
     annotation_task_id: z.string().nullable(),
     error_code: z.string().nullable(),
     created_at: z.iso.datetime({ offset: true }),
     updated_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 export type TagEpisodeJob = z.infer<typeof wire>;
 
 function checked(

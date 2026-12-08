@@ -1,29 +1,39 @@
 from __future__ import annotations
 
+import json
 import logging
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from hc_data_platform.core.config import get_settings
 from hc_data_platform.core.context import current_request_context, select_request_scope
 from hc_data_platform.core.errors import problem
 from hc_data_platform.core.pagination import CursorCodec, PageInfo
+from hc_data_platform.platform_control.maintenance_contract import MaintenanceContractError
+from hc_data_platform.platform_ops.maintenance import (
+    MaintenanceWriteGate,
+    PostgresMaintenanceRepository,
+    writer_permit_scope,
+)
 from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.idempotency import (
     IdempotencyStore,
     InMemoryIdempotencyStore,
-    request_fingerprint,
 )
 from hc_data_platform.security.scope import ScopeGuard
 from hc_data_platform.security.versioning import ResourceVersion
 
 from .models import (
-    ApproveLifecycleExecutionRequest,
     BusinessCapacityCategory,
-    CancelLifecycleExecutionRequest,
+    CacheCleanupCategoryKey,
+    CacheCleanupCategoryPreview,
+    CacheCleanupPreview,
+    CacheCleanupRunResponse,
     CapacityCategoryTotal,
     CapacityGrowth,
     CapacityHistory,
@@ -34,45 +44,20 @@ from .models import (
     CapacityReconciliation,
     CapacitySnapshot,
     CreateLifecyclePolicy,
-    CreateLifecycleScheduleRequest,
+    DeletePersistentExportResponse,
     InventoryDisposition,
     LifecycleAuditEvent,
     LifecycleAuditPage,
-    LifecycleDryRunRequest,
-    LifecycleExecution,
-    LifecycleExecutionCandidate,
-    LifecycleExecutionItem,
-    LifecycleExecutionLogPage,
-    LifecycleExecutionPage,
-    LifecycleExecutionRequest,
-    LifecycleExecutionResult,
-    LifecycleExecutionStatus,
     LifecyclePolicy,
     LifecyclePolicyAction,
     LifecyclePolicyPage,
     LifecyclePolicyState,
-    LifecycleSchedule,
-    LifecycleSchedulePage,
-    ManagedMultipartUpload,
-    ManagedStorageObject,
-    ManagedStorageObjectPage,
-    ManagedStorageObjectRecord,
+    ObjectRole,
+    PersistentExportItem,
+    PersistentExportList,
     ProjectCapacitySummary,
-    RestoreStorageObjectRequest,
-    RetryLifecycleExecutionRequest,
-    StartLifecycleExecutionRequest,
-    StorageObjectAction,
-    StorageObjectDownloadGrant,
-    StorageObjectOperation,
-    StorageObjectStatus,
-    StorageTier,
-    TransitionStorageObjectRequest,
-    TrashStorageObjectRequest,
     UpdateLifecyclePolicy,
-    UpdateLifecycleScheduleRequest,
-    evaluate_execution_protection,
 )
-from .object_store import DisabledStorageObjectOperator, StorageObjectOperator
 from .ports import StorageRepository
 from .repository import InMemoryStorageRepository
 from .task_usage_models import ProjectTaskStorage, TaskStorageFilePage, UsageCategory
@@ -85,10 +70,36 @@ Clock = Callable[[], datetime]
 _CAPACITY_READ_CAPABILITY = "storage.overview.read"
 _LIFECYCLE_READ_CAPABILITY = "storage.lifecycle.read"
 _LIFECYCLE_MANAGE_CAPABILITY = "storage.lifecycle.manage"
-_OBJECT_READ_CAPABILITY = "storage.object.read"
-_OBJECT_MANAGE_CAPABILITY = "storage.object.manage"
-_LIFECYCLE_EXECUTE_CAPABILITY = "storage.lifecycle.execute"
-_LIFECYCLE_APPROVE_CAPABILITY = "storage.lifecycle.approve"
+
+logger = logging.getLogger(__name__)
+
+_CATEGORY_SPECS: tuple[tuple[CacheCleanupCategoryKey, str, str], ...] = (
+    (
+        "qc_failed",
+        "质检失败缓存",
+        "达到保留期限的质检失败录制派生缓存与预览（保留原始采集文件）。",
+    ),
+    (
+        "retired_episodes",
+        "已退役片段",
+        "已被新版本替代或质检退役且超过宽限期的物理片段目录。",
+    ),
+    (
+        "preview_and_deliveries",
+        "预览与导出交付缓存",
+        "可从原始数据或成片重建的录制预览、片段预览及交付打包临时文件。",
+    ),
+    (
+        "processing",
+        "处理中间缓存",
+        "解析完成并安全落盘后的可重建转码及中间计算缓存。",
+    ),
+    (
+        "superseded_batches",
+        "旧解析批次",
+        "已被新批次替代且无在用引用的历史 MCAP 处理产物。",
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,16 +108,6 @@ class PolicyMutationResult:
     replayed: bool
 
 
-@dataclass(frozen=True, slots=True)
-class ExecutionMutationResult:
-    execution: LifecycleExecution
-    replayed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduleMutationResult:
-    schedule: LifecycleSchedule | None
-    replayed: bool
 
 
 def _not_found(resource: str) -> Exception:
@@ -118,6 +119,77 @@ def _not_found(resource: str) -> Exception:
     )
 
 
+
+class PersistentExportStore(Protocol):
+    def list_prefix(self, prefix: str) -> Sequence[PersistentExportItem]: ...
+
+    def head(self, object_key: str) -> PersistentExportItem | None: ...
+
+    def delete(self, object_key: str) -> None: ...
+
+
+class S3PersistentExportStore:
+    def __init__(
+        self,
+        inventory_provider: Any,
+        storage: Any,
+        *,
+        bucket: str,
+        scheme: str = "s3",
+        prefix: str = "",
+    ) -> None:
+        self._inventory_provider = inventory_provider
+        self._storage = storage
+        self._bucket = bucket
+        self._scheme = scheme
+        cleaned = prefix.strip("/")
+        self._prefix = f"{cleaned}/" if cleaned else ""
+
+    def _to_item(self, obj: Any) -> PersistentExportItem:
+        uri_for = getattr(self._storage, "persistent_oss_uri", None)
+        oss_uri = (
+            uri_for(obj.object_key)
+            if callable(uri_for)
+            else f"{self._scheme}://{self._bucket}/{self._prefix}{obj.object_key}"
+        )
+        return PersistentExportItem(
+            object_key=obj.object_key,
+            filename=obj.object_key.rsplit("/", 1)[-1],
+            size_bytes=int(obj.physical_bytes),
+            last_modified=obj.observed_at,
+            oss_uri=str(oss_uri),
+        )
+
+    def list_prefix(self, prefix: str) -> tuple[PersistentExportItem, ...]:
+        objects = self._inventory_provider.list_prefix(prefix)
+        return tuple(
+            self._to_item(obj) for obj in objects if not obj.object_key.endswith("/")
+        )
+
+    def head(self, object_key: str) -> PersistentExportItem | None:
+        obj = self._inventory_provider.head(object_key)
+        return None if obj is None else self._to_item(obj)
+
+    def delete(self, object_key: str) -> None:
+        self._storage.delete_object(object_key)
+
+
+
+class _AuditCaptureRepository:
+    """Forwards repository calls while recording cache-cleanup audit events."""
+
+    def __init__(self, inner: StorageRepository) -> None:
+        self._inner = inner
+        self.events: list[LifecycleAuditEvent] = []
+
+    def append_audit(self, event: LifecycleAuditEvent) -> None:
+        self.events.append(event)
+        self._inner.append_audit(event)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
 class StorageGovernanceService:
     def __init__(
         self,
@@ -127,20 +199,22 @@ class StorageGovernanceService:
         idempotency: IdempotencyStore | None = None,
         clock: Clock = lambda: datetime.now(timezone.utc),
         id_factory: Callable[[], str] = lambda: str(uuid4()),
-        object_operator: StorageObjectOperator | None = None,
-        download_ttl_seconds: int = 300,
         task_usage_reader: TaskStorageUsageReader | None = None,
+        persistent_export_store: PersistentExportStore | None = None,
+        cache_cleanup_previewer: Callable[[str], CacheCleanupPreview] | None = None,
+        cache_cleanup_runner: Callable[[str], CacheCleanupRunResponse] | None = None,
+        maintenance_gate: MaintenanceWriteGate | None = None,
     ) -> None:
         self._repository = repository
         self._cursor = CursorCodec(cursor_secret)
         self._idempotency = idempotency or InMemoryIdempotencyStore()
         self._clock = clock
         self._id_factory = id_factory
-        self._object_operator = object_operator or DisabledStorageObjectOperator()
-        if download_ttl_seconds < 60 or download_ttl_seconds > 3600:
-            raise ValueError("download TTL must be between 60 and 3600 seconds")
-        self._download_ttl_seconds = download_ttl_seconds
         self._task_usage_reader = task_usage_reader
+        self._persistent_export_store = persistent_export_store
+        self._cache_cleanup_previewer = cache_cleanup_previewer
+        self._cache_cleanup_runner = cache_cleanup_runner
+        self._maintenance_gate = maintenance_gate
 
     def task_storage_overview(
         self,
@@ -313,7 +387,10 @@ class StorageGovernanceService:
                 status=410,
                 code="CAPACITY_INVENTORY_DETAILS_EXPIRED",
                 title="Inventory details have expired",
-                detail="Historical capacity summary is retained; refresh to view the latest inventory.",
+                detail=(
+                    "Historical capacity summary is retained; "
+                    "refresh to view the latest inventory."
+                ),
             )
         has_more = len(items) > limit
         visible = items[:limit]
@@ -411,15 +488,32 @@ class StorageGovernanceService:
         actor: AuthContext,
         cursor: str | None = None,
         limit: int = 50,
+        q: str | None = None,
+        state: LifecyclePolicyState | None = None,
+        object_role: ObjectRole | None = None,
     ) -> LifecyclePolicyPage:
         self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
         self._validate_limit(limit)
-        anchor, direction = self._decode_cursor(cursor, kind="policies", project_id=project_id)
+        normalized_q = q.strip() if q and q.strip() else None
+        cursor_filters: dict[str, str | None] = {
+            "q": normalized_q,
+            "state": None if state is None else state.value,
+            "object_role": None if object_role is None else object_role.value,
+        }
+        anchor, direction = self._decode_cursor(
+            cursor,
+            kind="policies",
+            project_id=project_id,
+            filters=cursor_filters,
+        )
         items = self._repository.list_policies(
             project_id=project_id,
             anchor_policy_id=anchor,
             before=direction == "before",
             limit=limit + 1,
+            q=normalized_q,
+            state=state,
+            object_role=object_role,
         )
         has_more = len(items) > limit
         visible = items[:limit]
@@ -437,12 +531,14 @@ class StorageGovernanceService:
                     project_id=project_id,
                     value=item.policy_id,
                     direction="before",
+                    filters=cursor_filters,
                 ),
                 end_cursor_for=lambda item: self._encode_cursor(
                     kind="policies",
                     project_id=project_id,
                     value=item.policy_id,
                     direction="after",
+                    filters=cursor_filters,
                 ),
             ),
         )
@@ -572,16 +668,6 @@ class StorageGovernanceService:
                     code="LIFECYCLE_POLICY_ENABLED",
                     title="Enabled policy cannot be deleted",
                     detail="Pause the lifecycle policy before deleting it.",
-                )
-            if self._repository.has_schedule_for_policy(
-                project_id=project_id,
-                policy_id=policy_id,
-            ):
-                raise problem(
-                    status=409,
-                    code="LIFECYCLE_POLICY_SCHEDULED",
-                    title="Scheduled policy cannot be deleted",
-                    detail="Delete every lifecycle schedule before deleting its policy.",
                 )
             self._repository.delete_policy(
                 project_id=project_id,
@@ -753,1350 +839,606 @@ class StorageGovernanceService:
             items=tuple(items),
         )
 
-    def list_managed_objects(
-        self,
-        *,
-        project_id: str,
-        actor: AuthContext,
-        cursor: str | None = None,
-        limit: int = 50,
-    ) -> ManagedStorageObjectPage:
-        self._authorize(actor, project_id, _OBJECT_READ_CAPABILITY)
-        self._validate_limit(limit)
-        anchor, direction = self._decode_cursor(cursor, kind="objects", project_id=project_id)
-        records = self._repository.list_managed_objects(
-            project_id=project_id,
-            anchor_object_id=anchor,
-            before=direction == "before",
-            limit=limit + 1,
-        )
-        has_more = len(records) > limit
-        visible = records[:limit]
-        if direction == "before":
-            visible = tuple(reversed(visible))
-        now = self._clock()
-        return ManagedStorageObjectPage(
-            project_id=project_id,
-            items=tuple(record.public(now=now) for record in visible),
-            page_info=self._page_info(
-                visible,
-                has_next=cursor is not None if direction == "before" else has_more,
-                has_previous=has_more if direction == "before" else cursor is not None,
-                start_cursor_for=lambda record: self._encode_cursor(
-                    kind="objects",
-                    project_id=project_id,
-                    value=record.object_id,
-                    direction="before",
-                ),
-                end_cursor_for=lambda record: self._encode_cursor(
-                    kind="objects",
-                    project_id=project_id,
-                    value=record.object_id,
-                    direction="after",
-                ),
-            ),
-        )
 
-    def get_managed_object(
+    def list_persistent_exports(
         self,
         *,
         project_id: str,
-        object_id: str,
         actor: AuthContext,
-    ) -> ManagedStorageObject:
-        self._authorize(actor, project_id, _OBJECT_READ_CAPABILITY)
-        return self._object_record(project_id=project_id, object_id=object_id).public(
-            now=self._clock()
-        )
-
-    def authorize_object_download(
-        self,
-        *,
-        project_id: str,
-        object_id: str,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> StorageObjectDownloadGrant:
-        self._authorize(actor, project_id, _OBJECT_READ_CAPABILITY)
-        record = self._object_record(project_id=project_id, object_id=object_id)
-        if record.status is not StorageObjectStatus.ACTIVE:
+    ) -> PersistentExportList:
+        self._authorize(actor, project_id, _CAPACITY_READ_CAPABILITY)
+        if self._persistent_export_store is None:
             raise problem(
-                status=409,
-                code="STORAGE_OBJECT_RESTORE_REQUIRED",
-                title="Storage object is not online",
-                detail="Restore the object before requesting a download authorization.",
+                status=503,
+                code="PERSISTENT_EXPORTS_UNAVAILABLE",
+                title="Persistent exports unavailable",
+                detail="Persistent export storage is not configured.",
             )
-        operation, _ = self._begin_object_operation(
-            project_id=project_id,
-            object_id=object_id,
-            multipart_id=None,
-            action=StorageObjectAction.DOWNLOAD.value,
-            payload={"object_id": object_id, "version": record.version},
-            actor=actor,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
+        prefix = self._persistent_export_prefix(project_id)
+        items = sorted(
+            self._persistent_export_store.list_prefix(prefix),
+            key=lambda item: (-item.last_modified.timestamp(), item.object_key),
         )
-        try:
-            url = self._object_operator.presign_read(record.object_key, self._download_ttl_seconds)
-            now = self._clock()
-            self._repository.finish_object_operation(
-                project_id=project_id,
-                operation_id=operation.operation_id,
-                status="SUCCEEDED",
-                error_code=None,
-                completed_at=now,
-            )
-            return StorageObjectDownloadGrant(
-                object_id=record.object_id,
-                url=url,
-                expires_at=now + timedelta(seconds=self._download_ttl_seconds),
-                physical_bytes=record.physical_bytes,
-                checksum_sha256=record.checksum_sha256,
-            )
-        except Exception:
-            self._finish_operation_failed(operation)
-            raise
+        return PersistentExportList(project_id=project_id, items=tuple(items))
 
-    def trash_object(
+    def delete_persistent_export(
         self,
         *,
         project_id: str,
-        object_id: str,
-        command: TrashStorageObjectRequest,
+        object_key: str,
         actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
         request_id: str,
-    ) -> ManagedStorageObject:
-        self._authorize(actor, project_id, _OBJECT_MANAGE_CAPABILITY)
-        record = self._object_record(project_id=project_id, object_id=object_id)
-        operation, replayed = self._begin_object_operation(
-            project_id=project_id,
-            object_id=object_id,
-            multipart_id=None,
-            action=StorageObjectAction.TRASH.value,
-            payload={"command": command.model_dump(mode="json"), "if_match": if_match},
-            actor=actor,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-        )
-        if replayed and operation.status == "SUCCEEDED":
-            return self._object_record(project_id=project_id, object_id=object_id).public(
-                now=self._clock()
-            )
-        ResourceVersion(record.version).require(if_match)
-        self._require_object_action(record, StorageObjectAction.TRASH)
-        now = self._clock()
-        destination = self._managed_destination("trash", record)
-        try:
-            self._move_provider_object(record.object_key, destination, record.physical_bytes)
-            updated = record.model_copy(
-                update={
-                    "object_key": destination,
-                    "status": StorageObjectStatus.TRASHED,
-                    "recoverable_until": now + timedelta(days=command.recoverable_days),
-                    "version": record.version + 1,
-                    "etag": ResourceVersion(record.version + 1).etag,
-                    "updated_at": now,
-                }
-            )
-            saved = self._repository.save_managed_object(
-                updated,
-                expected_version=record.version,
-                audit_action="storage.object.trashed",
-                actor_id=actor.subject_id,
-                request_id=request_id,
-                before=record,
-            )
-            self._repository.finish_object_operation(
-                project_id=project_id,
-                operation_id=operation.operation_id,
-                status="SUCCEEDED",
-                error_code=None,
-                completed_at=now,
-            )
-            return saved.public(now=now)
-        except Exception:
-            self._finish_operation_failed(operation)
-            raise
-
-    def restore_object(
-        self,
-        *,
-        project_id: str,
-        object_id: str,
-        command: RestoreStorageObjectRequest,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ManagedStorageObject:
-        self._authorize(actor, project_id, _OBJECT_MANAGE_CAPABILITY)
-        record = self._object_record(project_id=project_id, object_id=object_id)
-        operation, replayed = self._begin_object_operation(
-            project_id=project_id,
-            object_id=object_id,
-            multipart_id=None,
-            action=StorageObjectAction.RESTORE.value,
-            payload={"command": command.model_dump(mode="json"), "if_match": if_match},
-            actor=actor,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-        )
-        if replayed and operation.status == "SUCCEEDED":
-            return self._object_record(project_id=project_id, object_id=object_id).public(
-                now=self._clock()
-            )
-        ResourceVersion(record.version).require(if_match)
-        self._require_object_action(record, StorageObjectAction.RESTORE)
-        now = self._clock()
-        try:
-            self._move_provider_object(
-                record.object_key,
-                record.original_object_key,
-                record.physical_bytes,
-                allow_existing=operation.attempt > 0,
-            )
-            updated = record.model_copy(
-                update={
-                    "object_key": record.original_object_key,
-                    "status": StorageObjectStatus.ACTIVE,
-                    "storage_tier": StorageTier.HOT,
-                    "recoverable_until": None,
-                    "version": record.version + 1,
-                    "etag": ResourceVersion(record.version + 1).etag,
-                    "updated_at": now,
-                }
-            )
-            saved = self._repository.save_managed_object(
-                updated,
-                expected_version=record.version,
-                audit_action="storage.object.restored",
-                actor_id=actor.subject_id,
-                request_id=request_id,
-                before=record,
-            )
-            self._repository.finish_object_operation(
-                project_id=project_id,
-                operation_id=operation.operation_id,
-                status="SUCCEEDED",
-                error_code=None,
-                completed_at=now,
-            )
-            return saved.public(now=now)
-        except Exception:
-            self._finish_operation_failed(operation)
-            raise
-
-    def transition_object(
-        self,
-        *,
-        project_id: str,
-        object_id: str,
-        command: TransitionStorageObjectRequest,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ManagedStorageObject:
-        self._authorize(actor, project_id, _OBJECT_MANAGE_CAPABILITY)
-        record = self._object_record(project_id=project_id, object_id=object_id)
-        action = (
-            StorageObjectAction.ARCHIVE
-            if command.action is LifecyclePolicyAction.ARCHIVE
-            else StorageObjectAction.TRANSITION_TO_COLD
-        )
-        operation, replayed = self._begin_object_operation(
-            project_id=project_id,
-            object_id=object_id,
-            multipart_id=None,
-            action=action.value,
-            payload={"command": command.model_dump(mode="json"), "if_match": if_match},
-            actor=actor,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-        )
-        if replayed and operation.status == "SUCCEEDED":
-            return self._object_record(project_id=project_id, object_id=object_id).public(
-                now=self._clock()
-            )
-        ResourceVersion(record.version).require(if_match)
-        self._require_object_action(record, action)
-        now = self._clock()
-        destination_kind = "archive" if action is StorageObjectAction.ARCHIVE else "cold"
-        destination = self._managed_destination(destination_kind, record)
-        try:
-            self._move_provider_object(record.object_key, destination, record.physical_bytes)
-            archived = action is StorageObjectAction.ARCHIVE
-            updated = record.model_copy(
-                update={
-                    "object_key": destination,
-                    "status": (
-                        StorageObjectStatus.ARCHIVED if archived else StorageObjectStatus.ACTIVE
-                    ),
-                    "storage_tier": StorageTier.ARCHIVE if archived else StorageTier.COLD,
-                    "version": record.version + 1,
-                    "etag": ResourceVersion(record.version + 1).etag,
-                    "updated_at": now,
-                }
-            )
-            saved = self._repository.save_managed_object(
-                updated,
-                expected_version=record.version,
-                audit_action=(
-                    "storage.object.archived" if archived else "storage.object.tier_transitioned"
-                ),
-                actor_id=actor.subject_id,
-                request_id=request_id,
-                before=record,
-            )
-            self._repository.finish_object_operation(
-                project_id=project_id,
-                operation_id=operation.operation_id,
-                status="SUCCEEDED",
-                error_code=None,
-                completed_at=now,
-            )
-            return saved.public(now=now)
-        except Exception:
-            self._finish_operation_failed(operation)
-            raise
-
-    def abort_multipart(
-        self,
-        *,
-        project_id: str,
-        multipart_id: str,
-        reason: str,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ManagedMultipartUpload:
-        self._authorize(actor, project_id, _OBJECT_MANAGE_CAPABILITY)
-        record = self._repository.get_managed_multipart(
-            project_id=project_id, multipart_id=multipart_id
-        )
-        if record is None:
-            raise _not_found("storage_multipart")
-        operation, replayed = self._begin_object_operation(
-            project_id=project_id,
-            object_id=None,
-            multipart_id=multipart_id,
-            action="ABORT_MULTIPART",
-            payload={"reason": reason, "if_match": if_match},
-            actor=actor,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-        )
-        if replayed and operation.status == "SUCCEEDED":
-            refreshed = self._repository.get_managed_multipart(
-                project_id=project_id, multipart_id=multipart_id
-            )
-            assert refreshed is not None
-            return refreshed.public()
-        ResourceVersion(record.version).require(if_match)
-        if record.status != "ACTIVE":
+    ) -> DeletePersistentExportResponse:
+        self._authorize(actor, project_id, _LIFECYCLE_MANAGE_CAPABILITY)
+        if self._persistent_export_store is None:
             raise problem(
-                status=409,
-                code="STORAGE_MULTIPART_NOT_ACTIVE",
-                title="Multipart upload is not active",
-                detail="Only an active multipart upload can be aborted.",
+                status=503,
+                code="PERSISTENT_EXPORTS_UNAVAILABLE",
+                title="Persistent exports unavailable",
+                detail="Persistent export storage is not configured.",
             )
-        now = self._clock()
-        try:
-            self._object_operator.abort_multipart(record.object_key, record.upload_id)
-            updated = record.model_copy(
-                update={
-                    "status": "ABORTED",
-                    "version": record.version + 1,
-                    "etag": ResourceVersion(record.version + 1).etag,
-                    "updated_at": now,
-                }
-            )
-            saved = self._repository.save_managed_multipart(
-                updated,
-                expected_version=record.version,
-                audit_action="storage.multipart.aborted",
-                actor_id=actor.subject_id,
-                request_id=request_id,
-            )
-            self._repository.finish_object_operation(
-                project_id=project_id,
-                operation_id=operation.operation_id,
-                status="SUCCEEDED",
-                error_code=None,
-                completed_at=now,
-            )
-            return saved.public()
-        except Exception:
-            self._finish_operation_failed(operation)
-            raise
-
-    def create_lifecycle_dry_run(
-        self,
-        *,
-        project_id: str,
-        command: LifecycleDryRunRequest,
-        actor: AuthContext,
-        request_id: str,
-    ) -> LifecycleExecution:
-        self._authorize(actor, project_id, _LIFECYCLE_EXECUTE_CAPABILITY)
-        policy = self.get_policy(project_id=project_id, policy_id=command.policy_id, actor=actor)
-        ResourceVersion(policy.version).require(command.policy_etag)
-        if policy.state is not LifecyclePolicyState.ENABLED:
-            raise problem(
-                status=409,
-                code="LIFECYCLE_POLICY_NOT_ENABLED",
-                title="Lifecycle policy is not enabled",
-                detail="Enable the policy before creating an execution plan.",
-            )
-        if policy.action.automatic_cache:
-            raise problem(
-                status=409,
-                code="LIFECYCLE_AUTOMATIC_CACHE_POLICY",
-                title="Automatic processing cache policy",
-                detail="This policy runs automatically after the configured post-ingest retention period.",
-            )
-        if not policy.action.physical:
-            raise problem(
-                status=409,
-                code="LIFECYCLE_POLICY_HAS_NO_PHYSICAL_ACTION",
-                title="Lifecycle policy has no physical action",
-                detail="Retain and review policies do not create physical executions.",
-            )
-        now = self._clock()
-        candidates = self._repository.policy_candidates(
-            project_id=project_id,
-            policy=policy,
-            older_than=now - timedelta(days=policy.minimum_age_days),
-            limit=command.limit,
-        )
-        item_pairs: list[tuple[ManagedStorageObjectRecord, LifecycleExecutionItem]] = []
-        for candidate in candidates:
-            guard = evaluate_execution_protection(
-                LifecycleExecutionRequest(
-                    execution_id="dry-run",
-                    project_id=project_id,
-                    policy_id=policy.policy_id,
-                    policy_version=policy.version,
-                    action=policy.action,
-                    production=False,
-                    candidates=(self._execution_candidate(candidate, now=now),),
-                )
-            )
-            item_pairs.append(
-                (
-                    candidate,
-                    LifecycleExecutionItem(
-                        object_id=candidate.object_id,
-                        physical_instance_id=candidate.object_id,
-                        status="PENDING" if guard.status == "VALIDATED" else "BLOCKED",
-                        attempt=0,
-                        blocked_reasons=guard.blocked_reasons,
-                    ),
-                )
-            )
-        plan_document = {
-            "project_id": project_id,
-            "policy_id": policy.policy_id,
-            "policy_version": policy.version,
-            "action": policy.action.value,
-            "items": [item.model_dump(mode="json") for _, item in item_pairs],
-        }
-        plan_hash = canonical_hash(plan_document)
-        blocked_items = sum(item.status == "BLOCKED" for _, item in item_pairs)
-        pending_items = len(item_pairs) - blocked_items
-        execution = LifecycleExecution(
-            execution_id=self._id_factory(),
-            project_id=project_id,
-            policy_id=policy.policy_id,
-            policy_version=policy.version,
-            action=policy.action,
-            status=(
-                LifecycleExecutionStatus.BLOCKED
-                if pending_items == 0
-                else LifecycleExecutionStatus.AWAITING_APPROVAL
-            ),
-            dry_run=True,
-            plan_hash=plan_hash,
-            requested_by=actor.subject_id,
-            total_items=len(item_pairs),
-            processed_items=0,
-            blocked_items=blocked_items,
-            failed_items=0,
-            next_batch=0,
-            items=tuple(item for _, item in item_pairs),
-            created_at=now,
-            updated_at=now,
-        )
-        return self._repository.create_execution(
-            execution,
-            candidates=tuple(candidate for candidate, _ in item_pairs),
-            actor_id=actor.subject_id,
-            request_id=request_id,
-        )
-
-    def create_lifecycle_dry_run_command(
-        self,
-        *,
-        project_id: str,
-        command: LifecycleDryRunRequest,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ExecutionMutationResult:
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.execution.dry-run:{project_id}:{command.policy_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=lambda: self.create_lifecycle_dry_run(
-                project_id=project_id,
-                command=command,
-                actor=actor,
-                request_id=request_id,
-            ),
-        )
-        return ExecutionMutationResult(execution=outcome.value, replayed=outcome.replayed)
-
-    def approve_lifecycle_execution(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        command: ApproveLifecycleExecutionRequest,
-        actor: AuthContext,
-        request_id: str,
-    ) -> LifecycleExecution:
-        self._authorize(actor, project_id, _LIFECYCLE_APPROVE_CAPABILITY)
-        current = self._execution_record(project_id=project_id, execution_id=execution_id)
-        if current.status is not LifecycleExecutionStatus.AWAITING_APPROVAL:
-            raise problem(
-                status=409,
-                code="LIFECYCLE_EXECUTION_NOT_APPROVABLE",
-                title="Lifecycle execution is not approvable",
-                detail="Only a current dry-run plan can be approved.",
-            )
-        if current.plan_hash != command.plan_hash:
-            raise problem(
-                status=412,
-                code="LIFECYCLE_PLAN_CHANGED",
-                title="Lifecycle execution plan changed",
-                detail="The approval does not match the current immutable dry-run plan.",
-            )
-        now = self._clock()
-        return self._repository.approve_execution(
-            project_id=project_id,
-            execution_id=execution_id,
-            approval_id=self._id_factory(),
-            plan_hash=command.plan_hash,
-            approver_id=actor.subject_id,
-            justification=command.justification,
-            approved_at=now,
-            expires_at=now + timedelta(hours=1),
-            request_id=request_id,
-        )
-
-    def approve_lifecycle_execution_command(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        command: ApproveLifecycleExecutionRequest,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ExecutionMutationResult:
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.execution.approve:{project_id}:{execution_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=lambda: self.approve_lifecycle_execution(
-                project_id=project_id,
-                execution_id=execution_id,
-                command=command,
-                actor=actor,
-                request_id=request_id,
-            ),
-        )
-        return ExecutionMutationResult(execution=outcome.value, replayed=outcome.replayed)
-
-    def start_lifecycle_execution(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        command: StartLifecycleExecutionRequest,
-        actor: AuthContext,
-        request_id: str,
-    ) -> LifecycleExecution:
-        self._authorize(actor, project_id, _LIFECYCLE_EXECUTE_CAPABILITY)
-        current = self._execution_record(project_id=project_id, execution_id=execution_id)
-        if current.status is not LifecycleExecutionStatus.APPROVED:
-            raise problem(
-                status=409,
-                code="LIFECYCLE_EXECUTION_NOT_APPROVED",
-                title="Lifecycle execution is not approved",
-                detail="An independent, unexpired approval is required before execution.",
-            )
-        return self._repository.queue_execution(
-            project_id=project_id,
-            execution_id=execution_id,
-            approval_id=command.approval_id,
-            plan_hash=command.plan_hash,
-            queued_at=self._clock(),
-            request_id=request_id,
-        )
-
-    def start_lifecycle_execution_command(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        command: StartLifecycleExecutionRequest,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ExecutionMutationResult:
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.execution.start:{project_id}:{execution_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=lambda: self.start_lifecycle_execution(
-                project_id=project_id,
-                execution_id=execution_id,
-                command=command,
-                actor=actor,
-                request_id=request_id,
-            ),
-        )
-        return ExecutionMutationResult(execution=outcome.value, replayed=outcome.replayed)
-
-    def get_lifecycle_execution(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        actor: AuthContext,
-    ) -> LifecycleExecution:
-        self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
-        return self._execution_record(project_id=project_id, execution_id=execution_id)
-
-    def list_lifecycle_executions(
-        self,
-        *,
-        project_id: str,
-        actor: AuthContext,
-        cursor: str | None = None,
-        limit: int = 50,
-    ) -> LifecycleExecutionPage:
-        self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
-        self._validate_limit(limit)
-        anchor, direction = self._decode_cursor(cursor, kind="executions", project_id=project_id)
-        items = self._repository.list_executions(
-            project_id=project_id,
-            anchor_execution_id=anchor,
-            before=direction == "before",
-            limit=limit + 1,
-        )
-        has_more = len(items) > limit
-        visible = items[:limit]
-        if direction == "before":
-            visible = tuple(reversed(visible))
-        return LifecycleExecutionPage(
-            project_id=project_id,
-            items=visible,
-            page_info=self._page_info(
-                visible,
-                has_next=cursor is not None if direction == "before" else has_more,
-                has_previous=has_more if direction == "before" else cursor is not None,
-                start_cursor_for=lambda item: self._encode_cursor(
-                    kind="executions",
-                    project_id=project_id,
-                    value=item.execution_id,
-                    direction="before",
-                ),
-                end_cursor_for=lambda item: self._encode_cursor(
-                    kind="executions",
-                    project_id=project_id,
-                    value=item.execution_id,
-                    direction="after",
-                ),
-            ),
-        )
-
-    def list_lifecycle_execution_logs(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        actor: AuthContext,
-        cursor: str | None = None,
-        limit: int = 50,
-    ) -> LifecycleExecutionLogPage:
-        self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
-        self._validate_limit(limit)
-        self._execution_record(project_id=project_id, execution_id=execution_id)
-        anchor, direction = self._decode_cursor(
-            cursor,
-            kind=f"execution-logs:{execution_id}",
-            project_id=project_id,
-        )
-        try:
-            anchor_sequence = None if anchor is None else int(anchor)
-        except ValueError as exc:
+        prefix = self._persistent_export_prefix(project_id)
+        if (
+            not object_key
+            or "\x00" in object_key
+            or "\\" in object_key
+            or object_key.startswith("/")
+            or object_key.endswith("/")
+            or any(part in {"", ".", ".."} for part in object_key.split("/"))
+        ):
             raise problem(
                 status=400,
-                code="PAGINATION_CURSOR_INVALID",
-                title="Pagination cursor is invalid",
-                detail="The pagination cursor does not identify an execution log.",
-            ) from exc
-        items = self._repository.list_execution_logs(
+                code="INVALID_PERSISTENT_EXPORT_KEY",
+                title="Invalid persistent export key",
+                detail="The persistent export object key is invalid.",
+            )
+        if not object_key.startswith(prefix):
+            raise problem(
+                status=403,
+                code="PERSISTENT_EXPORT_SCOPE_DENIED",
+                title="Persistent export scope denied",
+                detail="The requested persistent export belongs to another scope.",
+            )
+        existing = self._persistent_export_store.head(object_key)
+        if existing is None:
+            raise _not_found("persistent_export")
+        self._persistent_export_store.delete(object_key)
+        if self._task_usage_reader is not None:
+            self._task_usage_reader.invalidate(project_id)
+        self._repository.append_audit(
+            LifecycleAuditEvent(
+                audit_id=self._id_factory(),
+                project_id=project_id,
+                policy_id="persistent-export-delete",
+                actor_id=actor.subject_id,
+                action="storage.persistent_export.deleted",
+                request_id=request_id,
+                details={
+                    "object_key": object_key,
+                    "reclaimed_bytes": existing.size_bytes,
+                },
+                occurred_at=self._clock(),
+            )
+        )
+        return DeletePersistentExportResponse(
             project_id=project_id,
-            execution_id=execution_id,
-            anchor_sequence=anchor_sequence,
-            before=direction == "before",
-            limit=limit + 1,
-        )
-        has_more = len(items) > limit
-        visible = items[:limit]
-        if direction == "before":
-            visible = tuple(reversed(visible))
-        return LifecycleExecutionLogPage(
-            project_id=project_id,
-            execution_id=execution_id,
-            items=visible,
-            page_info=self._page_info(
-                visible,
-                has_next=cursor is not None if direction == "before" else has_more,
-                has_previous=has_more if direction == "before" else cursor is not None,
-                start_cursor_for=lambda item: self._encode_cursor(
-                    kind=f"execution-logs:{execution_id}",
-                    project_id=project_id,
-                    value=str(item.sequence),
-                    direction="before",
-                ),
-                end_cursor_for=lambda item: self._encode_cursor(
-                    kind=f"execution-logs:{execution_id}",
-                    project_id=project_id,
-                    value=str(item.sequence),
-                    direction="after",
-                ),
-            ),
+            object_key=object_key,
+            reclaimed_bytes=existing.size_bytes,
         )
 
-    def cancel_lifecycle_execution_command(
+    def preview_cache_cleanup(
         self,
         *,
         project_id: str,
-        execution_id: str,
-        command: CancelLifecycleExecutionRequest,
         actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ExecutionMutationResult:
-        self._authorize(actor, project_id, _LIFECYCLE_EXECUTE_CAPABILITY)
-
-        def cancel() -> LifecycleExecution:
-            current = self._execution_record(
-                project_id=project_id,
-                execution_id=execution_id,
-            )
-            if current.status not in {
-                LifecycleExecutionStatus.AWAITING_APPROVAL,
-                LifecycleExecutionStatus.APPROVED,
-                LifecycleExecutionStatus.QUEUED,
-                LifecycleExecutionStatus.RUNNING,
-                LifecycleExecutionStatus.BLOCKED,
-                LifecycleExecutionStatus.FAILED,
-            }:
-                raise problem(
-                    status=409,
-                    code="LIFECYCLE_EXECUTION_NOT_CANCELLABLE",
-                    title="Lifecycle execution cannot be cancelled",
-                    detail="Only a non-terminal lifecycle execution can be cancelled.",
-                )
-            return self._repository.cancel_execution(
-                project_id=project_id,
-                execution_id=execution_id,
-                actor_id=actor.subject_id,
-                reason=command.reason,
-                cancelled_at=self._clock(),
-                request_id=request_id,
-            )
-
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.execution.cancel:{project_id}:{execution_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=cancel,
-        )
-        return ExecutionMutationResult(execution=outcome.value, replayed=outcome.replayed)
-
-    def retry_lifecycle_execution_command(
-        self,
-        *,
-        project_id: str,
-        execution_id: str,
-        command: RetryLifecycleExecutionRequest,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ExecutionMutationResult:
-        self._authorize(actor, project_id, _LIFECYCLE_EXECUTE_CAPABILITY)
-
-        def retry() -> LifecycleExecution:
-            current = self._execution_record(
-                project_id=project_id,
-                execution_id=execution_id,
-            )
-            if (
-                current.status
-                not in {LifecycleExecutionStatus.BLOCKED, LifecycleExecutionStatus.FAILED}
-                or current.plan_hash != command.plan_hash
-                or current.approval_id is None
-            ):
-                raise problem(
-                    status=409,
-                    code="LIFECYCLE_EXECUTION_NOT_RETRYABLE",
-                    title="Lifecycle execution cannot be retried",
-                    detail="Only an approved failed or blocked production execution is retryable.",
-                )
-            return self._repository.retry_execution(
-                project_id=project_id,
-                execution_id=execution_id,
-                plan_hash=command.plan_hash,
-                actor_id=actor.subject_id,
-                reason=command.reason,
-                retried_at=self._clock(),
-                request_id=request_id,
-            )
-
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.execution.retry:{project_id}:{execution_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=retry,
-        )
-        return ExecutionMutationResult(execution=outcome.value, replayed=outcome.replayed)
-
-    def create_lifecycle_schedule_command(
-        self,
-        *,
-        project_id: str,
-        command: CreateLifecycleScheduleRequest,
-        actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ScheduleMutationResult:
-        self._authorize(actor, project_id, _LIFECYCLE_MANAGE_CAPABILITY)
-
-        def create() -> LifecycleSchedule:
-            policy = self.get_policy(
-                project_id=project_id,
-                policy_id=command.policy_id,
-                actor=actor,
-            )
-            if policy.state is not LifecyclePolicyState.ENABLED or not policy.action.physical:
-                raise problem(
-                    status=409,
-                    code="LIFECYCLE_POLICY_NOT_SCHEDULABLE",
-                    title="Lifecycle policy cannot be scheduled",
-                    detail="Only an enabled physical lifecycle policy can be scheduled.",
-                )
-            now = self._clock()
-            next_run_at = command.first_run_at or now + timedelta(seconds=command.interval_seconds)
-            if next_run_at <= now:
-                raise problem(
-                    status=422,
-                    code="LIFECYCLE_SCHEDULE_TIME_INVALID",
-                    title="Lifecycle schedule time is invalid",
-                    detail="The first scheduled run must be in the future.",
-                )
-            schedule = LifecycleSchedule(
-                schedule_id=self._id_factory(),
-                project_id=project_id,
-                policy_id=policy.policy_id,
-                interval_seconds=command.interval_seconds,
-                enabled=True,
-                next_run_at=next_run_at,
-                version=1,
-                etag=ResourceVersion(1).etag,
-                created_at=now,
-                updated_at=now,
-            )
-            return self._repository.save_schedule(
-                schedule,
-                expected_version=None,
-                actor_id=actor.subject_id,
-                action="storage.lifecycle_schedule.created",
-                request_id=request_id,
-            )
-
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.schedule.create:{project_id}",
-            key=idempotency_key,
-            payload=command.model_dump(mode="json"),
-            action=create,
-        )
-        return ScheduleMutationResult(schedule=outcome.value, replayed=outcome.replayed)
-
-    def get_lifecycle_schedule(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        actor: AuthContext,
-    ) -> LifecycleSchedule:
+    ) -> CacheCleanupPreview:
         self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
-        return self._schedule_record(project_id=project_id, schedule_id=schedule_id)
+        if self._cache_cleanup_previewer is not None:
+            return self._cache_cleanup_previewer(project_id)
 
-    def list_lifecycle_schedules(
-        self,
-        *,
-        project_id: str,
-        actor: AuthContext,
-        cursor: str | None = None,
-        limit: int = 50,
-    ) -> LifecycleSchedulePage:
-        self._authorize(actor, project_id, _LIFECYCLE_READ_CAPABILITY)
-        self._validate_limit(limit)
-        anchor, direction = self._decode_cursor(cursor, kind="schedules", project_id=project_id)
-        items = self._repository.list_schedules(
-            project_id=project_id,
-            anchor_schedule_id=anchor,
-            before=direction == "before",
-            limit=limit + 1,
-        )
-        has_more = len(items) > limit
-        visible = items[:limit]
-        if direction == "before":
-            visible = tuple(reversed(visible))
-        return LifecycleSchedulePage(
-            project_id=project_id,
-            items=visible,
-            page_info=self._page_info(
-                visible,
-                has_next=cursor is not None if direction == "before" else has_more,
-                has_previous=has_more if direction == "before" else cursor is not None,
-                start_cursor_for=lambda item: self._encode_cursor(
-                    kind="schedules",
-                    project_id=project_id,
-                    value=item.schedule_id,
-                    direction="before",
-                ),
-                end_cursor_for=lambda item: self._encode_cursor(
-                    kind="schedules",
-                    project_id=project_id,
-                    value=item.schedule_id,
-                    direction="after",
-                ),
+        now = self._clock()
+        scope = self._resolve_scope_tuple(actor=actor, project_id=project_id)
+        enabled_by_action = self._enabled_policies_by_action(project_id=project_id)
+        connections = self._resolve_connections()
+        storage = self._resolve_storage()
+
+        stats: dict[CacheCleanupCategoryKey, tuple[int, int, int]] = {
+            key: (0, 0, 0) for key, _, _ in _CATEGORY_SPECS
+        }
+        policies: dict[CacheCleanupCategoryKey, LifecyclePolicy | None] = {
+            "qc_failed": enabled_by_action.get(LifecyclePolicyAction.CLEAN_PROCESSING_CACHE),
+            "retired_episodes": enabled_by_action.get(
+                LifecyclePolicyAction.CLEAN_PROCESSING_CACHE
             ),
-        )
-
-    def update_lifecycle_schedule_command(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        command: UpdateLifecycleScheduleRequest,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ScheduleMutationResult:
-        return self._change_schedule(
-            project_id=project_id,
-            schedule_id=schedule_id,
-            actor=actor,
-            if_match=if_match,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-            action="storage.lifecycle_schedule.updated",
-            payload=command.model_dump(mode="json"),
-            transform=lambda current, version, now: current.model_copy(
-                update={
-                    "interval_seconds": command.interval_seconds or current.interval_seconds,
-                    "next_run_at": command.next_run_at or current.next_run_at,
-                    "version": version.value,
-                    "etag": version.etag,
-                    "updated_at": now,
-                }
+            "preview_and_deliveries": self._pick_policy(
+                enabled_by_action,
+                LifecyclePolicyAction.CLEAN_RECORDING_PREVIEWS,
+                LifecyclePolicyAction.CLEAN_EPISODE_PREVIEWS,
+                LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES,
             ),
-        )
+            "processing": self._pick_policy(
+                enabled_by_action,
+                LifecyclePolicyAction.CLEAN_PROCESSING_CACHE,
+                LifecyclePolicyAction.CLEAN_PROCESSING_STAGING,
+                LifecyclePolicyAction.CLEAN_MEDIA_STAGING,
+            ),
+            "superseded_batches": enabled_by_action.get(
+                LifecyclePolicyAction.CLEAN_SUPERSEDED_MCAP_BATCHES
+            ),
+        }
 
-    def enable_lifecycle_schedule_command(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ScheduleMutationResult:
-        def enable(
-            current: LifecycleSchedule,
-            version: ResourceVersion,
-            now: datetime,
-        ) -> LifecycleSchedule:
-            if current.enabled:
-                return current
-            return current.model_copy(
-                update={
-                    "enabled": True,
-                    "next_run_at": max(
-                        current.next_run_at,
-                        now + timedelta(seconds=current.interval_seconds),
-                    ),
-                    "version": version.value,
-                    "etag": version.etag,
-                    "updated_at": now,
-                }
+        if scope is not None and connections is not None:
+            stats["qc_failed"] = self._estimate_qc_failed(
+                connections, scope, policies["qc_failed"], now
+            )
+            stats["retired_episodes"] = self._estimate_retired_episodes(
+                connections, scope, policies["retired_episodes"], now
+            )
+            stats["processing"] = self._estimate_processing_cache(
+                connections, scope, policies["processing"], now
+            )
+            stats["superseded_batches"] = self._estimate_superseded_batches(
+                connections, scope, policies["superseded_batches"], now
             )
 
-        return self._change_schedule(
-            project_id=project_id,
-            schedule_id=schedule_id,
-            actor=actor,
-            if_match=if_match,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-            action="storage.lifecycle_schedule.enabled",
-            payload={},
-            transform=enable,
-        )
-
-    def pause_lifecycle_schedule_command(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ScheduleMutationResult:
-        return self._change_schedule(
-            project_id=project_id,
-            schedule_id=schedule_id,
-            actor=actor,
-            if_match=if_match,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-            action="storage.lifecycle_schedule.paused",
-            payload={},
-            transform=lambda current, version, now: (
-                current
-                if not current.enabled
-                else current.model_copy(
-                    update={
-                        "enabled": False,
-                        "version": version.value,
-                        "etag": version.etag,
-                        "updated_at": now,
-                    }
-                )
-            ),
-        )
-
-    def delete_lifecycle_schedule_command(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
-        request_id: str,
-    ) -> ScheduleMutationResult:
-        self._authorize(actor, project_id, _LIFECYCLE_MANAGE_CAPABILITY)
-
-        def delete() -> LifecycleSchedule:
-            current = self._schedule_record(project_id=project_id, schedule_id=schedule_id)
-            ResourceVersion(current.version).require(if_match)
-            if current.enabled:
-                raise problem(
-                    status=409,
-                    code="LIFECYCLE_SCHEDULE_ENABLED",
-                    title="Lifecycle schedule is enabled",
-                    detail="Pause the schedule before deleting it.",
-                )
-            self._repository.delete_schedule(
-                project_id=project_id,
-                schedule_id=schedule_id,
-                expected_version=current.version,
-                actor_id=actor.subject_id,
-                request_id=request_id,
-            )
-            return current
-
-        outcome = self._idempotency.execute(
-            scope=f"storage.lifecycle.schedule.delete:{project_id}:{schedule_id}",
-            key=idempotency_key,
-            payload={"if_match": if_match},
-            action=delete,
-        )
-        return ScheduleMutationResult(schedule=None, replayed=outcome.replayed)
-
-    def run_due_lifecycle_schedule(
-        self,
-        *,
-        project_id: str,
-        schedule_id: str,
-        scheduled_for: datetime,
-        actor: AuthContext,
-        request_id: str,
-    ) -> LifecycleExecution | None:
-        schedule = self._repository.get_schedule(
-            project_id=project_id,
-            schedule_id=schedule_id,
-        )
-        if schedule is None or not schedule.enabled:
-            return None
-        policy = self._repository.get_policy(project_id=project_id, policy_id=schedule.policy_id)
-        if (
-            policy is None
-            or policy.state is not LifecyclePolicyState.ENABLED
-            or not policy.action.physical
-        ):
-            return None
-        outcome = self.create_lifecycle_dry_run_command(
-            project_id=project_id,
-            command=LifecycleDryRunRequest(
-                policy_id=policy.policy_id,
-                policy_etag=policy.etag,
-            ),
-            actor=actor,
-            idempotency_key=canonical_hash(
+        if scope is not None and storage is not None:
+            stats["preview_and_deliveries"] = self._estimate_local_cache_kinds(
+                storage,
+                scope,
                 {
-                    "schedule_id": schedule_id,
-                    "scheduled_for": scheduled_for.isoformat(),
-                }
-            ),
-            request_id=request_id,
-        )
-        self._repository.link_schedule_execution(
-            project_id=project_id,
-            schedule_id=schedule_id,
-            execution_id=outcome.execution.execution_id,
-            linked_at=self._clock(),
-        )
-        return outcome.execution
+                    "recording-previews": enabled_by_action.get(
+                        LifecyclePolicyAction.CLEAN_RECORDING_PREVIEWS
+                    ),
+                    "episode-previews": enabled_by_action.get(
+                        LifecyclePolicyAction.CLEAN_EPISODE_PREVIEWS
+                    ),
+                    "episode-deliveries": enabled_by_action.get(
+                        LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES
+                    ),
+                },
+                now,
+            )
 
-    def _change_schedule(
+        categories = tuple(
+            CacheCleanupCategoryPreview(
+                category=key,
+                label=label,
+                reclaimable_bytes=stats[key][0],
+                object_count=stats[key][1],
+                item_count=stats[key][2],
+                policy_enabled=policies[key] is not None,
+                minimum_age_days=None if policies[key] is None else policies[key].minimum_age_days,
+                description=description,
+            )
+            for key, label, description in _CATEGORY_SPECS
+        )
+        return CacheCleanupPreview(
+            project_id=project_id,
+            generated_at=now,
+            total_reclaimable_bytes=sum(item.reclaimable_bytes for item in categories),
+            total_object_count=sum(item.object_count for item in categories),
+            categories=categories,
+        )
+
+    def run_cache_cleanup(
         self,
         *,
         project_id: str,
-        schedule_id: str,
         actor: AuthContext,
-        if_match: str,
-        idempotency_key: str,
         request_id: str,
-        action: str,
-        payload: Any,
-        transform: Callable[
-            [LifecycleSchedule, ResourceVersion, datetime],
-            LifecycleSchedule,
-        ],
-    ) -> ScheduleMutationResult:
+    ) -> CacheCleanupRunResponse:
         self._authorize(actor, project_id, _LIFECYCLE_MANAGE_CAPABILITY)
+        gate = self._resolve_maintenance_gate()
+        settings = get_settings()
 
-        def change() -> LifecycleSchedule:
-            current = self._schedule_record(project_id=project_id, schedule_id=schedule_id)
-            version = ResourceVersion(current.version).next(if_match)
-            now = self._clock()
-            candidate = transform(current, version, now)
-            if candidate is current:
-                return current
-            if candidate.next_run_at <= now:
-                raise problem(
-                    status=422,
-                    code="LIFECYCLE_SCHEDULE_TIME_INVALID",
-                    title="Lifecycle schedule time is invalid",
-                    detail="The next scheduled run must be in the future.",
+        def execute() -> CacheCleanupRunResponse:
+            started = time.monotonic()
+            if self._cache_cleanup_runner is not None:
+                result = self._cache_cleanup_runner(project_id)
+            else:
+                result = self._execute_scoped_cleanup(
+                    project_id=project_id,
+                    actor=actor,
+                    started_monotonic=started,
                 )
-            return self._repository.save_schedule(
-                candidate,
-                expected_version=current.version,
-                actor_id=actor.subject_id,
-                action=action,
-                request_id=request_id,
+
+            if self._task_usage_reader is not None:
+                self._task_usage_reader.invalidate(project_id)
+
+            self._repository.append_audit(
+                LifecycleAuditEvent(
+                    audit_id=self._id_factory(),
+                    project_id=project_id,
+                    policy_id="cache-cleanup-manual",
+                    actor_id=actor.subject_id,
+                    action="storage.cache_cleanup.manual_run",
+                    request_id=request_id,
+                    details={
+                        "reclaimed_bytes": result.reclaimed_bytes,
+                        "deleted_objects": result.deleted_objects,
+                        "retired_episodes_cleaned": result.retired_episodes_cleaned,
+                        "audit_events_recorded": result.audit_events_recorded,
+                        "duration_ms": result.duration_ms,
+                    },
+                    occurred_at=self._clock(),
+                )
             )
+            return result
 
-        outcome = self._idempotency.execute(
-            scope=f"{action}:{project_id}:{schedule_id}",
-            key=idempotency_key,
-            payload={"payload": payload, "if_match": if_match},
-            action=change,
-        )
-        return ScheduleMutationResult(schedule=outcome.value, replayed=outcome.replayed)
+        if gate is None:
+            return execute()
 
-    @staticmethod
-    def validate_execution(request: LifecycleExecutionRequest) -> LifecycleExecutionResult:
-        """Fail-closed Worker guard shared with the persisted dry-run plan."""
-        return evaluate_execution_protection(request)
+        try:
+            with writer_permit_scope(
+                gate,
+                environment_id=settings.platform_environment_id,
+                writer_id="storage-cache-cleanup-api",
+                writer_kind="maintenance_controller",
+            ):
+                return execute()
+        except MaintenanceContractError as exc:
+            raise problem(
+                status=503,
+                code="PLATFORM_MAINTENANCE",
+                title="Platform maintenance in progress",
+                detail=str(exc),
+            ) from exc
 
-    def _object_record(self, *, project_id: str, object_id: str) -> ManagedStorageObjectRecord:
-        record = self._repository.get_managed_object(project_id=project_id, object_id=object_id)
-        if record is None:
-            raise _not_found("storage_object")
-        return record
-
-    def _execution_record(self, *, project_id: str, execution_id: str) -> LifecycleExecution:
-        execution = self._repository.get_execution(project_id=project_id, execution_id=execution_id)
-        if execution is None:
-            raise _not_found("lifecycle_execution")
-        return execution
-
-    def _schedule_record(self, *, project_id: str, schedule_id: str) -> LifecycleSchedule:
-        schedule = self._repository.get_schedule(
-            project_id=project_id,
-            schedule_id=schedule_id,
-        )
-        if schedule is None:
-            raise _not_found("lifecycle_schedule")
-        return schedule
-
-    def _begin_object_operation(
+    def _execute_scoped_cleanup(
         self,
         *,
         project_id: str,
-        object_id: str | None,
-        multipart_id: str | None,
-        action: str,
-        payload: Any,
         actor: AuthContext,
-        idempotency_key: str,
-        request_id: str,
-    ) -> tuple[StorageObjectOperation, bool]:
-        operation = StorageObjectOperation(
-            operation_id=self._id_factory(),
+        started_monotonic: float,
+    ) -> CacheCleanupRunResponse:
+        from .cache_lifecycle import CacheLifecycle
+        from .retired_episode_cleanup import RetiredEpisodeCleanup
+
+        scope = self._resolve_scope_tuple(actor=actor, project_id=project_id)
+        connections = self._resolve_connections()
+        storage = self._resolve_storage()
+        captured_repo = _AuditCaptureRepository(self._repository)
+        retired_cleaned = 0
+
+        if (
+            scope is not None
+            and scope[2] is not None
+            and connections is not None
+            and storage is not None
+        ):
+            raw_scope = f"{scope[0]}/{scope[1]}/{scope[2]}"
+            CacheLifecycle(connections, storage, captured_repo, clock=self._clock)(raw_scope)
+            retired_cleaned = int(
+                RetiredEpisodeCleanup(
+                    connections, storage, captured_repo, clock=self._clock
+                )(raw_scope)
+                or 0
+            )
+
+        reclaimed_bytes = sum(
+            int(event.details.get("reclaimed_bytes") or 0) for event in captured_repo.events
+        )
+        deleted_objects = sum(
+            int(event.details.get("object_count") or 1)
+            for event in captured_repo.events
+            if int(event.details.get("reclaimed_bytes") or 0) > 0
+            or event.details.get("object_count") is not None
+        )
+        audit_events_recorded = len(captured_repo.events)
+        duration_ms = max(0, int((time.monotonic() - started_monotonic) * 1000))
+        summary = (
+            f"已清理 {deleted_objects} 个缓存对象（释放 {reclaimed_bytes} 字节），"
+            f"回收 {retired_cleaned} 条退役片段。"
+        )
+        return CacheCleanupRunResponse(
             project_id=project_id,
-            object_id=object_id,
-            multipart_id=multipart_id,
-            action=action,
-            status="PENDING",
-            idempotency_key=idempotency_key,
-            request_fingerprint=request_fingerprint(payload),
-            actor_id=actor.subject_id,
-            request_id=request_id,
-            attempt=0,
-            created_at=self._clock(),
+            executed_at=self._clock(),
+            reclaimed_bytes=reclaimed_bytes,
+            deleted_objects=deleted_objects,
+            retired_episodes_cleaned=retired_cleaned,
+            audit_events_recorded=audit_events_recorded,
+            duration_ms=duration_ms,
+            summary=summary,
         )
-        return self._repository.begin_object_operation(operation)
 
-    def _finish_operation_failed(self, operation: StorageObjectOperation) -> None:
+    def _resolve_connections(self) -> Any:
+        return getattr(self._task_usage_reader, "connections", None) or getattr(
+            self._repository, "_connection_factory", None
+        )
+
+    def _resolve_storage(self) -> Any:
+        return getattr(self._persistent_export_store, "_storage", None)
+
+    def _resolve_maintenance_gate(self) -> MaintenanceWriteGate | None:
+        if self._maintenance_gate is not None:
+            return self._maintenance_gate
+        settings = get_settings()
+        if (
+            settings.runtime_backend == "production"
+            and settings.postgres_dsn
+            and self._resolve_connections() is not None
+        ):
+            return PostgresMaintenanceRepository.from_dsn(settings.postgres_dsn)
+        return None
+
+    def _enabled_policies_by_action(
+        self, *, project_id: str
+    ) -> dict[LifecyclePolicyAction, LifecyclePolicy]:
+        selected: dict[LifecyclePolicyAction, LifecyclePolicy] = {}
+        for policy in self._repository.all_policies(project_id=project_id):
+            if policy.state is not LifecyclePolicyState.ENABLED:
+                continue
+            current = selected.get(policy.action)
+            if current is None or (
+                policy.minimum_age_days,
+                policy.priority,
+                policy.policy_id,
+            ) > (current.minimum_age_days, current.priority, current.policy_id):
+                selected[policy.action] = policy
+        return selected
+
+    @staticmethod
+    def _pick_policy(
+        policies: Mapping[LifecyclePolicyAction, LifecyclePolicy],
+        *actions: LifecyclePolicyAction,
+    ) -> LifecyclePolicy | None:
+        for action in actions:
+            found = policies.get(action)
+            if found is not None:
+                return found
+        return None
+
+    @staticmethod
+    def _resolve_scope_tuple(
+        *, actor: AuthContext, project_id: str
+    ) -> tuple[str, str, str | None] | None:
         try:
-            self._repository.finish_object_operation(
-                project_id=operation.project_id,
-                operation_id=operation.operation_id,
-                status="FAILED",
-                error_code="STORAGE_OBJECT_OPERATION_FAILED",
-                completed_at=self._clock(),
-            )
-        except Exception as exc:
-            # Preserve the provider/domain exception. The durable operation remains
-            # PENDING if even failure recording is unavailable and is safe to retry.
-            logging.getLogger(__name__).warning(
-                "Failed to mark storage object operation %s FAILED (%s)",
-                operation.operation_id,
-                type(exc).__name__,
-            )
-            return
-
-    def _require_object_action(
-        self,
-        record: ManagedStorageObjectRecord,
-        action: StorageObjectAction,
-    ) -> None:
-        if action in record.public(now=self._clock()).allowed_actions:
-            return
-        reasons: list[str] = []
-        if record.active_reference_count:
-            reasons.append("ACTIVE_REFERENCE")
-        if record.legal_hold:
-            reasons.append("LEGAL_HOLD")
-        if record.governance_hold:
-            reasons.append("GOVERNANCE_HOLD")
-        if record.retention_until is not None and record.retention_until > self._clock():
-            reasons.append("RETENTION_ACTIVE")
-        if record.object_role.protected and action is StorageObjectAction.TRASH:
-            reasons.append("PROTECTED_OBJECT")
-        raise problem(
-            status=409,
-            code="STORAGE_OBJECT_ACTION_BLOCKED",
-            title="Storage object action is blocked",
-            detail="The current object state or governance protection blocks this action.",
-            details={"blocked_reasons": reasons or ["INVALID_STATE"]},
-        )
+            ctx = current_request_context()
+            if ctx.organization_id and ctx.project_id:
+                return (ctx.organization_id, ctx.project_id, ctx.region_code)
+        except RuntimeError:
+            pass
+        matches = [
+            (org, proj, region)
+            for org, proj, region in actor.organization_scope_triples
+            if proj == project_id
+        ]
+        if len(matches) == 1:
+            return matches[0]
+        return None
 
     @staticmethod
-    def _managed_destination(kind: str, record: ManagedStorageObjectRecord) -> str:
-        identity = canonical_hash(
-            {
-                "project_id": record.project_id,
-                "object_id": record.object_id,
-                "original_object_key": record.original_object_key,
-                "kind": kind,
-            }
-        )
-        return f"_hc_governance/{kind}/{identity}"
-
-    def _move_provider_object(
-        self,
-        source_key: str,
-        destination_key: str,
-        expected_bytes: str,
-        *,
-        allow_existing: bool = True,
-    ) -> None:
-        source = self._object_operator.head(source_key)
-        destination = self._object_operator.head(destination_key)
-        expected = int(expected_bytes)
-        if destination is not None:
-            if not allow_existing or destination.size != expected:
-                raise problem(
-                    status=409,
-                    code="STORAGE_OBJECT_DESTINATION_CONFLICT",
-                    title="Storage object destination conflict",
-                    detail="The recoverable destination already contains another object.",
-                )
-        else:
-            if source is None:
-                raise problem(
-                    status=409,
-                    code="STORAGE_OBJECT_PROVIDER_MISSING",
-                    title="Storage object is missing",
-                    detail="Neither the source nor the recoverable destination is available.",
-                )
-            destination = self._object_operator.copy(source_key, destination_key)
-            if destination.size != expected:
-                raise problem(
-                    status=409,
-                    code="STORAGE_OBJECT_COPY_MISMATCH",
-                    title="Storage object copy did not verify",
-                    detail="The recoverable copy has a different physical length.",
-                )
-        if source is not None:
-            self._object_operator.delete(source_key)
+    def _estimate_qc_failed(
+        connections: Any,
+        scope: tuple[str, str, str | None],
+        policy: LifecyclePolicy | None,
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        if policy is None or scope[2] is None:
+            return (0, 0, 0)
+        cutoff = now - timedelta(days=policy.minimum_age_days)
+        try:
+            with connections() as db:
+                row = db.execute(
+                    """
+                    SELECT COUNT(DISTINCT r.recording_id),
+                           COALESCE(
+                               SUM(COALESCE((m.source_document ->> 'size')::bigint, 0)),
+                               0
+                           )
+                      FROM ingest.continuous_recordings AS r
+                      LEFT JOIN ingest.mcap_processing_files AS m
+                        USING (organization_id, project_id, region_code, recording_id)
+                     WHERE r.organization_id = %s
+                       AND r.project_id = %s
+                       AND r.region_code = %s
+                       AND r.status = 'QC_FAILED'
+                       AND r.updated_at <= %s
+                    """,
+                    (*scope, cutoff),
+                ).fetchone()
+            if row is None:
+                return (0, 0, 0)
+            items = int(row[0] or 0)
+            total_bytes = int(row[1] or 0)
+            return (max(0, total_bytes), items, items)
+        except Exception:
+            logger.debug("qc_failed cache estimate skipped", exc_info=True)
+            return (0, 0, 0)
 
     @staticmethod
-    def _execution_candidate(
-        record: ManagedStorageObjectRecord, *, now: datetime
-    ) -> LifecycleExecutionCandidate:
-        return LifecycleExecutionCandidate(
-            physical_instance_id=record.object_id,
-            logical_object_id=record.object_id,
-            object_role=record.object_role,
-            rebuild_source_id=record.rebuild_source_id,
-            active_reference_count=record.active_reference_count,
-            protection_verified=True,
-            retention_active=(record.retention_until is not None and record.retention_until > now),
-            legal_hold=record.legal_hold,
-            governance_hold=record.governance_hold,
-        )
+    def _estimate_retired_episodes(
+        connections: Any,
+        scope: tuple[str, str, str | None],
+        policy: LifecyclePolicy | None,
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        if policy is None or scope[2] is None:
+            return (0, 0, 0)
+        grace_days = max(1, int(policy.minimum_age_days))
+        cutoff = now - timedelta(days=grace_days)
+        try:
+            with connections() as db:
+                row = db.execute(
+                    """
+                    SELECT COUNT(*),
+                           COALESCE(
+                               SUM(
+                                   COALESCE(
+                                       (v.receipt_document -> 'data' ->> 'total_bytes')::bigint,
+                                       0
+                                   )
+                               ),
+                               0
+                           )
+                      FROM episode_store.qc_retired_versions AS r
+                      JOIN episode_store.versions AS v
+                        USING (organization_id, project_id, region_code, data_version_id)
+                     WHERE r.organization_id = %s
+                       AND r.project_id = %s
+                       AND r.region_code = %s
+                       AND r.retired_at <= %s
+                    """,
+                    (*scope, cutoff),
+                ).fetchone()
+            if row is None:
+                return (0, 0, 0)
+            items = int(row[0] or 0)
+            total_bytes = int(row[1] or 0)
+            return (max(0, total_bytes), items, items)
+        except Exception:
+            logger.debug("retired_episodes cache estimate skipped", exc_info=True)
+            return (0, 0, 0)
+
+    @staticmethod
+    def _estimate_processing_cache(
+        connections: Any,
+        scope: tuple[str, str, str | None],
+        policy: LifecyclePolicy | None,
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        if policy is None or scope[2] is None:
+            return (0, 0, 0)
+        cutoff = now - timedelta(days=policy.minimum_age_days)
+        try:
+            with connections() as db:
+                row = db.execute(
+                    """
+                    SELECT COUNT(*),
+                           COALESCE(SUM(a.size_bytes), 0)
+                      FROM ingest.recording_upload_assets AS a
+                      JOIN ingest.continuous_recordings AS r
+                        ON r.organization_id = a.organization_id
+                       AND r.project_id = a.project_id
+                       AND r.region_code = a.region_code
+                       AND r.recording_upload_id = a.upload_id
+                     WHERE r.organization_id = %s
+                       AND r.project_id = %s
+                       AND r.region_code = %s
+                       AND r.status = 'SLICED'
+                       AND r.updated_at <= %s
+                       AND a.status = 'COMMITTED'
+                       AND a.multipart_upload_id = 'platform-derived'
+                       AND NOT EXISTS (
+                           SELECT 1
+                             FROM ingest.recording_cache_retirements AS c
+                            WHERE (c.organization_id, c.project_id, c.region_code, c.object_key)
+                                = (a.organization_id, a.project_id, a.region_code, a.object_key)
+                       )
+                    """,
+                    (*scope, cutoff),
+                ).fetchone()
+            if row is None:
+                return (0, 0, 0)
+            objects = int(row[0] or 0)
+            total_bytes = int(row[1] or 0)
+            return (max(0, total_bytes), objects, objects)
+        except Exception:
+            logger.debug("processing cache estimate skipped", exc_info=True)
+            return (0, 0, 0)
+
+    @staticmethod
+    def _estimate_superseded_batches(
+        connections: Any,
+        scope: tuple[str, str, str | None],
+        policy: LifecyclePolicy | None,
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        if policy is None or scope[2] is None:
+            return (0, 0, 0)
+        cutoff = now - timedelta(days=policy.minimum_age_days)
+        try:
+            with connections() as db:
+                row = db.execute(
+                    """
+                    WITH members AS (
+                        SELECT m.*,
+                               first_value(m.processing_id) OVER (
+                                   PARTITION BY m.raw_source_id,
+                                                m.source_path,
+                                                m.source_document ->> 'sha256',
+                                                m.collection_task_id,
+                                                m.robot_id,
+                                                m.dataset_id
+                                   ORDER BY m.created_at DESC, m.processing_id
+                               ) AS latest_processing_id
+                          FROM ingest.mcap_processing_files AS m
+                         WHERE m.organization_id = %s
+                           AND m.project_id = %s
+                           AND m.region_code = %s
+                    )
+                    SELECT COUNT(*)
+                      FROM members
+                     WHERE processing_id <> latest_processing_id
+                       AND updated_at <= %s
+                    """,
+                    (*scope, cutoff),
+                ).fetchone()
+            if row is None:
+                return (0, 0, 0)
+            items = int(row[0] or 0)
+            return (0, items, items)
+        except Exception:
+            logger.debug("superseded_batches cache estimate skipped", exc_info=True)
+            return (0, 0, 0)
+
+    @staticmethod
+    def _estimate_local_cache_kinds(
+        storage: Any,
+        scope: tuple[str, str, str | None],
+        kind_policies: Mapping[str, LifecyclePolicy | None],
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        from .cache_lifecycle import _owner_matches_scope
+        from .local_cache import cleanup_cache_for
+
+        if scope[2] is None:
+            return (0, 0, 0)
+        exact_scope = (scope[0], scope[1], scope[2])
+        try:
+            cache = cleanup_cache_for(storage)
+        except Exception:
+            logger.debug("cleanup_cache_for unavailable", exc_info=True)
+            return (0, 0, 0)
+        if cache is None:
+            return (0, 0, 0)
+
+        reclaimable_bytes = 0
+        object_count = 0
+        now_ts = now.timestamp()
+        for kind, policy in kind_policies.items():
+            if policy is None:
+                continue
+            cutoff = now_ts - policy.minimum_age_days * 86_400
+            for meta_path in (cache.root / kind).glob("*/meta.json"):
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if not _owner_matches_scope(meta, exact_scope):
+                        continue
+                    if meta_path.stat().st_mtime > cutoff:
+                        continue
+                    reclaimable_bytes += max(0, int(meta.get("size") or 0))
+                    object_count += 1
+                except (OSError, ValueError, TypeError):
+                    continue
+        return (reclaimable_bytes, object_count, object_count)
+
+    @staticmethod
+    def _persistent_export_prefix(project_id: str) -> str:
+        context = current_request_context()
+        org, region = context.organization_id, context.region_code
+        parts = (org, project_id, region)
+        if any(
+            not part or part in {".", ".."} or "/" in part or "\\" in part
+            for part in parts
+        ):
+            raise problem(
+                status=403,
+                code="PERSISTENT_EXPORT_SCOPE_REQUIRED",
+                title="Persistent export scope required",
+                detail="An exact organization, project, and region scope is required.",
+            )
+        return f"exports/{org}/{project_id}/{region}/"
 
     @staticmethod
     def _growth(items: tuple[CapacityHistoryPoint, ...]) -> CapacityGrowth | None:
@@ -2299,16 +1641,20 @@ class StorageGovernanceService:
         value: str,
         direction: str,
         snapshot_id: str | None = None,
+        filters: Mapping[str, str | None] | None = None,
     ) -> str:
-        return self._cursor.encode(
-            {
-                "kind": kind,
-                "project_id": project_id,
-                "snapshot_id": snapshot_id,
-                "value": value,
-                "direction": direction,
-            }
-        )
+        payload: dict[str, Any] = {
+            "kind": kind,
+            "project_id": project_id,
+            "snapshot_id": snapshot_id,
+            "value": value,
+            "direction": direction,
+        }
+        if filters:
+            active_filters = {k: v for k, v in filters.items() if v is not None}
+            if active_filters:
+                payload["filters"] = active_filters
+        return self._cursor.encode(payload)
 
     def _decode_cursor(
         self,
@@ -2317,16 +1663,21 @@ class StorageGovernanceService:
         kind: str,
         project_id: str,
         snapshot_id: str | None = None,
+        filters: Mapping[str, str | None] | None = None,
     ) -> tuple[str | None, str]:
         if cursor is None:
             return None, "after"
         payload = self._cursor.decode(cursor)
+        expected_filters = {k: v for k, v in (filters or {}).items() if v is not None}
+        actual_filters = payload.get("filters") or {}
         if (
             payload.get("kind") != kind
             or payload.get("project_id") != project_id
             or payload.get("snapshot_id") != snapshot_id
             or not isinstance(payload.get("value"), str)
             or payload.get("direction") not in {"after", "before"}
+            or not isinstance(actual_filters, dict)
+            or actual_filters != expected_filters
         ):
             raise problem(
                 status=400,

@@ -39,12 +39,10 @@ const grantSchema = z
         display_depth_units_m: z.number().positive(),
         display_input: z.literal("reconstructed_z16_in_memory_only"),
       })
-      .strict()
       .nullable(),
     media_url: previewCacheUrl,
     expires_at: z.iso.datetime({ offset: true }),
-  })
-  .strict();
+  });
 
 /** Read-only authorization for processing-owned previews; never creates a media job. */
 export function createDatasetPackageMediaSource(input: {

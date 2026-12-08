@@ -288,13 +288,15 @@ class DatasetProjectionWriter:
             project_id=source.project_id,
             region_code=source.region_code,
         )
-        previous_episodes, previous_revisions, previous_projection = self._previous_content(
-            cursor,
-            scope=scope,
-            dataset_id=target.dataset_id,
-            version=version,
-            committed_rollout_count=len(version.committed_rollouts),
-            target_episode_id=target.episode_id,
+        previous_projection, previous_refs, previous_index, is_update, carried_duration_ns = (
+            self._previous_snapshot_summary(
+                cursor,
+                scope=scope,
+                dataset_id=target.dataset_id,
+                version=version,
+                committed_rollout_count=len(version.committed_rollouts),
+                target_episode_id=target.episode_id,
+            )
         )
         if derived_streams is not None:
             streams = derived_streams
@@ -320,14 +322,6 @@ class DatasetProjectionWriter:
                 frequency_hz=frequency_hz,
                 media_artifacts=media_artifacts,
             )
-        previous_index = next(
-            (
-                item.selected_revision.ordinal
-                for item in previous_episodes
-                if item.episode_id == target.episode_id
-            ),
-            len(previous_episodes),
-        )
         revision_hash = _revision_hash(source, version, target.episode_id)
         current_ref = DatasetPageRevisionSnapshotReference(
             episode_id=target.episode_id,
@@ -365,34 +359,29 @@ class DatasetProjectionWriter:
             duration_ns=str(alignment.end_ns - alignment.start_ns),
             streams=streams,
         )
-        episodes = tuple(
+        revision_refs = tuple(
             sorted(
                 (
-                    *(item for item in previous_episodes if item.episode_id != target.episode_id),
-                    current_episode,
-                ),
-                key=lambda item: item.selected_revision.ordinal,
-            )
-        )
-        revisions = tuple(
-            sorted(
-                (
-                    *(item for item in previous_revisions if item.episode_id != target.episode_id),
-                    current_revision,
+                    *(item for item in previous_refs if item.episode_id != target.episode_id),
+                    current_ref,
                 ),
                 key=lambda item: item.ordinal,
             )
         )
+        episode_count = len(revision_refs)
         if isinstance(version, CollectionVersion) and tuple(
-            e.episode_id for e in episodes
+            item.episode_id for item in revision_refs
         ) != tuple(e.identity.episode_id for e in version.episodes):
             raise DatasetIngestProjectionConflict("product Episode set differs from the collection")
-        version_streams = tuple(
-            {
-                stream.channel_path: stream for revision in revisions for stream in revision.streams
-            }.values()
+        schema_channels = self._version_schema_channels(
+            cursor,
+            scope=scope,
+            dataset_id=target.dataset_id,
+            version=version,
+            previous_projection=previous_projection,
+            is_update=is_update,
+            current_revision=current_revision,
         )
-        revision_refs = tuple(item.selected_revision for item in episodes)
         schema_ref = DatasetPageContentReference(
             reference_type="DATASET_SCHEMA",
             reference_id=schema_snapshot_id,
@@ -422,22 +411,23 @@ class DatasetProjectionWriter:
             schema_ref=schema_ref,
             source_manifest_refs=source_refs,
         )
-        entries = self._manifest_entries(
+        current_entry = DatasetPageManifestEntry(
+            entry_id=f"entry-{current_revision.revision_id}",
+            episode_id=current_revision.episode_id,
+            revision_id=current_revision.revision_id,
+            role="REVISION",
+            size_bytes=str(
+                facts.source_size_bytes if entry_size_bytes is None else entry_size_bytes
+            ),
+            sha256=current_revision.content_sha256,
+            safe_locator=f"episode:{current_revision.episode_id}",
+        )
+        manifest_sha256, manifest_entry_count = self._manifest_summary_and_validate(
             cursor,
             scope=scope,
             dataset_id=target.dataset_id,
             version=version,
-            current=DatasetPageManifestEntry(
-                entry_id=f"entry-{current_revision.revision_id}",
-                episode_id=current_revision.episode_id,
-                revision_id=current_revision.revision_id,
-                role="REVISION",
-                size_bytes=str(
-                    facts.source_size_bytes if entry_size_bytes is None else entry_size_bytes
-                ),
-                sha256=current_revision.content_sha256,
-                safe_locator=f"episode:{current_revision.episode_id}",
-            ),
+            current=current_entry,
         )
         manifest_summary = DatasetPageManifestSummary(
             manifest_id=(
@@ -447,8 +437,8 @@ class DatasetProjectionWriter:
             ),
             format_version="dataset-manifest/v1",
             canonicalization="rfc8785-json",
-            sha256=canonical_hash([item.entry.model_dump(mode="json") for item in entries]),
-            entry_count=str(len(entries)),
+            sha256=manifest_sha256,
+            entry_count=str(manifest_entry_count),
         )
         page_version = DatasetPageReadyVersion(
             scope=scope,
@@ -479,48 +469,65 @@ class DatasetProjectionWriter:
             collection_task_id=facts.collection_task_id,
             robot_id=facts.robot_id,
             version=page_version,
-            channels=tuple(stream.channel_path for stream in version_streams),
-            episode_count=len(episodes),
+            channels=tuple(channel.name for channel in schema_channels),
+            episode_count=episode_count,
         )
         self._put_dataset(cursor, record)
         self._put_version(cursor, page_version)
         self._put_content(cursor, content_projection)
-        for episode in episodes:
-            self._put_episode(cursor, episode)
-        for revision in revisions:
-            self._put_revision(cursor, revision)
-        for entry in entries:
-            self._put_manifest_entry(cursor, entry)
+        if previous_projection is not None:
+            self._copy_previous_episodes(
+                cursor,
+                scope=scope,
+                dataset_id=target.dataset_id,
+                previous_version_id=previous_projection.version_id,
+                version_id=target.version_id,
+                exclude_episode_id=target.episode_id,
+            )
+        self._put_episode(cursor, current_episode)
+        if previous_projection is not None:
+            self._copy_previous_revisions(
+                cursor,
+                scope=scope,
+                dataset_id=target.dataset_id,
+                previous_version_id=previous_projection.version_id,
+                version_id=target.version_id,
+                exclude_episode_id=target.episode_id,
+            )
+        self._put_revision(cursor, current_revision)
+        if version.version > 1:
+            self._copy_previous_manifest_entries(
+                cursor,
+                scope=scope,
+                dataset_id=target.dataset_id,
+                previous_version_id=_previous_id(version),
+                version_id=target.version_id,
+                exclude_episode_id=target.episode_id,
+            )
+        self._put_manifest_entry(
+            cursor,
+            DatasetPageVersionManifestEntryRecord(
+                scope=scope,
+                dataset_id=target.dataset_id,
+                version_id=target.version_id,
+                entry=current_entry,
+            ),
+        )
 
         schema_summary = DatasetPageVersionSchemaSummary(
             scope=scope,
             dataset_id=target.dataset_id,
             version_id=target.version_id,
             schema_snapshot=schema_ref,
-            channel_count=str(len(version_streams)),
+            channel_count=str(len(schema_channels)),
         )
         schema_detail = DatasetPageVersionSchemaDetail(
             scope=scope,
             dataset_id=target.dataset_id,
             version_id=target.version_id,
             schema_snapshot=schema_ref,
-            channel_count=str(len(version_streams)),
-            channels=tuple(
-                DatasetPageVersionSchemaChannel(
-                    channel_id=stream.episode_stream_id,
-                    name=stream.channel_path,
-                    data_type=(
-                        (stream.package_binding.value_kind or "video")
-                        if stream.package_binding is not None
-                        else "binary/jpeg"
-                        if stream.aligned_media_binding is not None
-                        else stream.data_binding.value_kind
-                        if stream.data_binding is not None
-                        else "unknown"
-                    ),
-                )
-                for stream in version_streams
-            ),
+            channel_count=str(len(schema_channels)),
+            channels=schema_channels,
         )
         self._put_schema(cursor, schema_summary, schema_detail)
         provenance = source_provenance or DatasetPageSourceProvenance(
@@ -537,7 +544,7 @@ class DatasetProjectionWriter:
             verified_object_set_hash=source.source_sha256,
             registered_at=version.created_at,
         )
-        provenance_items = self._source_provenance(
+        same_upload_count = self._copy_and_validate_provenance(
             cursor,
             scope=scope,
             dataset_id=target.dataset_id,
@@ -546,9 +553,9 @@ class DatasetProjectionWriter:
             expected_sources=()
             if previous_projection is None
             else previous_projection.content_snapshot.source_manifest_refs,
+            facts_upload_id=facts.upload_id,
         )
-        for item in provenance_items:
-            self._put_provenance(cursor, item)
+        self._put_provenance(cursor, provenance)
         source_increment = facts.source_size_bytes
         if previous_projection is not None and any(
             ref.reference_id == source.data_package_id
@@ -558,7 +565,7 @@ class DatasetProjectionWriter:
         if (
             isinstance(source, IngestProjectionSourceV1)
             and source.lerobot is not None
-            and sum(item.upload_id == facts.upload_id for item in provenance_items) > 1
+            and same_upload_count > 1
         ):
             source_increment = 0  # All Episodes reference the same immutable Raw folder.
         source_bytes = (
@@ -586,8 +593,8 @@ class DatasetProjectionWriter:
             scope=scope,
             dataset_id=target.dataset_id,
             summary=DatasetPageDetailSummary(
-                episode_count=str(len(episodes)),
-                effective_duration_ns=str(sum(int(item.duration_ns) for item in revisions)),
+                episode_count=str(episode_count),
+                effective_duration_ns=str(carried_duration_ns + int(current_revision.duration_ns)),
                 source_bytes=str(source_bytes),
                 required_physical_bytes="0",
                 actual_oss_bytes=None,
@@ -623,7 +630,23 @@ class DatasetProjectionWriter:
         )
 
     @staticmethod
-    def _previous_content(
+    def _stream_schema_channel(stream: DatasetPageEpisodeStream) -> DatasetPageVersionSchemaChannel:
+        return DatasetPageVersionSchemaChannel(
+            channel_id=stream.episode_stream_id,
+            name=stream.channel_path,
+            data_type=(
+                (stream.package_binding.value_kind or "video")
+                if stream.package_binding is not None
+                else "binary/jpeg"
+                if stream.aligned_media_binding is not None
+                else stream.data_binding.value_kind
+                if stream.data_binding is not None
+                else "unknown"
+            ),
+        )
+
+    @staticmethod
+    def _previous_snapshot_summary(
         cursor: Any,
         *,
         scope: DatasetPageScope,
@@ -632,12 +655,14 @@ class DatasetProjectionWriter:
         committed_rollout_count: int,
         target_episode_id: str,
     ) -> tuple[
-        tuple[DatasetPageEpisodeRecord, ...],
-        tuple[DatasetPageEpisodeRevision, ...],
         DatasetPageVersionContentProjection | None,
+        tuple[DatasetPageRevisionSnapshotReference, ...],
+        int,
+        bool,
+        int,
     ]:
         if version.version == 1:
-            return (), (), None
+            return None, (), 0, False, 0
         previous_id = _previous_id(version)
         key = (
             scope.organization_id,
@@ -662,69 +687,381 @@ class DatasetProjectionWriter:
                     "the preceding product Dataset version is unavailable for "
                     "snapshot carry-forward"
                 )
-            return (), (), None
+            return None, (), 0, False, 0
         projection = DatasetPageVersionContentProjection.model_validate(
             _row_document(raw_projection)
         )
         cursor.execute(
             """
-            SELECT episode_document
-              FROM dataset_registry.dataset_version_episodes
+            SELECT count(*)
+              FROM dataset_registry.dataset_version_episode_revisions
              WHERE organization_id = %s AND project_id = %s AND region_code = %s
                AND dataset_id = %s AND version_id = %s
-             ORDER BY ordinal, episode_id
             """,
             key,
         )
-        episodes = tuple(
-            DatasetPageEpisodeRecord.model_validate(_row_document(row)).model_copy(
-                update={"version_id": _version_id(version)}
-            )
-            for row in cursor.fetchall()
+        rev_count = int(cursor.fetchone()[0])
+        cursor.execute(
+            """
+            SELECT
+                e.episode_id,
+                e.revision_id,
+                e.ordinal,
+                e.episode_document -> 'selected_revision' ->> 'content_sha256',
+                r.episode_id IS NOT NULL
+                    AND r.revision_id = e.revision_id
+                    AND r.ordinal = e.ordinal
+                    AND r.revision_document ->> 'content_sha256'
+                        = e.episode_document -> 'selected_revision' ->> 'content_sha256',
+                (r.revision_document ->> 'duration_ns')::bigint
+              FROM dataset_registry.dataset_version_episodes AS e
+              LEFT JOIN dataset_registry.dataset_version_episode_revisions AS r
+                ON r.organization_id = e.organization_id
+               AND r.project_id = e.project_id
+               AND r.region_code = e.region_code
+               AND r.dataset_id = e.dataset_id
+               AND r.version_id = e.version_id
+               AND r.episode_id = e.episode_id
+             WHERE e.organization_id = %s AND e.project_id = %s AND e.region_code = %s
+               AND e.dataset_id = %s AND e.version_id = %s
+             ORDER BY e.ordinal, e.episode_id
+            """,
+            key,
         )
+        rows = cursor.fetchall()
+        previous_refs = projection.content_snapshot.revision_refs
+        episode_ids = [str(row[0]) for row in rows]
+        expected_members = (
+            {eid for eid in episode_ids} - {target_episode_id}
+            == {e.identity.episode_id for e in version.episodes} - {target_episode_id}
+            if isinstance(version, CollectionVersion)
+            else len(rows) == committed_rollout_count - 1
+        )
+        if (
+            projection.version_id != previous_id
+            or not expected_members
+            or len(set(episode_ids)) != len(rows)
+            or len(rows) != rev_count
+            or not all(bool(row[4]) for row in rows)
+            or [(str(row[0]), str(row[1]), int(row[2]), str(row[3])) for row in rows]
+            != [
+                (ref.episode_id, ref.revision_id, ref.ordinal, ref.content_sha256)
+                for ref in previous_refs
+            ]
+        ):
+            raise DatasetIngestProjectionConflict(
+                "the preceding Dataset snapshot has incomplete Episode revisions"
+            )
+        existing_ordinal = next(
+            (int(row[2]) for row in rows if str(row[0]) == target_episode_id),
+            None,
+        )
+        is_update = existing_ordinal is not None
+        previous_index = existing_ordinal if existing_ordinal is not None else len(rows)
+        carried_duration_ns = sum(
+            int(row[5]) for row in rows if str(row[0]) != target_episode_id
+        )
+        return projection, previous_refs, previous_index, is_update, carried_duration_ns
+
+    @classmethod
+    def _version_schema_channels(
+        cls,
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version: DatasetVersionRef | CollectionVersion,
+        previous_projection: DatasetPageVersionContentProjection | None,
+        is_update: bool,
+        current_revision: DatasetPageEpisodeRevision,
+    ) -> tuple[DatasetPageVersionSchemaChannel, ...]:
+        if previous_projection is None:
+            return tuple(cls._stream_schema_channel(s) for s in current_revision.streams)
+        key = (
+            scope.organization_id,
+            scope.project_id,
+            scope.region_code,
+            dataset_id,
+            previous_projection.version_id,
+        )
+        if not is_update:
+            cursor.execute(
+                """
+                SELECT schema_document
+                  FROM dataset_registry.dataset_version_schema_details
+                 WHERE organization_id = %s AND project_id = %s AND region_code = %s
+                   AND dataset_id = %s AND version_id = %s
+                """,
+                key,
+            )
+            raw_detail = cursor.fetchone()
+            if raw_detail is not None:
+                prev_detail = DatasetPageVersionSchemaDetail.model_validate(_row_document(raw_detail))
+                merged = {channel.name: channel for channel in prev_detail.channels}
+                for stream in current_revision.streams:
+                    channel = cls._stream_schema_channel(stream)
+                    merged[channel.name] = channel
+                return tuple(merged.values())
         cursor.execute(
             """
             SELECT revision_document
               FROM dataset_registry.dataset_version_episode_revisions
              WHERE organization_id = %s AND project_id = %s AND region_code = %s
-               AND dataset_id = %s AND version_id = %s
+               AND dataset_id = %s AND version_id = %s AND episode_id <> %s
              ORDER BY ordinal, episode_id
             """,
-            key,
+            (*key, current_revision.episode_id),
         )
-        revisions = tuple(
-            DatasetPageEpisodeRevision.model_validate(_row_document(row)).model_copy(
-                update={"version_id": _version_id(version)}
-            )
+        previous_revisions = [
+            DatasetPageEpisodeRevision.model_validate(_row_document(row))
             for row in cursor.fetchall()
+        ]
+        ordered_revisions = sorted(
+            (*previous_revisions, current_revision),
+            key=lambda item: item.ordinal,
         )
-        episode_refs = tuple(item.selected_revision for item in episodes)
-        revision_keys = {
-            (item.episode_id, item.revision_id, item.ordinal, item.content_sha256)
-            for item in revisions
-        }
-        expected_members = (
-            {e.episode_id for e in episodes} - {target_episode_id}
-            == {e.identity.episode_id for e in version.episodes} - {target_episode_id}
+        version_streams = tuple(
+            {
+                stream.channel_path: stream
+                for revision in ordered_revisions
+                for stream in revision.streams
+            }.values()
+        )
+        return tuple(cls._stream_schema_channel(stream) for stream in version_streams)
+
+    @staticmethod
+    def _manifest_summary_and_validate(
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version: DatasetVersionRef | CollectionVersion,
+        current: DatasetPageManifestEntry,
+    ) -> tuple[str, int]:
+        if version.version <= 1:
+            docs = [current.model_dump(mode="json")]
+            return canonical_hash(docs), len(docs)
+        cursor.execute(
+            """
+            SELECT episode_id, entry_document
+              FROM dataset_registry.dataset_version_manifest_entries
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s AND entry_role = 'REVISION'
+             ORDER BY entry_id
+            """,
+            (
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                _previous_id(version),
+            ),
+        )
+        rows = cursor.fetchall()
+        prev_episode_ids = [str(row[0]) for row in rows]
+        complete = (
+            set(prev_episode_ids) - {current.episode_id}
+            == {e.identity.episode_id for e in version.episodes} - {current.episode_id}
             if isinstance(version, CollectionVersion)
-            else len(episodes) == committed_rollout_count - 1
+            else len(rows) == version.version - 1
         )
-        if (
-            projection.version_id != previous_id
-            or not expected_members
-            or len({e.episode_id for e in episodes}) != len(episodes)
-            or len(episodes) != len(revisions)
-            or tuple(projection.content_snapshot.revision_refs) != episode_refs
-            or {
-                (item.episode_id, item.revision_id, item.ordinal, item.content_sha256)
-                for item in episode_refs
-            }
-            != revision_keys
-        ):
+        if not complete or len(set(prev_episode_ids)) != len(rows):
             raise DatasetIngestProjectionConflict(
-                "the preceding Dataset snapshot has incomplete Episode revisions"
+                "the preceding Dataset snapshot has incomplete Manifest entries"
             )
-        return episodes, revisions, projection
+        docs = [row[1] for row in rows if str(row[0]) != current.episode_id] + [
+            current.model_dump(mode="json")
+        ]
+        return canonical_hash(docs), len(docs)
+
+    @staticmethod
+    def _copy_previous_episodes(
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        previous_version_id: str,
+        version_id: str,
+        exclude_episode_id: str,
+    ) -> None:
+        cursor.execute(
+            """
+            INSERT INTO dataset_registry.dataset_version_episodes (
+                organization_id, project_id, region_code, dataset_id, version_id, episode_id,
+                storage_region_code, revision_id, ordinal, started_at, started_at_ns,
+                included, success_state,
+                task, robot_id, review_status, review_finding_count, has_finding, change_type,
+                episode_document
+            )
+            SELECT
+                organization_id, project_id, region_code, dataset_id, %s, episode_id,
+                storage_region_code, revision_id, ordinal, started_at, started_at_ns,
+                included, success_state,
+                task, robot_id, review_status, review_finding_count, has_finding, change_type,
+                jsonb_set(episode_document, '{version_id}', to_jsonb(%s::text), true)
+              FROM dataset_registry.dataset_version_episodes
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s AND episode_id <> %s
+            """,
+            (
+                version_id,
+                version_id,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                previous_version_id,
+                exclude_episode_id,
+            ),
+        )
+
+    @staticmethod
+    def _copy_previous_revisions(
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        previous_version_id: str,
+        version_id: str,
+        exclude_episode_id: str,
+    ) -> None:
+        cursor.execute(
+            """
+            INSERT INTO dataset_registry.dataset_version_episode_revisions (
+                organization_id, project_id, region_code, dataset_id, version_id,
+                episode_id, revision_id, ordinal, revision_document
+            )
+            SELECT
+                organization_id, project_id, region_code, dataset_id, %s,
+                episode_id, revision_id, ordinal,
+                jsonb_set(revision_document, '{version_id}', to_jsonb(%s::text), true)
+              FROM dataset_registry.dataset_version_episode_revisions
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s AND episode_id <> %s
+            """,
+            (
+                version_id,
+                version_id,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                previous_version_id,
+                exclude_episode_id,
+            ),
+        )
+
+    @staticmethod
+    def _copy_previous_manifest_entries(
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        previous_version_id: str | None,
+        version_id: str,
+        exclude_episode_id: str,
+    ) -> None:
+        if previous_version_id is None:
+            return
+        cursor.execute(
+            """
+            INSERT INTO dataset_registry.dataset_version_manifest_entries (
+                organization_id, project_id, region_code, dataset_id, version_id,
+                entry_id, episode_id, revision_id, entry_role, size_bytes, entry_document
+            )
+            SELECT
+                organization_id, project_id, region_code, dataset_id, %s,
+                entry_id, episode_id, revision_id, entry_role, size_bytes, entry_document
+              FROM dataset_registry.dataset_version_manifest_entries
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s AND entry_role = 'REVISION'
+               AND episode_id <> %s
+            """,
+            (
+                version_id,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                previous_version_id,
+                exclude_episode_id,
+            ),
+        )
+
+    @staticmethod
+    def _copy_and_validate_provenance(
+        cursor: Any,
+        *,
+        scope: DatasetPageScope,
+        dataset_id: str,
+        version: DatasetVersionRef | CollectionVersion,
+        current: DatasetPageSourceProvenance,
+        expected_sources: Sequence[DatasetPageContentReference],
+        facts_upload_id: str,
+    ) -> int:
+        if version.version == 1:
+            return 1 if current.upload_id == facts_upload_id else 0
+        previous_id = _previous_id(version)
+        cursor.execute(
+            """
+            SELECT
+                provenance_id,
+                source_manifest_id,
+                provenance_document ->> 'source_manifest_sha256',
+                upload_id
+              FROM dataset_registry.dataset_version_source_provenance
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s
+            """,
+            (
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                previous_id,
+            ),
+        )
+        rows = cursor.fetchall()
+        expected = {(item.reference_id, item.sha256) for item in expected_sources}
+        actual = {(str(row[1]), str(row[2])) for row in rows}
+        if actual != expected or len(rows) != len(expected):
+            raise DatasetIngestProjectionConflict(
+                "the preceding Dataset snapshot has incomplete source provenance"
+            )
+        same_upload_count = sum(
+            1
+            for row in rows
+            if str(row[0]) != current.provenance_id and str(row[3]) == facts_upload_id
+        ) + (1 if current.upload_id == facts_upload_id else 0)
+        target_version_id = _version_id(version)
+        cursor.execute(
+            """
+            INSERT INTO dataset_registry.dataset_version_source_provenance (
+                organization_id, project_id, region_code, dataset_id, version_id,
+                provenance_id, storage_region_code, upload_id, source_id, source_display_name,
+                source_manifest_id, registered_at, provenance_document
+            )
+            SELECT
+                organization_id, project_id, region_code, dataset_id, %s,
+                provenance_id, storage_region_code, upload_id, source_id, source_display_name,
+                source_manifest_id, registered_at,
+                jsonb_set(provenance_document, '{version_id}', to_jsonb(%s::text), true)
+              FROM dataset_registry.dataset_version_source_provenance
+             WHERE organization_id = %s AND project_id = %s AND region_code = %s
+               AND dataset_id = %s AND version_id = %s AND provenance_id <> %s
+            """,
+            (
+                target_version_id,
+                target_version_id,
+                scope.organization_id,
+                scope.project_id,
+                scope.region_code,
+                dataset_id,
+                previous_id,
+                current.provenance_id,
+            ),
+        )
+        return same_upload_count
 
     @staticmethod
     def _source_refs(
@@ -740,102 +1077,6 @@ class DatasetProjectionWriter:
                 f"{item.reference_type}:{item.reference_id}:{item.reference_version}": item
                 for item in candidates
             }.values()
-        )
-
-    @staticmethod
-    def _source_provenance(
-        cursor: Any,
-        *,
-        scope: DatasetPageScope,
-        dataset_id: str,
-        version: DatasetVersionRef | CollectionVersion,
-        current: DatasetPageSourceProvenance,
-        expected_sources: Sequence[DatasetPageContentReference],
-    ) -> tuple[DatasetPageSourceProvenance, ...]:
-        if version.version == 1:
-            return (current,)
-        cursor.execute(
-            """
-            SELECT provenance_document
-              FROM dataset_registry.dataset_version_source_provenance
-             WHERE organization_id = %s AND project_id = %s AND region_code = %s
-               AND dataset_id = %s AND version_id = %s
-             ORDER BY registered_at, provenance_id
-            """,
-            (
-                scope.organization_id,
-                scope.project_id,
-                scope.region_code,
-                dataset_id,
-                _previous_id(version),
-            ),
-        )
-        previous = tuple(
-            DatasetPageSourceProvenance.model_validate(_row_document(row)).model_copy(
-                update={"version_id": _version_id(version)}
-            )
-            for row in cursor.fetchall()
-        )
-        expected = {(item.reference_id, item.sha256) for item in expected_sources}
-        actual = {(item.source_manifest_id, item.source_manifest_sha256) for item in previous}
-        if actual != expected or len(previous) != len(expected):
-            raise DatasetIngestProjectionConflict(
-                "the preceding Dataset snapshot has incomplete source provenance"
-            )
-        return tuple({item.provenance_id: item for item in (*previous, current)}.values())
-
-    @staticmethod
-    def _manifest_entries(
-        cursor: Any,
-        *,
-        scope: DatasetPageScope,
-        dataset_id: str,
-        version: DatasetVersionRef | CollectionVersion,
-        current: DatasetPageManifestEntry,
-    ) -> tuple[DatasetPageVersionManifestEntryRecord, ...]:
-        previous: tuple[DatasetPageManifestEntry, ...] = ()
-        if version.version > 1:
-            cursor.execute(
-                """
-                SELECT entry_document
-                  FROM dataset_registry.dataset_version_manifest_entries
-                 WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                   AND dataset_id = %s AND version_id = %s AND entry_role = 'REVISION'
-                 ORDER BY entry_id
-                """,
-                (
-                    scope.organization_id,
-                    scope.project_id,
-                    scope.region_code,
-                    dataset_id,
-                    _previous_id(version),
-                ),
-            )
-            previous = tuple(
-                DatasetPageManifestEntry.model_validate(_row_document(row))
-                for row in cursor.fetchall()
-            )
-            complete = (
-                {e.episode_id for e in previous} - {current.episode_id}
-                == {e.identity.episode_id for e in version.episodes} - {current.episode_id}
-                if isinstance(version, CollectionVersion)
-                else len(previous) == version.version - 1
-            )
-            if not complete or len({e.episode_id for e in previous}) != len(previous):
-                raise DatasetIngestProjectionConflict(
-                    "the preceding Dataset snapshot has incomplete Manifest entries"
-                )
-        return tuple(
-            DatasetPageVersionManifestEntryRecord(
-                scope=scope,
-                dataset_id=dataset_id,
-                version_id=_version_id(version),
-                entry=item,
-            )
-            for item in (
-                *(item for item in previous if item.episode_id != current.episode_id),
-                current,
-            )
         )
 
     def _package_streams(

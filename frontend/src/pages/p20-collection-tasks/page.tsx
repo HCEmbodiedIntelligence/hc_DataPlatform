@@ -26,6 +26,7 @@ import { StatusTag } from "../../shared/ui/state/StatusTag";
 import type { PageStateKind } from "../../shared/ui/state/contracts";
 import {
   collectionTaskGateway,
+  type BatchCollectionTaskProgressResponse,
   type CollectionTask,
   type CollectionTaskGateway,
   type CollectionTaskProgress,
@@ -132,9 +133,14 @@ function matchesCurrentWindow(
   const identityMatches =
     !query ||
     task.name.toLocaleLowerCase("zh-CN").includes(query) ||
-    task.task_code.includes(query);
-  const notesMatch = !notes || [task.collection_description, ...Object.values(task.upload_day_notes ?? {})]
-    .some(note => note?.toLocaleLowerCase("zh-CN").includes(notes));
+    task.task_code.toLocaleLowerCase("zh-CN").includes(query);
+  const notesMatch =
+    !notes ||
+    [
+      task.description,
+      task.collection_description,
+      ...Object.values(task.upload_day_notes ?? {}),
+    ].some((note) => note?.toLocaleLowerCase("zh-CN").includes(notes));
   return identityMatches && notesMatch;
 }
 
@@ -198,6 +204,8 @@ export function CollectionTaskPage({
       "collection-tasks",
       scopeKey,
       serverStatus ?? "ALL",
+      search.query || null,
+      search.notes || null,
       search.cursor ?? "FIRST",
       search.taskId ?? null,
       pageSize,
@@ -215,6 +223,8 @@ export function CollectionTaskPage({
         scope as CollectionTaskScope,
         {
           status: serverStatus,
+          ...(search.query ? { q: search.query } : {}),
+          ...(search.notes ? { notes: search.notes } : {}),
           limit: pageSize,
           cursor: search.cursor,
         },
@@ -233,45 +243,103 @@ export function CollectionTaskPage({
       ),
     [list.data?.items, search],
   );
-  const progressQueries = useQueries({
-    queries: visibleTasks.map((task) => ({
-      queryKey: ["collection-task-progress", scopeKey, task.collection_task_id],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        gateway.progress(
-          scope as CollectionTaskScope,
-          task.collection_task_id,
-          signal,
-        ),
-      enabled: listEnabled && !list.isPlaceholderData,
-      staleTime: idleProgressInterval,
-      refetchInterval: (query: Query<CollectionTaskProgress>) =>
-        progressRefreshInterval(
-          (query.state.data?.captures?.processing_count ?? 0) > 0 ||
-            (query.state.data?.qc.pending_count ?? 0) > 0,
-          query.state.error,
-        ),
-      refetchIntervalInBackground: false,
-      retry: false,
-    })),
-  });
-  const progressByTaskId = useMemo(
-    () =>
-      new Map<string, TaskProgressState>(
-        visibleTasks.map((task, index) => {
-          const progress = progressQueries[index];
-          return [
-            task.collection_task_id,
-            {
-              data: progress?.data,
-              pending: progress?.isPending ?? true,
-              error: progress?.error ?? undefined,
-              retry: progress ? () => void progress.refetch() : undefined,
-            },
-          ];
-        }),
-      ),
-    [progressQueries, visibleTasks],
+  const useBatchProgress = Boolean(gateway.batchProgress);
+  const visibleTaskIds = useMemo(
+    () => visibleTasks.map((task) => task.collection_task_id),
+    [visibleTasks],
   );
+  const batchProgressQuery = useQuery({
+    queryKey: ["collection-task-progress", scopeKey, "batch", ...visibleTaskIds],
+    queryFn: ({ signal }) =>
+      gateway.batchProgress!(
+        scope as CollectionTaskScope,
+        visibleTaskIds,
+        signal,
+      ),
+    enabled:
+      listEnabled &&
+      !list.isPlaceholderData &&
+      useBatchProgress &&
+      visibleTaskIds.length > 0,
+    staleTime: idleProgressInterval,
+    refetchInterval: (query: Query<BatchCollectionTaskProgressResponse>) => {
+      const items = query.state.data
+        ? Object.values(query.state.data.items)
+        : [];
+      const processing = items.some(
+        (item) =>
+          (item.captures?.processing_count ?? 0) > 0 ||
+          (item.qc.pending_count ?? 0) > 0,
+      );
+      return progressRefreshInterval(processing, query.state.error);
+    },
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+  const progressQueries = useQueries({
+    queries: useBatchProgress
+      ? []
+      : visibleTasks.map((task) => ({
+          queryKey: [
+            "collection-task-progress",
+            scopeKey,
+            task.collection_task_id,
+          ],
+          queryFn: ({ signal }: { signal: AbortSignal }) =>
+            gateway.progress(
+              scope as CollectionTaskScope,
+              task.collection_task_id,
+              signal,
+            ),
+          enabled: listEnabled && !list.isPlaceholderData,
+          staleTime: idleProgressInterval,
+          refetchInterval: (query: Query<CollectionTaskProgress>) =>
+            progressRefreshInterval(
+              (query.state.data?.captures?.processing_count ?? 0) > 0 ||
+                (query.state.data?.qc.pending_count ?? 0) > 0,
+              query.state.error,
+            ),
+          refetchIntervalInBackground: false,
+          retry: false,
+        })),
+  });
+  const progressByTaskId = useMemo(() => {
+    if (useBatchProgress) {
+      return new Map<string, TaskProgressState>(
+        visibleTasks.map((task) => [
+          task.collection_task_id,
+          {
+            data: batchProgressQuery.data?.items[task.collection_task_id],
+            pending: batchProgressQuery.isPending,
+            error: batchProgressQuery.error ?? undefined,
+            retry: () => void batchProgressQuery.refetch(),
+          },
+        ]),
+      );
+    }
+    return new Map<string, TaskProgressState>(
+      visibleTasks.map((task, index) => {
+        const progress = progressQueries[index];
+        return [
+          task.collection_task_id,
+          {
+            data: progress?.data,
+            pending: progress?.isPending ?? true,
+            error: progress?.error ?? undefined,
+            retry: progress ? () => void progress.refetch() : undefined,
+          },
+        ];
+      }),
+    );
+  }, [
+    batchProgressQuery.data,
+    batchProgressQuery.error,
+    batchProgressQuery.isPending,
+    batchProgressQuery.refetch,
+    progressQueries,
+    useBatchProgress,
+    visibleTasks,
+  ]);
 
   const editingTaskId =
     search.drawer?.mode === "edit" ? search.drawer.taskId : null;
@@ -344,6 +412,9 @@ export function CollectionTaskPage({
       await queryClient.invalidateQueries({
         queryKey: ["collection-task-progress", scopeKey, task.collection_task_id],
         exact: true,
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["collection-task-progress", scopeKey, "batch"],
       });
       closeDrawer();
     },
@@ -432,6 +503,9 @@ export function CollectionTaskPage({
           queryKey: ["collection-task-progress", scopeKey, request.task.collection_task_id],
           exact: true,
         });
+        await queryClient.invalidateQueries({
+          queryKey: ["collection-task-progress", scopeKey, "batch"],
+        });
       }
       if (request.action === "delete") {
         if (search.taskId === request.task.collection_task_id) {
@@ -442,6 +516,9 @@ export function CollectionTaskPage({
         queryClient.removeQueries({
           queryKey: ["collection-task-progress", scopeKey, request.task.collection_task_id],
           exact: true,
+        });
+        await queryClient.invalidateQueries({
+          queryKey: ["collection-task-progress", scopeKey, "batch"],
         });
         queryClient.removeQueries({
           queryKey: [
@@ -466,6 +543,15 @@ export function CollectionTaskPage({
     },
   });
 
+  const [queryDraft, setQueryDraft] = useState(search.query);
+  const [notesDraft, setNotesDraft] = useState(search.notes);
+  useEffect(() => {
+    setQueryDraft(search.query);
+  }, [search.query]);
+  useEffect(() => {
+    setNotesDraft(search.notes);
+  }, [search.notes]);
+
   const changeSearch = useCallback(
     (patch: Partial<CollectionTaskSearch>, resetCursor = false) => {
       const next: CollectionTaskSearch = { ...search, ...patch };
@@ -485,6 +571,20 @@ export function CollectionTaskPage({
     setLifecycleTarget(null);
     lifecycleAttempt.current = null;
   }, [scopeKey]);
+
+  useEffect(() => {
+    if (queryDraft === search.query && notesDraft === search.notes) return;
+    const timer = window.setTimeout(() => {
+      changeSearch(
+        {
+          ...(queryDraft !== search.query ? { query: queryDraft } : {}),
+          ...(notesDraft !== search.notes ? { notes: notesDraft } : {}),
+        },
+        true,
+      );
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [changeSearch, notesDraft, queryDraft, search.notes, search.query]);
 
   const openCreate = useCallback(() => {
     if (!canManage) return;
@@ -640,10 +740,8 @@ export function CollectionTaskPage({
                 name="collection-task-search"
                 placeholder="当前窗口搜索任务名称或编号"
                 prefix={<Search aria-hidden="true" size={16} />}
-                value={search.query}
-                onChange={(event) =>
-                  changeSearch({ query: event.currentTarget.value }, true)
-                }
+                value={queryDraft}
+                onChange={(event) => setQueryDraft(event.currentTarget.value)}
               />
             </label>
             <label
@@ -676,10 +774,8 @@ export function CollectionTaskPage({
                 maxLength={100}
                 name="collection-task-notes"
                 placeholder="当前窗口筛选采集描述"
-                value={search.notes}
-                onChange={(event) =>
-                  changeSearch({ notes: event.currentTarget.value }, true)
-                }
+                value={notesDraft}
+                onChange={(event) => setNotesDraft(event.currentTarget.value)}
               />
             </label>
           </div>
@@ -692,9 +788,11 @@ export function CollectionTaskPage({
               <Button
                 disabled={list.isFetching}
                 icon={<RotateCcw aria-hidden="true" size={16} />}
-                onClick={() =>
-                  changeSearch({ status: "ALL", query: "", notes: "" }, true)
-                }
+                onClick={() => {
+                  setQueryDraft("");
+                  setNotesDraft("");
+                  changeSearch({ status: "ALL", query: "", notes: "" }, true);
+                }}
               >
                 {search.taskId ? "查看全部任务" : "重置"}
               </Button>

@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -449,6 +449,27 @@ export function AuditPage() {
                 策略版本：<code>{bootstrap.data.policyVersion}</code>
               </span>
             ) : undefined,
+            actions: (
+              <Button
+                icon={<RefreshCw aria-hidden="true" size={16} />}
+                loading={
+                  events.isFetching ||
+                  facets.isFetching ||
+                  integrity.isFetching ||
+                  bootstrap.isFetching
+                }
+                disabled={!scope || !canRead}
+                onClick={() => {
+                  void events.refetch();
+                  void facets.refetch();
+                  void integrity.refetch();
+                  void bootstrap.refetch();
+                  if (search.eventId) void detail.refetch();
+                }}
+              >
+                刷新
+              </Button>
+            ),
           }}
           summary={
             pageState === "ready" ? (

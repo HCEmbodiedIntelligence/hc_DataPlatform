@@ -55,7 +55,9 @@ def payload() -> dict[str, object]:
 def api() -> Iterator[tuple[TestClient, dict[str, AuthContext | None]]]:
     service = CollectionTaskService()
     configure_collection_tasks(service)
-    current: dict[str, AuthContext | None] = {"auth": auth("collection_task.read", "collection_task.manage")}
+    current: dict[str, AuthContext | None] = {
+        "auth": auth("collection_task.read", "collection_task.manage")
+    }
     app = FastAPI()
 
     @app.middleware("http")
@@ -322,7 +324,9 @@ def test_scope_idor_and_read_write_permissions(api: tuple[TestClient, dict[str, 
     created = create(client)
     task_id = created.json()["collection_task_id"]
 
-    current["auth"] = auth("collection_task.read", "collection_task.manage", projects=("project-b",))
+    current["auth"] = auth(
+        "collection_task.read", "collection_task.manage", projects=("project-b",)
+    )
     denied_scope = client.get(f"/api/v1/projects/project-a/collection-tasks/{task_id}")
     assert denied_scope.status_code == 403
     assert denied_scope.json()["code"] == "ORGANIZATION_SCOPE_DENIED"
@@ -434,3 +438,126 @@ def test_anonymous_request_is_rejected(api: tuple[TestClient, dict[str, Any]]) -
     response = client.get("/api/v1/projects/project-a/collection-tasks")
     assert response.status_code == 401
     assert response.json()["code"] == "AUTHENTICATION_REQUIRED"
+
+
+def test_list_collection_tasks_pushes_q_and_notes_search_beyond_first_page(
+    api: tuple[TestClient, dict[str, Any]],
+) -> None:
+    client, _ = api
+    base = "/api/v1/projects/project-a/collection-tasks"
+    older_body = {
+        "name": "Target Alpha Pick",
+        "type": "COLLECTION",
+        "scenario": "transparent-parts",
+        "description": "Special glass occlusion protocol",
+        "target": {"package_count": 10},
+        "quality_threshold": None,
+    }
+    older = client.post(base, json=older_body, headers={"Idempotency-Key": "search-older"})
+    assert older.status_code == 201
+    older_task = older.json()
+
+    for idx in range(2):
+        newer = client.post(
+            base,
+            json={
+                "name": f"Filler Task {idx}",
+                "type": "COLLECTION",
+                "scenario": "general",
+                "description": "Routine pick",
+                "target": {"package_count": 5},
+                "quality_threshold": None,
+            },
+            headers={"Idempotency-Key": f"search-filler-{idx}"},
+        )
+        assert newer.status_code == 201
+
+    page1 = client.get(base, params={"limit": 2})
+    assert page1.status_code == 200
+    assert older_task["collection_task_id"] not in [
+        item["collection_task_id"] for item in page1.json()["items"]
+    ]
+
+    by_name = client.get(base, params={"q": "alpha", "limit": 2})
+    assert by_name.status_code == 200
+    assert [item["collection_task_id"] for item in by_name.json()["items"]] == [
+        older_task["collection_task_id"]
+    ]
+
+    by_code = client.get(base, params={"q": older_task["task_code"], "limit": 2})
+    assert by_code.status_code == 200
+    assert [item["collection_task_id"] for item in by_code.json()["items"]] == [
+        older_task["collection_task_id"]
+    ]
+
+    by_notes = client.get(base, params={"notes": "GLASS OCCLUSION", "limit": 2})
+    assert by_notes.status_code == 200
+    assert [item["collection_task_id"] for item in by_notes.json()["items"]] == [
+        older_task["collection_task_id"]
+    ]
+
+
+def test_batch_progress_returns_requested_tasks_and_validates_limit(
+    api: tuple[TestClient, dict[str, Any]],
+) -> None:
+    client, context = api
+    base = "/api/v1/projects/project-a/collection-tasks"
+    first = client.post(
+        base,
+        json={
+            "name": "Batch Task A",
+            "type": "COLLECTION",
+            "scenario": "kitchen",
+            "description": "",
+            "target": {"package_count": 10},
+            "quality_threshold": None,
+        },
+        headers={"Idempotency-Key": "batch-progress-a"},
+    ).json()
+    second = client.post(
+        base,
+        json={
+            "name": "Batch Task B",
+            "type": "COLLECTION",
+            "scenario": "warehouse",
+            "description": "",
+            "target": {"package_count": 20},
+            "quality_threshold": None,
+        },
+        headers={"Idempotency-Key": "batch-progress-b"},
+    ).json()
+
+    resp = client.post(
+        "/api/v1/projects/project-a/regions/cn-hz/collection-tasks:batch-progress",
+        json={
+            "collection_task_ids": [
+                first["collection_task_id"],
+                first["collection_task_id"],
+                second["collection_task_id"],
+                "non-existent-task",
+            ]
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "no-store"
+    payload = resp.json()
+    assert payload["schema_version"] == "1"
+    assert set(payload["items"]) == {first["collection_task_id"], second["collection_task_id"]}
+    assert payload["items"][first["collection_task_id"]]["status"] == "ACTIVE"
+    second_item = payload["items"][second["collection_task_id"]]
+    assert second_item["attainment"]["package_count"]["target"] == 20.0
+
+    too_many = client.post(
+        "/api/v1/projects/project-a/regions/cn-hz/collection-tasks:batch-progress",
+        json={"collection_task_ids": [f"task-{i}" for i in range(101)]},
+    )
+    assert too_many.status_code == 422
+
+    context["auth"] = None
+    assert (
+        client.post(
+            "/api/v1/projects/project-a/regions/cn-hz/collection-tasks:batch-progress",
+            json={"collection_task_ids": [first["collection_task_id"]]},
+        ).status_code
+        == 401
+    )

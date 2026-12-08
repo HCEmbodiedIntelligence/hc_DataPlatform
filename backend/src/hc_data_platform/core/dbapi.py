@@ -227,33 +227,34 @@ def psycopg_connection_factory(dsn: str) -> Callable[[], Any]:
             )
         raw_connection = pooled_psycopg_connect(normalized)
         try:
-            # Serialize a scoped transaction with retirement, including work
-            # submitted by a worker before the administrator closed the scope.
-            if context.organization_id:
-                retired_cursor = raw_connection.execute(
-                    """SELECT access_control.directory_retired(%s, %s)
-                    FROM (SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))) AS _lock""",
-                    (
-                        context.organization_id,
-                        context.project_id or "",
-                        "directory/" + context.organization_id,
-                    ),
-                )
-                retired = retired_cursor.fetchone() if retired_cursor is not None else None
-                if retired and retired[0]:
-                    from hc_data_platform.security.directory_changes import unknown_scope
-                    raise unknown_scope()
-            raw_connection.execute(
+            # Bind tenant RLS session GUCs and verify directory retirement in a single
+            # round-trip while serializing with directory retirement on organization_id.
+            checkout_cursor = raw_connection.execute(
                 """
-                SELECT
-                    set_config('app.organization_id', %s, false),
-                    set_config('app.project_id', %s, false),
-                    set_config('app.region_code', %s, false),
-                    set_config('app.subject_id', %s, false),
-                    set_config('app.request_id', %s, false),
-                    set_config('app.service_identity', %s, false),
-                    set_config('app.platform_admin', %s, false),
-                    set_config('app.is_admin', %s, false)
+                WITH cfg AS (
+                    SELECT
+                        set_config('app.organization_id', %s, false) AS org,
+                        set_config('app.project_id', %s, false) AS proj,
+                        set_config('app.region_code', %s, false),
+                        set_config('app.subject_id', %s, false),
+                        set_config('app.request_id', %s, false),
+                        set_config('app.service_identity', %s, false),
+                        set_config('app.platform_admin', %s, false),
+                        set_config('app.is_admin', %s, false)
+                )
+                SELECT CASE
+                    WHEN cfg.org <> '' THEN (
+                        SELECT access_control.directory_retired(cfg.org, cfg.proj)
+                        FROM (
+                            SELECT pg_advisory_xact_lock_shared(
+                                hashtextextended('directory/' || cfg.org, 0)
+                            )
+                            OFFSET 0
+                        ) AS _lock
+                    )
+                    ELSE false
+                END
+                FROM cfg
                 """,
                 (
                     context.organization_id or "",
@@ -266,6 +267,11 @@ def psycopg_connection_factory(dsn: str) -> Callable[[], Any]:
                     "true" if context.platform_admin else "false",
                 ),
             )
+            retired = checkout_cursor.fetchone() if checkout_cursor is not None else None
+            if retired and retired[0]:
+                from hc_data_platform.security.directory_changes import unknown_scope
+
+                raise unknown_scope()
         except BaseException:
             raw_connection.close()
             raise

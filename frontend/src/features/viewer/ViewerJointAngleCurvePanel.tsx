@@ -57,18 +57,56 @@ interface JointCurveWindowState {
   readonly valueRange?: { readonly low: number; readonly high: number };
 }
 
-function clampTimelinePosition(
-  valueNs: string,
-  startNs: string,
-  endNs: string,
-): number {
-  const start = BigInt(startNs);
-  const end = BigInt(endNs);
-  if (end <= start) return 0;
-  const value = BigInt(valueNs);
-  if (value <= start) return 0;
-  if (value >= end) return 1;
-  return Number(((value - start) * 100_000n) / (end - start)) / 100_000;
+export const CURVE_DOWNSAMPLE_THRESHOLD = 1_200;
+export const CURVE_DOWNSAMPLE_TARGET_POINTS = 1_100;
+
+/** Compress long point sequences with a peak-preserving min-max bucket envelope. */
+export function downsampleCurveSegment<
+  T extends { readonly x: number; readonly y: number },
+>(
+  points: readonly T[],
+  maxPoints = CURVE_DOWNSAMPLE_TARGET_POINTS,
+): readonly T[] {
+  const limit = Math.max(2, Math.floor(maxPoints));
+  if (points.length <= limit) return points;
+  if (limit === 2) return [points[0]!, points[points.length - 1]!];
+  if (limit === 3) {
+    const midY = (points[0]!.y + points[points.length - 1]!.y) / 2;
+    let peakIdx = 1;
+    let maxDev = Math.abs(points[1]!.y - midY);
+    for (let idx = 2; idx < points.length - 1; idx += 1) {
+      const dev = Math.abs(points[idx]!.y - midY);
+      if (dev > maxDev) {
+        maxDev = dev;
+        peakIdx = idx;
+      }
+    }
+    return [points[0]!, points[peakIdx]!, points[points.length - 1]!];
+  }
+  const interiorCount = points.length - 2;
+  const bucketCount = Math.max(1, Math.floor((limit - 2) / 2));
+  const result: T[] = [points[0]!];
+  for (let bucket = 0; bucket < bucketCount; bucket += 1) {
+    const start = 1 + Math.floor((bucket * interiorCount) / bucketCount);
+    const end = 1 + Math.floor(((bucket + 1) * interiorCount) / bucketCount);
+    if (start >= end) continue;
+    let minIdx = start;
+    let maxIdx = start;
+    for (let idx = start + 1; idx < end; idx += 1) {
+      const y = points[idx]!.y;
+      if (y < points[minIdx]!.y) minIdx = idx;
+      if (y > points[maxIdx]!.y) maxIdx = idx;
+    }
+    if (minIdx === maxIdx) {
+      result.push(points[minIdx]!);
+    } else if (minIdx < maxIdx) {
+      result.push(points[minIdx]!, points[maxIdx]!);
+    } else {
+      result.push(points[maxIdx]!, points[minIdx]!);
+    }
+  }
+  result.push(points[points.length - 1]!);
+  return result;
 }
 
 function smoothJointPath(points: readonly { x: number; y: number }[]): string {
@@ -106,7 +144,6 @@ function ViewerJointAngleCurvePanelInner({
   const elapsed = (ns: string) =>
     formatElapsedNs(BigInt(ns), BigInt(clock.startNs));
   const [retryKey, setRetryKey] = useState(0);
-  const cursorNs = useClockText(clock, 10);
   const clipId = useId();
   const chartRef = useRef<SVGSVGElement>(null);
   const pathsRef = useRef<SVGGElement>(null);
@@ -342,23 +379,16 @@ function ViewerJointAngleCurvePanelInner({
       BigInt(clock.endNs),
     );
     const viewSpan = Number(view.end - view.start);
-    const bufferSpan = Number(
-      BigInt(windowState.endNs) - BigInt(windowState.startNs),
-    );
-    const stride = Math.max(
-      1,
-      Math.ceil(values.length / ((260 * bufferSpan) / viewSpan)),
-    );
+    const downsample = values.length > CURVE_DOWNSAMPLE_THRESHOLD;
     const paths = Array.from({ length: dimension }, (_, seriesIndex) => {
       const segments: { x: number; y: number }[][] = [[]];
+      let totalFinite = 0;
       values.forEach((sample, sampleIndex) => {
         const value = sample[seriesIndex];
         if (typeof value !== "number" || !Number.isFinite(value)) {
           if (segments[segments.length - 1]?.length) segments.push([]);
           return;
         }
-        if (sampleIndex % stride !== 0 && sampleIndex !== values.length - 1)
-          return;
         const timestamp =
           payload?.timestampsNs[sampleIndex] ?? windowState.startNs;
         const position =
@@ -367,8 +397,23 @@ function ViewerJointAngleCurvePanelInner({
           x: plot.left + position * (plot.right - plot.left),
           y: plot.bottom - ((value - low) / span) * (plot.bottom - plot.top),
         });
+        totalFinite += 1;
       });
-      return segments.map(smoothJointPath).join(" ");
+      if (!downsample || totalFinite <= CURVE_DOWNSAMPLE_THRESHOLD) {
+        return segments.map(smoothJointPath).join(" ");
+      }
+      return segments
+        .map((segment) => {
+          if (segment.length <= 2) return smoothJointPath(segment);
+          const budget = Math.max(
+            2,
+            Math.round(
+              (segment.length / totalFinite) * CURVE_DOWNSAMPLE_TARGET_POINTS,
+            ),
+          );
+          return smoothJointPath(downsampleCurveSegment(segment, budget));
+        })
+        .join(" ");
     });
     return { dimension, high, low, paths, plot };
   }, [
@@ -383,10 +428,6 @@ function ViewerJointAngleCurvePanelInner({
     () =>
       (windowState.payload?.timestampsNs ?? []).map((value) => BigInt(value)),
     [windowState.payload],
-  );
-  const nearestSampleIndex = useMemo(
-    () => nearestJointSample(sampleTimes, BigInt(cursorNs)),
-    [cursorNs, sampleTimes],
   );
 
   // The clock already ticks with animation frames. Move the cached paths and
@@ -421,6 +462,10 @@ function ViewerJointAngleCurvePanelInner({
       svg.dataset.startNs = view.start.toString();
       svg.dataset.endNs = view.end.toString();
       svg.dataset.currentNs = ns;
+      svg.setAttribute(
+        "aria-label",
+        `${subject}时间序列，共 ${chart.dimension} 个${isJoint ? "关节" : "维度"}，当前时间 ${formatElapsedNs(current, timelineStart)}`,
+      );
       const index = nearestJointSample(sampleTimes, current);
       const values = windowState.payload?.values?.[index] ?? [];
       points?.forEach((point, seriesIndex) => {
@@ -439,13 +484,9 @@ function ViewerJointAngleCurvePanelInner({
         );
       });
     });
-  }, [chart, clock, sampleTimes, windowState.payload, windowState.startNs]);
+  }, [chart, clock, isJoint, sampleTimes, subject, windowState.payload, windowState.startNs]);
 
   const series = windowState.payload?.series ?? [];
-  const currentValues =
-    nearestSampleIndex >= 0
-      ? (windowState.payload?.values?.[nearestSampleIndex] ?? [])
-      : [];
   const unavailable =
     !stream || stream.availability === "missing" || !stream.windowSource;
 
@@ -462,7 +503,7 @@ function ViewerJointAngleCurvePanelInner({
             {isJoint ? "关节" : stream?.modality === "action" ? "动作" : "曲线"}
           </strong>
         </span>
-        <small>{elapsed(cursorNs)}</small>
+        <JointCurveHeaderClock clock={clock} />
       </header>
       {unavailable ? (
         <div className="viewer-joint-curves__empty" role="status">
@@ -496,7 +537,7 @@ function ViewerJointAngleCurvePanelInner({
         <div className="viewer-joint-curves__body">
           <svg
             ref={chartRef}
-            aria-label={`${subject}时间序列，共 ${chart.dimension} 个${isJoint ? "关节" : "维度"}，当前时间 ${elapsed(cursorNs)}`}
+            aria-label={`${subject}时间序列，共 ${chart.dimension} 个${isJoint ? "关节" : "维度"}，当前时间 ${elapsed(clock.currentNs())}`}
             className="viewer-joint-curves__chart"
             role="img"
             viewBox="0 0 606 216"
@@ -602,37 +643,16 @@ function ViewerJointAngleCurvePanelInner({
               </g>
             </g>
           </svg>
-          <div
-            className="viewer-joint-curves__legend"
-            aria-label={`${subject}图例和当前值`}
-          >
-            {Array.from({ length: chart.dimension }, (_, index) => (
-              <span key={series[index]?.id ?? `joint-${index + 1}`}>
-                <i
-                  aria-hidden="true"
-                  data-line-style={index % 4}
-                  style={{
-                    backgroundColor:
-                      jointCurveColors[index % jointCurveColors.length],
-                  }}
-                />
-                <b
-                  title={
-                    series[index]?.displayName ??
-                    `${isJoint ? "J" : "D"}${index + 1}`
-                  }
-                >
-                  {series[index]?.displayName ??
-                    `${isJoint ? "J" : "D"}${index + 1}`}
-                </b>
-                <code>
-                  {typeof currentValues[index] === "number"
-                    ? `${currentValues[index]!.toFixed(2)} ${series[index]?.unit ?? defaultUnit}`
-                    : "—"}
-                </code>
-              </span>
-            ))}
-          </div>
+          <JointCurveLegend
+            clock={clock}
+            dimension={chart.dimension}
+            isJoint={isJoint}
+            subject={subject}
+            defaultUnit={defaultUnit}
+            series={series}
+            sampleTimes={sampleTimes}
+            values={windowState.payload?.values}
+          />
           <p className="viewer-joint-curves__summary">
             {windowState.payload?.values?.length.toLocaleString("zh-CN")}{" "}
             个真实样本 · 居中跟随播放 · 橙色竖线为当前位置
@@ -649,5 +669,72 @@ function ViewerJointAngleCurvePanelInner({
     </article>
   );
 }
+
+const JointCurveHeaderClock = memo(function JointCurveHeaderClock({
+  clock,
+}: {
+  readonly clock: PlaybackClock;
+}): JSX.Element {
+  const cursorNs = useClockText(clock, 10);
+  return <small>{formatElapsedNs(BigInt(cursorNs), BigInt(clock.startNs))}</small>;
+});
+
+const JointCurveLegend = memo(function JointCurveLegend({
+  clock,
+  dimension,
+  isJoint,
+  subject,
+  defaultUnit,
+  series,
+  sampleTimes,
+  values,
+}: {
+  readonly clock: PlaybackClock;
+  readonly dimension: number;
+  readonly isJoint: boolean;
+  readonly subject: string;
+  readonly defaultUnit: string;
+  readonly series: readonly NonNullable<ViewerWindowPayload["series"]>[number][];
+  readonly sampleTimes: readonly bigint[];
+  readonly values: ViewerWindowPayload["values"] | undefined;
+}): JSX.Element {
+  const cursorNs = useClockText(clock, 10);
+  const nearestSampleIndex = useMemo(
+    () => nearestJointSample(sampleTimes, BigInt(cursorNs)),
+    [cursorNs, sampleTimes],
+  );
+  const currentValues =
+    nearestSampleIndex >= 0 ? (values?.[nearestSampleIndex] ?? []) : [];
+  return (
+    <div
+      className="viewer-joint-curves__legend"
+      aria-label={`${subject}图例和当前值`}
+    >
+      {Array.from({ length: dimension }, (_, index) => (
+        <span key={series[index]?.id ?? `joint-${index + 1}`}>
+          <i
+            aria-hidden="true"
+            data-line-style={index % 4}
+            style={{
+              backgroundColor: jointCurveColors[index % jointCurveColors.length],
+            }}
+          />
+          <b
+            title={
+              series[index]?.displayName ?? `${isJoint ? "J" : "D"}${index + 1}`
+            }
+          >
+            {series[index]?.displayName ?? `${isJoint ? "J" : "D"}${index + 1}`}
+          </b>
+          <code>
+            {typeof currentValues[index] === "number"
+              ? `${currentValues[index]!.toFixed(2)} ${series[index]?.unit ?? defaultUnit}`
+              : "—"}
+          </code>
+        </span>
+      ))}
+    </div>
+  );
+});
 
 export const ViewerJointAngleCurvePanel = memo(ViewerJointAngleCurvePanelInner);

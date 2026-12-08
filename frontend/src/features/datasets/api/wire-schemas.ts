@@ -39,23 +39,20 @@ export const scopeWireSchema = z
     organization_id: z.string().min(1),
     project_id: z.string().min(1),
     region_code: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const blockedReasonWireSchema = z
   .object({
     code: z.string().min(1).max(128),
     message: z.string().min(1).max(1000),
-  })
-  .strict();
+  });
 
 export const allowedActionWireSchema = z
   .object({
     action: z.string().min(1).max(128),
     allowed: z.boolean(),
     blocked_reasons: z.array(blockedReasonWireSchema),
-  })
-  .strict();
+  });
 
 export const pageInfoWireSchema = z
   .object({
@@ -65,15 +62,13 @@ export const pageInfoWireSchema = z
     has_previous: z.boolean(),
     limit: z.number().int().positive().max(500).optional(),
     total_count: decimalIntegerWireSchema.nullable().optional(),
-  })
-  .strict();
+  });
 
 const actorSummaryWireSchema = z
   .object({
     id: z.string().min(1),
     display_name: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const datasetWireSchema = z
   .object({
@@ -89,8 +84,7 @@ export const datasetWireSchema = z
     updated_at: isoDateTimeWireSchema,
     etag: etagWireSchema,
     allowed_actions: z.array(allowedActionWireSchema),
-  })
-  .strict();
+  });
 
 const currentReadyVersionWireSchema = z
   .object({
@@ -100,8 +94,7 @@ const currentReadyVersionWireSchema = z
     status: z.literal("READY"),
     published_at: isoDateTimeWireSchema,
     manifest_sha256: sha256WireSchema,
-  })
-  .strict();
+  });
 
 export const datasetListItemWireSchema = z
   .object({
@@ -119,8 +112,7 @@ export const datasetListItemWireSchema = z
     returned_version_count: decimalIntegerWireSchema,
     actionable_draft_count: decimalIntegerWireSchema,
     allowed_actions: z.array(allowedActionWireSchema),
-  })
-  .strict();
+  });
 
 export const datasetSummaryWireSchema = z
   .object({
@@ -131,12 +123,10 @@ export const datasetSummaryWireSchema = z
     returned_version_count: decimalIntegerWireSchema,
     actionable_draft_count: decimalIntegerWireSchema,
     normalized_filters: z.record(z.string(), z.unknown()),
-  })
-  .strict();
+  });
 
 const facetValueWireSchema = z
-  .object({ value: z.string().min(1), count: decimalIntegerWireSchema })
-  .strict();
+  .object({ value: z.string().min(1), count: decimalIntegerWireSchema });
 
 export const datasetFacetsWireSchema = z
   .object({
@@ -150,8 +140,7 @@ export const datasetFacetsWireSchema = z
     asset_states: z.array(facetValueWireSchema),
     storage_classes: z.array(facetValueWireSchema),
     channels: z.array(facetValueWireSchema),
-  })
-  .strict();
+  });
 
 export const datasetsPageCapabilitiesWireSchema = z
   .object({
@@ -159,8 +148,7 @@ export const datasetsPageCapabilitiesWireSchema = z
     authorization_revision: z.string().min(1),
     allowed_actions: z.array(z.string().min(1)),
     blocked_reasons: z.array(blockedReasonWireSchema),
-  })
-  .strict();
+  });
 
 export const datasetListEnvelopeWireSchema = z
   .object({
@@ -171,8 +159,7 @@ export const datasetListEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 export const datasetDetailSummaryWireSchema = z
   .object({
@@ -186,8 +173,7 @@ export const datasetDetailSummaryWireSchema = z
     actionable_draft_count: decimalIntegerWireSchema,
     calculated_at: isoDateTimeWireSchema,
     calculation_state: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const datasetBootstrapDataWireSchema = z
   .object({
@@ -197,8 +183,7 @@ export const datasetBootstrapDataWireSchema = z
     working_version_id: versionIdWireSchema.nullable().optional(),
     suggested_version_id: versionIdWireSchema.nullable(),
     summary: datasetDetailSummaryWireSchema,
-  })
-  .strict();
+  });
 
 export const publishedDatasetManifestWireSchema = z
   .object({
@@ -216,8 +201,7 @@ export const publishedDatasetManifestWireSchema = z
     training_manifest_content_sha256: sha256WireSchema,
     rollouts: z.array(z.unknown()),
     excluded_rollouts: z.array(z.unknown()),
-  })
-  .strict();
+  });
 
 export const responseMetaWireSchema = z
   .object({
@@ -228,11 +212,10 @@ export const responseMetaWireSchema = z
     as_of: isoDateTimeWireSchema.nullable(),
     projection_version: z.string().min(1),
     event_cursor: z.string().nullable(),
-  })
-  .strict();
+  });
 
 function successEnvelope<T extends z.ZodType>(data: T) {
-  return z.object({ data, meta: responseMetaWireSchema }).strict();
+  return z.object({ data, meta: responseMetaWireSchema });
 }
 
 export const datasetBootstrapWireSchema = successEnvelope(
@@ -269,8 +252,7 @@ const reviewingVersionWireSchema = z
       .nullable()
       .optional(),
     allowed_actions: z.array(allowedActionWireSchema),
-  })
-  .strict();
+  });
 
 const returnedVersionWireSchema = z
   .object({
@@ -285,7 +267,6 @@ const returnedVersionWireSchema = z
     returned_from_review_decision_id: reviewDecisionIdWireSchema,
     allowed_actions: z.array(allowedActionWireSchema),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.successor_draft_id === value.supersedes_draft_id) {
       context.addIssue({
@@ -316,8 +297,7 @@ const contentReferenceWireSchema = z
     reference_id: z.string().min(1),
     reference_version: z.string().min(1),
     sha256: sha256WireSchema,
-  })
-  .strict();
+  });
 
 export const datasetVersionSchemaSummaryDataWireSchema = z
   .object({
@@ -326,8 +306,7 @@ export const datasetVersionSchemaSummaryDataWireSchema = z
     version_id: versionIdWireSchema,
     schema_snapshot: contentReferenceWireSchema,
     channel_count: decimalIntegerWireSchema.optional(),
-  })
-  .strict();
+  });
 
 export const datasetVersionSchemaSummaryWireSchema = successEnvelope(
   datasetVersionSchemaSummaryDataWireSchema,
@@ -347,8 +326,7 @@ export const sourceProvenanceWireSchema = z
     source_manifest_sha256: sha256WireSchema,
     verified_object_set_hash: sha256WireSchema,
     registered_at: isoDateTimeWireSchema,
-  })
-  .strict();
+  });
 
 export const sourceProvenancePageWireSchema = z
   .object({
@@ -359,8 +337,7 @@ export const sourceProvenancePageWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 export const datasetVersionCapacityDataWireSchema = z
   .object({
@@ -374,7 +351,6 @@ export const datasetVersionCapacityDataWireSchema = z
     calculated_at: isoDateTimeWireSchema,
     basis_revision: z.string().min(1).max(256),
   })
-  .strict()
   .superRefine((value, context) => {
     if (
       value.state === "SETTLED" &&
@@ -409,11 +385,9 @@ export const versionSchemaDataWireSchema = z
           name: z.string().min(1).max(256),
           data_type: z.string().min(1).max(128),
           unit: z.string().max(128).nullable(),
-        })
-        .strict(),
+        }),
     ),
   })
-  .strict()
   .superRefine((value, context) => {
     if (BigInt(value.channel_count) !== BigInt(value.channels.length)) {
       context.addIssue({
@@ -451,8 +425,7 @@ export const requiredStorageItemWireSchema = z
       "UNKNOWN",
     ]),
     safe_locator: z.string().max(256).nullable().optional(),
-  })
-  .strict();
+  });
 
 const storagePageShape = <T extends z.ZodType>(item: T) =>
   z
@@ -464,8 +437,7 @@ const storagePageShape = <T extends z.ZodType>(item: T) =>
       scope: scopeWireSchema,
       request_id: z.string().min(1),
       contract_version: z.literal(CONTRACT_VERSION),
-    })
-    .strict();
+    });
 
 export const requiredStoragePageWireSchema = storagePageShape(
   requiredStorageItemWireSchema,
@@ -491,8 +463,7 @@ export const operationalInventoryItemWireSchema = z
     job_id: z.string().min(1).max(128).nullable(),
     created_at: isoDateTimeWireSchema,
     completed_at: isoDateTimeWireSchema.nullable(),
-  })
-  .strict();
+  });
 export const operationalInventoryPageWireSchema = storagePageShape(
   operationalInventoryItemWireSchema,
 );
@@ -508,15 +479,13 @@ const contentSnapshotWireSchema = z
           revision_id: revisionIdWireSchema,
           ordinal: z.number().int().nonnegative(),
           content_sha256: sha256WireSchema,
-        })
-        .strict(),
+        }),
     ),
     schema_ref: contentReferenceWireSchema,
     robot_model_refs: z.array(contentReferenceWireSchema),
     calibration_refs: z.array(contentReferenceWireSchema),
     source_manifest_refs: z.array(contentReferenceWireSchema),
-  })
-  .strict();
+  });
 
 const manifestSummaryWireSchema = z
   .object({
@@ -525,8 +494,7 @@ const manifestSummaryWireSchema = z
     canonicalization: z.string().min(1),
     sha256: sha256WireSchema,
     entry_count: decimalIntegerWireSchema,
-  })
-  .strict();
+  });
 
 const readyVersionWireSchema = z
   .object({
@@ -539,8 +507,7 @@ const readyVersionWireSchema = z
       .nullable()
       .optional(),
     allowed_actions: z.array(allowedActionWireSchema),
-  })
-  .strict();
+  });
 
 const unknownVersionWireSchema = z
   .object({
@@ -568,8 +535,7 @@ export const versionPageEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 const revisionSnapshotRefWireSchema = z
   .object({
@@ -577,8 +543,7 @@ const revisionSnapshotRefWireSchema = z
     revision_id: revisionIdWireSchema,
     ordinal: z.number().int().nonnegative(),
     content_sha256: sha256WireSchema,
-  })
-  .strict();
+  });
 
 export const versionEpisodeListItemWireSchema = z
   .object({
@@ -594,8 +559,7 @@ export const versionEpisodeListItemWireSchema = z
     robot_id: z.string().nullable(),
     review_status: z.string().nullable().optional(),
     review_finding_count: decimalIntegerWireSchema.nullable().optional(),
-  })
-  .strict();
+  });
 
 export const episodePageEnvelopeWireSchema = z
   .object({
@@ -606,8 +570,7 @@ export const episodePageEnvelopeWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 export const episodeRevisionHistoryItemWireSchema = z
   .object({
@@ -622,7 +585,6 @@ export const episodeRevisionHistoryItemWireSchema = z
     version_published_at: isoDateTimeWireSchema.nullable(),
     selected_revision: revisionSnapshotRefWireSchema,
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.selected_revision.episode_id !== value.episode_id) {
       context.addIssue({
@@ -642,8 +604,7 @@ export const episodeRevisionHistoryWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 export const versionBootstrapDataWireSchema = z
   .object({
@@ -654,7 +615,6 @@ export const versionBootstrapDataWireSchema = z
     operational_revision: z.string().min(1).max(256),
     version: datasetVersionWireSchema,
   })
-  .strict()
   .superRefine((value, context) => {
     if (
       value.version.dataset_id !== value.dataset_id ||
@@ -689,7 +649,6 @@ export const episodeStreamWireSchema = z
         start_step: z.number().int().nonnegative(),
         end_step: z.number().int().positive(),
       })
-      .strict()
       .nullable()
       .default(null),
     data_binding: z
@@ -701,12 +660,10 @@ export const episodeStreamWireSchema = z
         start_step: z.number().int().nonnegative(),
         end_step: z.number().int().positive(),
       })
-      .strict()
       .nullable()
       .default(null),
     package_binding: episodePackageBindingWireSchema.nullable().optional(),
   })
-  .strict()
   .superRefine((value, context) => {
     if (BigInt(value.t_start_ns) >= BigInt(value.t_end_ns)) {
       context.addIssue({
@@ -858,7 +815,6 @@ export const episodeRevisionDataWireSchema = z
     duration_ns: decimalNsWireSchema,
     streams: z.array(episodeStreamWireSchema).min(1),
   })
-  .strict()
   .superRefine((value, context) => {
     for (const [index, stream] of value.streams.entries()) {
       const identity = stream.package_binding?.data.identity;
@@ -894,8 +850,7 @@ const findingCatalogWireSchema = z
             code: z.string().regex(/^[A-Z][A-Z0-9_:-]*$/),
             label: z.string().min(1).max(256),
             allowed_severities: z.array(severityWireSchema).min(1),
-          })
-          .strict(),
+          }),
       )
       .min(1),
     severities: z
@@ -905,14 +860,12 @@ const findingCatalogWireSchema = z
             code: severityWireSchema,
             label: z.string().min(1).max(256),
             rank: z.number().int().positive(),
-          })
-          .strict(),
+          }),
       )
       .min(1),
     note_min_length: z.number().int().positive(),
     note_max_length: z.number().int().positive(),
-  })
-  .strict();
+  });
 
 export const reviewChecksDataWireSchema = z
   .object({
@@ -933,12 +886,10 @@ export const reviewChecksDataWireSchema = z
             output_revision_id: revisionIdWireSchema,
             episode_id: episodeIdWireSchema,
             streams: z.array(episodeStreamWireSchema).min(1),
-          })
-          .strict(),
+          }),
       )
       .min(1),
-  })
-  .strict();
+  });
 
 export const reviewChecksWireSchema = successEnvelope(
   reviewChecksDataWireSchema,
@@ -950,8 +901,7 @@ export const createDatasetRequestWireSchema = z
     description: z.string().max(4096),
     labels: z.array(z.string().min(1).max(96)).max(64),
     folder_path: z.array(z.string().min(1).max(128)).max(16),
-  })
-  .strict();
+  });
 
 export const datasetEnvelopeWireSchema = successEnvelope(datasetWireSchema);
 
@@ -975,7 +925,6 @@ export const returnReviewCommandWireSchema = z
             severity: severityWireSchema,
             note: z.string().trim().min(1).max(8192),
           })
-          .strict()
           .superRefine((value, context) => {
             if (BigInt(value.start_ns) >= BigInt(value.end_ns)) {
               context.addIssue({
@@ -988,15 +937,13 @@ export const returnReviewCommandWireSchema = z
       )
       .min(1)
       .max(500),
-  })
-  .strict();
+  });
 
 export const approveReviewCommandWireSchema = z
   .object({
     expected_status: z.literal("REVIEWING"),
     review_token: z.string().min(32).max(2048),
-  })
-  .strict();
+  });
 
 export const manifestEntryWireSchema = z
   .object({
@@ -1007,8 +954,7 @@ export const manifestEntryWireSchema = z
     size_bytes: decimalIntegerWireSchema,
     sha256: sha256WireSchema,
     safe_locator: z.string().max(256).nullable().optional(),
-  })
-  .strict();
+  });
 
 export const versionManifestWireSchema = z
   .object({
@@ -1023,8 +969,7 @@ export const versionManifestWireSchema = z
     version_id: versionIdWireSchema,
     content_snapshot_id: z.string().min(1),
     manifest: manifestSummaryWireSchema,
-  })
-  .strict();
+  });
 
 export const jobAcceptedWireSchema = z
   .object({
@@ -1032,8 +977,7 @@ export const jobAcceptedWireSchema = z
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
-  })
-  .strict();
+  });
 
 export const reviewFindingWireSchema = z
   .object({
@@ -1051,7 +995,6 @@ export const reviewFindingWireSchema = z
     immutable: z.literal(true),
     created_at: isoDateTimeWireSchema,
   })
-  .strict()
   .superRefine((value, context) => {
     if (BigInt(value.start_ns) >= BigInt(value.end_ns)) {
       context.addIssue({
@@ -1069,8 +1012,7 @@ export const reviewDecisionWireSchema = z
     decision: z.enum(["APPROVED", "RETURNED"]),
     immutable: z.literal(true),
     created_at: isoDateTimeWireSchema,
-  })
-  .strict();
+  });
 
 export const approveReviewResultWireSchema = z
   .object({
@@ -1082,14 +1024,12 @@ export const approveReviewResultWireSchema = z
         id: versionIdWireSchema,
         status: z.literal("REVIEWING"),
         version_token: z.string().min(16),
-      })
-      .strict(),
+      }),
     job: z.object({ job_id: z.string().min(1) }).passthrough(),
     scope: scopeWireSchema,
     request_id: z.string().min(1),
     contract_version: z.literal(CONTRACT_VERSION),
   })
-  .strict()
   .superRefine((value, context) => {
     if (value.review_decision.output_version_id !== value.output_version.id) {
       context.addIssue({
@@ -1113,14 +1053,12 @@ export const returnReviewResultDataWireSchema = z
         id: versionIdWireSchema,
         status: z.literal("RETURNED"),
         version_token: z.string().min(16),
-      })
-      .strict(),
+      }),
     successor_draft_id: draftIdWireSchema,
     supersedes_draft_id: draftIdWireSchema,
     returned_from_version_id: versionIdWireSchema,
     returned_from_review_decision_id: reviewDecisionIdWireSchema,
   })
-  .strict()
   .superRefine((value, context) => {
     const ids = value.findings.map((finding) => finding.id);
     if (
@@ -1195,8 +1133,7 @@ const deletionCheckWireSchema = z
     blocked_reasons: z.array(blockedReasonWireSchema),
     observed_policy_version: z.string().nullable().optional(),
     retained_until: isoDateTimeWireSchema.nullable().optional(),
-  })
-  .strict();
+  });
 
 export const deletionPreflightWireSchema = z
   .object({
@@ -1215,11 +1152,9 @@ export const deletionPreflightWireSchema = z
         estimated_bytes: decimalIntegerWireSchema,
         dependent_projection_count: decimalIntegerWireSchema,
         requires_async_job: z.literal(true),
-      })
-      .strict(),
+      }),
     blocked_reasons: z.array(blockedReasonWireSchema),
-  })
-  .strict();
+  });
 
 export type DatasetListEnvelopeWire = z.infer<
   typeof datasetListEnvelopeWireSchema

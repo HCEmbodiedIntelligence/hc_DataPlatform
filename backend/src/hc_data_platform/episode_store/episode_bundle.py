@@ -168,8 +168,8 @@ def prepare_part(service, body, auth):
 def cached_part(service, plan, part_id):
     if read_part(service, part_id):
         return PreparedEpisodePart(part_id=part_id, status="ready", reused=True)
-    # Both encodings satisfy the same MCAP delivery contract. Keep the existing
-    # archive under its own identity when every other frozen field still matches.
+    # mcap_collection_zip/8 and /9 share the same MCAP delivery contract; mcap_collection_zip/10
+    # uses the new X1 aligned topic layout and must NEVER alias to /8 or /9.
     if isinstance(plan, CollectionDeliveryPlan) and plan.archive_format == "mcap_collection_zip/9":
         older = plan.model_copy(update={"archive_format": "mcap_collection_zip/8"})
         old_id = digest(older.model_dump(mode="json"))
@@ -209,11 +209,31 @@ def _prepare_authorized_part(service, body, auth):
 
 def bundle_files(service, body, auth, *, records=None, versions=None):
     check_filter(body.export_filter)
-    parts, refs, seen = [], [], set()
-    for part_id in body.part_ids:
+    if not body.part_ids:
+        return ()
+
+    def load_part(part_id):
         info = read_part(service, part_id)
         if not info:
             raise failure("CACHE_MISSING", "部分 Episode 缓存已清理，请重新点击导出。")
+        record = None
+        if records is not None and info.get("record_sha256"):
+            document = json.loads(b"".join(service.storage.read_chunks(f"{prefix()}/{part_id}.record.json")))
+            if digest(document) != info["record_sha256"]:
+                raise failure("INTEGRITY_FAILED", "缓存中的采集记录与导出时的记录不符。")
+            record = CollectionRecord.model_validate(document)
+        return info, record
+
+    workers = min(4, max(1, len(body.part_ids)))
+    if workers == 1:
+        loaded = [load_part(body.part_ids[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(copy_context().run, load_part, part_id) for part_id in body.part_ids]
+            loaded = [future.result() for future in futures]
+
+    parts, refs, seen = [], [], set()
+    for info, record in loaded:
         data = DataVersionRef.model_validate(info["data"])
         if data.identity.scope != scope_key() or data.identity.key in seen:
             raise ValueError("Episode 范围或选择重复。")
@@ -225,11 +245,8 @@ def bundle_files(service, body, auth, *, records=None, versions=None):
         parts.append(ArchiveFile(path, info["key"], info["size"], info["sha256"]))
         if versions is not None:
             versions[path] = data.data_version_id
-        if records is not None and info.get("record_sha256"):
-            document = json.loads(b"".join(service.storage.read_chunks(f"{prefix()}/{part_id}.record.json")))
-            if digest(document) != info["record_sha256"]:
-                raise failure("INTEGRITY_FAILED", "缓存中的采集记录与导出时的记录不符。")
-            records[path] = CollectionRecord.model_validate(document)
+        if record is not None:
+            records[path] = record
     for start in range(0, len(refs), 100):
         service.verify_export_filter(body.export_filter, refs[start:start+100], auth)
     return tuple(parts)

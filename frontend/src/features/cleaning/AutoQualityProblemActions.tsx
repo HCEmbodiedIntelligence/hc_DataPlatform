@@ -54,7 +54,12 @@ export function AutoQualityProblemActions({
   const processing = useQuery({
     queryKey: progressKey,
     queryFn: ({ signal }) => getAutoQualityProcessing(scope, problem, signal),
-    refetchInterval: 3_000,
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      return runningStatuses.has(query.state.data?.status ?? "")
+        ? 3_000
+        : false;
+    },
     retry: false,
   });
   const progress = processing.data;

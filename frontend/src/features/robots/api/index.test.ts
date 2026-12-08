@@ -8,6 +8,7 @@ import { useShellStore } from "../../../shared/scope/shell-store";
 import {
   createRobot,
   getRobotBootstrap,
+  listRobots,
   robotBootstrapWireSchema,
   robotsPageWireSchema,
 } from ".";
@@ -138,5 +139,68 @@ describe("organization robot asset client", () => {
         contract_version: "2026-08-31",
       }).success,
     ).toBe(true);
+  });
+
+  it("parses optional effective_model_binding in listRobots while keeping legacy items valid", async () => {
+    const valid = bootstrapEnvelope();
+    const binding = {
+      id: "binding-1",
+      scope_type: "ROBOT_INSTANCE" as const,
+      scope_id: "robot-1",
+      robot_model_version_id: "version-a",
+      valid_from: "2026-08-31T08:00:00Z",
+      valid_to: null,
+      etag: '"binding-1"',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [
+            { ...valid.data.robot, effective_model_binding: binding },
+            {
+              ...valid.data.robot,
+              id: "robot-2",
+              effective_model_binding: null,
+            },
+          ],
+          page_info: {
+            has_next_page: false,
+            has_previous_page: false,
+            start_cursor: null,
+            end_cursor: null,
+          },
+          snapshot_at: "2026-08-31T08:00:00Z",
+          scope: valid.scope,
+          request_id: "list-with-binding",
+          contract_version: "2026-08-31",
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [valid.data.robot],
+          page_info: {
+            has_next_page: false,
+            has_previous_page: false,
+            start_cursor: null,
+            end_cursor: null,
+          },
+          snapshot_at: "2026-08-31T08:00:00Z",
+          scope: valid.scope,
+          request_id: "list-legacy",
+          contract_version: "2026-08-31",
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const withBinding = await listRobots(organizationId);
+    expect(withBinding.items[0]?.effectiveModelBinding).toMatchObject({
+      id: "binding-1",
+      robotModelVersionId: "version-a",
+    });
+    expect(withBinding.items[1]?.effectiveModelBinding).toBeNull();
+
+    const legacy = await listRobots(organizationId);
+    expect("effectiveModelBinding" in legacy.items[0]!).toBe(false);
   });
 });

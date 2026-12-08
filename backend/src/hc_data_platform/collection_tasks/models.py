@@ -254,6 +254,15 @@ class CollectionTaskProgress(StrictModel):
     observed_sources: ManifestObservedSources
 
 
+class BatchCollectionTaskProgressRequest(StrictModel):
+    collection_task_ids: tuple[Identifier, ...] = Field(default=(), max_length=100)
+
+
+class BatchCollectionTaskProgressResponse(StrictModel):
+    schema_version: str = Field(default="1", pattern=r"^1$")
+    items: dict[str, CollectionTaskProgress] = Field(default_factory=dict)
+
+
 class CollectionTaskPackage(StrictModel):
     """Read-only lineage from a committed package to its published Episode, if any."""
 

@@ -693,3 +693,224 @@ def test_ingest_commit_projects_idempotent_cumulative_viewer_snapshots() -> None
             )
     finally:
         _cleanup(dsn, organization_id=organization_id, project_id=project_id)
+
+
+def test_incremental_projection_writer_hashes_schema_order_updates_and_conflicts() -> None:
+    import json as _json
+    from hc_data_platform.security.audit import canonical_hash
+
+    dsn = _database_dsn()
+    suffix = uuid4().hex[:12]
+    organization_id = f"organization-inc-{suffix}"
+    project_id = f"project-inc-{suffix}"
+    dataset_id = f"dataset_inc_{suffix}"
+    projector = PostgresDatasetIngestProjector(psycopg_connection_factory(dsn))
+
+    def make_alignment(rollout_id: str, source_sha256: str, seq: int, extra_topic: str | None = None):
+        start_ns = 1_787_292_000_000_000_000 + seq * 1_000_000_000
+        streams: dict[str, Any] = {
+            "/camera/front/image": ModalityStreamV1(
+                kind=ModalityKind.IMAGE,
+                samples=(TimedSampleV1(timestamp_ns=start_ns, value={"frame_index": 0}),),
+            ),
+            "/joint_states": ModalityStreamV1(
+                kind=ModalityKind.CONTINUOUS,
+                samples=(TimedSampleV1(timestamp_ns=start_ns, value=[0.1, 0.2]),),
+            ),
+        }
+        if extra_topic is not None:
+            streams[extra_topic] = ModalityStreamV1(
+                kind=ModalityKind.CONTINUOUS,
+                samples=(TimedSampleV1(timestamp_ns=start_ns, value=float(seq)),),
+            )
+        return AlignmentInputV1(
+            rollout_id=rollout_id,
+            source_sha256=source_sha256,
+            attempt_id=f"attempt-{seq}",
+            start_ns=start_ns,
+            end_ns=start_ns + 1_000_000_000,
+            streams=streams,
+        )
+
+    m1 = _manifest(
+        project_id=project_id,
+        rollout_id=f"rollout-{suffix}-1",
+        data_package_id=f"package-{suffix}-1",
+        sequence_no=1,
+        source_sha256="1" * 64,
+    )
+    s1 = str(uuid4())
+    fp1 = _seed_manifest(dsn, organization_id=organization_id, project_id=project_id, dataset_id=dataset_id, session_id=s1, manifest=m1)
+    src1 = _source(organization_id=organization_id, project_id=project_id, session_id=s1, manifest=m1, manifest_fingerprint=fp1)
+    v1 = _version(project_id=project_id, dataset_id=dataset_id, number=1, content_hash="a" * 64, storage_commit_id="b" * 64, rollouts=(m1.rollout_id,))
+    r1 = _ready(project_id=project_id, dataset_id=dataset_id, number=1, rollout_id=m1.rollout_id, source_sha256=m1.sha256, content_hash=v1.content_hash)
+
+    m2 = _manifest(
+        project_id=project_id,
+        rollout_id=f"rollout-{suffix}-2",
+        data_package_id=f"package-{suffix}-2",
+        sequence_no=2,
+        source_sha256="2" * 64,
+    )
+    s2 = str(uuid4())
+    fp2 = _seed_manifest(dsn, organization_id=organization_id, project_id=project_id, dataset_id=dataset_id, session_id=s2, manifest=m2)
+    src2 = _source(organization_id=organization_id, project_id=project_id, session_id=s2, manifest=m2, manifest_fingerprint=fp2)
+    v2 = _version(project_id=project_id, dataset_id=dataset_id, number=2, content_hash="c" * 64, storage_commit_id="d" * 64, rollouts=(m1.rollout_id, m2.rollout_id))
+    r2 = _ready(project_id=project_id, dataset_id=dataset_id, number=2, rollout_id=m2.rollout_id, source_sha256=m2.sha256, content_hash=v2.content_hash)
+
+    try:
+        with _scope(organization_id, project_id):
+            projector.project(
+                source=src1,
+                alignment=make_alignment(m1.rollout_id, m1.sha256, 1, extra_topic="/zeta_scalar"),
+                schema_snapshot_id=v1.schema_snapshot_id,
+                frequency_hz=v1.frequency_hz,
+                version=v1,
+                ready=r1,
+                media_artifacts=_media_artifacts(organization_id=organization_id, manifest=m1, ready=r1),
+            )
+            projector.project(
+                source=src2,
+                alignment=make_alignment(m2.rollout_id, m2.sha256, 2, extra_topic="/alpha_scalar"),
+                schema_snapshot_id=v2.schema_snapshot_id,
+                frequency_hz=v2.frequency_hz,
+                version=v2,
+                ready=r2,
+                media_artifacts=_media_artifacts(organization_id=organization_id, manifest=m2, ready=r2),
+            )
+
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            # Verify schema channel insertion order preserved: ep1 (/camera/front/image, /joint_states, /zeta_scalar) + new /alpha_scalar
+            cur.execute(
+                "SELECT schema_document FROM dataset_registry.dataset_version_schema_details "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_2'",
+                (project_id, dataset_id),
+            )
+            schema_doc = cur.fetchone()[0]
+            assert [c["name"] for c in schema_doc["channels"]] == [
+                "/camera/front/image",
+                "/joint_states",
+                "/zeta_scalar",
+                "/alpha_scalar",
+            ]
+
+            # Verify manifest_summary.sha256 matches canonical_hash of (v1 entries ordered by entry_id + v2 new entry) AND audit after_hash matches version_document
+            cur.execute(
+                "SELECT episode_id, entry_document FROM dataset_registry.dataset_version_manifest_entries "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_1' AND entry_role='REVISION' ORDER BY entry_id",
+                (project_id, dataset_id),
+            )
+            v1_docs = cur.fetchall()
+            cur.execute(
+                "SELECT episode_id, entry_document FROM dataset_registry.dataset_version_manifest_entries "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_2' AND entry_role='REVISION'",
+                (project_id, dataset_id),
+            )
+            v2_by_ep = {ep: doc for ep, doc in cur.fetchall()}
+            v1_eps = {ep for ep, _ in v1_docs}
+            entry_docs = [doc for _, doc in v1_docs] + [doc for ep, doc in v2_by_ep.items() if ep not in v1_eps]
+            cur.execute(
+                "SELECT version_document FROM dataset_registry.dataset_versions "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_2'",
+                (project_id, dataset_id),
+            )
+            v2_doc = cur.fetchone()[0]
+            assert v2_doc["manifest"]["sha256"] == canonical_hash(entry_docs)
+            cur.execute(
+                "SELECT after_hash FROM core.audit_events "
+                "WHERE project_id=%s AND resource_id='version_lance_2' AND action='dataset.ingest_version.projected'",
+                (project_id,),
+            )
+            assert cur.fetchone()[0] == canonical_hash(v2_doc)
+
+            # Verify episode_document & revision_document carry-forward version_id updated cleanly
+            cur.execute(
+                "SELECT DISTINCT episode_document->>'version_id' FROM dataset_registry.dataset_version_episodes "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_2'",
+                (project_id, dataset_id),
+            )
+            assert cur.fetchall() == [("version_lance_2",)]
+
+            # Verify updating an existing episode_id (re-projecting rollout-1 on version_lance_3) falls back cleanly and preserves channel order
+            v3 = _version(project_id=project_id, dataset_id=dataset_id, number=3, content_hash="e" * 64, storage_commit_id="f" * 64, rollouts=(m1.rollout_id, m2.rollout_id, "rollout-extra-for-len"))
+            m1_upd = m1.model_copy(update={"sha256": "9" * 64})
+            r3 = _ready(project_id=project_id, dataset_id=dataset_id, number=3, rollout_id=m1.rollout_id, source_sha256=m1_upd.sha256, content_hash=v3.content_hash)
+            # Direct writer call for existing episode_id update path
+            with _scope(organization_id, project_id):
+                from hc_data_platform.dataset_registry.projection_models import ProjectionFacts, projection_target
+                src1_upd = src1.model_copy(update={"source_sha256": m1_upd.sha256})
+                t3 = projection_target(src1_upd, v3, r3)
+                with projector._connection_factory() as wconn:
+                    with wconn.cursor() as wcur:
+                        projector.projections.write(
+                            wcur,
+                            source=src1_upd,
+                            alignment=make_alignment(m1.rollout_id, m1_upd.sha256, 3, extra_topic="/beta_scalar"),
+                            schema_snapshot_id=v3.schema_snapshot_id,
+                            frequency_hz=v3.frequency_hz,
+                            version=v3,
+                            ready=r3,
+                            target=t3,
+                            facts=ProjectionFacts(
+                                collection_task_id=m1.task_id,
+                                robot_id=m1.robot_id,
+                                started_at=m1.start_time,
+                                camera_topics=frozenset({"/camera/front/image"}),
+                                source_size_bytes=0,
+                                upload_id=src1.session_id,
+                            ),
+                            media_artifacts=_media_artifacts(organization_id=organization_id, manifest=m1_upd, ready=r3),
+                        )
+                    wconn.commit()
+            cur.execute(
+                "SELECT schema_document FROM dataset_registry.dataset_version_schema_details "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_3'",
+                (project_id, dataset_id),
+            )
+            v3_schema = cur.fetchone()[0]
+            assert [c["name"] for c in v3_schema["channels"]] == [
+                "/beta_scalar",
+                "/camera/front/image",
+                "/joint_states",
+                "/alpha_scalar",
+            ]
+
+            # Corrupt manifest entry in version_lance_2 and verify conflict detection
+            cur.execute(
+                "DELETE FROM dataset_registry.dataset_version_manifest_entries "
+                "WHERE project_id=%s AND dataset_id=%s AND version_id='version_lance_2' AND episode_id=%s",
+                (project_id, dataset_id, t3.episode_id),
+            )
+            conn.commit()
+            v3_bad = _version(project_id=project_id, dataset_id=dataset_id, number=3, content_hash="e" * 64, storage_commit_id="f" * 64, rollouts=(m1.rollout_id, m2.rollout_id, "r3"))
+            with _scope(organization_id, project_id), pytest.raises(DatasetIngestProjectionConflict, match="incomplete Manifest entries"):
+                m4 = _manifest(project_id=project_id, rollout_id=f"rollout-{suffix}-4", data_package_id=f"package-{suffix}-4", sequence_no=4, source_sha256="4" * 64)
+                s4 = str(uuid4())
+                fp4 = _seed_manifest(dsn, organization_id=organization_id, project_id=project_id, dataset_id=dataset_id, session_id=s4, manifest=m4)
+                src4 = _source(organization_id=organization_id, project_id=project_id, session_id=s4, manifest=m4, manifest_fingerprint=fp4)
+                r4 = _ready(project_id=project_id, dataset_id=dataset_id, number=3, rollout_id=m4.rollout_id, source_sha256=m4.sha256, content_hash=v3_bad.content_hash)
+                t4 = projection_target(src4, v3_bad, r4)
+                # Use a fresh version_id v4_bad to avoid colliding with version_lance_3
+                v3_check = v3_bad
+                with projector._connection_factory() as wconn2, wconn2.cursor() as wcur:
+                    projector.projections.write(
+                        wcur,
+                        source=src4,
+                        alignment=make_alignment(m4.rollout_id, m4.sha256, 4),
+                        schema_snapshot_id=v3_check.schema_snapshot_id,
+                        frequency_hz=v3_check.frequency_hz,
+                        version=v3_check,
+                        ready=r4,
+                        target=t4.model_copy(update={"version_id": "version_lance_3_bad"}),
+                        facts=ProjectionFacts(
+                            collection_task_id=m4.task_id,
+                            robot_id=m4.robot_id,
+                            started_at=m4.start_time,
+                            camera_topics=frozenset({"/camera/front/image"}),
+                            source_size_bytes=10,
+                            upload_id=src4.session_id,
+                        ),
+                        media_artifacts=_media_artifacts(organization_id=organization_id, manifest=m4, ready=r4),
+                    )
+    finally:
+        _cleanup(dsn, organization_id=organization_id, project_id=project_id)

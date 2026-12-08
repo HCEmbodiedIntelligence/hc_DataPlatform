@@ -133,7 +133,9 @@ class TaskQcCounts(BaseModel):
     awaiting_slice: int = Field(
         default=0,
         ge=0,
-        description="Recordings awaiting slice submission; new recordings pass quality checks first.",
+        description=(
+            "Recordings awaiting slice submission; new recordings pass quality checks first."
+        ),
     )
     waiting: int = Field(ge=0)
     passed: int = Field(ge=0)
@@ -269,6 +271,7 @@ class TaskDataIssue(BaseModel):
     duplicate_of_rollout_id: str | None = None
     source_episode_index: int | None = None
     source_import_id: str | None = None
+    source_file_name: str | None = None
     recording_id: str | None = None
     qc_status: str | None = None
     lance_ready: bool = False

@@ -198,7 +198,7 @@ def test_committed_state_labels_follow_selected_rows_and_preserve_command_audit(
         assert tr["action_normalization"]["origin"] == kinds[i]
         assert row["actions"]["timestamps"] == [stamps[i] + 7]
         assert row["actions"]["position"]["data"] == [
-            i % 2 if n in ("L_ban", "R_ban") else 100 * i + JOINTS.index(n) for n in row["actions"]["names"]
+            i % 2 if n in ("left_gripper", "right_gripper") else 100 * i + JOINTS.index(n) for n in row["actions"]["names"]
         ]
     report = json.loads((out / "conversion_report.json").read_bytes())
     assert report["episodes"][0]["frames"]["state_derived_actions"] == {

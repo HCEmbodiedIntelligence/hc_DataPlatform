@@ -7,8 +7,7 @@ export const robotConnectorSchema = z
     endpointRef: z.string().min(1),
     safeEndpointHint: z.string().max(300).nullable(),
     tlsProfileId: z.string().nullable(),
-  })
-  .strict();
+  });
 
 export const edgeAgentConnectorSchema = z
   .object({
@@ -16,8 +15,7 @@ export const edgeAgentConnectorSchema = z
     agentId: z.string().min(1),
     transport: z.enum(['OUTBOUND_HTTPS', 'MQTTS']),
     heartbeatPolicyId: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const ossImportConnectorSchema = z
   .object({
@@ -27,8 +25,7 @@ export const ossImportConnectorSchema = z
     prefixHint: z.string().min(1).max(300),
     roleRef: z.string().min(1),
     sourceRegionCode: z.string().min(1),
-  })
-  .strict();
+  });
 
 export const knownConnectorSchema = z.discriminatedUnion('kind', [
   robotConnectorSchema,
@@ -45,10 +42,8 @@ export const unknownConnectorSchema = z
         displayName: z.string().max(200).nullable(),
         connectorFamily: z.string().max(100).nullable(),
         migrationHint: z.string().max(500).nullable(),
-      })
-      .strict(),
-  })
-  .strict();
+      }),
+  });
 
 export const connectorConfigurationSchema = z.union([knownConnectorSchema, unknownConnectorSchema]);
 export type KnownConnectorConfiguration = z.infer<typeof knownConnectorSchema>;

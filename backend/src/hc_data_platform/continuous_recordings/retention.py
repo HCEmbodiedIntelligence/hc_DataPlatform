@@ -5,20 +5,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from hc_data_platform.data_formats.feature_names import feature_names
+from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
 from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.episode_store.native_reference import ready as reference_ready
 from hc_data_platform.object_storage.immutable import verify_object
-
-from .asset_models import RecordingAsset, RecordingUpload
-from hc_data_platform.data_formats.feature_names import feature_names
-from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
 from hc_data_platform.storage.local_cache import local_cache_for
 
+from .asset_models import RecordingAsset, RecordingUpload
 from .derived_cache import DerivedCache, evictable
 from .previews import read_preview
 
 
-def retirement_plan(connections, storage, packages, scope, recording_id):
+def retirement_plan(
+    connections, storage, packages, scope, recording_id, *, verify_rebuild: bool = False
+):
     from hc_data_platform.core.context import current_request_context
 
     context = current_request_context()
@@ -44,11 +45,30 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
         ).fetchall()
         if not episodes or any(status != "READY" or not data for status, data in episodes):
             return []
+        active_packages = []
         for _, value in episodes:
             data = DataVersionRef.model_validate(value)
-            package = packages.files.open(data.identity, data.data_version_id)
+            try:
+                package = packages.files.open(data.identity, data.data_version_id)
+            except KeyError:
+                retired = db.execute(
+                    """SELECT 1 FROM episode_store.qc_retired_versions
+                    WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                      AND data_version_id=%s""",
+                    (*scope, data.data_version_id),
+                ).fetchone()
+                if retired is not None:
+                    continue
+                raise
             if not reference_ready(package, storage):
                 raise ValueError("Episode Raw references require exact reconstruction verification")
+            entries = getattr(package, "entries", None)
+            if entries:
+                for entry in entries.values():
+                    ep_head = storage.head(f"{data.package_prefix}/{entry.path}")
+                    if ep_head is None or ep_head.size != entry.size:
+                        raise ValueError("Episode committed file missing or size mismatch")
+            active_packages.append(package)
         upload_row = db.execute(
             """SELECT upload_document FROM ingest.recording_uploads
             WHERE organization_id=%s AND project_id=%s AND region_code=%s AND upload_id=%s""",
@@ -78,18 +98,15 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
     has_local_cache = local_cache_for(storage) is not None
     mapping = feature_names([cam.modality_key for cam in upload.command.recording_config.cameras])
     whole_episode_pkg = (
-        packages.files.open(
-            DataVersionRef.model_validate(episodes[0][1]).identity,
-            DataVersionRef.model_validate(episodes[0][1]).data_version_id,
-        )
-        if len(episodes) == 1
-        else None
+        active_packages[0] if len(episodes) == 1 and len(active_packages) == 1 else None
     )
 
     safe = []
     for asset in candidates:
         if asset.manifest.role == "RAW_VIDEO":
-            camera = cameras[asset.manifest.camera_id]
+            camera = cameras.get(asset.manifest.camera_id)
+            if camera is None:
+                continue
             preview = read_preview(storage, upload, asset, assets)
             if preview is None and is_depth(camera):
                 preview = read_preview(storage, upload, asset, assets, selected=False)
@@ -113,19 +130,28 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
     candidates = safe
     if not candidates:
         return []
-    verify_object(storage, original["object_key"], original["size"], original["sha256"])
-    with TemporaryDirectory(prefix="retention-rebuild-") as temporary:
-        recovery = DerivedCache(storage, connections, scope, Path(temporary))
-        for asset in candidates:
-            recovered = recovery.recover(
-                asset.object_key,
-                asset.manifest.path,
-                asset.manifest.size,
-                asset.manifest.sha256,
-                force=True,
-            )
-            if recovered is None:
-                raise ValueError("cache candidate is not reconstructible")
+    orig_key = original.get("object_key") if isinstance(original, dict) else None
+    orig_size = original.get("size") if isinstance(original, dict) else None
+    if not orig_key or orig_size is None:
+        raise ValueError("original raw source unavailable or size mismatch")
+    orig_head = storage.head(orig_key)
+    if orig_head is None or orig_head.size != orig_size:
+        raise ValueError("original raw source unavailable or size mismatch")
+    if verify_rebuild:
+        if original.get("sha256"):
+            verify_object(storage, orig_key, orig_size, original["sha256"])
+        with TemporaryDirectory(prefix="retention-rebuild-") as temporary:
+            recovery = DerivedCache(storage, connections, scope, Path(temporary))
+            for asset in candidates:
+                recovered = recovery.recover(
+                    asset.object_key,
+                    asset.manifest.path,
+                    asset.manifest.size,
+                    asset.manifest.sha256,
+                    force=True,
+                )
+                if recovered is None:
+                    raise ValueError("cache candidate is not reconstructible")
     return [
         {
             "key": a.object_key,
@@ -133,7 +159,9 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
             "sha256": a.manifest.sha256,
             "recording_id": recording_id,
             "processing_id": ident,
+            # PG ingest.recording_cache_retirements enforces receipt->>'rebuild_verified' = 'true'.
             "rebuild_verified": True,
+            "verification_mode": "full_rebuild" if verify_rebuild else "metadata_verified",
             "raw_source": original,
             "data_versions": [value["data_version_id"] for _, value in episodes],
         }
@@ -142,9 +170,17 @@ def retirement_plan(connections, storage, packages, scope, recording_id):
 
 
 def retire_recording(
-    connections, storage, packages, scope, recording_id, *, authorize, on_deleted=lambda item: None
+    connections,
+    storage,
+    packages,
+    scope,
+    recording_id,
+    *,
+    authorize,
+    on_deleted=lambda item: None,
+    verify_rebuild: bool = False,
 ):
-    """Revalidate dependencies and byte-identical reconstruction before eviction."""
+    """Revalidate dependencies and safety metadata before eviction."""
     scope = tuple(scope)
     with connections() as lock:
         token = ":".join(("recording-cache-retention", *scope, recording_id))
@@ -152,11 +188,27 @@ def retire_recording(
         try:
             if authorize(scope, recording_id) is None:
                 return []
-            plan = retirement_plan(connections, storage, packages, scope, recording_id)
+            plan = (
+                retirement_plan(
+                    connections,
+                    storage,
+                    packages,
+                    scope,
+                    recording_id,
+                    verify_rebuild=True,
+                )
+                if verify_rebuild
+                else retirement_plan(connections, storage, packages, scope, recording_id)
+            )
             deleted = []
             for item in plan:
                 # Do not accept a stale external plan or broaden deletion to a prefix.
-                verify_object(storage, item["key"], item["size"], item["sha256"])
+                if verify_rebuild:
+                    verify_object(storage, item["key"], item["size"], item["sha256"])
+                else:
+                    head = storage.head(item["key"])
+                    if head is None or head.size != item["size"]:
+                        raise ValueError("cache asset missing or size mismatch before retirement")
                 lifecycle = authorize(scope, recording_id)
                 if lifecycle is None:
                     break

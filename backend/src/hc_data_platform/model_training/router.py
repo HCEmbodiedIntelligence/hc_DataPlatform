@@ -1,8 +1,10 @@
-from typing import Annotated, TypeVar
+from contextlib import nullcontext
+from threading import Lock
+from typing import Annotated, Any, TypeVar
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from pydantic import ValidationError
 
 from hc_data_platform.core.config import Settings
@@ -41,9 +43,16 @@ UPSTREAM_ERRORS = {
 
 
 class TrainingGateway:
-    def __init__(self, settings: Settings, headers: dict[str, str]):
+    def __init__(
+        self,
+        settings: Settings,
+        headers: dict[str, str],
+        *,
+        client: httpx.AsyncClient | None = None,
+    ):
         self.settings = settings
         self.headers = headers
+        self._client = client
 
     async def call(
         self,
@@ -69,14 +78,20 @@ class TrainingGateway:
         if key is not None:
             headers["Idempotency-Key"] = str(key)
         url = str(settings.training_service_url).rstrip("/") + "/v1/training/" + resource
+        timeout = settings.training_service_timeout_seconds
+        client_cm = (
+            nullcontext(self._client)
+            if self._client is not None
+            else httpx.AsyncClient(timeout=timeout, trust_env=False)
+        )
         try:
-            async with httpx.AsyncClient(
-                timeout=settings.training_service_timeout_seconds, trust_env=False
-            ) as client:
+            async with client_cm as client:
                 if command is None:
-                    response = await client.get(url, headers=headers, params=query)
+                    response = await client.get(url, headers=headers, params=query, timeout=timeout)
                 else:
-                    response = await client.post(url, headers=headers, json=command.model_dump())
+                    response = await client.post(
+                        url, headers=headers, json=command.model_dump(), timeout=timeout
+                    )
         except httpx.TimeoutException as exc:
             raise problem(
                 status=504,
@@ -121,6 +136,29 @@ class TrainingGateway:
             ) from exc
 
 
+_CLIENT_LOCK = Lock()
+
+
+def _shared_training_http_client(app: Any) -> httpx.AsyncClient:
+    client = getattr(app.state, "_training_http_client", None)
+    if isinstance(client, httpx.AsyncClient) and not client.is_closed:
+        return client
+    with _CLIENT_LOCK:
+        client = getattr(app.state, "_training_http_client", None)
+        if not isinstance(client, httpx.AsyncClient) or client.is_closed:
+            client = httpx.AsyncClient(trust_env=False)
+            app.state._training_http_client = client
+        return client
+
+
+async def close_training_http_client(app: FastAPI) -> None:
+    with _CLIENT_LOCK:
+        client = getattr(app.state, "_training_http_client", None)
+        app.state._training_http_client = None
+    if isinstance(client, httpx.AsyncClient) and not client.is_closed:
+        await client.aclose()
+
+
 def training_gateway(
     request: Request,
     project_id: str,
@@ -140,6 +178,7 @@ def training_gateway(
             "X-Project-Id": project_id,
             "X-Region-Code": region_code,
         },
+        client=_shared_training_http_client(request.app),
     )
 
 

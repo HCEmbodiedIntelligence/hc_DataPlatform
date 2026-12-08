@@ -608,3 +608,94 @@ def test_episode_outcome_api_rejects_unknown_values(api):
               "operations": [], "episode_outcome": "MAYBE"},
     )
     assert response.status_code == 422
+
+
+def test_list_annotation_tasks_filters_and_pagination(api):
+    from datetime import datetime, timedelta, timezone
+
+    from hc_data_platform.annotation.models import AnnotationStatus
+
+    client, current, service = api
+    base = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    service.create_task(
+        task_id="task-filter-1",
+        project_id="project-a",
+        dataset_id="dataset-a",
+        dataset_version=1,
+        rollout_id="rollout-filter-1",
+        base_step_count=100,
+    )
+    service.create_task(
+        task_id="task-filter-2",
+        project_id="project-a",
+        dataset_id="dataset-a",
+        dataset_version=1,
+        rollout_id="rollout-filter-2",
+        base_step_count=100,
+    )
+    service.create_task(
+        task_id="task-filter-3",
+        project_id="project-a",
+        dataset_id="dataset-a",
+        dataset_version=1,
+        rollout_id="rollout-filter-3",
+        base_step_count=100,
+    )
+    repo = service._repository
+    for idx, (tid, status, assignee, ctid) in enumerate(
+        (
+            ("task-filter-1", AnnotationStatus.DRAFT, "alice", "ct-1"),
+            ("task-filter-2", AnnotationStatus.SUBMITTED, "bob", "ct-1"),
+            ("task-filter-3", AnnotationStatus.DRAFT, "alice", "ct-2"),
+        )
+    ):
+        agg = repo.get(tid)
+        assert agg is not None
+        repo._aggregates[tid] = type(agg)(
+            task=agg.task.model_copy(
+                update={
+                    "status": status,
+                    "assignee_id": assignee,
+                    "collection_task_id": ctid,
+                    "updated_at": base + timedelta(minutes=idx + 1),
+                }
+            ),
+            revisions=agg.revisions,
+            reviews=agg.reviews,
+            mutations=agg.mutations,
+            submissions=agg.submissions,
+        )
+
+    # Default (no limit) returns all 4 tasks
+    all_resp = client.get("/api/v1/projects/project-a/annotation-tasks")
+    assert all_resp.status_code == 200
+    assert len(all_resp.json()) == 4
+
+    # Filter by status + assignee_id + collection_task_id
+    filtered = client.get(
+        "/api/v1/projects/project-a/annotation-tasks",
+        params={"status": "DRAFT", "assignee_id": "alice", "collection_task_id": "ct-1"},
+    )
+    assert filtered.status_code == 200
+    assert [item["task_id"] for item in filtered.json()] == ["task-filter-1"]
+
+    # Pagination with limit and offset
+    page1 = client.get(
+        "/api/v1/projects/project-a/annotation-tasks",
+        params={"assignee_id": "alice", "limit": 1, "offset": 0},
+    )
+    page2 = client.get(
+        "/api/v1/projects/project-a/annotation-tasks",
+        params={"assignee_id": "alice", "limit": 1, "offset": 1},
+    )
+    assert page1.status_code == 200 and page2.status_code == 200
+    assert [item["task_id"] for item in page1.json()] == ["task-filter-3"]
+    assert [item["task_id"] for item in page2.json()] == ["task-filter-1"]
+
+    # Reject invalid limit/offset
+    assert client.get(
+        "/api/v1/projects/project-a/annotation-tasks", params={"limit": 0}
+    ).status_code == 422
+    assert client.get(
+        "/api/v1/projects/project-a/annotation-tasks", params={"offset": -1}
+    ).status_code == 422

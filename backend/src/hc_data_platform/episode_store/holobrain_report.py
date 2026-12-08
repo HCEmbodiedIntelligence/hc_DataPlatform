@@ -13,20 +13,32 @@ from pathlib import Path
 import numpy as np
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_MS
+from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERAS
 
-STREAMS = (
-    ("depth", "/observation/cameras/head/depth/compressed", 50),
-    ("joint_state", "/observation/joint_states", JOINT_MATCH_MS),
-    ("joint_command", "/action/joint_states", JOINT_MATCH_MS),
-    ("right_finger_command", "/action/right_hand/joint_states", 150),
-    ("left_finger_command", "/action/left_hand/joint_states", 150),
-)
+
+def streams_for(active_cameras=("head",), *, joint_match_ms=JOINT_MATCH_MS):
+    streams = [("depth", X1_CAMERAS["head"]["depth"], 50)]
+    for cam in active_cameras:
+        if cam == "head":
+            continue
+        streams.append((f"{cam}_color", X1_CAMERAS[cam]["color"], 50))
+        streams.append((f"{cam}_depth", X1_CAMERAS[cam]["depth"], 50))
+    streams.extend([
+        ("joint_state", "/observation/joint_states", joint_match_ms),
+        ("joint_command", "/action/joint_states", joint_match_ms),
+        ("right_finger_command", "/action/right_hand/joint_states", 150),
+        ("left_finger_command", "/action/left_hand/joint_states", 150),
+    ])
+    return tuple(streams)
+
+
+STREAMS = streams_for(("head",))
 
 
 class ReferenceConversionReport:
     """Collect source message counts, RGB alignment errors and exported frames."""
 
-    def __init__(self, source, *, joint_match_ms=JOINT_MATCH_MS):
+    def __init__(self, source, *, joint_match_ms=JOINT_MATCH_MS, active_cameras=("head",)):
         from .episode_outcome import outcome_fields
 
         self.outcome = outcome_fields(source["episode_outcome"]) if "episode_outcome" in source else {}
@@ -34,13 +46,16 @@ class ReferenceConversionReport:
         selected = source["provenance"]["selected_mcap"]
         self.source = {"path": selected["path"], "sha256": selected["sha256"],
                        "size_bytes": selected["size_bytes"]}
-        self.streams = tuple((name, topic, joint_match_ms if name in {"joint_state", "joint_command"} else tolerance)
-                             for name, topic, tolerance in STREAMS)
+        self.joint_match_ms = joint_match_ms
+        self.streams = streams_for(active_cameras, joint_match_ms=joint_match_ms)
         self.messages = Counter()
         self.samples = []
         self.outputs = {}
         self.starts = {}
         self.action_origins = {}
+
+    def configure_cameras(self, active_cameras):
+        self.streams = streams_for(active_cameras, joint_match_ms=self.joint_match_ms)
 
     def observe(self, stamp, matches, *, state_label=False, selection_time=None):
         errors, reason = {}, None
@@ -48,7 +63,7 @@ class ReferenceConversionReport:
         for name, topic, _ in self.streams:
             if name == "joint_command" and state_label:
                 continue
-            matched = matches[topic]
+            matched = matches.get(topic)
             if matched is None:
                 reason = name + "_outside_tolerance"
                 break
@@ -95,7 +110,8 @@ class ReferenceConversionReport:
             drops, output = Counter(), 0
             for stamp, measured, reason in samples:
                 for name, value in measured.items():
-                    errors[name].append(value)
+                    if name in errors:
+                        errors[name].append(value)
                 if stamp in self.outputs:
                     output += 1
                 else:

@@ -79,6 +79,17 @@ class OssZipSources:
         self.allowed, self.bucket_factory = allowed, bucket_factory
         self.relocations = relocations or {}
 
+    @staticmethod
+    def is_member(key: str) -> bool:
+        return is_member(key)
+
+    def presign_member(
+        self, locator: str, expires_seconds: int, download_name: str | None = None
+    ) -> str:
+        from .oss_zip_download import download_url
+
+        return download_url(locator, expires_seconds, download_name)
+
     def configured_sources(self):
         ctx = current_request_context()
         scope = f"{ctx.organization_id}/{ctx.project_id}/{ctx.region_code}"

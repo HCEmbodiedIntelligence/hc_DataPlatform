@@ -151,7 +151,7 @@ it("publishes the ready collection to the chosen destination and displays the OS
 it.each([false, true])("shows only the latest QC OSS receipt (earlier bundle still running: %s)", async (overlap) => {
   const filter = { stage: "qc_passed" as const, batch_numbers: [882] };
   vi.mocked(loadExportFormats).mockResolvedValueOnce([{
-    id: "holobrain", title: "HoloBrain", archive_format: "holobrain_collection_zip/8",
+    id: "holobrain", title: "HoloBrain", archive_format: "holobrain_collection_zip/9",
     supports_annotations: true, requires_originals: false,
   }]);
   const { data } = packageDeliveryFixture();
@@ -715,4 +715,105 @@ it("discovers labels on the second batch and disables export when the last match
   expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
   expect(downloadEpisodeBundle).not.toHaveBeenCalled();
   expect(createPackageBatch).not.toHaveBeenCalled();
+});
+
+
+it("displays the 16-DOF label for holobrain_collection_zip/9 jobs", async () => {
+  const f = mount();
+  expect(await screen.findByText("暂无导出记录")).toBeVisible();
+  f.job.plan.archive_format = "holobrain_collection_zip/9";
+  vi.mocked(listPackageJobs).mockResolvedValue([f.job]);
+  await userEvent.setup().click(screen.getByRole("button", { name: "刷新状态" }));
+  expect(await screen.findByText(/HoloBrain（16维，双臂和夹爪）/)).toBeVisible();
+});
+
+it("displays original upload filenames in upload-filtered candidate and selected lists", async () => {
+  const f = packageDeliveryFixture();
+  vi.mocked(loadUploadCandidates).mockResolvedValueOnce({
+    total: 1,
+    items: [{ data: f.data, batch_numbers: [795], source_file_name: "teleop_20261118_091410.mcap" }],
+    next_after: null,
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  });
+  vi.mocked(listPackageJobs).mockResolvedValue([]);
+  vi.mocked(loadExportFormats).mockResolvedValue([]);
+  vi.mocked(loadExportAnnotationOptions).mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={client}>
+      <PackageBatchPanel
+        scope={f.scope}
+        datasets={[{ id: f.data.identity.dataset_id, name: "演示数据" }]}
+        filter={{ stage: "qc_passed" }}
+        annotated={false}
+        canReadAnnotations={true}
+        canCreate={true}
+        canDownload={true}
+      />
+    </QueryClientProvider>,
+  );
+  const candidate = await screen.findByRole("checkbox", { name: /teleop_20261118_091410\.mcap/ });
+  expect(screen.getByText("teleop_20261118_091410.mcap")).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(candidate);
+  await user.click(screen.getByText("查看已选数据（1）"));
+  expect(screen.getAllByText(/teleop_20261118_091410\.mcap/).length).toBeGreaterThanOrEqual(2);
+});
+
+it("displays source_file_names from package candidates and falls back when absent", async () => {
+  const f = packageDeliveryFixture(true);
+  const second = structuredClone(f.data);
+  second.data_version_id = "dv_" + "9".repeat(64);
+  second.identity.episode_id = "episode_009";
+  vi.mocked(loadPackageCandidates).mockResolvedValueOnce({
+    ...f.candidates,
+    items: [f.data, second],
+    total: 2,
+    source_file_names: {
+      [f.data.data_version_id]: "teleop_20261118_111944.mcap",
+    },
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn().mockReturnValue({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  });
+  vi.mocked(listPackageJobs).mockResolvedValue([]);
+  vi.mocked(loadExportFormats).mockResolvedValue([]);
+  vi.mocked(loadExportAnnotationOptions).mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={client}>
+      <PackageBatchPanel
+        scope={f.scope}
+        datasets={[{ id: f.data.identity.dataset_id, name: "演示数据" }]}
+        annotated={true}
+        canReadAnnotations={true}
+        canCreate={true}
+        canDownload={true}
+      />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("checkbox", { name: /teleop_20261118_111944\.mcap/ })).toBeInTheDocument();
+  expect(screen.getByText("teleop_20261118_111944.mcap")).toBeVisible();
+  expect(screen.getByRole("checkbox", { name: /Episode 9/ })).toBeInTheDocument();
+  expect(screen.getByText("Episode 9")).toBeVisible();
 });

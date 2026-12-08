@@ -1,16 +1,59 @@
 """Bounded immutable streaming publication shared by server-side consumers."""
 
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
+from contextvars import ContextVar
+from functools import wraps
 from hashlib import sha256 as new_digest
 from tempfile import SpooledTemporaryFile
-from typing import BinaryIO, Protocol, cast
-
-from hc_data_platform.core.ingest_timing import span, timed
+from typing import Any, BinaryIO, Protocol, cast
 
 from .checksums import crc64_ecma
 from .models import CompletedPart, ObjectIntegrityError, VerifiedObject
 from .ports import MultipartObjectWriter, ObjectReader
+
+_UNSET: Any = object()
+_DEFAULT_TIMING_SPAN: Callable[[str], AbstractContextManager[Any]] | None = None
+_TIMING_SPAN: ContextVar[Any] = ContextVar("object_storage_timing_span", default=_UNSET)
+
+
+def configure_timing_span(hook: Callable[[str], AbstractContextManager[Any]] | None) -> None:
+    global _DEFAULT_TIMING_SPAN
+    _DEFAULT_TIMING_SPAN = hook
+
+
+def set_timing_span(hook: Callable[[str], AbstractContextManager[Any]] | None) -> Any:
+    return _TIMING_SPAN.set(hook)
+
+
+def reset_timing_span(token: Any) -> None:
+    _TIMING_SPAN.reset(token)
+
+
+def _active_timing_span() -> Callable[[str], AbstractContextManager[Any]] | None:
+    current = _TIMING_SPAN.get()
+    return _DEFAULT_TIMING_SPAN if current is _UNSET else current
+
+
+def span(stage: str) -> AbstractContextManager[Any]:
+    hook = _active_timing_span()
+    return hook(stage) if hook is not None else nullcontext()
+
+
+def timed(stage: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(fn)
+        def measured(*args: Any, **kwargs: Any) -> Any:
+            hook = _active_timing_span()
+            if hook is None:
+                return fn(*args, **kwargs)
+            with hook(stage):
+                return fn(*args, **kwargs)
+
+        return measured
+
+    return decorate
+
 
 
 class MultipartStore(ObjectReader, MultipartObjectWriter, Protocol):

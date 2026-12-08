@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, Button, Card, Collapse, Space, Table } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { useScope } from "../../app/providers/ScopeProvider";
+import { useScope } from "../../shared/scope/scope-context";
 import { loadRuntimeAuthorization } from "../../features/account/session/runtime-scope";
 import { request } from "../../shared/api/http-client";
 import type { components } from "../../shared/api/generated/platform";

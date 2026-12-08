@@ -19,7 +19,11 @@ from threading import RLock
 from typing import Any, Literal, Protocol
 from uuid import uuid4
 
-from hc_data_platform.core.dbapi import fence_connection_if_bound, normalize_postgres_dsn
+from hc_data_platform.core.dbapi import (
+    fence_connection_if_bound,
+    normalize_postgres_dsn,
+    pooled_psycopg_connect,
+)
 from hc_data_platform.core.errors import ProblemException, problem
 
 PublicAuthOperation = Literal["LOGIN", "REGISTER", "PASSWORD_RECOVERY"]
@@ -518,9 +522,7 @@ class PostgresAbuseProtection:
         normalized = normalize_postgres_dsn(dsn)
 
         def connect() -> Any:
-            import psycopg
-
-            return psycopg.connect(normalized)
+            return pooled_psycopg_connect(normalized)
 
         return cls(connect, hmac_secret=hmac_secret, policy=policy)
 

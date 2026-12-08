@@ -1,11 +1,13 @@
 """Export candidates from the exact ingested version and its upload submission."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field
 
 from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 
 from .models import DataVersionRef, FrozenModel
 
@@ -47,6 +49,51 @@ def upload_batches(repository, scope, before, limit):
 class UploadCandidate(FrozenModel):
     data: DataVersionRef
     batch_numbers: tuple[int, ...]
+    source_file_name: str | None = None
+
+
+def resolve_source_file_names(
+    cursor, scope: tuple[str, str, str], data_version_ids: Sequence[str]
+) -> dict[str, str]:
+    """Look up original uploaded filenames for committed data versions in a scope."""
+    if not data_version_ids:
+        return {}
+    cursor.execute(
+        """SELECT DISTINCT ON (p.data_ref->>'data_version_id')
+                  p.data_ref->>'data_version_id' AS data_version_id,
+                  COALESCE(m.source_path, source.asset_path) AS source_path
+           FROM ingest.recording_episode_processing p
+           JOIN ingest.continuous_recordings r
+             USING (organization_id, project_id, region_code, recording_id)
+           LEFT JOIN LATERAL (
+               SELECT m.source_path
+               FROM ingest.mcap_processing_files m
+               WHERE (m.organization_id, m.project_id, m.region_code, m.recording_id)
+                   = (r.organization_id, r.project_id, r.region_code, r.recording_id)
+               ORDER BY m.created_at DESC, m.processing_id DESC
+               LIMIT 1
+           ) m ON true
+           LEFT JOIN LATERAL (
+               SELECT a.asset_path
+               FROM ingest.recording_upload_assets a
+               WHERE (a.organization_id, a.project_id, a.region_code, a.upload_id)
+                   = (r.organization_id, r.project_id, r.region_code, r.recording_upload_id)
+                 AND lower(a.asset_path) LIKE '%%.mcap'
+               ORDER BY (a.asset_path LIKE 'source/original/%%') DESC, a.asset_path
+               LIMIT 1
+           ) source ON true
+           WHERE (p.organization_id, p.project_id, p.region_code) = (%s, %s, %s)
+             AND p.status = 'READY'
+             AND p.data_ref->>'data_version_id' = ANY(%s)
+           ORDER BY p.data_ref->>'data_version_id', p.updated_at DESC, p.episode_id DESC""",
+        (*scope, list(data_version_ids)),
+    )
+    resolved: dict[str, str] = {}
+    for data_version_id, source_path in cursor.fetchall():
+        name = decoded_source_name(source_path)
+        if name:
+            resolved[data_version_id] = name
+    return resolved
 
 
 class UploadCandidatePage(FrozenModel):
@@ -189,8 +236,14 @@ def candidates(
             args,
         )
         rows = cursor.fetchall()
+        version_ids = [ref["data_version_id"] for _, ref, _ in rows[:limit] if ref is not None]
+        file_names = resolve_source_file_names(cursor, scope, version_ids)
     items = tuple(
-        UploadCandidate(data=ref, batch_numbers=batches)
+        UploadCandidate(
+            data=ref,
+            batch_numbers=batches,
+            source_file_name=file_names.get(ref["data_version_id"]),
+        )
         for _, ref, batches in rows[:limit]
         if ref is not None
     )

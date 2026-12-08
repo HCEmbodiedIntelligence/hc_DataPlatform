@@ -7,9 +7,9 @@ from typing import Any
 
 from hc_data_platform.collection_tasks.captures import read_captures
 from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
+from hc_data_platform.continuous_recordings.presentation import decoded_source_name
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
-from hc_data_platform.continuous_recordings.presentation import decoded_filename
 
 from .models import AutoQualityProblemV1, QcReportV1, QualityProfileV1, QualitySummaryV1
 
@@ -218,12 +218,15 @@ class PostgresQualityRepository:
             row = self._fetchone(
                 """WITH reports AS (
                      SELECT report_document FROM ingest.recording_episode_qc_reports
-                     WHERE (organization_id,project_id,region_code,recording_id,report_sha256)=(%s,%s,%s,%s,%s)
+                     WHERE (organization_id, project_id, region_code, recording_id, report_sha256)
+                         = (%s, %s, %s, %s, %s)
                      UNION ALL
                      SELECT report_document FROM ingest.recording_quality_reports
-                     WHERE (organization_id,project_id,region_code,recording_id,report_id)=(%s,%s,%s,%s,%s)
+                     WHERE (organization_id, project_id, region_code, recording_id, report_id)
+                         = (%s, %s, %s, %s, %s)
                    )
-                   SELECT report_document, (extract(epoch from capture_started_at)*1000000000)::bigint
+                   SELECT report_document,
+                          (extract(epoch from capture_started_at)*1000000000)::bigint
                    FROM reports, ingest.continuous_recordings
                    WHERE (organization_id,project_id,region_code,recording_id)=(%s,%s,%s,%s)""",
                 (*key, digest, *key, "recording_qc_" + digest, *key),
@@ -259,32 +262,43 @@ class PostgresQualityRepository:
         row = self._fetchone(
             """SELECT report_document #> '{capture_quality,interior_action_gaps}'
             FROM ingest.recording_episode_qc_reports
-            WHERE (organization_id,project_id,region_code,recording_id,report_sha256)=(%s,%s,%s,%s,%s)
+            WHERE (organization_id, project_id, region_code, recording_id, report_sha256)
+                = (%s, %s, %s, %s, %s)
             UNION ALL
             SELECT report_document #> '{capture_quality,interior_action_gaps}'
             FROM ingest.recording_quality_reports
-            WHERE (organization_id,project_id,region_code,recording_id,report_id)=(%s,%s,%s,%s,%s)""",
+            WHERE (organization_id, project_id, region_code, recording_id, report_id)
+                = (%s, %s, %s, %s, %s)""",
             (*scope, report_sha256, *scope, "recording_qc_" + report_sha256),
         )
         return action_gap_segments(row[0]) if row and row[0] else None
 
     def list_problem_reports(
-        self, *, project_id: str, region_code: str, include_discarded: bool = False
+        self,
+        *,
+        project_id: str,
+        region_code: str,
+        include_discarded: bool = False,
+        include_progress: bool = False,
+        collection_task_id: str | None = None,
     ) -> tuple[AutoQualityProblemV1, ...]:
         connection = self._connection_factory()
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f"""
+                    """
                     SELECT report.report_json,
                            session.session_id,
                            COALESCE(session.data_package_id, native.episode_id),
                            summary.updated_at,
                            native.source_import_id,
-                           native.source_episode_index, COALESCE(native.collection_task_id, job.task_id),
-                           CASE WHEN native.status='DISCARDED' OR resolution.status='DISCARDED' THEN 'DISCARDED'
+                           native.source_episode_index,
+                           COALESCE(native.collection_task_id, job.task_id),
+                           CASE WHEN native.status='DISCARDED' OR resolution.status='DISCARDED'
+                                     THEN 'DISCARDED'
                                 WHEN resolution.status IN ('PENDING','RUNNING') THEN 'IN_PROGRESS'
-                                WHEN resolution.status='SUCCEEDED' AND resolution.updated_at >= summary.updated_at THEN 'RESOLVED'
+                                WHEN resolution.status='SUCCEEDED'
+                                 AND resolution.updated_at >= summary.updated_at THEN 'RESOLVED'
                                 ELSE 'OPEN' END
                       FROM quality_rollout_summaries AS summary
                       JOIN qc_reports AS report
@@ -293,11 +307,15 @@ class PostgresQualityRepository:
                        AND report.region_code = summary.region_code
                        AND report.report_sha256 = summary.report_sha256
                       LEFT JOIN ingest.rollouts AS rollout
-                        ON (rollout.organization_id, rollout.project_id, rollout.region_code, rollout.rollout_id)
-                         = (summary.organization_id, summary.project_id, summary.region_code, summary.rollout_id)
+                        ON (rollout.organization_id, rollout.project_id,
+                            rollout.region_code, rollout.rollout_id)
+                         = (summary.organization_id, summary.project_id,
+                            summary.region_code, summary.rollout_id)
                       LEFT JOIN ingest.collection_jobs AS job
-                        ON (job.organization_id, job.project_id, job.region_code, job.collection_job_id)
-                         = (rollout.organization_id, rollout.project_id, rollout.region_code, rollout.collection_job_id)
+                        ON (job.organization_id, job.project_id,
+                            job.region_code, job.collection_job_id)
+                         = (rollout.organization_id, rollout.project_id,
+                            rollout.region_code, rollout.collection_job_id)
                       LEFT JOIN LATERAL (
                            SELECT upload.session_id, upload.data_package_id
                              FROM ingest.upload_sessions AS upload
@@ -310,7 +328,8 @@ class PostgresQualityRepository:
                       ) AS session ON TRUE
                       LEFT JOIN LATERAL (
                            SELECT source.raw_source_id AS source_import_id,
-                                  episode.source_episode_index, episode.episode_id, source.collection_task_id, episode.status
+                                  episode.source_episode_index, episode.episode_id,
+                                  source.collection_task_id, episode.status
                              FROM ingest.raw_source_episodes AS episode
                              JOIN ingest.raw_sources AS source
                                ON source.organization_id = episode.organization_id
@@ -335,6 +354,33 @@ class PostgresQualityRepository:
                      WHERE summary.project_id = %s
                        AND summary.region_code = %s
                        AND summary.status IN ('RISK', 'REJECT')
+                       AND CASE
+                           WHEN jsonb_typeof(report.report_json->'findings') = 'array'
+                               THEN jsonb_array_length(report.report_json->'findings') > 0
+                           ELSE FALSE
+                       END
+                       AND NOT (
+                           COALESCE(native.status, '') <> 'DISCARDED'
+                           AND COALESCE(resolution.status, '') = 'SUCCEEDED'
+                           AND COALESCE(resolution.updated_at >= summary.updated_at, FALSE)
+                       )
+                       AND (
+                           %s::boolean
+                           OR (
+                               COALESCE(native.status, '') <> 'DISCARDED'
+                               AND COALESCE(resolution.status, '') <> 'DISCARDED'
+                           )
+                       )
+                       AND (
+                           %s::boolean
+                           OR native.status = 'DISCARDED'
+                           OR resolution.status = 'DISCARDED'
+                           OR COALESCE(resolution.status, '') NOT IN ('PENDING', 'RUNNING')
+                       )
+                       AND (
+                           %s::text IS NULL
+                           OR COALESCE(native.collection_task_id, job.task_id) = %s
+                       )
                        AND rollout.duplicate_of_rollout_id IS NULL
                        AND NOT EXISTS (
                            SELECT 1 FROM ingest.recording_episode_processing p
@@ -349,7 +395,14 @@ class PostgresQualityRepository:
                        )
                      ORDER BY summary.updated_at DESC, summary.rollout_id DESC
                     """,
-                    (project_id, region_code),
+                    (
+                        project_id,
+                        region_code,
+                        include_discarded,
+                        include_progress,
+                        collection_task_id,
+                        collection_task_id,
+                    ),
                 )
                 result: list[AutoQualityProblemV1] = []
                 for (
@@ -362,6 +415,8 @@ class PostgresQualityRepository:
                     task_id, progress,
                 ) in cursor.fetchall():
                     if progress == "RESOLVED":
+                        continue
+                    if isinstance(report_json, dict) and not report_json.get("findings"):
                         continue
                     report = self._report(report_json)
                     if not report.findings:
@@ -377,44 +432,75 @@ class PostgresQualityRepository:
                             source_import_id=source_import_id,
                             source_episode_index=source_episode_index,
                             collection_task_id=task_id,
-                        ).model_copy(update={"progress": progress, "discarded": progress == "DISCARDED"})
+                        ).model_copy(
+                            update={"progress": progress, "discarded": progress == "DISCARDED"}
+                        )
                     )
+                org_id = current_request_context().organization_id
+                discarded_ep_filter = (
+                    ""
+                    if include_discarded
+                    else """
+                      AND p.status <> 'DISCARDED'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM episode_store.qc_retired_versions v
+                          WHERE (v.organization_id, v.project_id, v.region_code,
+                                 v.recording_id, v.report_id)
+                              =(p.organization_id,p.project_id,p.region_code,p.recording_id,q.report_id)
+                      )"""
+                )
+                discarded_rec_filter = (
+                    ""
+                    if include_discarded
+                    else (
+                        "\n                      AND "
+                        "r.recording_document->>'quality_discarded_at' IS NULL"
+                    )
+                )
                 cursor.execute(
-                    """
+                    f"""
                     WITH problems AS (
                     SELECT q.report_document, q.report_sha256 AS digest, r.recording_id,
                            r.data_package_id, q.created_at AS checked_at, r.collection_task_id,
                            (p.status='DISCARDED' OR EXISTS (
                                SELECT 1 FROM episode_store.qc_retired_versions v
-                               WHERE (v.organization_id,v.project_id,v.region_code,v.recording_id,v.report_id)
+                               WHERE (v.organization_id, v.project_id, v.region_code,
+                                      v.recording_id, v.report_id)
                                    =(p.organization_id,p.project_id,p.region_code,p.recording_id,q.report_id)
                            )) AS discarded, r.recording_upload_id, r.superseded_by_processing_id
                     FROM ingest.recording_episode_processing p
-                    JOIN """ + CURRENT_EPISODE_QC + """ q ON TRUE
+                    JOIN {CURRENT_EPISODE_QC} q ON TRUE
                     JOIN ingest.continuous_recordings r
                       ON (r.organization_id,r.project_id,r.region_code,r.recording_id)
                        = (p.organization_id,p.project_id,p.region_code,p.recording_id)
                     WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
                       AND q.status='REJECT'
-                      AND (p.status <> 'READY' OR q.report_document->'finding_codes' ? 'MCAP_INTERIOR_ACTION_MISSING')
+                      AND (
+                          p.status <> 'READY'
+                          OR q.report_document->'finding_codes' ? 'MCAP_INTERIOR_ACTION_MISSING'
+                      )
                       AND p.finalized_revision=r.finalized_revision
+                      AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_ep_filter}
                     UNION ALL
                     SELECT q.report_document, substr(q.report_id,14), r.recording_id,
                            r.data_package_id, r.updated_at, r.collection_task_id,
-                           r.recording_document->>'quality_discarded_at' IS NOT NULL, r.recording_upload_id, r.superseded_by_processing_id
+                           r.recording_document->>'quality_discarded_at' IS NOT NULL,
+                           r.recording_upload_id, r.superseded_by_processing_id
                     FROM ingest.continuous_recordings r
                     JOIN ingest.recording_quality_reports q USING
                         (organization_id,project_id,region_code,recording_id)
                     WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
                       AND r.status='QC_FAILED'
                       AND q.report_id=r.recording_document->'quality_summary'->>'report_id'
+                      AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_rec_filter}
                     )
                     SELECT p.report_document, p.digest, p.recording_id, p.data_package_id,
                            p.checked_at, p.collection_task_id, p.discarded,
                            COALESCE(m.source_path, source.asset_path), m.raw_source_id
                     FROM problems p
                     LEFT JOIN LATERAL (
-                        SELECT raw_source_id,source_path,duplicate_of FROM ingest.mcap_processing_files
+                        SELECT raw_source_id, source_path, duplicate_of
+                        FROM ingest.mcap_processing_files
                         WHERE organization_id=%s AND project_id=%s AND region_code=%s
                           AND recording_id=p.recording_id
                         ORDER BY created_at DESC, processing_id DESC LIMIT 1
@@ -429,11 +515,34 @@ class PostgresQualityRepository:
                       AND (p.superseded_by_processing_id IS NULL OR m.raw_source_id IS NOT NULL)
                     ORDER BY p.checked_at DESC, p.recording_id, p.digest
                     """,
-                    (current_request_context().organization_id, project_id, region_code) * 4,
+                    (
+                        org_id,
+                        project_id,
+                        region_code,
+                        collection_task_id,
+                        collection_task_id,
+                        org_id,
+                        project_id,
+                        region_code,
+                        collection_task_id,
+                        collection_task_id,
+                        org_id,
+                        project_id,
+                        region_code,
+                        org_id,
+                        project_id,
+                        region_code,
+                    ),
                 )
                 reports = cursor.fetchall()
                 captures = (
-                    read_captures(cursor, current_request_context().organization_id, project_id, region_code)
+                    read_captures(
+                        cursor,
+                        org_id,
+                        project_id,
+                        region_code,
+                        task_id=collection_task_id,
+                    )
                     if any(row[-1] for row in reports) else ()
                 )
                 if any(capture.stage == "DISCARDED" for capture in captures):
@@ -450,9 +559,17 @@ class PostgresQualityRepository:
                 # Suppress the generic copy even when the recording report was folded into a retry.
                 covered = {row[0]["quality_report"]["rollout_id"] for row in reports}
                 result = [item for item in result if item.rollout_id not in covered] + continuous
+                allowed_progress = {"OPEN"}
+                if include_discarded:
+                    allowed_progress.add("DISCARDED")
+                if include_progress:
+                    allowed_progress.add("IN_PROGRESS")
                 return tuple(
-                    sorted((item for item in result if include_discarded or item.progress == "OPEN"),
-                           key=lambda item: (item.updated_at, item.id), reverse=True)
+                    sorted(
+                        (item for item in result if item.progress in allowed_progress),
+                        key=lambda item: (item.updated_at, item.id),
+                        reverse=True,
+                    )
                 )
         finally:
             connection.close()
@@ -497,7 +614,10 @@ def _recording_problems(reports, captures):
             selected.append(((active or history)[0], "DISCARDED"))
         elif capture.stage == "READY" or capture.qc_outcome == "PASS":
             continue
-        elif capture.stage in {"PENDING_QC", "QC_RUNNING", "PREPARING", "PROCESSING"} and capture.qc_outcome not in {"REJECT", "RISK"}:
+        elif (
+            capture.stage in {"PENDING_QC", "QC_RUNNING", "PREPARING", "PROCESSING"}
+            and capture.qc_outcome not in {"REJECT", "RISK"}
+        ):
             selected.append(((active or history)[0], "IN_PROGRESS"))
         elif active and (capture.stage == "QC_FAILED" or capture.qc_outcome in {"REJECT", "RISK"}):
             selected.extend((row, "OPEN") for row in active if not row[6])
@@ -508,7 +628,9 @@ def _recording_problems(reports, captures):
             data_package_id=package, updated_at=created, collection_task_id=task_id,
         ).model_copy(update={
             "progress": progress, "discarded": progress == "DISCARDED",
-            "source_file_name": decoded_filename(source_path),
+            "source_file_name": decoded_source_name(source_path),
         })
-        for (document, digest, recording_id, package, created, task_id, _, source_path, _), progress in selected
+        for (
+            document, digest, recording_id, package, created, task_id, _, source_path, _
+        ), progress in selected
     ]

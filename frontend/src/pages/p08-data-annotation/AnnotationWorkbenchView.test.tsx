@@ -2056,3 +2056,94 @@ it.each(["annotation", "tag-review"] as const)("keeps the Episode result read on
   expect(screen.getByRole("combobox", { name: "Episode 结果" })).toBeDisabled();
   expect(screen.getByText("失败（fail）")).toBeInTheDocument();
 });
+
+
+describe("P08 keyboard save and one-click save-and-submit", () => {
+  it("triggers save on Ctrl+S / Cmd+S only when dirty in annotation mode and prevents default", async () => {
+    const onSave = vi.fn<() => Promise<void>>().mockResolvedValue();
+    renderWorkbench({ cameraCount: 1, dirty: true, onSave });
+
+    const ctrlEvent = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(window.dispatchEvent(ctrlEvent)).toBe(false);
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    await act(async () => {});
+
+    const metaEvent = new KeyboardEvent("keydown", {
+      key: "S",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(window.dispatchEvent(metaEvent)).toBe(false);
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+  });
+
+  it("prevents browser save dialog without calling onSave when clean", () => {
+    const onSave = vi.fn<() => Promise<void>>().mockResolvedValue();
+    renderWorkbench({ cameraCount: 1, dirty: false, onSave });
+
+    const event = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    expect(window.dispatchEvent(event)).toBe(false);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("saves then runs precheck and opens confirmation on one-click 保存并提交", async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    const onSave = vi.fn<() => Promise<void>>(async () => {
+      order.push("save");
+    });
+    const onPreSubmitCheck = vi.fn<() => Promise<readonly TagReviewCheckResult[]>>(
+      async () => {
+        order.push("precheck");
+        return passedPreSubmitChecks;
+      },
+    );
+    renderWorkbench({
+      cameraCount: 1,
+      dirty: true,
+      onSave,
+      onPreSubmitCheck,
+    });
+
+    await user.click(screen.getByRole("button", { name: "保存并提交" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: "确认提交审核？" }),
+    ).toBeVisible();
+    expect(order).toEqual(["save", "precheck"]);
+  });
+
+  it("stops before precheck when 保存并提交 fails during save", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockRejectedValue(new Error("save failed"));
+    const onPreSubmitCheck = vi
+      .fn<() => Promise<readonly TagReviewCheckResult[]>>()
+      .mockResolvedValue(passedPreSubmitChecks);
+    renderWorkbench({
+      cameraCount: 1,
+      dirty: true,
+      onSave,
+      onPreSubmitCheck,
+    });
+
+    await user.click(screen.getByRole("button", { name: "保存并提交" }));
+
+    expect(
+      await screen.findByText(/save failed；当前数据已保留/u),
+    ).toBeVisible();
+    expect(onPreSubmitCheck).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});

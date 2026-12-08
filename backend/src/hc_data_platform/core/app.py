@@ -988,8 +988,14 @@ def create_app(
         await platform_instance_heartbeater.stop()
         await runtime_config_synchronizer.stop()
 
+    async def close_shared_http_clients() -> None:
+        from hc_data_platform.model_training.router import close_training_http_client
+
+        await close_training_http_client(app)
+
     app.router.add_event_handler("startup", start_platform_instance_heartbeat)
     app.router.add_event_handler("shutdown", stop_platform_instance_heartbeat)
+    app.router.add_event_handler("shutdown", close_shared_http_clients)
     log_event(
         logging.getLogger("uvicorn.error"),
         logging.INFO,
