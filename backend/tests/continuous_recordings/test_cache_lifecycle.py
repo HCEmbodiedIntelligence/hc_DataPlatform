@@ -375,3 +375,258 @@ def test_retire_cursors_break_head_of_line_starvation_and_skip_empty_batches(tmp
         assert any(a.action == "storage.qc_failed_cache.expired" for a in audits)
     finally:
         reset_request_context(tok)
+
+
+def test_processing_lifecycle_skips_value_error_without_error_log_and_advances_cursor(
+    caplog, monkeypatch
+) -> None:
+    import logging
+    from contextlib import contextmanager
+
+    import hc_data_platform.continuous_recordings.cache_lifecycle as cl_mod
+    from hc_data_platform.continuous_recordings.cache_lifecycle import ProcessingCacheLifecycle
+
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    all_ids = [f"rec-{i:03d}" for i in range(60)]
+    seen: list[str] = []
+
+    def execute(sql, params=()):
+        if "SELECT r.recording_id FROM ingest.continuous_recordings" in sql:
+            return SimpleNamespace(fetchall=lambda: [(rid,) for rid in all_ids])
+        return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(execute=execute)
+
+    def fake_retire(_conn, _storage, _packages, _scope, recording_id, *, authorize, on_deleted):
+        seen.append(recording_id)
+        if int(recording_id.split("-")[1]) < 10:
+            raise ValueError("Episode Raw references require exact reconstruction verification")
+        return [{"key": f"k/{recording_id}"}]
+
+    monkeypatch.setattr(cl_mod, "retire_recording", fake_retire)
+    monkeypatch.setattr(ProcessingCacheLifecycle, "retire_failed", lambda self, s: None)
+    monkeypatch.setattr(ProcessingCacheLifecycle, "retire_qc_failed", lambda self, s: None)
+    monkeypatch.setattr(
+        ProcessingCacheLifecycle,
+        "authorize",
+        lambda self, s, rid: {"policy_id": "p", "policy_version": 1, "minimum_age_days": 7},
+    )
+
+    repo = SimpleNamespace(all_policies=lambda **kw: [policy(7)], append_audit=lambda *a: None)
+    lifecycle = ProcessingCacheLifecycle(connections, SimpleNamespace(), repo, clock=lambda: now)
+
+    with caplog.at_level(logging.INFO):
+        lifecycle("o/p/r")
+
+    assert len(seen) == 40
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []
+    for i in range(10):
+        assert ("sliced_retained", "o", "p", "r", f"rec-{i:03d}") in lifecycle._empty_retired
+    assert lifecycle._cursor["o/p/r"] == 30
+
+    seen.clear()
+    with caplog.at_level(logging.INFO):
+        lifecycle("o/p/r")
+
+    assert all(int(rid.split("-")[1]) >= 10 for rid in seen)
+    assert seen[:20] == [f"rec-{i:03d}" for i in range(40, 60)]
+    assert len(seen) == 40
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []
+
+
+def test_retention_plan_skips_missing_manifest_when_qc_retired() -> None:
+    from contextlib import contextmanager
+    from uuid import uuid4
+
+    from hc_data_platform.continuous_recordings.asset_models import (
+        CameraRecordingConfigV1,
+        CreateRecordingUploadCommand,
+        RecordingConfigurationV1,
+        RecordingScope,
+        RecordingUpload,
+    )
+    from hc_data_platform.continuous_recordings.retention import retirement_plan
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.episode_store.errors import PackageConflict
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+    from hc_data_platform.storage.local_cache import CacheError
+
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    upload_id = uuid4()
+    cam = CameraRecordingConfigV1(
+        camera_id="head",
+        topic="/cam/head",
+        fps=30,
+        width=64,
+        height=48,
+        codec="h264",
+        clock_domain="ros2",
+        time_base_denominator=30,
+    )
+    upload = RecordingUpload(
+        scope=RecordingScope(organization_id="o", project_id="p", region_code="r"),
+        upload_id=upload_id,
+        command=CreateRecordingUploadCommand(
+            recording_id="rec-1",
+            rollout_id="roll-1",
+            data_package_id="pkg",
+            collection_task_id="task",
+            collection_job_id="job",
+            robot_id="rob",
+            device_id="rob",
+            capture_started_at=now,
+            capture_ended_at=now + timedelta(seconds=1),
+            recording_config=RecordingConfigurationV1(
+                collection_mode="RGB",
+                time_source="RGB_LOG_TIME",
+                recorder_version="native-mcap-recording/3",
+                primary_clock_domain="ros2",
+                cameras=(cam,),
+            ),
+            assets=(
+                {
+                    "path": "videos/head.mp4",
+                    "role": "RAW_VIDEO",
+                    "camera_id": "head",
+                    "media_type": "video/mp4",
+                    "size": 3,
+                    "sha256": "7" * 64,
+                },
+                {
+                    "path": "sensors/robot.mcap",
+                    "role": "SENSOR_DATA",
+                    "media_type": "application/mcap",
+                    "size": 4,
+                    "sha256": "8" * 64,
+                },
+                {
+                    "path": "recording-config.json",
+                    "role": "RECORDING_CONFIG",
+                    "media_type": "application/json",
+                    "size": 2,
+                    "sha256": "9" * 64,
+                },
+            ),
+        ),
+        manifest_sha256="a" * 64,
+        status="COMMITTED",
+        created_by="t",
+        created_at=now,
+        updated_at=now,
+    )
+
+    ident = EpisodeIdentity(
+        organization_id="o",
+        project_id="p",
+        region_code="r",
+        dataset_id="ds-1",
+        episode_id="ep-1",
+        rollout_id="roll-1",
+    )
+    refs = [
+        DataVersionRef(
+            identity=ident,
+            data_version_id=dv,
+            version=1,
+            content_hash="a" * 64,
+            schema_snapshot_id="s1",
+            package_prefix=f"episodes/ep-1/{dv}",
+            frame_count=10,
+        ).model_dump(mode="json")
+        for dv in ("dv-file", "dv-conflict", "dv-oss")
+    ]
+    retired_in_db = True
+
+    def execute(sql, params=()):
+        if "FROM ingest.mcap_processing_files m JOIN ingest.continuous_recordings r" in sql:
+            return SimpleNamespace(fetchone=lambda: ("proc-1", {"object_key": "raw/k"}, upload_id))
+        if "FROM ingest.recording_episode_processing" in sql:
+            return SimpleNamespace(fetchall=lambda: [("READY", ref) for ref in refs])
+        if "FROM episode_store.qc_retired_versions" in sql:
+            return SimpleNamespace(fetchone=lambda: (1,) if retired_in_db else None)
+        if "FROM ingest.recording_uploads" in sql:
+            return SimpleNamespace(fetchone=lambda: (upload.model_dump(mode="json"),))
+        return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(execute=execute)
+
+    def fake_open(_ident, dv_id):
+        if dv_id == "dv-file":
+            raise FileNotFoundError(dv_id)
+        if dv_id == "dv-conflict":
+            raise PackageConflict("committed package manifest missing or too large")
+        raise CacheError(404, "NoSuchKey")
+
+    packages = SimpleNamespace(files=SimpleNamespace(open=fake_open))
+    storage = SimpleNamespace(head=lambda _k: None)
+
+    tok = bind_request_context(RequestContext(organization_id="o", project_id="p", region_code="r"))
+    try:
+        assert retirement_plan(connections, storage, packages, ("o", "p", "r"), "rec-1") == []
+        retired_in_db = False
+        with pytest.raises(FileNotFoundError):
+            retirement_plan(connections, storage, packages, ("o", "p", "r"), "rec-1")
+    finally:
+        reset_request_context(tok)
+
+
+def test_sliced_retire_batch_respects_max_40_and_rotates_across_cycles(monkeypatch) -> None:
+    from contextlib import contextmanager
+
+    import hc_data_platform.continuous_recordings.cache_lifecycle as cl_mod
+    from hc_data_platform.continuous_recordings.cache_lifecycle import (
+        MAX_SLICED_RETIRE_BATCH,
+        ProcessingCacheLifecycle,
+    )
+
+    assert MAX_SLICED_RETIRE_BATCH == 40
+    now = datetime(2026, 12, 9, tzinfo=timezone.utc)
+    all_ids = [f"rec-{i:03d}" for i in range(90)]
+    seen: list[str] = []
+
+    def execute(sql, params=()):
+        if "SELECT r.recording_id FROM ingest.continuous_recordings" in sql:
+            return SimpleNamespace(fetchall=lambda: [(rid,) for rid in all_ids])
+        return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+
+    @contextmanager
+    def connections():
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(
+        cl_mod,
+        "retire_recording",
+        lambda _c, _s, _p, _sc, rid, **_kw: seen.append(rid) or [{"key": rid}],
+    )
+    monkeypatch.setattr(ProcessingCacheLifecycle, "retire_failed", lambda self, s: None)
+    monkeypatch.setattr(ProcessingCacheLifecycle, "retire_qc_failed", lambda self, s: None)
+    monkeypatch.setattr(
+        ProcessingCacheLifecycle,
+        "authorize",
+        lambda self, s, rid: {"policy_id": "p", "policy_version": 1, "minimum_age_days": 7},
+    )
+
+    repo = SimpleNamespace(all_policies=lambda **kw: [policy(7)], append_audit=lambda *a: None)
+    lifecycle = ProcessingCacheLifecycle(connections, SimpleNamespace(), repo, clock=lambda: now)
+    assert lifecycle.sliced_batch_size == 40
+
+    lifecycle("o/p/r")
+    assert seen == [f"rec-{i:03d}" for i in range(0, 40)]
+
+    seen.clear()
+    lifecycle("o/p/r")
+    assert seen == [f"rec-{i:03d}" for i in range(40, 80)]
+
+    seen.clear()
+    lifecycle("o/p/r")
+    assert seen == [f"rec-{i:03d}" for i in range(80, 90)] + [
+        f"rec-{i:03d}" for i in range(0, 30)
+    ]

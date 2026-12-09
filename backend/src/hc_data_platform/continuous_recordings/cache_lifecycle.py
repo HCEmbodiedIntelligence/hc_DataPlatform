@@ -16,6 +16,7 @@ from hc_data_platform.storage.models import (
 
 from .retention import retire_recording
 
+MAX_SLICED_RETIRE_BATCH = 40
 logger = logging.getLogger(__name__)
 
 
@@ -53,6 +54,7 @@ class ProcessingCacheLifecycle:
         self._failed_cursor = {}
         self._qc_failed_cursor = {}
         self._empty_retired = set()
+        self.sliced_batch_size = MAX_SLICED_RETIRE_BATCH
 
     def authorize(self, scope, recording_id):
         context = current_request_context()
@@ -120,13 +122,19 @@ class ProcessingCacheLifecycle:
                 ORDER BY r.recording_id""",
                 scope,
             ).fetchall()
-        ids = [row[0] for row in rows]
+        ids = [
+            row[0]
+            for row in rows
+            if ("sliced_retained", *scope, row[0]) not in self._empty_retired
+        ]
         self.retire_failed(scope)
         self.retire_qc_failed(scope)
         if not ids:
+            self._cursor.pop(raw_scope, None)
             return
         start = self._cursor.get(raw_scope, 0) % len(ids)
-        batch_size = min(500, len(ids))
+        batch_size = min(self.sliced_batch_size, len(ids))
+        newly_skipped: set[str] = set()
         for offset in range(batch_size):
             recording_id = ids[(start + offset) % len(ids)]
             try:
@@ -137,7 +145,7 @@ class ProcessingCacheLifecycle:
                         self.connections, self.storage, Path(temporary)
                     )
                     try:
-                        retire_recording(
+                        retired = retire_recording(
                             self.connections,
                             self.storage,
                             packages,
@@ -148,12 +156,24 @@ class ProcessingCacheLifecycle:
                         )
                     finally:
                         packages.close()
+                if not retired:
+                    self._empty_retired.add(("sliced_retained", *scope, recording_id))
+                    newly_skipped.add(recording_id)
+            except ValueError as exc:
+                self._empty_retired.add(("sliced_retained", *scope, recording_id))
+                newly_skipped.add(recording_id)
+                logger.debug(
+                    "processing cache retained (%s)",
+                    exc,
+                    extra={"recording_id": recording_id},
+                )
             except Exception:
                 logger.exception(
                     "processing cache retained: verification or policy guard did not pass",
                     extra={"recording_id": recording_id},
                 )
-        self._cursor[raw_scope] = (start + batch_size) % len(ids)
+        next_idx = (start + batch_size) % len(ids)
+        self._cursor[raw_scope] = sum(1 for i in range(next_idx) if ids[i] not in newly_skipped)
 
     def audit(self, scope, item):
         policy = item["lifecycle"]

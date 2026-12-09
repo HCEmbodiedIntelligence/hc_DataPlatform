@@ -7,14 +7,26 @@ from tempfile import TemporaryDirectory
 
 from hc_data_platform.data_formats.feature_names import feature_names
 from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
+from hc_data_platform.episode_store.errors import PackageConflict
 from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.episode_store.native_reference import ready as reference_ready
 from hc_data_platform.object_storage.immutable import verify_object
+from hc_data_platform.object_storage.providers import _not_found
 from hc_data_platform.storage.local_cache import local_cache_for
 
 from .asset_models import RecordingAsset, RecordingUpload
 from .derived_cache import DerivedCache, evictable
 from .previews import read_preview
+
+
+def _is_missing_episode_manifest(exc: Exception) -> bool:
+    if isinstance(exc, (KeyError, FileNotFoundError)):
+        return True
+    if isinstance(exc, PackageConflict) and "manifest missing" in str(exc):
+        return True
+    if _not_found(exc):
+        return True
+    return getattr(exc, "code", None) in {"404", "NoSuchKey", "NotFound"}
 
 
 def retirement_plan(
@@ -50,7 +62,9 @@ def retirement_plan(
             data = DataVersionRef.model_validate(value)
             try:
                 package = packages.files.open(data.identity, data.data_version_id)
-            except KeyError:
+            except Exception as exc:
+                if not _is_missing_episode_manifest(exc):
+                    raise
                 retired = db.execute(
                     """SELECT 1 FROM episode_store.qc_retired_versions
                     WHERE organization_id=%s AND project_id=%s AND region_code=%s
