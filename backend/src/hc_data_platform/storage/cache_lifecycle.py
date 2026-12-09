@@ -2,6 +2,7 @@
 
 import json
 import logging
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,9 +10,10 @@ from uuid import uuid4
 
 from hc_data_platform.continuous_recordings.cache_lifecycle import ProcessingCacheLifecycle
 from hc_data_platform.core.context import current_request_context
+from hc_data_platform.episode_store.errors import PackageConflict
 from hc_data_platform.episode_store.models import DataVersionRef, digest
 from hc_data_platform.episode_store.service import EpisodePackageService
-from hc_data_platform.object_storage.providers import OssObjectStorage
+from hc_data_platform.object_storage.providers import OssObjectStorage, _not_found
 
 from .cache_policy import select_policy
 from .local_cache import CacheRoutingBucket, cleanup_cache_for, unwrap_storage_target
@@ -30,6 +32,7 @@ ORPHAN_SWEEP_ACTIONS = (
     LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES,
     LifecyclePolicyAction.CLEAN_PROCESSING_CACHE,
 )
+MAX_SWEEP_DELETIONS_PER_KIND = 400
 logger = logging.getLogger(__name__)
 
 
@@ -57,6 +60,163 @@ def _epoch_seconds(value: object) -> float | None:
     return None
 
 
+def _is_missing_episode_error(exc: Exception) -> bool:
+    if isinstance(exc, (KeyError, FileNotFoundError)):
+        return True
+    if isinstance(exc, PackageConflict) and "manifest missing" in str(exc):
+        return True
+    if _not_found(exc):
+        return True
+    return getattr(exc, "code", None) in {"404", "NoSuchKey", "NotFound"}
+
+
+def _slice_with_cursor(
+    items: list,
+    cursors: dict[tuple[tuple[str, str, str], str], int],
+    cursor_key: tuple[tuple[str, str, str], str],
+    limit: int = MAX_SWEEP_DELETIONS_PER_KIND,
+) -> tuple[list, int]:
+    if len(items) <= limit:
+        return items, 0
+    start = cursors.get(cursor_key, 0) % len(items)
+    ordered = items[start:] + items[:start]
+    return ordered[:limit], start
+
+
+def _advance_cursor(
+    cursors: dict[tuple[tuple[str, str, str], str], int],
+    cursor_key: tuple[tuple[str, str, str], str],
+    total: int,
+    batch_len: int,
+    start: int,
+    deleted: int,
+    limit: int = MAX_SWEEP_DELETIONS_PER_KIND,
+) -> None:
+    if total <= limit:
+        cursors[cursor_key] = 0
+        return
+    remaining = total - deleted
+    if remaining <= 0:
+        cursors[cursor_key] = 0
+        return
+    retained = batch_len - deleted
+    cursors[cursor_key] = (start + retained) % remaining
+
+
+class _RecordingEligibilityState:
+    def __init__(
+        self,
+        resolvers: dict[str, Callable[[], bool]],
+        unmapped_rows: list[tuple[str, str, object, bool]],
+        target: object,
+        scope: tuple[str, str, str],
+        is_raw_ok: Callable[[object], bool],
+        is_batch_empty: Callable[[str], bool],
+    ) -> None:
+        self._resolvers = resolvers
+        self._unmapped_rows = unmapped_rows
+        self._target = target
+        self._scope = scope
+        self._is_raw_ok = is_raw_ok
+        self._is_batch_empty = is_batch_empty
+        self._values: dict[str, bool] = {}
+        self._unmapped_loaded = False
+        self._receiptless_dead_pids: list[str] = []
+        self._has_unregistered_active = False
+
+    def ensure_unmapped_loaded(self) -> None:
+        if self._unmapped_loaded:
+            return
+        self._unmapped_loaded = True
+        from .superseded_batches import batch_prefix, old_previews, receipt
+
+        for pid, p_status, src_doc, is_dead in self._unmapped_rows:
+            parsed_receipt = None
+            try:
+                parsed_receipt = receipt(self._target, batch_prefix(self._scope, pid))
+            except Exception:
+                parsed_receipt = None
+            if parsed_receipt is not None:
+
+                def _eval_receipt(
+                    src_doc: object = src_doc,
+                    pid: str = pid,
+                    is_dead: bool = is_dead,
+                ) -> bool:
+                    return (
+                        self._is_raw_ok(src_doc) or self._is_batch_empty(pid)
+                        if is_dead
+                        else False
+                    )
+
+                for pkey in old_previews(parsed_receipt):
+                    self._resolvers.setdefault(pkey.removesuffix(".json"), _eval_receipt)
+            elif is_dead:
+                self._receiptless_dead_pids.append(pid)
+            elif p_status != "READY":
+                self._has_unregistered_active = True
+
+    def allow_unmapped_dead(self) -> bool:
+        self.ensure_unmapped_loaded()
+        if self._has_unregistered_active:
+            return False
+        return any(self._is_batch_empty(pid) for pid in self._receiptless_dead_pids)
+
+    def contains_key(self, key: str) -> bool:
+        if key in self._values or key in self._resolvers:
+            return True
+        self.ensure_unmapped_loaded()
+        return key in self._resolvers
+
+    def get_value(self, key: str) -> bool:
+        if key in self._values:
+            return self._values[key]
+        resolver = self._resolvers.get(key)
+        if resolver is None:
+            self.ensure_unmapped_loaded()
+            resolver = self._resolvers.get(key)
+        if resolver is None:
+            raise KeyError(key)
+        value = bool(resolver())
+        self._values[key] = value
+        return value
+
+    def all_keys(self) -> Iterator[str]:
+        self.ensure_unmapped_loaded()
+        return iter(self._resolvers)
+
+    def key_count(self) -> int:
+        self.ensure_unmapped_loaded()
+        return len(self._resolvers)
+
+
+class _LazyEligibilityMap(Mapping[str, bool]):
+    def __init__(self, state: _RecordingEligibilityState) -> None:
+        self._state = state
+
+    def __getitem__(self, key: str) -> bool:
+        return self._state.get_value(key)
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        return self._state.contains_key(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return self._state.all_keys()
+
+    def __len__(self) -> int:
+        return self._state.key_count()
+
+
+class _LazyAllowUnmapped:
+    def __init__(self, state: _RecordingEligibilityState) -> None:
+        self._state = state
+
+    def __bool__(self) -> bool:
+        return self._state.allow_unmapped_dead()
+
+
 class CacheLifecycle:
     def __init__(
         self, connections, storage, repository, *, clock=lambda: datetime.now(timezone.utc)
@@ -71,6 +231,9 @@ class CacheLifecycle:
             connections, storage, repository, clock=clock
         )
         self._cycle_recording_previews = None
+        self._cycle_episode_available: dict[tuple[str, str, str, str, str], bool] | None = None
+        self._local_sweep_cursor: dict[tuple[tuple[str, str, str], str], int] = {}
+        self._remote_sweep_cursor: dict[tuple[tuple[str, str, str], str], int] = {}
 
     def __call__(self, raw_scope):
         scope = tuple(raw_scope.split("/"))
@@ -83,6 +246,7 @@ class CacheLifecycle:
         )
         self._processing_lifecycle(raw_scope)
         self._cycle_recording_previews = {}
+        self._cycle_episode_available = {}
         try:
             cache = cleanup_cache_for(self.storage)
             if cache is not None:
@@ -90,6 +254,8 @@ class CacheLifecycle:
                     policy = select_policy(self.repository, scope[1], action)
                     if policy is None:
                         continue
+                    cutoff = self.clock().timestamp() - policy.minimum_age_days * 86400
+                    local_candidates: list[tuple[float, Path, dict]] = []
                     for path in (cache.root / kind).glob("*/meta.json"):
                         try:
                             meta = json.loads(path.read_text())
@@ -98,9 +264,22 @@ class CacheLifecycle:
                                 or cache.directory(meta["key"]) != path.parent
                             ):
                                 continue
-                            cutoff = self.clock().timestamp() - policy.minimum_age_days * 86400
-                            if path.stat().st_mtime > cutoff:
+                            mtime = path.stat().st_mtime
+                            if mtime > cutoff:
                                 continue
+                            local_candidates.append((mtime, path, meta))
+                        except FileNotFoundError:
+                            continue
+                        except Exception:
+                            logger.exception("cache retained: lifecycle or rebuild guard failed")
+                    local_candidates.sort(key=lambda item: item[0])
+                    cursor_key = (scope, kind)
+                    batch, start = _slice_with_cursor(
+                        local_candidates, self._local_sweep_cursor, cursor_key
+                    )
+                    deleted = 0
+                    for _mtime, path, meta in batch:
+                        try:
                             if not self.rebuildable(scope, kind, meta["key"]):
                                 continue
                             with cache.lock(meta["key"]):
@@ -116,15 +295,25 @@ class CacheLifecycle:
                                     self.storage.delete_object(meta["key"])
                                 cache.remove_directory(path.parent)
                                 self.audit(scope, current, meta["key"], meta["size"], last_use)
+                                deleted += 1
                         except FileNotFoundError:
                             continue
                         except Exception:
                             logger.exception("cache retained: lifecycle or rebuild guard failed")
+                    _advance_cursor(
+                        self._local_sweep_cursor,
+                        cursor_key,
+                        len(local_candidates),
+                        len(batch),
+                        start,
+                        deleted,
+                    )
                 self._sweep_orphans(scope, cache)
             self._sweep_remote(scope)
             self.test_copies(scope)
         finally:
             self._cycle_recording_previews = None
+            self._cycle_episode_available = None
 
     def _sweep_orphans(self, scope, cache) -> None:
         policy = next(
@@ -176,6 +365,15 @@ class CacheLifecycle:
             return bucket, target
         return None, None
 
+    def _package_list_bucket(self):
+        target = unwrap_storage_target(self.storage)
+        bucket = getattr(target, "_bucket", None)
+        if isinstance(bucket, CacheRoutingBucket):
+            bucket = bucket.remote
+        if bucket is not None and hasattr(bucket, "list_objects_v2"):
+            return bucket
+        return None
+
     def _list_remote(self, remote_bucket, prefix: str):
         token = ""
         while True:
@@ -201,41 +399,41 @@ class CacheLifecycle:
         if remote_bucket is None or remote_store is None:
             return
         scope_prefix = "/".join(scope)
-        candidates: list[tuple[str, LifecyclePolicyAction, str, int, float | None]] = []
+        kind_batches: list[
+            tuple[str, LifecyclePolicyAction, object, list[tuple[str, int, float | None]]]
+        ] = []
 
         rec_policy = select_policy(
             self.repository, scope[1], LifecyclePolicyAction.CLEAN_RECORDING_PREVIEWS
         )
         if rec_policy is not None:
-            for key, size, modified in self._list_remote(
-                remote_bucket, f"recording-previews/{scope_prefix}/"
-            ):
-                candidates.append(
-                    (
-                        "recording-previews",
-                        LifecyclePolicyAction.CLEAN_RECORDING_PREVIEWS,
-                        key,
-                        size,
-                        modified,
-                    )
+            rec_items = list(
+                self._list_remote(remote_bucket, f"recording-previews/{scope_prefix}/")
+            )
+            kind_batches.append(
+                (
+                    "recording-previews",
+                    LifecyclePolicyAction.CLEAN_RECORDING_PREVIEWS,
+                    rec_policy,
+                    rec_items,
                 )
+            )
 
         del_policy = select_policy(
             self.repository, scope[1], LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES
         )
         if del_policy is not None:
-            for key, size, modified in self._list_remote(
-                remote_bucket, f"episode-deliveries/{digest(scope)}/"
-            ):
-                candidates.append(
-                    (
-                        "episode-deliveries",
-                        LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES,
-                        key,
-                        size,
-                        modified,
-                    )
+            del_items = list(
+                self._list_remote(remote_bucket, f"episode-deliveries/{digest(scope)}/")
+            )
+            kind_batches.append(
+                (
+                    "episode-deliveries",
+                    LifecyclePolicyAction.CLEAN_EXPORT_ARCHIVES,
+                    del_policy,
+                    del_items,
                 )
+            )
 
         ep_policy = select_policy(
             self.repository, scope[1], LifecyclePolicyAction.CLEAN_EPISODE_PREVIEWS
@@ -249,61 +447,113 @@ class CacheLifecycle:
                       AND status='READY' AND receipt->>'object_key' IS NOT NULL""",
                     scope,
                 ).fetchall()
-            seen_ep: set[str] = set()
+            ep_by_key: dict[str, float | None] = {}
             for key, updated_at in rows:
-                if not key or key in seen_ep:
-                    continue
-                seen_ep.add(key)
-                head = remote_store.head(key)
-                if head is None:
-                    continue
-                modified = None
-                try:
-                    raw_meta = remote_bucket.get_object_meta(key)
-                    modified = _epoch_seconds(getattr(raw_meta, "last_modified", None))
-                except Exception:
-                    modified = None
-                if modified is None:
-                    modified = _epoch_seconds(updated_at)
-                candidates.append(
-                    (
-                        "episode-previews",
-                        LifecyclePolicyAction.CLEAN_EPISODE_PREVIEWS,
-                        key,
-                        int(head.size),
-                        modified,
-                    )
+                if key and key not in ep_by_key:
+                    ep_by_key[key] = _epoch_seconds(updated_at)
+            ep_items: list[tuple[str, int, float | None]] = []
+            if ep_by_key:
+                for key, size, modified in self._list_remote(remote_bucket, "episode-previews/"):
+                    if key not in ep_by_key:
+                        continue
+                    eff_modified = modified if modified is not None else ep_by_key[key]
+                    ep_items.append((key, size, eff_modified))
+            kind_batches.append(
+                (
+                    "episode-previews",
+                    LifecyclePolicyAction.CLEAN_EPISODE_PREVIEWS,
+                    ep_policy,
+                    ep_items,
                 )
+            )
 
-        for kind, action, key, size, modified in candidates:
-            try:
-                current = select_policy(self.repository, scope[1], action)
-                if current is None or modified is None:
-                    continue
-                cutoff = self.clock().timestamp() - current.minimum_age_days * 86400
-                if modified > cutoff:
-                    continue
-                if not self.rebuildable(scope, kind, key):
-                    continue
-                current = select_policy(self.repository, scope[1], action)
-                if current is None:
-                    continue
-                remote_store.delete_object(key)
-                self.audit(scope, current, key, size, modified)
-            except Exception:
-                logger.exception("remote cache retained: lifecycle or rebuild guard failed")
+        for kind, action, policy, items in kind_batches:
+            cutoff = self.clock().timestamp() - policy.minimum_age_days * 86400
+            expired = [
+                (key, size, modified)
+                for key, size, modified in items
+                if modified is not None and modified <= cutoff
+            ]
+            expired.sort(key=lambda item: item[2])
+            cursor_key = (scope, kind)
+            batch, start = _slice_with_cursor(
+                expired, self._remote_sweep_cursor, cursor_key
+            )
+            deleted = 0
+            for key, size, modified in batch:
+                try:
+                    current = select_policy(self.repository, scope[1], action)
+                    if current is None:
+                        continue
+                    if not self.rebuildable(scope, kind, key):
+                        continue
+                    current = select_policy(self.repository, scope[1], action)
+                    if current is None:
+                        continue
+                    remote_store.delete_object(key)
+                    self.audit(scope, current, key, size, modified)
+                    deleted += 1
+                except Exception:
+                    logger.exception("remote cache retained: lifecycle or rebuild guard failed")
+            _advance_cursor(
+                self._remote_sweep_cursor,
+                cursor_key,
+                len(expired),
+                len(batch),
+                start,
+                deleted,
+            )
 
-    def available(self, packages, data):
+    def _check_available(self, packages, data) -> bool:
         package = packages.files.open(data.identity, data.data_version_id)
         from hc_data_platform.episode_store.native_reference import ready
 
         if package.receipt.data != data or not ready(package, self.storage):
             return False
+        prefix = data.package_prefix.rstrip("/")
+        list_bucket = self._package_list_bucket()
+        if list_bucket is not None:
+            listed_sizes = {
+                key: size for key, size, _ in self._list_remote(list_bucket, f"{prefix}/")
+            }
+            if listed_sizes:
+                all_present = all(
+                    listed_sizes.get(f"{prefix}/{entry.path.lstrip('/')}") == entry.size
+                    for entry in package.entries.values()
+                )
+                if all_present:
+                    return True
+                raw_bucket = getattr(unwrap_storage_target(self.storage), "_bucket", None)
+                if not (
+                    isinstance(raw_bucket, CacheRoutingBucket) and not raw_bucket.remote_only
+                ):
+                    return False
         return all(
             (head := self.storage.head(f"{data.package_prefix}/{entry.path}")) is not None
             and head.size == entry.size
             for entry in package.entries.values()
         )
+
+    def available(self, packages, data):
+        cache = self._cycle_episode_available
+        cache_key = (
+            data.identity.organization_id,
+            data.identity.project_id,
+            data.identity.region_code,
+            data.identity.dataset_id,
+            data.data_version_id,
+        )
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+        try:
+            ok = self._check_available(packages, data)
+        except Exception as exc:
+            if not _is_missing_episode_error(exc):
+                raise
+            ok = False
+        if cache is not None:
+            cache[cache_key] = ok
+        return ok
 
     def _has_active_delivery_job(self, scope: tuple[str, str, str]) -> bool:
         with self.connections() as db:
@@ -344,9 +594,19 @@ class CacheLifecycle:
                             AND data_version_id=%s AND status='READY' """,
                             (*scope, key.split("/")[2]),
                         ).fetchall()
-                    return bool(rows) and all(
-                        self.available(packages, DataVersionRef.model_validate(r[0]["data"]))
-                        for r in rows
+                    seen_dvs: dict[tuple[str, str, str, str, str], DataVersionRef] = {}
+                    for (receipt_doc,) in rows:
+                        ref = DataVersionRef.model_validate(receipt_doc["data"])
+                        dedup_key = (
+                            ref.identity.organization_id,
+                            ref.identity.project_id,
+                            ref.identity.region_code,
+                            ref.identity.dataset_id,
+                            ref.data_version_id,
+                        )
+                        seen_dvs.setdefault(dedup_key, ref)
+                    return bool(seen_dvs) and all(
+                        self.available(packages, ref) for ref in seen_dvs.values()
                     )
                 return self.recording_rebuildable(scope, key)
 
@@ -368,7 +628,7 @@ class CacheLifecycle:
                     "reclaimed_bytes": size,
                     "policy_version": policy.version,
                     "minimum_age_days": policy.minimum_age_days,
-                    "last_used_at": datetime.fromtimestamp(last_use, timezone.utc).isoformat(),
+                    "last_used_at": datetime.fromtimestamp(last_use, tz=timezone.utc).isoformat(),
                     "source_available": True,
                 },
             )
@@ -394,9 +654,10 @@ class CacheLifecycle:
             current = select_policy(
                 self.repository, scope[1], LifecyclePolicyAction.CLEAN_OSS_TEST_COPIES
             )
+            cutoff_ts = self.clock().timestamp()
             if (
                 current is None
-                or created.timestamp() > self.clock().timestamp() - current.minimum_age_days * 86400
+                or created.timestamp() > cutoff_ts - current.minimum_age_days * 86400
             ):
                 continue
             if not key.startswith("oss-smoke/") or not original.startswith("raw/"):
@@ -432,7 +693,7 @@ class CacheLifecycle:
         )
         from hc_data_platform.continuous_recordings.previews import preview_key
 
-        from .superseded_batches import batch_prefix, old_previews, receipt
+        from .superseded_batches import batch_prefix
 
         if self.connections is None:
             return {}, False
@@ -544,7 +805,7 @@ class CacheLifecycle:
             uid_guess = str(uuid5(NAMESPACE_URL, "native-mcap:" + pid))
             proc_by_uid[uid_guess] = entry
 
-        eligibility: dict[str, bool] = {}
+        resolvers: dict[str, Callable[[], bool]] = {}
         seen_uploads: set[str] = set()
         for uid_str, doc in uploads_rows:
             seen_uploads.add(uid_str)
@@ -563,31 +824,34 @@ class CacheLifecycle:
             if any(p_status == "FAILED" or is_sup for _, p_status, _, _, is_sup in procs):
                 is_dead = True
 
-            if is_dead:
-                all_assets_ok = bool(u_assets) and all(
-                    _head_ok(a.object_key, a.manifest.size) for a in u_assets
-                )
-                eligible = (
-                    any(_raw_ok(src_doc) for _, _, _, src_doc, _ in procs)
-                    or all_assets_ok
-                    or any(_batch_empty(pid) for pid, _, _, _, _ in procs)
-                )
-            elif procs:
-                ready_cfgs = [
-                    src_doc
-                    for _, p_status, has_cfg, src_doc, is_sup in procs
-                    if p_status == "READY" and has_cfg and not is_sup
-                ]
-                if ready_cfgs:
-                    eligible = any(_raw_ok(src_doc) for src_doc in ready_cfgs)
-                elif all(p_status != "READY" for _, p_status, _, _, _ in procs):
-                    eligible = False
-                else:
-                    eligible = bool(u_assets) and all(
+            def _eval_upload(
+                is_dead: bool = is_dead,
+                u_assets: list[RecordingAsset] | tuple = u_assets,
+                procs: list[tuple[str, str, bool, object, bool]] = procs,
+            ) -> bool:
+                if is_dead:
+                    all_assets_ok = bool(u_assets) and all(
                         _head_ok(a.object_key, a.manifest.size) for a in u_assets
                     )
-            else:
-                eligible = bool(u_assets) and all(
+                    return (
+                        any(_raw_ok(src_doc) for _, _, _, src_doc, _ in procs)
+                        or all_assets_ok
+                        or any(_batch_empty(pid) for pid, _, _, _, _ in procs)
+                    )
+                if procs:
+                    ready_cfgs = [
+                        src_doc
+                        for _, p_status, has_cfg, src_doc, is_sup in procs
+                        if p_status == "READY" and has_cfg and not is_sup
+                    ]
+                    if ready_cfgs:
+                        return any(_raw_ok(src_doc) for src_doc in ready_cfgs)
+                    if all(p_status != "READY" for _, p_status, _, _, _ in procs):
+                        return False
+                    return bool(u_assets) and all(
+                        _head_ok(a.object_key, a.manifest.size) for a in u_assets
+                    )
+                return bool(u_assets) and all(
                     _head_ok(a.object_key, a.manifest.size) for a in u_assets
                 )
 
@@ -596,43 +860,44 @@ class CacheLifecycle:
                     continue
                 for selected in (True, False):
                     base = preview_key(upload, asset, u_assets, selected=selected)
-                    eligibility[base] = eligible
+                    resolvers[base] = _eval_upload
 
         src_by_pid = {p: s for p, _, _, _, _, s, _ in proc_rows}
         for pid, plan, completed in ret_rows:
             if not isinstance(plan, list):
                 continue
             src_doc = src_by_pid.get(pid)
-            plan_ok = bool(completed) or _raw_ok(src_doc) or _batch_empty(pid)
+
+            def _eval_retirement(
+                completed: bool = completed,
+                src_doc: object = src_doc,
+                pid: str = pid,
+            ) -> bool:
+                return bool(completed) or _raw_ok(src_doc) or _batch_empty(pid)
+
             for item in plan:
                 if isinstance(item, dict) and isinstance(item.get("key"), str):
                     item_key = item["key"]
                     if item_key.startswith("recording-previews/"):
-                        eligibility[item_key.removesuffix(".json")] = plan_ok
+                        resolvers[item_key.removesuffix(".json")] = _eval_retirement
 
-        has_retired_receiptless_dead = False
-        has_unregistered_active = False
+        unmapped_rows: list[tuple[str, str, object, bool]] = []
         for pid, _raw_id, rec_id, p_status, _has_cfg, src_doc, _created in proc_rows:
             uid_guess = str(uuid5(NAMESPACE_URL, "native-mcap:" + pid))
             if uid_guess in seen_uploads and rec_id is not None:
                 continue
             is_dead = p_status == "FAILED" or pid in superseded_pids
-            parsed_receipt = None
-            try:
-                parsed_receipt = receipt(target, batch_prefix(scope, pid))
-            except Exception:
-                parsed_receipt = None
-            if parsed_receipt is not None:
-                p_ok = (_raw_ok(src_doc) or _batch_empty(pid)) if is_dead else False
-                for pkey in old_previews(parsed_receipt):
-                    eligibility.setdefault(pkey.removesuffix(".json"), p_ok)
-            elif is_dead and _batch_empty(pid):
-                has_retired_receiptless_dead = True
-            elif not is_dead and p_status != "READY":
-                has_unregistered_active = True
+            unmapped_rows.append((pid, p_status, src_doc, is_dead))
 
-        allow_unmapped_dead = has_retired_receiptless_dead and not has_unregistered_active
-        return eligibility, allow_unmapped_dead
+        state = _RecordingEligibilityState(
+            resolvers=resolvers,
+            unmapped_rows=unmapped_rows,
+            target=target,
+            scope=scope,
+            is_raw_ok=_raw_ok,
+            is_batch_empty=_batch_empty,
+        )
+        return _LazyEligibilityMap(state), _LazyAllowUnmapped(state)
 
     def recording_rebuildable(self, scope, key):
         scope_key = tuple(scope)
@@ -646,7 +911,7 @@ class CacheLifecycle:
         base = key.removesuffix(".json")
         if base in eligibility:
             return eligibility[base]
-        return allow_unmapped_dead
+        return bool(allow_unmapped_dead)
 
     def annotations_available(self, packages, plan):
         selections = [getattr(member, "annotation", None) for member in plan.members]

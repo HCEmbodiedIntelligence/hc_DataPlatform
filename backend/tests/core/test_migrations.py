@@ -276,6 +276,7 @@ EXPECTED_MANIFEST = (
     "platform/012_hot_query_indexes.sql",
     "platform/013_hot_table_schema_optimization.sql",
     "platform/014_p08_p09_p23_hot_table_optimization.sql",
+    "platform/015_remaining_table_and_query_optimization.sql",
 )
 
 
@@ -1061,3 +1062,20 @@ def test_p08_p09_p23_hot_table_optimization_migration_has_columns_and_indexes() 
     ):
         assert token in sql
     assert "DROP INDEX" not in sql.upper()
+
+
+def test_remaining_table_and_query_optimization_migration_has_indexes() -> None:
+    migrations = {migration.version: migration for migration in load_migrations()}
+    sql = migrations["platform/015_remaining_table_and_query_optimization.sql"].path.read_text(
+        encoding="utf-8"
+    )
+    for token in (
+        "qc_retired_versions_recording_report_idx",
+        "upload_batch_members_upload_lookup_idx",
+        "media_previews_ready_object_key_idx",
+        "mcap_processing_files_source_run_idx",
+        "mcap_processing_files_duplicate_of_idx",
+        "DROP INDEX IF EXISTS storage.storage_inventory_facts_project_role_idx",
+        "DROP INDEX IF EXISTS ingest.recording_quality_reports_recording_report_idx",
+    ):
+        assert token in sql

@@ -460,7 +460,8 @@ class PostgresQualityRepository:
                 cursor.execute(
                     f"""
                     WITH problems AS (
-                    SELECT q.report_document, q.report_sha256 AS digest, r.recording_id,
+                    SELECT 'ep'::text AS source_kind, q.report_id, q.report_sha256 AS digest,
+                           r.recording_id, p.episode_id, r.rollout_id,
                            r.data_package_id, q.created_at AS checked_at, r.collection_task_id,
                            (p.status='DISCARDED' OR EXISTS (
                                SELECT 1 FROM episode_store.qc_retired_versions v
@@ -482,7 +483,8 @@ class PostgresQualityRepository:
                       AND p.finalized_revision=r.finalized_revision
                       AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_ep_filter}
                     UNION ALL
-                    SELECT q.report_document, substr(q.report_id,14), r.recording_id,
+                    SELECT 'rec'::text AS source_kind, q.report_id, substr(q.report_id, 14),
+                           r.recording_id, NULL::text AS episode_id, r.rollout_id,
                            r.data_package_id, r.updated_at, r.collection_task_id,
                            r.quality_discarded_at IS NOT NULL,
                            r.recording_upload_id, r.superseded_by_processing_id
@@ -494,8 +496,9 @@ class PostgresQualityRepository:
                       AND q.report_id=r.quality_report_id
                       AND (%s::text IS NULL OR r.collection_task_id=%s){discarded_rec_filter}
                     )
-                    SELECT p.report_document, p.digest, p.recording_id, p.data_package_id,
-                           p.checked_at, p.collection_task_id, p.discarded,
+                    SELECT p.source_kind, p.report_id, p.digest, p.recording_id,
+                           p.episode_id, p.rollout_id, p.data_package_id, p.checked_at,
+                           p.collection_task_id, p.discarded,
                            COALESCE(m.source_path, source.asset_path), m.raw_source_id
                     FROM problems p
                     LEFT JOIN LATERAL (
@@ -537,17 +540,22 @@ class PostgresQualityRepository:
                     ),
                 )
                 reports = cursor.fetchall()
+                raw_source_ids = sorted({str(row[-1]) for row in reports if row[-1]})
                 capture_scope_kwargs: dict[str, Any]
                 if (
                     collection_task_id is None
                     and reports
-                    and all(row[5] for row in reports)
+                    and all(row[8] for row in reports)
                 ):
                     capture_scope_kwargs = {
-                        "task_ids": sorted({str(row[5]) for row in reports if row[5]})
+                        "task_ids": sorted({str(row[8]) for row in reports if row[8]}),
+                        "raw_source_ids": raw_source_ids,
                     }
                 else:
-                    capture_scope_kwargs = {"task_id": collection_task_id}
+                    capture_scope_kwargs = {
+                        "task_id": collection_task_id,
+                        "raw_source_ids": raw_source_ids,
+                    }
                 captures = (
                     read_captures(
                         cursor,
@@ -556,7 +564,7 @@ class PostgresQualityRepository:
                         region_code,
                         **capture_scope_kwargs,
                     )
-                    if reports and any(row[-1] for row in reports)
+                    if reports and raw_source_ids
                     else ()
                 )
                 if any(capture.stage == "DISCARDED" for capture in captures):
@@ -569,15 +577,55 @@ class PostgresQualityRepository:
                     captures = [capture for capture in captures if not (
                         capture.stage == "DISCARDED" and capture.recording_id in manual_retirements
                     )]
-                continuous = _recording_problems(reports, captures)
-                # Suppress the generic copy even when the recording report was folded into a retry.
-                covered = {row[0]["quality_report"]["rollout_id"] for row in reports}
-                result = [item for item in result if item.rollout_id not in covered] + continuous
                 allowed_progress = {"OPEN"}
                 if include_discarded:
                     allowed_progress.add("DISCARDED")
                 if include_progress:
                     allowed_progress.add("IN_PROGRESS")
+                selected = _select_recording_problems(reports, captures)
+                surviving = [
+                    (row, progress)
+                    for row, progress in selected
+                    if progress in allowed_progress
+                ]
+                hydrated_docs = _hydrate_recording_report_documents(
+                    cursor,
+                    org_id,
+                    project_id,
+                    region_code,
+                    [row for row, _ in surviving],
+                )
+                continuous = _build_recording_problems(surviving, hydrated_docs)
+                # Suppress the generic copy even when the recording report was folded into a retry.
+                if result and reports:
+                    covered = {
+                        doc["quality_report"]["rollout_id"]
+                        for doc in hydrated_docs.values()
+                    }
+                    remaining_rollouts = [
+                        item.rollout_id
+                        for item in result
+                        if item.rollout_id not in covered
+                    ]
+                    if remaining_rollouts:
+                        unhydrated = [
+                            row
+                            for row in reports
+                            if (row[0], row[3], row[1]) not in hydrated_docs
+                        ]
+                        covered |= _fetch_covered_rollout_ids(
+                            cursor,
+                            org_id,
+                            project_id,
+                            region_code,
+                            unhydrated,
+                            remaining_rollouts,
+                        )
+                    result = [
+                        item for item in result if item.rollout_id not in covered
+                    ] + continuous
+                else:
+                    result = result + continuous
                 return tuple(
                     sorted(
                         (item for item in result if item.progress in allowed_progress),
@@ -604,15 +652,21 @@ class PostgresQualityRepository:
         return QcReportV1.model_validate(value)
 
 
-def _recording_problems(reports, captures):
-    """Reconcile failed reports with the same current MCAP member used by the dashboard."""
+def _reconcile_recording_rows(
+    reports,
+    captures,
+    *,
+    recording_index: int,
+    discarded_index: int,
+):
+    """Reconcile failed report rows with the same current MCAP member used by the dashboard."""
     current = {(c.source_import_id, c.source_path): c for c in captures if c.source_path}
     by_member = {}
     standalone = []
     for row in reports:
         source_path, raw_source_id = row[-2:]
         if raw_source_id is None:
-            standalone.append((row, "DISCARDED" if row[6] else "OPEN"))
+            standalone.append((row, "DISCARDED" if row[discarded_index] else "OPEN"))
         else:
             by_member.setdefault((raw_source_id, source_path), []).append(row)
 
@@ -623,7 +677,7 @@ def _recording_problems(reports, captures):
             continue
         # Rows are newest first. Prefer evidence for the active recording. Keep
         # separate current Episode reports so their diagnostic actions stay scoped.
-        active = [row for row in history if row[2] == capture.recording_id]
+        active = [row for row in history if row[recording_index] == capture.recording_id]
         if capture.stage == "DISCARDED":
             selected.append(((active or history)[0], "DISCARDED"))
         elif capture.stage == "READY" or capture.qc_outcome == "PASS":
@@ -634,8 +688,132 @@ def _recording_problems(reports, captures):
         ):
             selected.append(((active or history)[0], "IN_PROGRESS"))
         elif active and (capture.stage == "QC_FAILED" or capture.qc_outcome in {"REJECT", "RISK"}):
-            selected.extend((row, "OPEN") for row in active if not row[6])
+            selected.extend((row, "OPEN") for row in active if not row[discarded_index])
+    return selected
 
+
+def _select_recording_problems(reports, captures):
+    """Reconcile lightweight recording problem metadata rows before TOAST hydration."""
+    return _reconcile_recording_rows(reports, captures, recording_index=3, discarded_index=9)
+
+
+def _hydrate_recording_report_documents(
+    cursor,
+    org_id: str | None,
+    project_id: str,
+    region_code: str,
+    rows,
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """Fetch TOAST report_document blobs only for surviving problem rows."""
+    if not rows:
+        return {}
+    docs: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for source_kind, table in (
+        ("ep", "ingest.recording_episode_qc_reports"),
+        ("rec", "ingest.recording_quality_reports"),
+    ):
+        keys = list(dict.fromkeys((row[3], row[1]) for row in rows if row[0] == source_kind))
+        if not keys:
+            continue
+        cursor.execute(
+            f"""
+            SELECT q.recording_id, q.report_id, q.report_document
+            FROM {table} q
+            JOIN unnest(%s::text[], %s::text[]) AS k(recording_id, report_id)
+              ON q.recording_id = k.recording_id AND q.report_id = k.report_id
+            WHERE q.organization_id = %s AND q.project_id = %s AND q.region_code = %s
+            """,
+            (
+                [k[0] for k in keys],
+                [k[1] for k in keys],
+                org_id,
+                project_id,
+                region_code,
+            ),
+        )
+        for recording_id, report_id, doc in cursor.fetchall():
+            docs[(source_kind, recording_id, report_id)] = doc
+    return docs
+
+
+def _fetch_covered_rollout_ids(
+    cursor,
+    org_id: str | None,
+    project_id: str,
+    region_code: str,
+    rows,
+    candidate_rollout_ids: list[str],
+) -> set[str]:
+    """Fetch only matching quality_report rollout_ids when Query 1 has items to deduplicate."""
+    if not rows or not candidate_rollout_ids:
+        return set()
+    covered: set[str] = set()
+    for source_kind, table in (
+        ("ep", "ingest.recording_episode_qc_reports"),
+        ("rec", "ingest.recording_quality_reports"),
+    ):
+        keys = list(dict.fromkeys((row[3], row[1]) for row in rows if row[0] == source_kind))
+        if not keys:
+            continue
+        cursor.execute(
+            f"""
+            SELECT q.report_document -> 'quality_report' ->> 'rollout_id'
+            FROM {table} q
+            JOIN unnest(%s::text[], %s::text[]) AS k(recording_id, report_id)
+              ON q.recording_id = k.recording_id AND q.report_id = k.report_id
+            WHERE q.organization_id = %s AND q.project_id = %s AND q.region_code = %s
+              AND (q.report_document -> 'quality_report' ->> 'rollout_id') = ANY(%s)
+            """,
+            (
+                [k[0] for k in keys],
+                [k[1] for k in keys],
+                org_id,
+                project_id,
+                region_code,
+                candidate_rollout_ids,
+            ),
+        )
+        covered.update(row[0] for row in cursor.fetchall() if row[0])
+    return covered
+
+
+def _build_recording_problems(surviving, hydrated_docs):
+    return [
+        AutoQualityProblemV1.from_recording_report(
+            hydrated_docs[(source_kind, recording_id, report_id)],
+            report_sha256=str(digest),
+            recording_id=recording_id,
+            data_package_id=package,
+            updated_at=created,
+            collection_task_id=task_id,
+        ).model_copy(
+            update={
+                "progress": progress,
+                "discarded": progress == "DISCARDED",
+                "source_file_name": decoded_source_name(source_path),
+            }
+        )
+        for (
+            source_kind,
+            report_id,
+            digest,
+            recording_id,
+            _episode_id,
+            _rollout_id,
+            package,
+            created,
+            task_id,
+            _discarded,
+            source_path,
+            _raw_source_id,
+        ), progress in surviving
+        if (source_kind, recording_id, report_id) in hydrated_docs
+    ]
+
+
+def _recording_problems(reports, captures):
+    """Reconcile failed reports with the same current MCAP member used by the dashboard."""
+    selected = _reconcile_recording_rows(reports, captures, recording_index=2, discarded_index=6)
     return [
         AutoQualityProblemV1.from_recording_report(
             document, report_sha256=str(digest), recording_id=recording_id,

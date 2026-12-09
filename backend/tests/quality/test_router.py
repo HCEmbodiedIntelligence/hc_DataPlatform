@@ -320,6 +320,7 @@ def test_postgres_list_problem_reports_pushes_filters_into_sql_and_narrows_captu
     assert "right(lower(asset_path), 5) = '.mcap'" in q2_sql
     assert "(left(asset_path, 16) = 'source/original/') DESC" in q2_sql
     assert "recording_document" not in q2_sql
+    assert "report_document" not in q2_sql
     assert "r.collection_task_id=%s" in q2_sql
     assert "task-7" in q2_params
 
@@ -516,36 +517,145 @@ def test_postgres_list_problem_reports_narrows_read_captures_by_report_task_ids(
         def close(self) -> None:
             return None
 
-    def fake_read_captures(_cur, _org, _proj, _reg, task_id=None, *, task_ids=None):
+    def fake_read_captures(
+        _cur, _org, _proj, _reg, task_id=None, *, task_ids=None, raw_source_ids=None
+    ):
         capture_calls.append(
-            {"task_id": task_id, "task_ids": list(task_ids) if task_ids is not None else None}
+            {
+                "task_id": task_id,
+                "task_ids": list(task_ids) if task_ids is not None else None,
+                "raw_source_ids": list(raw_source_ids) if raw_source_ids is not None else None,
+            }
         )
         return ()
 
     monkeypatch.setattr(quality_pg, "read_captures", fake_read_captures)
-    monkeypatch.setattr(quality_pg, "_recording_problems", lambda *_args: [])
     repo = quality_pg.PostgresQualityRepository(lambda: _FakeConn())
     token = bind_request_context(
         RequestContext(organization_id="org-1", project_id="p1", region_code="cn-hz")
     )
     try:
-        doc = {"quality_report": {"rollout_id": "rec-1"}}
         now = datetime(2026, 8, 26, tzinfo=timezone.utc)
         report_rows = [
-            (doc, "d1", "rec-1", "pkg-1", now, "task-2", False, "a.mcap", "raw-1"),
-            (doc, "d2", "rec-2", "pkg-2", now, "task-1", False, "b.mcap", "raw-2"),
+            (
+                "ep", "rep-1", "d1", "rec-1", "ep-1", "r1",
+                "pkg-1", now, "task-2", False, "a.mcap", "raw-2",
+            ),
+            (
+                "rec", "rep-2", "d2", "rec-2", None, "r2",
+                "pkg-2", now, "task-1", False, "b.mcap", "raw-1",
+            ),
         ]
         repo.list_problem_reports(project_id="p1", region_code="cn-hz")
 
         report_rows = [
-            (doc, "d1", "rec-1", "pkg-1", now, "task-2", False, "a.mcap", "raw-1"),
-            (doc, "d2", "rec-2", "pkg-2", now, None, False, "b.mcap", "raw-2"),
+            (
+                "ep", "rep-1", "d1", "rec-1", "ep-1", "r1",
+                "pkg-1", now, "task-2", False, "a.mcap", "raw-2",
+            ),
+            (
+                "rec", "rep-2", "d2", "rec-2", None, "r2",
+                "pkg-2", now, None, False, "b.mcap", "raw-1",
+            ),
         ]
         repo.list_problem_reports(project_id="p1", region_code="cn-hz")
     finally:
         reset_request_context(token)
 
     assert capture_calls == [
-        {"task_id": None, "task_ids": ["task-1", "task-2"]},
-        {"task_id": None, "task_ids": None},
+        {
+            "task_id": None,
+            "task_ids": ["task-1", "task-2"],
+            "raw_source_ids": ["raw-1", "raw-2"],
+        },
+        {
+            "task_id": None,
+            "task_ids": None,
+            "raw_source_ids": ["raw-1", "raw-2"],
+        },
     ]
+
+
+def test_postgres_list_problem_reports_skips_toast_hydration_when_all_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
+    from hc_data_platform.quality import postgres as quality_pg
+
+    executed_sql: list[str] = []
+    now = datetime(2026, 8, 26, tzinfo=timezone.utc)
+    meta_rows = [
+        (
+            "ep", "rep-1", "d1", "rec-1", "ep-1", "r1",
+            "pkg-1", now, "task-1", False, "a.mcap", "raw-1",
+        ),
+        (
+            "rec", "rep-2", "d2", "rec-2", None, "r2",
+            "pkg-2", now, "task-1", False, "b.mcap", "raw-2",
+        ),
+    ]
+
+    class _FakeCursor:
+        def __enter__(self) -> _FakeCursor:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def execute(self, query: str, _params: tuple[object, ...] = ()) -> None:
+            executed_sql.append(query)
+
+        def fetchall(self) -> list[tuple[object, ...]]:
+            if len(executed_sql) == 2:
+                return list(meta_rows)
+            return []
+
+    class _FakeConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+        def close(self) -> None:
+            return None
+
+    captures = (
+        SimpleNamespace(
+            source_import_id="raw-1",
+            source_path="a.mcap",
+            recording_id="rec-1",
+            canonical_episode_id=None,
+            stage="READY",
+            qc_outcome="PASS",
+        ),
+        SimpleNamespace(
+            source_import_id="raw-2",
+            source_path="b.mcap",
+            recording_id="rec-2",
+            canonical_episode_id=None,
+            stage="PREPARING",
+            qc_outcome=None,
+        ),
+    )
+    monkeypatch.setattr(quality_pg, "read_captures", lambda *_args, **_kwargs: captures)
+    repo = quality_pg.PostgresQualityRepository(lambda: _FakeConn())
+    token = bind_request_context(
+        RequestContext(organization_id="org-1", project_id="p1", region_code="cn-hz")
+    )
+    try:
+        rows = repo.list_problem_reports(
+            project_id="p1",
+            region_code="cn-hz",
+            include_discarded=False,
+            include_progress=False,
+        )
+    finally:
+        reset_request_context(token)
+
+    assert rows == ()
+    assert len(executed_sql) == 2
+    assert all("report_document" not in sql for sql in executed_sql)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -780,3 +781,225 @@ def test_postgres_auto_annotation_quota_reservation_is_atomic() -> None:
         }
     finally:
         connection.close()
+
+
+@pytest.mark.integration
+def test_postgres_list_task_rows_key_first_pagination_matches_ordering_and_exclusions() -> None:
+    dsn = os.environ.get("HC_ANNOTATION_TEST_POSTGRES_DSN") or os.environ.get(
+        "HC_TEST_POSTGRES_DSN"
+    )
+    if dsn is None:
+        pytest.skip("set HC_ANNOTATION_TEST_POSTGRES_DSN to run PostgreSQL integration")
+    psycopg = importlib.import_module("psycopg")
+    suffix = uuid4().hex[:12]
+    organization_id = f"ann-page-org-{suffix}"
+    project_id = f"ann-page-proj-{suffix}"
+    region_code = "cn-test"
+    dataset_id = f"dataset_page_{suffix}"
+    ct_a = f"ct-a-{suffix}"
+    ct_b = f"ct-b-{suffix}"
+    base_time = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
+
+    asyncio.run(apply_migrations(dsn))
+    with cast(Any, psycopg).connect(dsn, autocommit=True) as migration_conn:
+        migration_conn.execute(
+            "INSERT INTO registry.organization_projects "
+            "(organization_id, project_id, display_name) "
+            "VALUES (%s, %s, 'Annotation key-first pagination') ON CONFLICT DO NOTHING",
+            (organization_id, project_id),
+        )
+
+    def connect() -> DbApiConnection:
+        connection = cast(Any, psycopg).connect(dsn)
+        connection.execute(
+            """
+            SELECT set_config('app.project_id', %s, false),
+                   set_config('app.organization_id', %s, false),
+                   set_config('app.region_code', %s, false),
+                   set_config('app.subject_id', 'ann-page-tester', false),
+                   set_config('app.request_id', %s, false)
+            """,
+            (project_id, organization_id, region_code, f"ann-page-{suffix}"),
+        )
+        return cast(DbApiConnection, connection)
+
+    with connect() as db, db.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO collection_tasks.collection_tasks
+            (organization_id, project_id, collection_task_id, task_code, name,
+             task_type, scenario, create_fingerprint, dataset_id, upload_region_code)
+            VALUES
+            (%s, %s, %s, lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
+             'Task A', 'test', 'test', %s, %s, %s),
+            (%s, %s, %s, lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
+             'Task B', 'test', 'test', %s, %s, %s)
+            """,
+            (
+                organization_id, project_id, ct_a, "a" * 64, dataset_id, region_code,
+                organization_id, project_id, ct_b, "b" * 64, dataset_id, region_code,
+            ),
+        )
+        dataset_doc = json.dumps(
+            {
+                "dataset_id": dataset_id,
+                "folder_path": [],
+                "scope": {
+                    "organization_id": organization_id,
+                    "project_id": project_id,
+                    "region_code": region_code,
+                },
+                "metadata": {"collection_task_id": ct_a},
+            }
+        )
+        cur.execute(
+            """
+            INSERT INTO dataset_registry.datasets (
+                organization_id, project_id, region_code, dataset_id, name, description,
+                availability, owner_id, owner_display_name, asset_state, storage_class,
+                version, dataset_document, created_at, updated_at, activity_at, collection_task_id
+            ) VALUES (
+                %s, %s, %s, %s, 'Key-first dataset', '', 'ACTIVE', 'owner', 'Owner',
+                'READY', 'STANDARD', 1, %s::jsonb, %s, %s, %s, %s
+            )
+            """,
+            (
+                organization_id, project_id, region_code, dataset_id,
+                dataset_doc, base_time, base_time, base_time, ct_a,
+            ),
+        )
+        db.commit()
+
+    repo = PostgresAnnotationRepository(connect)
+    service = AnnotationService(repo, clock=lambda: base_time)
+    publisher = AnnotationActor(
+        actor_id="publisher",
+        capabilities=frozenset({"data_schema.publish"}),
+        project_ids=frozenset({project_id}),
+    )
+    schema = service.create_tag_schema_version(
+        project_id=project_id,
+        schema_id=f"schema-{suffix}",
+        version=1,
+        name="Page schema",
+        actor=publisher,
+        document=TagSchemaDocument(
+            nodes=(
+                TagNodeDefinition(tag_id="t1", code="t1", display_name="抓取"),
+            )
+        ),
+        compatible_targets=(
+            TagSchemaTarget(
+                region_code=region_code,
+                dataset_id=dataset_id,
+                dataset_schema_snapshot_id="snap-1",
+            ),
+        ),
+    )
+    service.publish_tag_schema_version(
+        project_id=project_id,
+        schema_id=schema.schema_id,
+        version=1,
+        actor=publisher,
+    )
+
+    tasks_spec = [
+        (f"t-visible-4-{suffix}", base_time.replace(minute=40)),
+        (f"t-visible-3b-{suffix}", base_time.replace(minute=30)),
+        (f"t-visible-3a-{suffix}", base_time.replace(minute=30)),
+        (f"t-visible-1-{suffix}", base_time.replace(minute=10)),
+        (f"t-retired-{suffix}", base_time.replace(minute=50)),
+        (f"t-superseded-{suffix}", base_time.replace(minute=55)),
+    ]
+    for idx, (tid, _ts) in enumerate(tasks_spec):
+        service.create_task(
+            creation_source=AnnotationTaskCreationSource.LEGACY,
+            task_id=tid,
+            project_id=project_id,
+            region_code=region_code,
+            dataset_id=dataset_id,
+            dataset_version=1,
+            rollout_id=f"rollout-{idx}-{suffix}",
+            base_lance_version=1,
+            base_step_count=10,
+            tag_schema_id=schema.schema_id,
+            tag_schema_version=1,
+        )
+
+    with connect() as db, db.cursor() as cur:
+        for tid, ts in tasks_spec:
+            cur.execute(
+                "UPDATE annotation.annotation_tasks SET updated_at = %s WHERE task_id = %s",
+                (ts, tid),
+            )
+        cur.execute("SET LOCAL session_replication_role = replica")
+        cur.execute(
+            """
+            INSERT INTO episode_store.qc_retired_versions (
+                organization_id, project_id, region_code, dataset_id, episode_id,
+                data_version_id, recording_id, annotation_task_id, report_id
+            ) VALUES (%s, %s, %s, %s, 'ep-ret', %s, %s, %s, %s)
+            """,
+            (
+                organization_id, project_id, region_code, dataset_id,
+                f"dv-ret-{suffix}", f"rec-ret-{suffix}", f"t-retired-{suffix}",
+                f"rep-ret-{suffix}",
+            ),
+        )
+        rec_id = f"rec-sup-{suffix}"
+        raw_id = f"raw-sup-{suffix}"
+        cur.execute(
+            """
+            INSERT INTO ingest.mcap_processing_files (
+                organization_id, project_id, region_code, raw_source_id, processing_id,
+                source_path, source_document, configuration, collection_task_id, robot_id,
+                dataset_id, status, error, recording_id, created_at, updated_at
+            ) VALUES
+            (%s, %s, %s, %s, %s, 'dup.mcap', '{}'::jsonb, '{}'::jsonb, %s, 'robot-1',
+             %s, 'READY', NULL, %s, %s, %s),
+            (%s, %s, %s, %s, %s, 'dup.mcap', '{}'::jsonb, '{}'::jsonb, %s, 'robot-1',
+             %s, 'FAILED', 'FAILED_REPLACEMENT', NULL, %s, %s)
+            """,
+            (
+                organization_id, project_id, region_code, raw_id, f"proc-old-{suffix}",
+                ct_a, dataset_id, rec_id, base_time, base_time,
+                organization_id, project_id, region_code, raw_id, f"proc-new-{suffix}",
+                ct_a, dataset_id, base_time.replace(minute=5), base_time.replace(minute=5),
+            ),
+        )
+        cur.execute(
+            """
+            INSERT INTO ingest.recording_episode_processing (
+                organization_id, project_id, region_code, recording_id, episode_id,
+                finalized_revision, start_offset_ns, end_offset_ns, status,
+                workflow_id, event_id, dataset_id, dataset_version, lance_version,
+                aligned_media_camera_count, episode_document, annotation_task_id,
+                created_at, updated_at
+            ) VALUES (
+                %s, %s, %s, %s, 'ep-1', 1, 0, 1000, 'READY',
+                %s, %s::uuid, %s, 1, 1, 1, '{}'::jsonb, %s, %s, %s
+            )
+            """,
+            (
+                organization_id, project_id, region_code, rec_id,
+                f"wf-sup-{suffix}", str(uuid4()), dataset_id,
+                f"t-superseded-{suffix}", base_time, base_time,
+            ),
+        )
+        db.commit()
+
+    all_rows = repo.list_task_rows(project_id)
+    expected_ids = [
+        f"t-visible-4-{suffix}",
+        f"t-visible-3b-{suffix}",
+        f"t-visible-3a-{suffix}",
+        f"t-visible-1-{suffix}",
+    ]
+    assert [row.task_id for row in all_rows] == expected_ids
+
+    page = repo.list_task_rows(project_id, limit=2, offset=1)
+    assert [row.task_id for row in page] == expected_ids[1:3]
+
+    by_ct_a = repo.list_task_rows(project_id, collection_task_id=ct_a, limit=2, offset=1)
+    assert [row.task_id for row in by_ct_a] == expected_ids[1:3]
+    assert repo.list_task_rows(project_id, collection_task_id=ct_b) == ()

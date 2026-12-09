@@ -969,4 +969,21 @@ def test_read_captures_passes_task_ids_array() -> None:
     assert "upload_document" not in sql
     assert "recording_document" not in sql
     assert "report_document" not in sql
-    assert executed[0][1] == ("org-a", "proj-a", "cn-hz", ["ct-1", "ct-2"])
+    assert executed[0][1] == ("org-a", "proj-a", "cn-hz", ["ct-1", "ct-2"], None)
+
+    executed.clear()
+    assert read_captures(FakeCursor(), "org-a", "proj-a", "cn-hz", raw_source_ids=()) == ()
+    assert executed == []
+
+    read_captures(
+        FakeCursor(),
+        "org-a",
+        "proj-a",
+        "cn-hz",
+        raw_source_ids=("rs-2", "rs-1", "rs-2"),
+    )
+    assert len(executed) == 2
+    assert "ANY(scope.raw_source_ids)" in executed[0][0]
+    assert executed[0][1] == ("org-a", "proj-a", "cn-hz", None, ["rs-2", "rs-1"])
+    assert "raw_source_id = ANY(%s)" in executed[1][0]
+    assert executed[1][1] == ("org-a", "proj-a", "cn-hz", ["rs-2", "rs-1"])

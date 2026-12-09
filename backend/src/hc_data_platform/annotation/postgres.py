@@ -43,7 +43,7 @@ from .models import (
     TagSchemaVersion,
 )
 from .ports import AnnotationAggregate
-from .queue_sql import CURRENT_TAG_LABELS, QUEUE_TASKS
+from .queue_sql import CURRENT_TAG_LABELS, build_queue_page_ctes
 from .repository import validate_aggregate
 from .task_labels import scheme_tag_names
 
@@ -334,34 +334,28 @@ class PostgresAnnotationRepository:
     ) -> tuple[AnnotationTask, ...]:
         columns = ", ".join(f"a.{name.strip()}" for name in _TASK_COLUMNS.split(","))
         state = status.value if status else None
-        base_queue_sql = QUEUE_TASKS.format(
+        params: list[object] = [project_id, state, state, assignee_id, assignee_id]
+        if collection_task_id is not None:
+            params.append(collection_task_id)
+        limit_clauses: list[str] = []
+        if limit is not None:
+            limit_clauses.append("LIMIT %s")
+            params.append(limit)
+        if offset > 0:
+            limit_clauses.append("OFFSET %s")
+            params.append(offset)
+        page_ctes = build_queue_page_ctes(
             columns=columns,
             predicate=(
                 "a.project_id = %s "
                 "AND (%s::text IS NULL OR a.status = %s) "
                 "AND (%s::text IS NULL OR a.assignee_id = %s)"
             ),
+            has_collection_task_filter=collection_task_id is not None,
+            limit_offset=" ".join(limit_clauses),
         )
-        where_clause = ""
-        params: list[object] = [project_id, state, state, assignee_id, assignee_id]
-        if collection_task_id is not None:
-            where_clause = "WHERE q.collection_task_id = %s "
-            params.append(collection_task_id)
-        tail = ["ORDER BY q.updated_at DESC, q.task_id DESC"]
-        if limit is not None:
-            tail.append("LIMIT %s")
-            params.append(limit)
-        if offset > 0:
-            tail.append("OFFSET %s")
-            params.append(offset)
         query = f"""
-            WITH base_q AS (
-                {base_queue_sql}
-            ), page_q AS MATERIALIZED (
-                SELECT q.*
-                FROM base_q q
-                {where_clause}{" ".join(tail)}
-            ), page_scope AS NOT MATERIALIZED (
+            {page_ctes}, page_scope AS NOT MATERIALIZED (
                 SELECT NULLIF(current_setting('app.organization_id', true), '') AS organization_id,
                        NULLIF(current_setting('app.project_id', true), '') AS project_id,
                        NULLIF(current_setting('app.region_code', true), '') AS region_code

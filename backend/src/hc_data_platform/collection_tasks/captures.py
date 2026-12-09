@@ -91,7 +91,14 @@ def capture_counts(items):
 
 
 def read_captures(
-    cursor, organization_id, project_id, region_code, task_id=None, *, task_ids=None
+    cursor,
+    organization_id,
+    project_id,
+    region_code,
+    task_id=None,
+    *,
+    task_ids=None,
+    raw_source_ids=None,
 ):
     if task_ids is not None:
         scoped_task_ids: list[str] | None = list(dict.fromkeys(task_ids))
@@ -101,11 +108,18 @@ def read_captures(
         scoped_task_ids = [task_id]
     else:
         scoped_task_ids = None
+    if raw_source_ids is not None:
+        scoped_raw_source_ids: list[str] | None = list(dict.fromkeys(raw_source_ids))
+        if not scoped_raw_source_ids:
+            return ()
+    else:
+        scoped_raw_source_ids = None
     cursor.execute(
         """
         WITH scope AS NOT MATERIALIZED (
           SELECT %s::text AS organization_id, %s::text AS project_id,
-                 %s::text AS region_code, %s::text[] AS task_ids
+                 %s::text AS region_code, %s::text[] AS task_ids,
+                 %s::text[] AS raw_source_ids
         ), uploads AS MATERIALIZED (
           SELECT u.organization_id, u.project_id, u.region_code, u.upload_id,
                  u.collection_task_id, u.authenticated_robot_id, u.dataset_id,
@@ -115,7 +129,8 @@ def read_captures(
                  u.capture_mode, u.collection_job_id, u.raw_source_id
           FROM ingest.robot_ingest_uploads u
           JOIN scope USING (organization_id, project_id, region_code)
-          WHERE scope.task_ids IS NULL OR u.collection_task_id = ANY(scope.task_ids)
+          WHERE (scope.task_ids IS NULL OR u.collection_task_id = ANY(scope.task_ids))
+            AND (scope.raw_source_ids IS NULL OR u.raw_source_id = ANY(scope.raw_source_ids))
           UNION ALL
           -- A native web import has a committed Raw receipt but no robot upload
           -- or legacy rollout object. Count that receipt once across its Episodes.
@@ -135,6 +150,7 @@ def read_captures(
             AND s.collection_task_id IS NOT NULL AND s.dataset_id IS NOT NULL
             AND s.robot_id IS NOT NULL
             AND (scope.task_ids IS NULL OR s.collection_task_id = ANY(scope.task_ids))
+            AND (scope.raw_source_ids IS NULL OR s.raw_source_id = ANY(scope.raw_source_ids))
             AND NOT EXISTS (
               SELECT 1 FROM ingest.robot_ingest_uploads direct
               WHERE direct.organization_id=s.organization_id
@@ -307,16 +323,28 @@ def read_captures(
           ON mu.r_recording_id IS NULL AND rwe.raw_source_id=mu.raw_source_id
         ORDER BY mu.created_at DESC, mu.upload_id
         """,
-        (organization_id, project_id, region_code, scoped_task_ids),
+        (
+            organization_id,
+            project_id,
+            region_code,
+            scoped_task_ids,
+            scoped_raw_source_ids,
+        ),
     )
     items = tuple(capture_from_row(row) for row in cursor.fetchall())
-    cursor.execute(
-        (
-            """SELECT raw_source_id,canonical_episode_id FROM ingest.recording_source_links WHERE
-            organization_id=%s AND project_id=%s AND region_code=%s"""
-        ),
-        (organization_id, project_id, region_code),
-    )
+    if scoped_raw_source_ids is not None:
+        cursor.execute(
+            """SELECT raw_source_id, canonical_episode_id FROM ingest.recording_source_links
+               WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                 AND raw_source_id = ANY(%s)""",
+            (organization_id, project_id, region_code, scoped_raw_source_ids),
+        )
+    else:
+        cursor.execute(
+            """SELECT raw_source_id, canonical_episode_id FROM ingest.recording_source_links
+               WHERE organization_id=%s AND project_id=%s AND region_code=%s""",
+            (organization_id, project_id, region_code),
+        )
     links = dict(cursor.fetchall())
     return tuple(
         item.model_copy(

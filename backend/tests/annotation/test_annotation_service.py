@@ -609,7 +609,7 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     from hc_data_platform.annotation.queue_sql import QUEUE_TASKS
 
     assert "WITH scope AS NOT MATERIALIZED" in QUEUE_TASKS
-    assert "matched_tasks AS" in QUEUE_TASKS
+    assert "matched_tasks AS MATERIALIZED" in QUEUE_TASKS
     assert "latest_versions AS MATERIALIZED" in QUEUE_TASKS
     assert "matched_task_processing AS MATERIALIZED" in QUEUE_TASKS
     assert "task_recordings AS MATERIALIZED" in QUEUE_TASKS
@@ -619,6 +619,7 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     assert "hidden_tasks AS MATERIALIZED" in QUEUE_TASKS
     assert "matched_recording_keys" not in QUEUE_TASKS
     assert "IS NOT DISTINCT FROM k." not in QUEUE_TASKS
+    assert "SELECT a.*" not in QUEUE_TASKS
     assert "a.episode_id" in QUEUE_TASKS
     assert "a.data_ref #>> '{{identity,episode_id}}'" not in QUEUE_TASKS
     assert "right(lower(ua.asset_path), 5) = '.mcap'" in QUEUE_TASKS
@@ -660,8 +661,11 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     assert len(captured) == 1
     sql, params = captured[0]
     assert "a.assignee_id = %s" in sql
-    assert "WHERE q.collection_task_id = %s" in sql
+    assert "slim_page AS MATERIALIZED" in sql
+    assert "WHERE COALESCE(et.collection_task_id, dt.collection_task_id) = %s" in sql
     assert "LIMIT %s OFFSET %s" in sql
+    assert sql.index("LIMIT %s OFFSET %s") < sql.index("JOIN annotation.annotation_tasks a")
+    assert "p.annotation_task_id IN (SELECT task_id FROM slim_page)" in sql
     assert "page_q AS MATERIALIZED" in sql
     assert "page_tag_labels AS MATERIALIZED" in sql
     assert "GROUP BY rev.task_id, rev.revision" in sql
@@ -670,6 +674,16 @@ def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
     assert "page_uploads AS MATERIALIZED" in sql
     assert "FROM admitted a" not in sql
     assert params == ("project-a", "DRAFT", "DRAFT", "alice", "alice", "ct-9", 25, 50)
+
+    captured.clear()
+    repo.list_task_rows("project-a", limit=50, offset=10)
+    assert len(captured) == 1
+    default_sql, default_params = captured[0]
+    assert "slim_page AS MATERIALIZED" in default_sql
+    assert default_sql.index("LIMIT %s OFFSET %s") < default_sql.index("FROM slim_page sp")
+    assert default_sql.index("FROM slim_page sp") < default_sql.index("dataset_version_episodes e")
+    assert "FROM slim_page" in default_sql
+    assert default_params == ("project-a", None, None, None, None, 50, 10)
 
 
 def test_postgres_list_task_rows_hydrates_post_paginated_tags_and_uploads():
