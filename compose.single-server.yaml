@@ -11,6 +11,9 @@ x-api: &api
     HC_ENVIRONMENT: ${HC_ENVIRONMENT:-local}
     HC_RUNTIME_BACKEND: production
     HC_COMPONENT_ROLE: api
+    HC_RELEASE_ID: ${HC_RELEASE_ID:-platform-v0.2.0-full}
+    HC_PLATFORM_VERSION: "0.2.0"
+    HC_CHART_VERSION: "0.2.0"
     HC_TEMPORAL_TARGET: temporal:7233
     HC_TEMPORAL_TASK_QUEUE: hc-data-pipeline
     HC_MEDIA_TEMPORAL_TASK_QUEUE: hc-media-pipeline
@@ -187,10 +190,10 @@ services:
       context: frontend
       target: runtime
     environment:
-      VITE_BUILD_VERSION: ${HC_RELEASE_ID:-platform-v0.1.0-full}
+      VITE_BUILD_VERSION: ${HC_RELEASE_ID:-platform-v0.2.0-full}
       VITE_RELEASE_ENV: ${HC_FRONTEND_RELEASE_ENV:-dev}
-      VITE_PLATFORM_VERSION: 0.1.0
-      VITE_CHART_VERSION: 0.1.0
+      VITE_PLATFORM_VERSION: 0.2.0
+      VITE_CHART_VERSION: 0.2.0
       VITE_GIT_COMMIT: ${HC_GIT_COMMIT:-unknown}
       VITE_RELEASE_MANIFEST_DIGEST: ${HC_RELEASE_MANIFEST_DIGEST:-unreleased}
       VITE_MIGRATION_MANIFEST_DIGEST: ${HC_MIGRATION_MANIFEST_DIGEST:-unreleased}

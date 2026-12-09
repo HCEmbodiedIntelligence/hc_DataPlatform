@@ -32,10 +32,10 @@ def _identity_settings(**updates: object) -> Settings:
     values: dict[str, object] = {
         "environment": "test",
         "runtime_backend": "memory",
-        "release_id": "platform-v0.1.0-test.1",
-        "platform_version": "0.1.0",
+        "release_id": "platform-v0.2.0-test.1",
+        "platform_version": "0.2.0",
         "git_commit": "1" * 40,
-        "chart_version": "0.1.0",
+        "chart_version": "0.2.0",
         "release_manifest_digest": DIGEST_A,
         "migration_manifest_digest": DIGEST_B,
         "component_role": "api",
@@ -50,10 +50,10 @@ def test_release_identity_is_strict_immutable_and_matches_installed_package() ->
     identity = release_identity_from_settings(_identity_settings())
     assert identity.model_dump() == {
         "format_version": "hc-platform-release-identity/v1",
-        "release_id": "platform-v0.1.0-test.1",
-        "semantic_version": "0.1.0",
+        "release_id": "platform-v0.2.0-test.1",
+        "semantic_version": "0.2.0",
         "git_commit": "1" * 40,
-        "chart_version": "0.1.0",
+        "chart_version": "0.2.0",
         "release_manifest_digest": DIGEST_A,
         "migration_manifest_digest": DIGEST_B,
         "component": "api",
@@ -74,7 +74,7 @@ def test_staging_and_production_reject_unreleased_or_zero_identity_fields() -> N
         with pytest.raises(ValidationError, match="HC_RELEASE_MANIFEST_DIGEST"):
             _production_security_settings(
                 environment=environment,
-                release_id="platform-v0.1.0",
+                release_id="platform-v0.2.0",
                 git_commit="1" * 40,
                 release_manifest_digest=f"sha256:{'0' * 64}",
                 migration_manifest_digest=DIGEST_B,
@@ -113,7 +113,7 @@ def test_worker_identity_requires_the_exact_main_or_media_component_role() -> No
 
 def test_temporal_worker_build_id_is_release_bound_and_can_be_explicit() -> None:
     settings = _identity_settings(component_role="worker")
-    assert worker_build_id(settings) == "platform-v0.1.0-test.1"
+    assert worker_build_id(settings) == "platform-v0.2.0-test.1"
     assert worker_runtime_build_id(settings) is None
     explicit = settings.model_copy(update={"temporal_worker_build_id": "build-42"})
     assert worker_build_id(explicit) == "build-42"
@@ -126,7 +126,7 @@ def test_temporal_worker_build_id_is_release_bound_and_can_be_explicit() -> None
 
 def test_managed_environment_activates_release_bound_temporal_worker_versioning() -> None:
     settings = _production_security_settings(
-        release_id="platform-v0.1.0-production.1",
+        release_id="platform-v0.2.0-production.1",
         git_commit="1" * 40,
         release_manifest_digest=DIGEST_A,
         migration_manifest_digest=DIGEST_B,
@@ -135,7 +135,7 @@ def test_managed_environment_activates_release_bound_temporal_worker_versioning(
         secret_bundle_revision=f"sha256:{'d' * 64}",
     )
 
-    assert worker_runtime_build_id(settings) == "platform-v0.1.0-production.1"
+    assert worker_runtime_build_id(settings) == "platform-v0.2.0-production.1"
 
 
 def test_release_renderer_binds_manifest_migrations_and_every_component_image(
@@ -148,7 +148,7 @@ def test_release_renderer_binds_manifest_migrations_and_every_component_image(
             sys.executable,
             str(ROOT / "deploy/scripts/render_release_manifest.py"),
             "--release-id",
-            "platform-v0.1.0-test.1",
+            "platform-v0.2.0-test.1",
             "--git-commit",
             "1" * 40,
             "--frontend",
@@ -170,10 +170,10 @@ def test_release_renderer_binds_manifest_migrations_and_every_component_image(
     manifest_digest = f"sha256:{hashlib.sha256(manifest_path.read_bytes()).hexdigest()}"
     migration_manifest = (ROOT / "backend/migrations/manifest.txt").read_bytes()
     migration_digest = f"sha256:{hashlib.sha256(migration_manifest).hexdigest()}"
-    assert manifest["spec"]["semanticVersion"] == "0.1.0"
+    assert manifest["spec"]["semanticVersion"] == "0.2.0"
     assert manifest["spec"]["database"]["migrationManifestDigest"] == migration_digest
     assert values["global"] == {
-        "releaseId": "platform-v0.1.0-test.1",
+        "releaseId": "platform-v0.2.0-test.1",
         "releaseManifestDigest": manifest_digest,
         "gitCommit": "1" * 40,
         "migrationManifestDigest": migration_digest,

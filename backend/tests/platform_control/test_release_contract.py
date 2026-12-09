@@ -64,7 +64,7 @@ def test_current_release_baseline_fingerprints_are_exact_and_honestly_blocked() 
     chart = yaml.safe_load(
         (ROOT / "deploy/helm/hc-data-platform/Chart.yaml").read_text(encoding="utf-8")
     )
-    assert baseline["semantic_version"] == "0.1.0"
+    assert baseline["semantic_version"] == "0.2.0"
     assert baseline["components"] == {
         "backend_package": _project_version(),
         "backend_runtime": hc_data_platform.__version__,
@@ -82,7 +82,7 @@ def test_current_release_baseline_fingerprints_are_exact_and_honestly_blocked() 
         for line in manifest_path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    assert baseline["database"]["migration_count"] == len(migrations) == 128
+    assert baseline["database"]["migration_count"] == len(migrations) == 215
     assert baseline["database"]["manifest_sha256"] == _sha256(manifest_path)
     assert baseline["api"]["openapi_sha256"] == _sha256(ROOT / "backend/openapi.generated.yaml")
     assert baseline["configuration"]["helm_values_sha256"] == _sha256(

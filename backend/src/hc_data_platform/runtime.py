@@ -1103,21 +1103,25 @@ def build_runtime(
         resolved.object_store_bucket,
         Path(resolved.alignment_staging_root) / "shared",
     )
-    aligned_media_generation = AlignedMediaGenerationService(
-        frame_reader=ArrowAlignedFrameReader(shared_staging_store),
-        encoder=FFmpegMp4Encoder(
-            Path(resolved.aligned_media_staging_root),
+    aligned_media_generation = (
+        AlignedMediaGenerationService(
+            frame_reader=ArrowAlignedFrameReader(shared_staging_store),
+            encoder=FFmpegMp4Encoder(
+                Path(resolved.aligned_media_staging_root),
+                profiles=aligned_media_profiles,
+                ffmpeg_threads=resolved.media_ffmpeg_threads,
+                raw_storage=object_storage,
+            ),
+            repository=aligned_media_repository,
+            store=aligned_media_store,
             profiles=aligned_media_profiles,
-            ffmpeg_threads=resolved.media_ffmpeg_threads,
-            raw_storage=object_storage,
-        ),
-        repository=aligned_media_repository,
-        store=aligned_media_store,
-        profiles=aligned_media_profiles,
-        capacity_gate=PostgresMediaCapacityGate(
-            connection_factory,
-            limit=resolved.media_global_max_concurrent_generations,
-        ),
+            capacity_gate=PostgresMediaCapacityGate(
+                connection_factory,
+                limit=resolved.media_global_max_concurrent_generations,
+            ),
+        )
+        if include_media
+        else None
     )
     aligned_media_audit = PostgresAlignedMediaAuditRecorder(connection_factory)
     catalog_audit = PostgresLanceCatalogAuditRecorder(connection_factory)

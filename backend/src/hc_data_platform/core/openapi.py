@@ -114,7 +114,7 @@ def aggregate_fragments(fragment_dir: Path) -> OpenAPIDocument:
         raise OpenAPIContractError(f"fragment directory does not exist: {fragment_dir}")
     document: OpenAPIDocument = {
         "openapi": "3.1.0",
-        "info": {"title": "HC Data Platform Backend", "version": "0.1.0"},
+        "info": {"title": "HC Data Platform Backend", "version": "0.2.0"},
         "paths": {},
         "components": {},
     }

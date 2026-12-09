@@ -82,9 +82,9 @@ class BackupRepository:
 def _edge() -> AdjacentReleaseEdgeV1:
     return AdjacentReleaseEdgeV1.model_validate(
         {
-            "edge_id": "0.1.0-to-0.1.1",
-            "source_version": "0.1.0",
-            "target_version": "0.1.1",
+            "edge_id": "0.2.0-to-0.2.1",
+            "source_version": "0.2.0",
+            "target_version": "0.2.1",
             "release_type": "patch",
             "status": "READY_FOR_CANARY",
             "target_artifacts_built_and_signed": True,
@@ -144,10 +144,10 @@ def _edge() -> AdjacentReleaseEdgeV1:
 
 def _signed_feed(private_key: Ed25519PrivateKey):
     manifest = PlatformReleaseManifestV1(
-        release_id="platform-v0.1.1",
-        semantic_version="0.1.1",
+        release_id="platform-v0.2.1",
+        semantic_version="0.2.1",
         git_commit="1" * 40,
-        chart_version="0.1.1",
+        chart_version="0.2.1",
         images=TARGET,
         database={
             "migration_count": 109,
@@ -161,8 +161,8 @@ def _signed_feed(private_key: Ed25519PrivateKey):
         temporal={
             "server_version_range": ">=1.25,<2",
             "task_queues": ["hc-data-pipeline", "hc-media-pipeline"],
-            "source_build_id": "platform-v0.1.0",
-            "target_build_id": "platform-v0.1.1",
+            "source_build_id": "platform-v0.2.0",
+            "target_build_id": "platform-v0.2.1",
             "patch_set_sha256": B,
         },
         supply_chain={
@@ -171,7 +171,7 @@ def _signed_feed(private_key: Ed25519PrivateKey):
             "chart_package_sha256": B,
             "dr_evidence_bundle_sha256": B,
         },
-        minimum_source_version="0.1.0",
+        minimum_source_version="0.2.0",
         published_at=NOW,
     )
     candidate = ReleaseFeedCandidateV1(
@@ -204,7 +204,7 @@ def _app(private_key: Ed25519PrivateKey):
         environment="test",
         runtime_backend="memory",
         platform_environment_id="test-environment",
-        release_id="platform-v0.1.0",
+        release_id="platform-v0.2.0",
         git_commit="1" * 40,
         release_manifest_digest=f"sha256:{A}",
         migration_manifest_digest=f"sha256:{A}",
@@ -226,7 +226,7 @@ def _app(private_key: Ed25519PrivateKey):
             instance_id=UUID(int=index),
             node_name=f"node-{index}",
             role=role,
-            release_id="platform-v0.1.0",
+            release_id="platform-v0.2.0",
             release_manifest_digest=f"sha256:{A}",
             component_image_digest=f"sha256:{A}",
             runtime_version="test",
@@ -243,7 +243,7 @@ def test_signed_preflight_requires_distinct_manual_approval_and_redacts_history(
     actor: dict[str, str] = {"id": "release-requester"}
     app.dependency_overrides[require_auth_context] = lambda: _auth(actor["id"])
     body: dict[str, Any] = {
-        "target_release_id": "platform-v0.1.1",
+        "target_release_id": "platform-v0.2.1",
         "minimum_feed_sequence": 4,
         "source_images": SOURCE.model_dump(),
         "signed_feed": _signed_feed(key).model_dump(mode="json"),
@@ -252,12 +252,12 @@ def test_signed_preflight_requires_distinct_manual_approval_and_redacts_history(
         app.state.platform_instance_service.heartbeat(InstanceReadinessSummary(status="ready"))
         preflight = client.post("/api/v1/platform/releases:preflight", json=body)
         self_approval = client.post(
-            "/api/v1/platform/releases/platform-v0.1.1:approve",
+            "/api/v1/platform/releases/platform-v0.2.1:approve",
             json={"expected_state_version": 1, "reason": "approve tested release"},
         )
         actor["id"] = "distinct-release-approver"
         approval = client.post(
-            "/api/v1/platform/releases/platform-v0.1.1:approve",
+            "/api/v1/platform/releases/platform-v0.2.1:approve",
             json={"expected_state_version": 1, "reason": "approve tested release"},
         )
         transitions = []
@@ -269,7 +269,7 @@ def test_signed_preflight_requires_distinct_manual_approval_and_redacts_history(
         ):
             transitions.append(
                 client.post(
-                    "/api/v1/platform/releases/platform-v0.1.1:transition",
+                    "/api/v1/platform/releases/platform-v0.2.1:transition",
                     json={
                         "expected_state_version": expected,
                         "next_state": next_state,
@@ -307,7 +307,7 @@ def test_forged_release_feed_is_rejected_before_history_is_created() -> None:
     app = _app(trusted)
     app.dependency_overrides[require_auth_context] = lambda: _auth("release-requester")
     body = {
-        "target_release_id": "platform-v0.1.1",
+        "target_release_id": "platform-v0.2.1",
         "minimum_feed_sequence": 4,
         "source_images": SOURCE.model_dump(),
         "signed_feed": _signed_feed(attacker).model_dump(mode="json"),

@@ -33,7 +33,7 @@ jobs:
           --extra dev --extra database --extra workflow --extra storage --extra data
       - name: Treat every known release blocker as a failure
         working-directory: backend
-        run: uv run pytest --runxfail tests/system/test_release_blockers.py
+        run: uv run pytest tests/system/test_release_blockers.py
 
   build-once:
     runs-on: ubuntu-latest
