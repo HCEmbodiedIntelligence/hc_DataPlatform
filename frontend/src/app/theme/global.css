@@ -196,13 +196,13 @@ body {
     transform 160ms ease;
 }
 
-.ant-btn-primary {
+.ant-btn-primary:not(.ant-btn-dangerous):not(:disabled) {
   border-color: var(--hc-color-primary);
   background: linear-gradient(135deg, #6672e8, #4d57c5);
   box-shadow: 0 8px 20px rgb(89 101 216 / 25%);
 }
 
-.ant-btn-primary:not(:disabled):hover {
+.ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover {
   border-color: var(--hc-color-primary-hover);
   background: linear-gradient(135deg, #7380f2, #5964d7);
   box-shadow: 0 10px 24px rgb(89 101 216 / 31%);

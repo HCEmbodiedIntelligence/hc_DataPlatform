@@ -17,8 +17,14 @@ from threading import Lock
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
 
-from .inventory import PostgresStorageInventoryCatalog, StorageInventoryProvider
+from .inventory import (
+    InventoryCatalogEntry,
+    PostgresStorageInventoryCatalog,
+    ProviderInventoryObject,
+    StorageInventoryProvider,
+)
 from .location_usage import storage_locations
+from .models import BusinessCapacityCategory, ObjectRole
 from .task_inventory import FileOwner, load_task_inventory
 from .task_usage_models import (
     USAGE_CATEGORIES,
@@ -252,6 +258,37 @@ class TaskStorageUsageReader:
                     selected[obj.object_key] = (entry, obj, owner, task_ids)
                 elif task_ids != previous[3]:
                     selected[obj.object_key] = (prev_entry, prev_obj, prev_owner, task_ids)
+        for ext in getattr(labels, "oss_raw_files", ()):
+            if (
+                object_scope
+                and ext.object_key.startswith(object_scope)
+                and "#zip=" not in ext.object_key
+                and "#source=" not in ext.object_key
+                and ext.object_key[len(object_scope) :] in selected
+            ):
+                continue
+            ext_entry = InventoryCatalogEntry(
+                identity=f"oss-raw:{ext.object_key}",
+                object_key=ext.object_key,
+                business_category=BusinessCapacityCategory.RAW,
+                object_role=ObjectRole.RAW,
+                observed_at=ext.observed_at,
+                prefix=False,
+                required=False,
+                priority=64,
+            )
+            ext_obj = ProviderInventoryObject(ext.object_key, ext.bytes, ext.observed_at)
+            previous = selected.get(ext.object_key)
+            if previous is None:
+                selected[ext.object_key] = (ext_entry, ext_obj, ext.owner, ext.owner.task_ids)
+                continue
+            prev_entry, prev_obj, prev_owner, task_ids = previous
+            if ext.owner.task_ids and ext.owner.task_ids != task_ids:
+                task_ids = tuple(sorted(set(task_ids).union(ext.owner.task_ids)))
+            if ext_entry.priority > prev_entry.priority:
+                selected[ext.object_key] = (ext_entry, ext_obj, ext.owner, task_ids)
+            elif task_ids != previous[3]:
+                selected[ext.object_key] = (prev_entry, prev_obj, prev_owner, task_ids)
         if bucket_objects is None and bucket_fn:
             bucket_objects = bucket_fn()
         grouped, related = defaultdict(list), defaultdict(list)
@@ -265,7 +302,9 @@ class TaskStorageUsageReader:
             if basename in ("", "."):
                 basename = PurePosixPath(key).name
             relative = (
-                key.removeprefix(entry.object_key) if entry.prefix else basename
+                key
+                if key.startswith("oss://")
+                else (key.removeprefix(entry.object_key) if entry.prefix else basename)
             )
             file = TaskStorageFile(
                 file_id=hashlib.sha256(key.encode()).hexdigest(),

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from hc_data_platform.core.context import current_request_context
@@ -24,6 +26,41 @@ class FileOwner:
     robot_name: str = "—"
     status: str = "已保存"
     display_name: str | None = None
+
+
+@dataclass(frozen=True)
+class ExternalRawFile:
+    object_key: str
+    name: str
+    bytes: int
+    observed_at: datetime
+    owner: FileOwner
+
+
+def _aware_datetime(value: Any) -> datetime:
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+def _clean_oss_uri(uri: str) -> str:
+    if "#zip=" in uri:
+        base, frag = uri.split("#zip=", 1)
+        member = unquote(frag.split("&", 1)[0])
+        return f"{base}#zip={member}"
+    return uri.rstrip("/")
+
+
+def _oss_display_name(uri: str, source_path: str | None = None) -> str:
+    if source_path:
+        return PurePosixPath(source_path).name
+    if "#zip=" in uri:
+        member = unquote(uri.split("#zip=", 1)[1].split("&", 1)[0])
+        return PurePosixPath(member).name or uri
+    path = unquote(urlsplit(uri).path)
+    return PurePosixPath(path).name or uri
 
 
 def _stamp(value: Any) -> str:
@@ -45,6 +82,7 @@ class TaskInventoryLabels:
                 self.by_dataset[row["dataset_id"]].add(task_id)
         self.owners: dict[str, FileOwner] = {}
         self.extra_entries: list[InventoryCatalogEntry] = []
+        self.oss_raw_files: list[ExternalRawFile] = []
         self.raw_counts: dict[str, int] = defaultdict(int)
         self.episodes: dict[str, set[str]] = defaultdict(set)
         self.completed: dict[str, set[str]] = defaultdict(set)
@@ -88,6 +126,9 @@ class TaskInventoryLabels:
                 f"raw/{org}/{project}/{task_id}/",
                 FileOwner((task_id,), "RAW", "上传文件", status="原始文件"),
             )
+        oss_mcap_by_source: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for item in self.rows.get("oss_mcap_files", ()):
+            oss_mcap_by_source[item["raw_source_id"]].append(item)
         raw_owners = {}
         for raw in self.rows["raw"]:
             owner = FileOwner(
@@ -102,6 +143,58 @@ class TaskInventoryLabels:
             self.owners[f"raw-manifest:{raw['raw_source_id']}"] = owner
             for task in owner.task_ids:
                 self.raw_counts[task] += 1
+            storage_prefix = str(raw.get("storage_prefix") or "")
+            if storage_prefix.startswith("oss://"):
+                observed_at = _aware_datetime(raw.get("committed_at"))
+                oss_owner = replace(owner, status="OSS 导入")
+                mcap_rows = oss_mcap_by_source.get(raw["raw_source_id"], ())
+                if mcap_rows:
+                    for m in mcap_rows:
+                        obj_key = m.get("object_key")
+                        size_bytes = m.get("size_bytes")
+                        if obj_key and size_bytes is not None:
+                            clean_uri = _clean_oss_uri(str(obj_key))
+                            name = _oss_display_name(clean_uri, m.get("source_path"))
+                            self.oss_raw_files.append(
+                                ExternalRawFile(
+                                    clean_uri,
+                                    name,
+                                    int(size_bytes),
+                                    observed_at,
+                                    replace(oss_owner, display_name=name),
+                                )
+                            )
+                        takeover_key = m.get("takeover_key")
+                        takeover_size = m.get("takeover_size")
+                        if takeover_key and takeover_size is not None:
+                            clean_takeover = _clean_oss_uri(str(takeover_key))
+                            takeover_name = _oss_display_name(clean_takeover)
+                            self.oss_raw_files.append(
+                                ExternalRawFile(
+                                    clean_takeover,
+                                    takeover_name,
+                                    int(takeover_size),
+                                    observed_at,
+                                    replace(oss_owner, display_name=takeover_name),
+                                )
+                            )
+                elif raw.get("total_bytes"):
+                    clean_prefix = _clean_oss_uri(storage_prefix)
+                    object_key = (
+                        f"{clean_prefix}#source={raw['raw_source_id']}"
+                        if clean_prefix.lower().endswith(".zip")
+                        else clean_prefix
+                    )
+                    name = _oss_display_name(clean_prefix)
+                    self.oss_raw_files.append(
+                        ExternalRawFile(
+                            object_key,
+                            name,
+                            int(raw["total_bytes"]),
+                            observed_at,
+                            replace(oss_owner, display_name=name),
+                        )
+                    )
             self._extra(
                 f"derived-recording:{raw['raw_source_id']}",
                 f"derived-recordings/{org}/{project}/{region}/{raw['raw_source_id']}/",
@@ -301,8 +394,17 @@ def load_task_inventory(connection_factory, project_id: str) -> TaskInventoryLab
     queries = {
         "tasks": "SELECT collection_task_id, dataset_id, task_code, name FROM collection_tasks.collection_tasks t "
         "WHERE project_id=%s ORDER BY task_code",
-        "raw": "SELECT raw_source_id, collection_task_id, dataset_id, source_format, committed_at, robot_id FROM ingest.raw_sources t "
+        "raw": "SELECT raw_source_id, collection_task_id, dataset_id, source_format, committed_at, robot_id, "
+        "storage_prefix, file_count, total_bytes FROM ingest.raw_sources t "
         "WHERE project_id=%s AND raw_status='COMMITTED' ORDER BY committed_at,raw_source_id",
+        "oss_mcap_files": "SELECT DISTINCT ON (m.raw_source_id, m.source_path) m.raw_source_id, m.source_path, "
+        "m.source_document->>'object_key' AS object_key, NULLIF(m.source_document->>'size', '')::bigint AS size_bytes, "
+        "m.source_document->'takeover_file'->>'object_key' AS takeover_key, "
+        "NULLIF(m.source_document->'takeover_file'->>'size', '')::bigint AS takeover_size "
+        "FROM ingest.mcap_processing_files m JOIN ingest.raw_sources r "
+        "USING (organization_id, project_id, region_code, raw_source_id) "
+        "WHERE r.project_id=%s AND r.raw_status='COMMITTED' AND starts_with(r.storage_prefix, 'oss://') "
+        "ORDER BY m.raw_source_id, m.source_path, m.created_at DESC, m.processing_id",
         "recordings": "SELECT recording_upload_id, collection_task_id, capture_started_at, robot_id FROM ingest.continuous_recordings t WHERE project_id=%s",
         "uploads": "SELECT upload_id, (upload_document->>'upload_id')::uuid AS preview_upload_id, "
         "upload_document->'scope' AS preview_scope, upload_document->>'manifest_sha256' AS manifest_sha "

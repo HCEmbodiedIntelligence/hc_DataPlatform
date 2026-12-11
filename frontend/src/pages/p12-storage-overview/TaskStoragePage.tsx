@@ -41,7 +41,7 @@ const categories: {
     key: "RAW",
     label: "原始数据",
     color: "#4f6de5",
-    description: "上传的原始录制与清单",
+    description: "上传与 OSS 导入的原始录制及清单",
   },
   {
     key: "EPISODE",
@@ -185,7 +185,7 @@ export function StorageFlow({ data }: { data: Pick<TaskUsage, "categories"> }) {
               按导出选择合并标注
             </text>
           </g>
-          {node("RAW", 16, 45, "原文件保留")}
+          {node("RAW", 16, 45, "含上传与 OSS 导入")}
           {node("PROCESSING", 290, 45, "额外生成")}
           {node("EPISODE", 564, 45, "独立成片")}
           {node("EXPORT", 874, 45, "额外生成")}
@@ -432,7 +432,7 @@ export function TaskFilesPanel({
       <Input
         aria-label="搜索任务文件"
         prefix={<Search size={15} />}
-        placeholder="搜索文件名、录制、机器人或状态"
+        placeholder="搜索文件名、OSS 路径、录制、机器人或状态"
         allowClear
         value={search}
         onChange={(e) => setSearch(e.target.value)}
@@ -462,8 +462,8 @@ export function TaskFilesPanel({
                 <dl className={styles.fileInfo}>
                   <dt>文件名称</dt>
                   <dd>{file.name}</dd>
-                  <dt>相对路径</dt>
-                  <dd>{file.relative_path}</dd>
+                  <dt>{file.relative_path.startsWith("oss://") ? "OSS 位置" : "相对路径"}</dt>
+                  <dd style={{ overflowWrap: "anywhere" }}>{file.relative_path}</dd>
                   <dt>所属数据</dt>
                   <dd>{file.record_name}</dd>
                   <dt>机器人</dt>

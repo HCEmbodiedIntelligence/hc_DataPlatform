@@ -27,7 +27,8 @@
 .paneHeader p,
 .protectionHeading h3,
 .sectionHeading h3,
-.sectionHeading span {
+.sectionHeading > span,
+.sectionHeading > div > span {
   margin: 0;
 }
 
@@ -185,7 +186,8 @@
   font-weight: 680;
 }
 
-.sectionHeading span {
+.sectionHeading > span,
+.sectionHeading > div > span {
   color: var(--hc-color-text-muted);
   font-size: 10px;
 }

@@ -202,9 +202,7 @@ def test_disk_usage_counts_each_device_once(monkeypatch):
     assert disks["系统盘（/）"].reserved_bytes == "5"
 
 
-def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(
-    monkeypatch, tmp_path
-):
+def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(monkeypatch, tmp_path):
     from hc_data_platform.episode_store.models import digest
     from hc_data_platform.storage.task_inventory import TaskInventoryLabels
 
@@ -304,3 +302,156 @@ def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(
     assert report_file.is_file()
     reader_obj.invalidate("project-inventory")
     assert not report_file.exists()
+
+
+def test_task_inventory_and_usage_include_oss_raw_imports_with_locations(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+
+    from hc_data_platform.storage.task_inventory import TaskInventoryLabels
+
+    committed_at = datetime(2026, 11, 18, 8, 30, tzinfo=timezone.utc)
+    rows = {
+        "tasks": [
+            {
+                "collection_task_id": "task-1",
+                "dataset_id": "ds-1",
+                "task_code": "00000030",
+                "name": "料框物品抓取",
+            },
+            {
+                "collection_task_id": "task-2",
+                "dataset_id": "ds-2",
+                "task_code": "00000031",
+                "name": "新姿态抓取",
+            },
+        ],
+        "robots": [{"robot_id": "robot-1", "display_name": "X1L-01"}],
+        "raw": [
+            {
+                "raw_source_id": "raw-oss-mcap",
+                "collection_task_id": "task-1",
+                "dataset_id": "ds-1",
+                "source_format": "MCAP",
+                "committed_at": committed_at,
+                "robot_id": "robot-1",
+                "storage_prefix": "oss://hc-x1-dataset/batch.zip",
+                "file_count": 2,
+                "total_bytes": 1500,
+            },
+            {
+                "raw_source_id": "raw-oss-shared",
+                "collection_task_id": "task-2",
+                "dataset_id": "ds-2",
+                "source_format": "MCAP",
+                "committed_at": committed_at,
+                "robot_id": "robot-1",
+                "storage_prefix": "oss://hc-x1-dataset/batch.zip",
+                "file_count": 1,
+                "total_bytes": 1000,
+            },
+            {
+                "raw_source_id": "raw-oss-lerobot",
+                "collection_task_id": "task-2",
+                "dataset_id": "ds-2",
+                "source_format": "LEROBOT_V3",
+                "committed_at": committed_at,
+                "robot_id": "robot-1",
+                "storage_prefix": "oss://hc-x1-dataset/lerobot/run-01",
+                "file_count": 3,
+                "total_bytes": 2000,
+            },
+            {
+                "raw_source_id": "raw-oss-in-managed",
+                "collection_task_id": "task-1",
+                "dataset_id": "ds-1",
+                "source_format": "LEROBOT_V3",
+                "committed_at": committed_at,
+                "robot_id": "robot-1",
+                "storage_prefix": "oss://managed-bucket/hc/raw/01/task-1/demo.mcap",
+                "file_count": 1,
+                "total_bytes": 999,
+            },
+        ],
+        "oss_mcap_files": [
+            {
+                "raw_source_id": "raw-oss-mcap",
+                "source_path": "mcap/ep_01.mcap",
+                "object_key": "oss://hc-x1-dataset/batch.zip#zip=mcap%2Fep_01.mcap&etag=ABC",
+                "size_bytes": 1000,
+                "takeover_key": "oss://hc-x1-dataset/batch.zip#zip=mcap%2Fep_01.takeovers.json&etag=ABC",
+                "takeover_size": 500,
+            },
+            {
+                "raw_source_id": "raw-oss-shared",
+                "source_path": "mcap/ep_01.mcap",
+                "object_key": "oss://hc-x1-dataset/batch.zip#zip=mcap%2Fep_01.mcap&etag=ABC",
+                "size_bytes": 1000,
+                "takeover_key": None,
+                "takeover_size": None,
+            },
+        ],
+        "recordings": [],
+        "uploads": [],
+        "assets": [],
+        "processing": [],
+        "versions": [],
+        "bindings": [],
+        "previews": [],
+        "collections": [],
+        "annotations": [],
+        "annotation_files": [],
+        "exports": [],
+        "annotation_exports": [],
+    }
+    labels = TaskInventoryLabels(rows)
+    labels.database_bytes = 0
+    assert len(labels.oss_raw_files) == 5
+
+    monkeypatch.setattr(task_usage, "load_task_inventory", lambda *_: labels)
+    managed_entry = InventoryCatalogEntry(
+        "raw-managed",
+        "raw/01/task-1/demo.mcap",
+        BusinessCapacityCategory.RAW,
+        ObjectRole.RAW,
+        committed_at,
+        priority=65,
+    )
+    labels.owners["raw-managed"] = FileOwner(("task-1",), "RAW", "上传文件", "X1L-01", "原始文件")
+    objects = {
+        "raw/01/task-1/demo.mcap": ProviderInventoryObject(
+            "raw/01/task-1/demo.mcap", 999, committed_at
+        ),
+    }
+    target = task_usage.TaskStorageUsageReader(
+        None,
+        SimpleNamespace(entries=lambda **_: (managed_entry,)),
+        SimpleNamespace(head=lambda k: objects.get(k), list_prefix=lambda _p: ()),
+        object_scope="oss://managed-bucket/hc/",
+        disk_path=str(tmp_path),
+    )
+    overview = target.overview("project-inventory")
+    raw_cat = next(c for c in overview.categories if c.category == "RAW")
+    # 999 (managed) + 1000 (shared zip member ep_01.mcap counted once) + 500 (takeover) + 2000 (lerobot) = 4499
+    assert raw_cat.bytes == "4499"
+    assert raw_cat.file_count == 4
+    assert overview.total_bytes == "4499"
+
+    task1_row = next(t for t in overview.tasks if t.group_id == "task:task-1")
+    assert task1_row.total_bytes == "1499"
+    assert task1_row.shared_bytes == "1000"
+
+    task1_files = target.files("project-inventory", group_id="task:task-1")
+    assert {f.relative_path for f in task1_files.items} == {
+        "demo.mcap",
+        "oss://hc-x1-dataset/batch.zip#zip=mcap/ep_01.takeovers.json",
+        "oss://hc-x1-dataset/batch.zip#zip=mcap/ep_01.mcap",
+    }
+    takeover_file = next(f for f in task1_files.items if f.name == "ep_01.takeovers.json")
+    assert takeover_file.status == "OSS 导入"
+
+    shared_files = target.files("project-inventory", group_id="shared")
+    assert [f.relative_path for f in shared_files.items] == [
+        "oss://hc-x1-dataset/batch.zip#zip=mcap/ep_01.mcap"
+    ]
+    assert shared_files.items[0].status == "OSS 导入"
+    assert shared_files.items[0].related_task_names == ("料框物品抓取", "新姿态抓取")

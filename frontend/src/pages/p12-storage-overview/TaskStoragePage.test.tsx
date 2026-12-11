@@ -281,3 +281,43 @@ describe("persistent exports management", () => {
     expect(screen.getByRole("button", { name: /删除释放空间/ })).toBeDisabled();
   });
 });
+
+it("shows OSS import label in flow and OSS 位置 when expanding an OSS raw file", async () => {
+  const { TaskFilesPanel } = await import("./TaskStoragePage");
+  render(<StorageFlow data={data} />);
+  expect(screen.getByText(/含上传与 OSS 导入/)).toBeVisible();
+
+  const ossFile = {
+    file_id: "oss-file-1",
+    category: "RAW" as const,
+    name: "ep_01.mcap",
+    relative_path: "oss://hc-x1-dataset/batch.zip#zip=mcap/ep_01.mcap",
+    record_name: "MCAP 原始录制",
+    robot_name: "X1L-01",
+    status: "OSS 导入",
+    bytes: "1024",
+    updated_at: "2026-11-18T08:30:00Z",
+    related_task_names: ["抓取水瓶"],
+    shared: false,
+  };
+  const taskUsageApi = await import("../../features/storage-overview/task-usage-api");
+  vi.spyOn(taskUsageApi, "useTaskFiles").mockReturnValue({
+    isPending: false,
+    isError: false,
+    data: {
+      items: [ossFile],
+      total_count: 1,
+      total_bytes: "1024",
+    },
+  } as never);
+  render(
+    <TaskFilesPanel
+      scope={{ organizationId: "o", projectId: "project-a", regionCode: "global" }}
+      task={data.tasks[0]!}
+      observedAt="2026-11-18T08:30:00Z"
+    />,
+  );
+  await userEvent.click(screen.getByText("ep_01.mcap"));
+  expect(await screen.findByText("OSS 位置")).toBeVisible();
+  expect(screen.getByText("oss://hc-x1-dataset/batch.zip#zip=mcap/ep_01.mcap")).toBeVisible();
+});
