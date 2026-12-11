@@ -7,7 +7,7 @@ from typing import Annotated, BinaryIO, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from hc_data_platform.capture_schemes.reprocess import ReprocessMcap
@@ -441,6 +441,49 @@ def mcap_plan_versions(
             (organization_id, project_id, region_code, raw.collection_task_id),
         ).fetchall()
     return {"items": [r[0] for r in rows]}
+
+
+class DiscardMcapProcessing(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    processing_id: str | None = None
+
+
+@router.post("/{import_id}:discard-mcap", operation_id="discardFailedMcapProcessing")
+def discard_mcap(
+    project_id: str,
+    region_code: str,
+    import_id: str,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    service: Service,
+    command: DiscardMcapProcessing | None = None,
+):
+    from hc_data_platform.dashboard.router import get_dashboard_service
+
+    from .mcap_processing import discard_file
+
+    authorize_scope(auth, project_id, "upload.manage", region_code, organization_id)
+    browser = OriginalSourceBrowser(service.storage, service.raw_sources)
+    raw = browser.source(organization_id, project_id, region_code, import_id)
+    if raw.source_format.value != "MCAP":
+        raise problem(
+            status=422,
+            code="MCAP_SOURCE_REQUIRED",
+            title="需要 MCAP 原始数据",
+            detail="请选择 MCAP 格式的原始数据。",
+        )
+    result = discard_file(
+        (organization_id, project_id, region_code),
+        import_id,
+        processing_id=command.processing_id if command else None,
+        actor=auth.subject_id,
+        storage=service.storage,
+        manifest=lambda: browser.manifest(raw),
+    )
+    repo = getattr(get_dashboard_service(), "_repository", None)
+    if hasattr(repo, "clear_task_status_cache"):
+        repo.clear_task_status_cache()
+    return result
 
 
 @router.get("/{import_id}/mcap-processing")

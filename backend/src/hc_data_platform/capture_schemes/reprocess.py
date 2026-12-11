@@ -88,6 +88,8 @@ def request(db, scope, raw, manifest, command, actor):
     ).fetchall()
     if any(row[0] in {"PENDING", "RUNNING"} for row in statuses):
         reject("CAPTURE_REPROCESS_BUSY", "该 Raw 正在处理，请等待本次执行结束")
+    if statuses and all(row[0] == "DISCARDED" for row in statuses):
+        reject("CAPTURE_REPROCESS_CONFLICT", "该处理记录已删除，无法重新处理")
     paths = failed_mcap.selected_paths(db, scope, task, raw_id, command, manifest)
     original = resolve_raw_snapshot(db, scope, raw_id)
     if _retryable_intake(original):

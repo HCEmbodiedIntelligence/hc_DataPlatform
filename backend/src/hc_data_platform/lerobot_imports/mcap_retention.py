@@ -13,7 +13,7 @@ def purge_failed(handler, scope, ident, *, checkpoint=lambda: None):
             WHERE organization_id=%s AND project_id=%s AND region_code=%s AND processing_id=%s""",
             (*scope, ident),
         ).fetchone()
-        if row is None or row[0] != "FAILED" or row[1] is not None:
+        if row is None or row[0] not in ("FAILED", "DISCARDED") or row[1] is not None:
             return 0
         if db.execute(
             "SELECT 1 FROM ingest.recording_upload_assets WHERE starts_with(object_key,%s) LIMIT 1",

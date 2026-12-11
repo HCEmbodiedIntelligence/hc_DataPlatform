@@ -410,7 +410,7 @@ def capture_from_row(row):
         error = source[3]
     stage = (
         "DISCARDED"
-        if all_discarded or (len(source) > 4 and source[4])
+        if all_discarded or (len(source) > 4 and source[4]) or job_status == "DISCARDED"
         else "CANCELLED"
         if state == "CANCELLED"
         else "FAILED"

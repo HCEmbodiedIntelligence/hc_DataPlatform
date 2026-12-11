@@ -10,6 +10,7 @@ import type {
 } from "../../../features/dashboard/types";
 import { useCapabilities } from "../../../shared/auth/use-capabilities";
 import { DiscardRecordingsModal, type DiscardTarget } from "./DiscardRecordingsModal";
+import { DiscardFailedMcapModal, type DiscardMcapTarget } from "./DiscardFailedMcapModal";
 import { DashboardMcapRetry } from "./DashboardMcapRetry";
 import { EntityDrawer } from "../../../shared/ui";
 import { VideoPreviewModal } from "../../../features/viewer/VideoPreviewModal";
@@ -28,6 +29,15 @@ function issuePackageLabel(issue: DashboardDataIssue): string {
 
 function rowKey(issue: DashboardDataIssue) {
   return JSON.stringify([issue.task_id, issue.rollout_id, issue.recording_id]);
+}
+
+function isDiscardableFailedMcap(issue: DashboardDataIssue): boolean {
+  return (
+    !issue.recording_id &&
+    Boolean(issue.source_import_id) &&
+    (issue.category === "TECHNICAL" ||
+      issue.reason_code === "RAW_PREPARATION_FAILED")
+  );
 }
 
 function issueSummary(issue: DashboardDataIssue): string {
@@ -60,13 +70,26 @@ export default function TaskIssueDrawer({
   const canManage = useCapabilities().has("upload.manage");
   const [checked, setChecked] = useState<string[]>([]);
   const [discardTargets, setDiscardTargets] = useState<DiscardTarget[] | null>(null);
+  const [discardMcapTargets, setDiscardMcapTargets] = useState<DiscardMcapTarget[] | null>(null);
   const candidates = issues.filter(issue => issue.category === "QUALITY" && issue.recording_id);
+  const mcapDiscardCandidates = issues.filter(isDiscardableFailedMcap);
   const enableDiscard = !!scope && canManage && candidates.length > 0;
+  const enableMcapDiscard = !!scope && canManage && mcapDiscardCandidates.length > 0;
+  const selectableCandidates = [...candidates, ...mcapDiscardCandidates];
   const checkedKeys = new Set(checked);
   const chosen = candidates.filter(issue => checkedKeys.has(rowKey(issue)));
+  const chosenMcap = mcapDiscardCandidates.filter(issue => checkedKeys.has(rowKey(issue)));
   const targets = [...new Map(chosen.map(issue => [issue.recording_id!, {
     id: issue.recording_id!, label: issuePackageLabel(issue),
   }])).values()];
+  const mcapTargets = [...new Map(chosenMcap.map(issue => [
+    `${issue.source_import_id!}:${issue.data_package_id}`,
+    {
+      importId: issue.source_import_id!,
+      processingId: issue.data_package_id,
+      label: issuePackageLabel(issue),
+    },
+  ])).values()];
   const [previewOpen, setPreviewOpen] = useState(false);
   const selected = issues.find(
     (item) =>
@@ -88,6 +111,7 @@ export default function TaskIssueDrawer({
           importId={selected.source_import_id}
           displayedReasonCode={selected.reason_code}
           displayedPackageId={selected.data_package_id}
+          onDiscarded={() => setSelectedIssue(null)}
         />
       </Suspense>
     ) : null;
@@ -277,15 +301,24 @@ export default function TaskIssueDrawer({
             {enableDiscard && <Button danger disabled={!targets.length} onClick={() => setDiscardTargets(targets)}>
               批量丢弃当前录制{targets.length > 0 && `（${targets.length}）`}
             </Button>}
+            {enableMcapDiscard && <Button danger disabled={!mcapTargets.length} onClick={() => setDiscardMcapTargets(mcapTargets)}>
+              批量删除失败数据{mcapTargets.length > 0 && `（${mcapTargets.length}）`}
+            </Button>}
           </Space>
           <Table
             rowKey={rowKey}
-            rowSelection={enableDiscard ? {
-              selectedRowKeys: chosen.map(rowKey),
+            rowSelection={(enableDiscard || enableMcapDiscard) ? {
+              selectedRowKeys: [...chosen, ...chosenMcap].map(rowKey),
               onChange: keys => setChecked(keys.map(String)),
-              getCheckboxProps: issue => ({ disabled: issue.category !== "QUALITY" || !issue.recording_id }),
+              getCheckboxProps: issue => ({
+                disabled: !((issue.category === "QUALITY" && !!issue.recording_id) || isDiscardableFailedMcap(issue)),
+              }),
               selections: [
-                { key: "all", text: "全选所有页的录制", onSelect: () => setChecked(candidates.map(rowKey)) },
+                {
+                  key: "all",
+                  text: enableDiscard && !enableMcapDiscard ? "全选所有页的录制" : "全选所有可处理项",
+                  onSelect: () => setChecked(selectableCandidates.map(rowKey)),
+                },
                 { key: "clear", text: "清空选择", onSelect: () => setChecked([]) },
               ],
             } : undefined}
@@ -324,13 +357,33 @@ export default function TaskIssueDrawer({
                 title: "操作",
                 key: "actions",
                 render: (_, item) => (
-                  <Button
-                    type="link"
-                    aria-label={`查看 ${issuePackageLabel(item)} 详情`}
-                    onClick={() => setSelectedIssue(item)}
-                  >
-                    查看详情
-                  </Button>
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      aria-label={`查看 ${issuePackageLabel(item)} 详情`}
+                      onClick={() => setSelectedIssue(item)}
+                    >
+                      查看详情
+                    </Button>
+                    {scope && canManage && isDiscardableFailedMcap(item) && (
+                      <Button
+                        type="link"
+                        danger
+                        aria-label={`删除 ${issuePackageLabel(item)}`}
+                        onClick={() =>
+                          setDiscardMcapTargets([
+                            {
+                              importId: item.source_import_id!,
+                              processingId: item.data_package_id,
+                              label: issuePackageLabel(item),
+                            },
+                          ])
+                        }
+                      >
+                        删除
+                      </Button>
+                    )}
+                  </Space>
                 ),
               },
             ]}
@@ -342,6 +395,16 @@ export default function TaskIssueDrawer({
         onDiscarded={ids => {
           const succeeded = new Set(ids);
           const finished = new Set(chosen.filter(issue => succeeded.has(issue.recording_id!)).map(rowKey));
+          setChecked(previous => previous.filter(key => !finished.has(key)));
+        }}
+      />}
+      {discardMcapTargets && scope && canManage && <DiscardFailedMcapModal
+        scope={scope} targets={discardMcapTargets} onClose={() => setDiscardMcapTargets(null)}
+        onDiscarded={processingIds => {
+          const succeeded = new Set(processingIds);
+          const finished = new Set(
+            chosenMcap.filter(issue => succeeded.has(issue.data_package_id)).map(rowKey),
+          );
           setChecked(previous => previous.filter(key => !finished.has(key)));
         }}
       />}

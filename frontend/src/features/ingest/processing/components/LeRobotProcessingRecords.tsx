@@ -38,6 +38,7 @@ const labels: Record<string, string> = {
   PARTIALLY_FAILED: "部分处理未完成",
   FAILED: "处理失败",
   CANCELLED: "处理已取消",
+  DISCARDED: "已删除",
 };
 
 const errorLabels: Record<string, string> = {
@@ -93,6 +94,7 @@ export function LeRobotProcessingRecords({
         "PARTIALLY_FAILED",
         "FAILED",
         "CANCELLED",
+        "DISCARDED",
       ]);
       return items.some((item) => !terminal.has(item.status)) ? 10_000 : false;
     },

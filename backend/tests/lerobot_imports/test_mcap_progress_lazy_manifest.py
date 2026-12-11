@@ -79,10 +79,11 @@ def test_progress_evaluates_callable_manifest_lazily(monkeypatch: pytest.MonkeyP
                     {},
                     [],
                     "task-1",
+                    None,
                 )
             ],
             receipt_row=None,
-            source_row=("robot-1", "task-1", None),
+            source_row=("robot-1", "task-1", None, "READY", "SUCCEEDED"),
         ),
     )
     out_with_files = mcap_processing.progress(("org-a", "proj-a", "cn-hz"), "raw-1", load_manifest)
@@ -106,7 +107,7 @@ def test_progress_evaluates_callable_manifest_lazily(monkeypatch: pytest.MonkeyP
         _fake_db_context(
             processing_rows=[],
             receipt_row=({"processing_config_snapshot": {"error": "CONFIG_MISSING"}},),
-            source_row=("robot-1", "task-1", None),
+            source_row=("robot-1", "task-1", None, "FAILED", "FAILED"),
         ),
     )
     out_synthesized = mcap_processing.progress(("org-a", "proj-a", "cn-hz"), "raw-1", load_manifest)

@@ -277,6 +277,7 @@ EXPECTED_MANIFEST = (
     "platform/013_hot_table_schema_optimization.sql",
     "platform/014_p08_p09_p23_hot_table_optimization.sql",
     "platform/015_remaining_table_and_query_optimization.sql",
+    "ingest/043_mcap_processing_discard.sql",
 )
 
 

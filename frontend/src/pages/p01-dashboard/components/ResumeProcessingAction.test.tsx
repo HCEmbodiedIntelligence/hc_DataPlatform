@@ -254,3 +254,75 @@ it.each([false, true])("offers a newer task plan for an already prepared MCAP (n
     body: { request_id: expect.any(String), plan_revision: 3 },
   })));
 });
+
+it("allows deleting a failed MCAP preparation without a recording and hides delete for ready or non-manage users", async () => {
+  let discarded = false;
+  vi.mocked(request).mockImplementation(async (input) => {
+    if (input.path.endsWith(":discard-mcap") && input.method === "POST") {
+      discarded = true;
+      return { files: [], history: [], same_recording: null };
+    }
+    if (input.path.endsWith("/mcap-processing")) {
+      return {
+        files: [
+          {
+            processing_id: "mcap-fail",
+            path: "teleop_20261203_160848/raw.mcap",
+            status: discarded ? "DISCARDED" : "FAILED",
+            recording_id: null,
+            robot_id: "robot-a",
+            collection_task_id: "task-a",
+            configuration: {},
+            config_reference: null,
+            channel_inventory: null,
+            error: discarded ? null : "MCAP_TIME_DISCONTINUITY: unordered",
+          },
+          {
+            processing_id: "mcap-ready",
+            path: "ready.mcap",
+            status: "READY",
+            recording_id: "rec-1",
+            robot_id: "robot-a",
+            collection_task_id: "task-a",
+            configuration: {},
+            config_reference: null,
+            channel_inventory: null,
+            error: null,
+          },
+        ],
+        history: [],
+        same_recording: null,
+      };
+    }
+    return {
+      ...progress,
+      source_format: "MCAP",
+      status: discarded ? "DISCARDED" : "FAILED",
+    };
+  });
+  setup();
+  const deleteButtons = await screen.findAllByRole("button", { name: /删\s*除/ });
+  expect(deleteButtons).toHaveLength(1);
+  fireEvent.click(deleteButtons[0]!);
+  expect(await screen.findByText("删除这条处理失败的数据？")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "POST",
+        path: "/projects/project/regions/region/lerobot-imports/import-a:discard-mcap",
+        body: { processing_id: "mcap-fail" },
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: /删\s*除/ })).not.toBeInTheDocument(),
+  );
+
+  cleanup();
+  permissions.canManage = false;
+  discarded = false;
+  setup();
+  await screen.findByText("当前账户没有数据处理权限。");
+  expect(screen.queryByRole("button", { name: /删\s*除/ })).not.toBeInTheDocument();
+});

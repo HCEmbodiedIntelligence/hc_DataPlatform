@@ -218,7 +218,7 @@ class ProcessingCacheLifecycle:
             rows = db.execute(
                 """SELECT processing_id FROM ingest.mcap_processing_files
                 WHERE organization_id=%s AND project_id=%s AND region_code=%s
-                AND status='FAILED' AND recording_id IS NULL
+                AND status IN ('FAILED', 'DISCARDED') AND recording_id IS NULL
                 AND updated_at <= %s
                 ORDER BY updated_at, processing_id""",
                 (*scope, cutoff),
@@ -264,7 +264,7 @@ class ProcessingCacheLifecycle:
                                 """SELECT updated_at, source_document
                                 FROM ingest.mcap_processing_files
                                 WHERE organization_id=%s AND project_id=%s AND region_code=%s
-                                AND processing_id=%s AND status='FAILED'
+                                AND processing_id=%s AND status IN ('FAILED', 'DISCARDED')
                                 AND recording_id IS NULL""",
                                 (*scope, ident),
                             ).fetchone()

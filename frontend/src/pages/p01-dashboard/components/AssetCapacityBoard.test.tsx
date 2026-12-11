@@ -582,3 +582,73 @@ describe("AssetCapacityBoard", () => {
     expect(await screen.findByText("数据包 ID")).toBeVisible();
     expect(screen.getByText("mcap-package-daf30044b5aef8409d60defcb60782cc946e3402")).toBeVisible();
   });
+
+  it("supports row and batch deletion of failed MCAP issues in TaskIssueDrawer", async () => {
+    vi.spyOn(auth, "useCapabilities").mockReturnValue({ has: () => true, loading: false, failed: false });
+    const post = vi.fn();
+    vi.spyOn(http, "request").mockImplementation(async (options) => {
+      post(options);
+      return { files: [], history: [], same_recording: null };
+    });
+    const scope = { organizationId: "org", projectId: "p", regionCode: "global", timezone: "Asia/Shanghai" };
+    const issues = [
+      {
+        task_id: "task-1",
+        rollout_id: "proc-1",
+        data_package_id: "proc-1",
+        source_import_id: "raw-1",
+        source_file_name: "teleop_20261203_160848/raw.mcap",
+        recording_id: null,
+        category: "TECHNICAL" as const,
+        stage: "AUTOMATIC_VALIDATION" as const,
+        label: "消息时间戳异常",
+        description: "unordered capture times",
+        reason_code: "MCAP_TIME_DISCONTINUITY",
+        findings: [],
+        lance_ready: false,
+      },
+      {
+        task_id: "task-1",
+        rollout_id: "proc-2",
+        data_package_id: "proc-2",
+        source_import_id: "raw-2",
+        source_file_name: "teleop_20261203_161000/raw.mcap",
+        recording_id: null,
+        category: "TECHNICAL" as const,
+        stage: "AUTOMATIC_VALIDATION" as const,
+        label: "消息时间戳异常",
+        description: "unordered capture times",
+        reason_code: "MCAP_TIME_DISCONTINUITY",
+        findings: [],
+        lance_ready: false,
+      },
+    ];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <TaskIssueDrawer scope={scope} issues={issues} tasks={[]} title="自动校验 · 处理失败" onClose={vi.fn()} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("button", { name: "批量删除失败数据" })).toBeDisabled();
+    const rowCheckbox = (fileName: string) =>
+      within(screen.getByText(fileName).closest("tr")!).getByRole("checkbox");
+    fireEvent.click(rowCheckbox("teleop_20261203_160848/raw.mcap"));
+    fireEvent.click(rowCheckbox("teleop_20261203_161000/raw.mcap"));
+    expect(screen.getByRole("button", { name: "批量删除失败数据（2）" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "删除 teleop_20261203_160848/raw.mcap" }));
+    const confirmOne = await screen.findByRole("button", { name: "确认删除（1）" });
+    expect(screen.getByText("删除这条处理失败的数据？")).toBeInTheDocument();
+    fireEvent.click(confirmOne);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: "POST",
+          path: "/projects/p/regions/global/lerobot-imports/raw-1:discard-mcap",
+          body: { processing_id: "proc-1" },
+        }),
+      ),
+    );
+    expect(await screen.findByText("已删除 1 条失败记录，失败 0 条")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /完\s*成/ }));
+  });

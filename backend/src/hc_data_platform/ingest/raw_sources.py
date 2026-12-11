@@ -45,6 +45,7 @@ class RawSourceProcessingStatus(str, Enum):
     READY = "READY"
     PARTIALLY_FAILED = "PARTIALLY_FAILED"
     FAILED = "FAILED"
+    DISCARDED = "DISCARDED"
 
 
 class RawSourceEpisodeStatus(str, Enum):
@@ -69,6 +70,7 @@ class RawIngestJobStatus(str, Enum):
     PARTIALLY_FAILED = "PARTIALLY_FAILED"
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
+    DISCARDED = "DISCARDED"
 
 
 class RawSource(BaseModel):

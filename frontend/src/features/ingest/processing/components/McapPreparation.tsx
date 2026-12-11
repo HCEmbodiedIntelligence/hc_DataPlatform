@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Collapse, Modal, Select, Space, Tag } from "antd";
 import { ChevronDown, FileText } from "lucide-react";
 import styles from "./LeRobotProcessingRecords.module.css";
@@ -8,6 +8,7 @@ import type { IngestScope } from "../../../../entities/data-source";
 import { request } from "../../../../shared/api/http-client";
 import { isDomainError } from "../../../../shared/api/domain-error";
 import { useCapabilities } from "../../../../shared/auth/use-capabilities";
+import { captureError } from "../../../capture-schemes/presentation";
 import { RobotProcessingLink } from "../../../capture-schemes/RobotProcessingLink";
 import { nativeRoot } from "../lerobot-processing";
 import { McapFailureChannels } from "./McapFailureChannels";
@@ -60,16 +61,20 @@ function McapFile({
   importId,
   file,
   onRetry,
+  onDiscard,
   linked = false,
 }: {
   scope: IngestScope;
   importId: string;
   file: File;
   onRetry: () => void;
+  onDiscard?: () => void;
   linked?: boolean;
 }) {
+  const client = useQueryClient();
   const canManage = useCapabilities().has("upload.manage");
   const [opened, setOpened] = useState(false),
+    [discardOpen, setDiscardOpen] = useState(false),
     [picked, setPicked] = useState<string>(),
     [showChannels, setShowChannels] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -132,6 +137,33 @@ function McapFile({
       onRetry();
     },
   });
+  const discard = useMutation({
+    mutationFn: () =>
+      request({
+        method: "POST",
+        path: `${root}:discard-mcap`,
+        scope,
+        body: { processing_id: file.processing_id },
+      }),
+    onSuccess: () => {
+      setDiscardOpen(false);
+      onRetry();
+      onDiscard?.();
+      for (const key of [
+        "dashboard",
+        "mcap-preparation",
+        "native-processing-detail",
+        "native-processing",
+        "capture-progress",
+        "failed-mcap",
+        "continuous-recordings",
+        "collection-task-progress",
+        "quality-problems",
+      ]) {
+        void client.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
   const problem = isDomainError(retry.error) ? retry.error.problemCode : undefined;
   const mappingHelp = problem === "CAPTURE_MAPPING_MISMATCH" || problem === "CAPTURE_ASSOCIATION_REQUIRED"
       ? "请先为这台机器人关联所选版本的采集方案"
@@ -160,6 +192,7 @@ function McapFile({
               RUNNING: "准备中",
               READY: "已就绪",
               FAILED: "处理失败",
+              DISCARDED: "已删除",
             } as Record<string, string>
           )[file.status] ?? file.status}
         </Tag>
@@ -178,6 +211,18 @@ function McapFile({
               setOpened(true);
             }}>
               {prepared ? "按新方案重处理" : "重试处理"}
+            </Button>
+          )}
+          {!linked && canManage && file.status === "FAILED" && !file.recording_id && (
+            <Button
+              size="small"
+              danger
+              onClick={() => {
+                discard.reset();
+                setDiscardOpen(true);
+              }}
+            >
+              删除
             </Button>
           )}
           <Button
@@ -339,6 +384,30 @@ function McapFile({
           <Alert type="error" title={(retry.error || versions.error)?.message} />
         ) : null}
       </Modal>
+      <Modal
+        title="删除这条处理失败的数据？"
+        open={discardOpen}
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        confirmLoading={discard.isPending}
+        closable={!discard.isPending}
+        cancelButtonProps={{ disabled: discard.isPending }}
+        onCancel={() => {
+          if (!discard.isPending) setDiscardOpen(false);
+        }}
+        onOk={() => {
+          if (!discard.isPending) discard.mutate();
+        }}
+      >
+        <p style={{ overflowWrap: "anywhere" }}>{file.path}</p>
+        <p>
+          确认后，这条处理失败的记录将退出待处理与异常列表，失败产生的中间缓存将被清理（原始上传回执保留）。
+        </p>
+        {discard.isError && (
+          <Alert type="error" title="删除失败" description={captureError(discard.error)} />
+        )}
+      </Modal>
     </div>
   );
 }
@@ -375,10 +444,12 @@ export function McapPreparationProgress({
   scope,
   importId,
   processingId,
+  onDiscard,
 }: {
   scope: IngestScope;
   importId: string;
   processingId?: string;
+  onDiscard?: () => void;
 }) {
   const query = useQuery(mcapPreparationQuery(scope, importId));
   const [showAll, setShowAll] = useState(false);
@@ -395,6 +466,7 @@ export function McapPreparationProgress({
           file={file}
           linked={!!query.data?.same_recording}
           onRetry={() => void query.refetch()}
+          onDiscard={onDiscard}
         />
       ))}
       {allFiles.length > 5 && (
