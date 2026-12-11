@@ -19,6 +19,7 @@ from typing import Any
 
 from PIL import Image, ImageStat
 
+from hc_data_platform.quality.image_metrics import analyze_pil_image
 from hc_data_platform.quality.models import ImageObservation
 
 MAX_IMAGE_BYTES = 64 * 1024**2
@@ -46,6 +47,7 @@ def image_frame(topic: str, timestamp_ns: int, content: bytes) -> CameraFrame:
         if image.width * image.height > MAX_IMAGE_PIXELS:
             raise ValueError("camera image exceeds the pixel limit")
         image.load()
+        visual = analyze_pil_image(image, compute_fingerprint=False)
         luma = image.convert("L")
         mean = float(ImageStat.Stat(luma).mean[0])
         pixels = list(luma.resize((9, 8), Image.Resampling.BILINEAR).tobytes())
@@ -60,6 +62,11 @@ def image_frame(topic: str, timestamp_ns: int, content: bytes) -> CameraFrame:
             timestamp_ns=timestamp_ns,
             luma_mean=mean,
             fingerprint=hashlib.sha256(content).hexdigest(),
+            roi_luma_mean=visual.roi_luma_mean,
+            overexposed_pixel_ratio=visual.overexposed_pixel_ratio,
+            underexposed_pixel_ratio=visual.underexposed_pixel_ratio,
+            blur_score=visual.blur_score,
+            solid_color_ratio=visual.solid_color_ratio,
         ),
         content,
         f"{bits:016x}",

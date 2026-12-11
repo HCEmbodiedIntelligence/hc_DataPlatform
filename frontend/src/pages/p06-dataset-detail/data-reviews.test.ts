@@ -74,6 +74,7 @@ it("checks the recorded decision against the submitted command", async () => {
         expected_sequence: 0,
         decision: "APPROVED",
         comment: f.review.comment,
+        reason_codes: [],
         locations: [],
       },
       "key",

@@ -14,6 +14,7 @@ from pydantic import Field, field_serializer
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
 from hc_data_platform.quality.engine import QualityEngine
+from hc_data_platform.quality.image_metrics import analyze_gray_array
 from hc_data_platform.quality.models import (
     ActionObservation,
     ActionQualityProfileV1,
@@ -224,6 +225,7 @@ def _observations(root, info, checkpoint):
                 raise ValueError("video frame exceeds bounded Tag QC decode size")
             frames = iter(container.decode(stream))
             failed = False
+            prev_gray = None
             for row in parquet_rows(root / DATA_PATH):
                 checkpoint()
                 values = None
@@ -234,14 +236,21 @@ def _observations(root, info, checkpoint):
                         failed = True
                 if not row[f"hc.valid.{target}"]:
                     continue
-                decoded = (
-                    {}
-                    if values is None or depth
-                    else {
+                if values is None or depth:
+                    decoded = {}
+                else:
+                    visual = analyze_gray_array(values, prev_gray=prev_gray, compute_fingerprint=False)
+                    prev_gray = visual.gray_small
+                    decoded = {
                         "luma_mean": float(values.mean()),
                         "fingerprint": hashlib.sha256(values.tobytes()).hexdigest(),
+                        "roi_luma_mean": visual.roi_luma_mean,
+                        "overexposed_pixel_ratio": visual.overexposed_pixel_ratio,
+                        "underexposed_pixel_ratio": visual.underexposed_pixel_ratio,
+                        "blur_score": visual.blur_score,
+                        "solid_color_ratio": visual.solid_color_ratio,
+                        "motion_score": visual.motion_score,
                     }
-                )
                 # A depth code is never treated as RGB luminance or an RGB
                 # duplicate-frame fingerprint; HC masks remain separate facts.
                 yield QualityStreamObservationV1(

@@ -42,7 +42,7 @@ function Thresholds({ values }: { values: Values }) {
       {Object.entries(values).map(([key, raw]) => {
         const value =
           typeof raw === "number"
-            ? key.includes("ratio") ? `${Number((raw * 100).toFixed(6))}%` : raw / parameterScale(key)
+            ? (key.includes("ratio") || key.includes("drop_rate") || key.includes("area_threshold")) ? `${Number((raw * 100).toFixed(6))}%` : raw / parameterScale(key)
             : raw === null
               ? "不限制"
               : raw

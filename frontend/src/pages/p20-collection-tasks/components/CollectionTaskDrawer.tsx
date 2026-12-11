@@ -4,7 +4,10 @@ import {
   Form,
   Input,
   InputNumber,
+  Checkbox,
+  Collapse,
   Modal,
+  Select,
   Skeleton,
   Space,
   TreeSelect,
@@ -54,6 +57,18 @@ interface TaskFormValues {
   packageCount?: number | null;
   durationHours?: number | null;
   qualityThresholdPercent?: number | null;
+  enableGovernance?: boolean;
+  acceptanceStage?: "PILOT_FULL" | "PRODUCTION_SAMPLING";
+  samplingRatioPercent?: number | null;
+  minSampleCount?: number | null;
+  rollbackThresholdPercent?: number | null;
+  pilotSlaDays?: number | null;
+  productionSlaDays?: number | null;
+  maxVenuesPerSupplierType?: number | null;
+  variationBatchSize?: number | null;
+  minBackgroundObjects?: number | null;
+  disallowPseudoVariation?: boolean;
+  disallowConnectedPhone?: boolean;
 }
 
 export interface CollectionTaskDrawerProps {
@@ -158,14 +173,64 @@ function initialValues(task: CollectionTask | undefined): TaskFormValues {
       task?.quality_threshold == null
         ? undefined
         : task.quality_threshold * 100,
+    enableGovernance: Boolean(task?.governance),
+    acceptanceStage: task?.governance?.acceptance?.stage ?? "PILOT_FULL",
+    samplingRatioPercent:
+      task?.governance?.acceptance?.sampling_ratio != null
+        ? task.governance.acceptance.sampling_ratio * 100
+        : 15,
+    minSampleCount: task?.governance?.acceptance?.min_sample_count ?? 20,
+    rollbackThresholdPercent:
+      task?.governance?.acceptance?.rollback_pass_rate_threshold != null
+        ? task.governance.acceptance.rollback_pass_rate_threshold * 100
+        : 85,
+    pilotSlaDays: task?.governance?.acceptance?.pilot_feedback_sla_days ?? 1,
+    productionSlaDays: task?.governance?.acceptance?.production_feedback_sla_days ?? 3,
+    maxVenuesPerSupplierType: task?.governance?.diversity?.max_venues_per_supplier_type ?? 8,
+    variationBatchSize: task?.governance?.diversity?.variation_batch_size ?? 20,
+    minBackgroundObjects: task?.governance?.diversity?.min_background_objects ?? 5,
+    disallowPseudoVariation:
+      task?.governance?.diversity?.disallow_tablecloth_pseudo_variation ?? true,
+    disallowConnectedPhone:
+      task?.governance?.diversity?.disallow_connected_phone_in_frame ?? true,
   };
 }
 
-function commandFromValues(values: TaskFormValues, legacyType = ""): CreateCollectionTask {
+function commandFromValues(
+  values: TaskFormValues,
+  legacyType = "",
+  hadGovernance = false,
+): CreateCollectionTask {
   const packageCount = values.packageCount;
   const durationHours = values.durationHours;
   const hasPackageTarget = typeof packageCount === "number";
   const hasDurationTarget = typeof durationHours === "number";
+  const governanceField = values.enableGovernance
+    ? {
+        governance: {
+          diversity: {
+            max_venues_per_supplier_type: values.maxVenuesPerSupplierType ?? 8,
+            variation_batch_size: values.variationBatchSize ?? 20,
+            min_background_objects: values.minBackgroundObjects ?? 5,
+            disallow_tablecloth_pseudo_variation:
+              values.disallowPseudoVariation ?? true,
+            disallow_connected_phone_in_frame:
+              values.disallowConnectedPhone ?? true,
+          },
+          acceptance: {
+            stage: values.acceptanceStage ?? "PILOT_FULL",
+            sampling_ratio: (values.samplingRatioPercent ?? 15) / 100,
+            min_sample_count: values.minSampleCount ?? 20,
+            rollback_pass_rate_threshold:
+              (values.rollbackThresholdPercent ?? 85) / 100,
+            pilot_feedback_sla_days: values.pilotSlaDays ?? 1,
+            production_feedback_sla_days: values.productionSlaDays ?? 3,
+          },
+        },
+      }
+    : hadGovernance
+      ? { governance: null }
+      : {};
   return {
     name: values.name.trim(),
     ...(values.datasetId === NEW_DATASET_VALUE
@@ -189,6 +254,7 @@ function commandFromValues(values: TaskFormValues, legacyType = ""): CreateColle
       typeof values.qualityThresholdPercent === "number"
         ? values.qualityThresholdPercent / 100
         : null,
+    ...governanceField,
   };
 }
 
@@ -304,6 +370,7 @@ export function CollectionTaskDrawer({
     initialTask?.description,
     initialTask?.name,
     initialTask?.quality_threshold,
+    initialTask?.governance,
     initialTask?.scenario,
     initialTask?.target?.duration_seconds,
     initialTask?.target?.package_count,
@@ -366,14 +433,14 @@ export function CollectionTaskDrawer({
           return;
         }
         savedPlan = result === "saved";
-        if (savedPlan && JSON.stringify(commandFromValues(values, initialTask?.type)) === JSON.stringify(commandFromValues(initialValues(initialTask), initialTask?.type))) {
+        if (savedPlan && JSON.stringify(commandFromValues(values, initialTask?.type, Boolean(initialTask?.governance))) === JSON.stringify(commandFromValues(initialValues(initialTask), initialTask?.type, Boolean(initialTask?.governance)))) {
           setDirty(false);
           onClose();
           return;
         }
       }
       await onSubmit({
-        ...commandFromValues(values, initialTask?.type),
+        ...commandFromValues(values, initialTask?.type, Boolean(initialTask?.governance)),
         ...(mode === "create" && capturePlan
           ? { capture_plan: capturePlan }
           : {}),
@@ -744,6 +811,71 @@ export function CollectionTaskDrawer({
                 suffix="%"
               />
             </Form.Item>
+
+            <Collapse
+              size="small"
+              style={{ marginBottom: 16 }}
+              items={[
+                {
+                  key: "governance",
+                  label: "采集治理与两段式验收（选填）",
+                  children: (
+                    <div>
+                      <Form.Item name="enableGovernance" valuePropName="checked">
+                        <Checkbox>启用场景多样性防摆拍与两段式验收配置</Checkbox>
+                      </Form.Item>
+                      <Form.Item noStyle shouldUpdate={(prev, next) => prev.enableGovernance !== next.enableGovernance}>
+                        {({ getFieldValue }) =>
+                          getFieldValue("enableGovernance") ? (
+                            <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                              <Form.Item label="当前验收阶段" name="acceptanceStage">
+                                <Select
+                                  options={[
+                                    { label: "试采全检（100% 人工全检 · T+1 反馈）", value: "PILOT_FULL" },
+                                    { label: "正式抽检（机检时长 × 抽检通过率结算）", value: "PRODUCTION_SAMPLING" },
+                                  ]}
+                                />
+                              </Form.Item>
+                              <Space wrap size={12}>
+                                <Form.Item label="抽检比例（%）" name="samplingRatioPercent">
+                                  <InputNumber min={1} max={100} precision={1} suffix="%" />
+                                </Form.Item>
+                                <Form.Item label="最小抽检样本数" name="minSampleCount">
+                                  <InputNumber min={1} max={10000} precision={0} suffix="条" />
+                                </Form.Item>
+                                <Form.Item label="回退全检合格率阈值（%）" name="rollbackThresholdPercent">
+                                  <InputNumber min={0} max={100} precision={1} suffix="%" />
+                                </Form.Item>
+                              </Space>
+                              <Space wrap size={12}>
+                                <Form.Item label="试采反馈周期（天）" name="pilotSlaDays">
+                                  <InputNumber min={1} max={90} precision={0} suffix="天" />
+                                </Form.Item>
+                                <Form.Item label="正式反馈周期（天）" name="productionSlaDays">
+                                  <InputNumber min={1} max={90} precision={0} suffix="天" />
+                                </Form.Item>
+                                <Form.Item label="同类场地数量上限" name="maxVenuesPerSupplierType">
+                                  <InputNumber min={1} max={1000} precision={0} suffix="个" />
+                                </Form.Item>
+                                <Form.Item label="场景变动步长" name="variationBatchSize">
+                                  <InputNumber min={1} max={1000} precision={0} suffix="条" />
+                                </Form.Item>
+                              </Space>
+                              <Form.Item name="disallowPseudoVariation" valuePropName="checked">
+                                <Checkbox>禁止仅换桌布/背景板/固定道具桌摆拍</Checkbox>
+                              </Form.Item>
+                              <Form.Item name="disallowConnectedPhone" valuePropName="checked">
+                                <Checkbox>禁止外接设备手机入镜</Checkbox>
+                              </Form.Item>
+                            </Space>
+                          ) : null
+                        }
+                      </Form.Item>
+                    </div>
+                  ),
+                },
+              ]}
+            />
 
             {error ? (
               <Alert

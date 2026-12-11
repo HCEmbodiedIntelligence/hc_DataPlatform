@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: 8670e0a114beeac6efdcd9b7ef4903d3b79789603cdce1d0676279dab4e987b3
+// Runtime-OpenAPI-SHA256: baa196f25aef9ba4e65b1f92d98c172a33bd5a0924a4bef257fdc26c43ce31dc
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -375,6 +375,7 @@ export const runtimeOperations = [
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports:capabilities" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:commit" },
+  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:discard-mcap" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:process" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:process-mcap" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:reprocess-mcap" },

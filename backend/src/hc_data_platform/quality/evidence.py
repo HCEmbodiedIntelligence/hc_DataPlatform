@@ -18,9 +18,11 @@ from .boundaries import (
     BOUNDARY_ENGINE_VERSIONS,
     BOUNDARY_QUALITY_ENGINE_VERSION,
     ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+    EXTENDED_QUALITY_ENGINE_VERSION,
 )
 from .models import (
     CURRENT_QUALITY_ENGINE_VERSION,
+    V6_DEFAULTS,
     QcFinding,
     QcReportV1,
     QualityCode,
@@ -189,6 +191,14 @@ class RuleEvidenceCollector:
             observation.luma_mean is not None
             and observation.luma_mean <= self.profile.image_for(topic).black_luma_threshold
         )
+        state["exposure_known"] += (
+            getattr(observation, "overexposed_pixel_ratio", None) is not None
+            or getattr(observation, "underexposed_pixel_ratio", None) is not None
+            or observation.luma_mean is not None
+        )
+        state["blur_known"] += getattr(observation, "blur_score", None) is not None
+        state["solid_known"] += getattr(observation, "solid_color_ratio", None) is not None
+        state["motion_known"] += getattr(observation, "motion_score", None) is not None
         # An explicit decode result or both decoded image facts establish that
         # corruption was checked. A timestamp-only camera observation does not.
         state["corruption_known"] += (
@@ -229,7 +239,12 @@ class RuleEvidenceCollector:
         active = (
             evidence_rule_codes(report.engine_version)
             if report.engine_version
-            in {LEGACY_QUALITY_ENGINE_VERSION, "be06-qc/4", ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION}
+            in {
+                LEGACY_QUALITY_ENGINE_VERSION,
+                "be06-qc/4",
+                ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+                EXTENDED_QUALITY_ENGINE_VERSION,
+            }
             else APPROVED_RISK_CODES | {QualityCode.NO_COMMON_WINDOW}
             if report.engine_version == BOUNDARY_QUALITY_ENGINE_VERSION
             else APPROVED_RISK_CODES
@@ -306,9 +321,13 @@ class RuleEvidenceCollector:
             ),
             (C.COVERAGE_LOW, "coverage_ratio", "minimum_coverage_ratio"),
         )
+        is_v6 = report.engine_version == EXTENDED_QUALITY_ENGINE_VERSION
+        timing_rules = timing + (
+            ((C.VIDEO_DROP_RATE, "unique_frame_count", "maximum_drop_rate"),) if is_v6 else ()
+        )
         for metric in report.topic_metrics:
             thresholds = profile.timing_for(metric.topic).model_dump()
-            for code, name, prefix in timing:
+            for code, name, prefix in timing_rules:
                 count = (
                     metric.message_count
                     if code in {C.TIMESTAMP_DUPLICATE, C.TIMESTAMP_BACKWARD}
@@ -319,22 +338,45 @@ class RuleEvidenceCollector:
                     if code == C.TIMESTAMP_BACKWARD and count < 2
                     else None
                 )
+                tdict = {k: v for k, v in thresholds.items() if k.startswith(prefix)}
+                if code == C.VIDEO_DROP_RATE and not tdict:
+                    tdict = {
+                        "maximum_drop_rate_risk": V6_DEFAULTS["maximum_drop_rate_risk"],
+                        "maximum_drop_rate_reject": V6_DEFAULTS["maximum_drop_rate_reject"],
+                    }
+                observed_payload = {
+                    name: getattr(metric, name),
+                    "message_count": metric.message_count,
+                    "expected_frame_count": metric.expected_frame_count,
+                }
+                if code == C.VIDEO_DROP_RATE:
+                    observed_payload["drop_rate"] = round(
+                        max(0.0, 1.0 - metric.unique_frame_count / metric.expected_frame_count), 6
+                    )
                 add(
                     code,
                     metric.topic,
                     count,
                     count,
-                    {
-                        name: getattr(metric, name),
-                        "message_count": metric.message_count,
-                        "expected_frame_count": metric.expected_frame_count,
-                    },
-                    {k: v for k, v in thresholds.items() if k.startswith(prefix)},
+                    observed_payload,
+                    tdict,
                     reason,
                 )
         if not report.topic_metrics:
-            for code, _, _ in timing:
+            for code, _, _ in timing_rules:
                 add(code, None, 0, 0, {}, {})
+        if is_v6 and len(profile.required_topics) >= 2:
+            add(
+                C.COVERAGE_LOW,
+                "__common_window__",
+                1,
+                1,
+                {"required_topics": len(profile.required_topics)},
+                {
+                    "minimum_coverage_ratio_risk": profile.default_timing.minimum_coverage_ratio_risk,
+                    "minimum_coverage_ratio_reject": profile.default_timing.minimum_coverage_ratio_reject,
+                },
+            )
         image_rules = (
             (C.IMAGE_BLACK, "luma_known", "black", "maximum_black_frame_ratio"),
             (C.IMAGE_REPEATED, "pairs_known", "repeated", "maximum_repeated_frame_ratio"),
@@ -363,6 +405,86 @@ class RuleEvidenceCollector:
                     },
                     "NOT_APPLICABLE_NO_IMAGES" if not data.image_checks_applicable else None,
                 )
+            if is_v6:
+                v6_img_rules = (
+                    (
+                        C.IMAGE_OVEREXPOSED,
+                        "exposure_known",
+                        {
+                            "maximum_overexposed_frame_ratio_risk": thresholds.get(
+                                "maximum_overexposed_frame_ratio_risk",
+                                V6_DEFAULTS["maximum_overexposed_frame_ratio_risk"],
+                            ),
+                            "maximum_overexposed_frame_ratio_reject": thresholds.get(
+                                "maximum_overexposed_frame_ratio_reject",
+                                V6_DEFAULTS["maximum_overexposed_frame_ratio_reject"],
+                            ),
+                        },
+                    ),
+                    (
+                        C.IMAGE_UNDEREXPOSED,
+                        "exposure_known",
+                        {
+                            "maximum_underexposed_frame_ratio_risk": thresholds.get(
+                                "maximum_underexposed_frame_ratio_risk",
+                                V6_DEFAULTS["maximum_underexposed_frame_ratio_risk"],
+                            ),
+                            "maximum_underexposed_frame_ratio_reject": thresholds.get(
+                                "maximum_underexposed_frame_ratio_reject",
+                                V6_DEFAULTS["maximum_underexposed_frame_ratio_reject"],
+                            ),
+                        },
+                    ),
+                    (
+                        C.IMAGE_BLUR_OCCLUSION,
+                        "blur_known",
+                        {
+                            "maximum_blur_frame_ratio_risk": thresholds.get(
+                                "maximum_blur_frame_ratio_risk",
+                                V6_DEFAULTS["maximum_blur_frame_ratio_risk"],
+                            ),
+                            "maximum_blur_occlusion_ns_risk": thresholds.get(
+                                "maximum_blur_occlusion_ns_risk",
+                                V6_DEFAULTS["maximum_blur_occlusion_ns_risk"],
+                            ),
+                        },
+                    ),
+                    (
+                        C.STATIC_PAUSE_EXCESSIVE,
+                        "motion_known",
+                        {
+                            "maximum_static_pause_ns_risk": thresholds.get(
+                                "maximum_static_pause_ns_risk",
+                                V6_DEFAULTS["maximum_static_pause_ns_risk"],
+                            ),
+                        },
+                    ),
+                    (
+                        C.SOLID_BACKGROUND_EXCESSIVE,
+                        "solid_known",
+                        {
+                            "maximum_solid_background_frame_ratio_risk": thresholds.get(
+                                "maximum_solid_background_frame_ratio_risk",
+                                V6_DEFAULTS["maximum_solid_background_frame_ratio_risk"],
+                            ),
+                        },
+                    ),
+                )
+                for code, known, v6_thresh in v6_img_rules:
+                    total = (
+                        max(0, state["frames"] - 1)
+                        if code == C.STATIC_PAUSE_EXCESSIVE
+                        else state["frames"]
+                    )
+                    add(
+                        code,
+                        topic,
+                        state[known],
+                        total,
+                        {"frame_count": state["frames"], "measured_count": state[known]},
+                        v6_thresh,
+                        "NOT_APPLICABLE_NO_IMAGES" if not data.image_checks_applicable else None,
+                    )
         bounded = sum(
             name in profile.joint_limits for joint in data.joints for name in joint.positions
         )
@@ -441,6 +563,35 @@ class RuleEvidenceCollector:
                 {"offset_count": len(values)},
                 profile.modality_offset_for(topic).model_dump(),
             )
+            if is_v6:
+                n_offsets = len(values)
+                duration_ns = data.end_ns - data.start_ns
+                drift_reason = (
+                    "INSUFFICIENT_OBSERVATIONS"
+                    if topic is not None and (n_offsets < 10 or duration_ns < 5_000_000_000)
+                    else None
+                )
+                m_thresh = profile.modality_offset_for(topic)
+                add(
+                    C.CLOCK_DRIFT_EXCESSIVE,
+                    topic,
+                    n_offsets,
+                    n_offsets,
+                    {"offset_count": n_offsets, "duration_ns": duration_ns},
+                    {
+                        "maximum_clock_drift_ms_per_min_risk": (
+                            m_thresh.maximum_clock_drift_ms_per_min_risk
+                            if m_thresh.maximum_clock_drift_ms_per_min_risk is not None
+                            else V6_DEFAULTS["maximum_clock_drift_ms_per_min_risk"]
+                        ),
+                        "maximum_clock_drift_ms_per_min_reject": (
+                            m_thresh.maximum_clock_drift_ms_per_min_reject
+                            if m_thresh.maximum_clock_drift_ms_per_min_reject is not None
+                            else V6_DEFAULTS["maximum_clock_drift_ms_per_min_reject"]
+                        ),
+                    },
+                    drift_reason,
+                )
         measured_ratio = "complete_step_ratio" in data.model_fields_set
         add(
             C.COMPLETE_STEP_RATIO_LOW,

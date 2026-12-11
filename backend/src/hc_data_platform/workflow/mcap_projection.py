@@ -28,6 +28,11 @@ class ProjectionRow:
     fingerprint: str | None
     perceptual_hash: str | None
     corrupt: bool
+    roi_luma_mean: float | None = None
+    overexposed_pixel_ratio: float | None = None
+    underexposed_pixel_ratio: float | None = None
+    blur_score: float | None = None
+    solid_color_ratio: float | None = None
 
 
 def build_projection(
@@ -47,12 +52,14 @@ def build_projection(
         database.execute("""CREATE TABLE samples (
             ordinal INTEGER PRIMARY KEY, topic TEXT NOT NULL, stamp INTEGER NOT NULL,
             camera INTEGER NOT NULL, value BLOB, image BLOB, luma REAL,
-            fingerprint TEXT, perceptual_hash TEXT, corrupt INTEGER NOT NULL)""")
+            fingerprint TEXT, perceptual_hash TEXT, corrupt INTEGER NOT NULL,
+            roi_luma REAL, overexposed_px REAL, underexposed_px REAL,
+            blur_score REAL, solid_ratio REAL)""")
 
         def image(frame: CameraFrame) -> None:
             observation = frame.observation
             database.execute(
-                "INSERT INTO samples VALUES(NULL,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO samples VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     frame.topic,
                     observation.timestamp_ns,
@@ -63,6 +70,11 @@ def build_projection(
                     observation.fingerprint,
                     frame.perceptual_hash,
                     int(observation.corrupt),
+                    observation.roi_luma_mean,
+                    observation.overexposed_pixel_ratio,
+                    observation.underexposed_pixel_ratio,
+                    observation.blur_score,
+                    observation.solid_color_ratio,
                 ),
             )
 
@@ -89,7 +101,7 @@ def build_projection(
                     )
                 )
                 database.execute(
-                    "INSERT INTO samples VALUES(NULL,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO samples VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         topic,
                         int(message.log_time),
@@ -102,6 +114,11 @@ def build_projection(
                         None,
                         None,
                         0,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
                     ),
                 )
         for frame in cameras.finish():
@@ -116,9 +133,10 @@ def read_projection(path: Path, *, include_images: bool = True) -> Iterator[Proj
         image_column = "image" if include_images else "NULL"
         for row in database.execute(
             f"SELECT topic,stamp,camera,value,{image_column},luma,fingerprint,"
-            "perceptual_hash,corrupt "
+            "perceptual_hash,corrupt,roi_luma,overexposed_px,underexposed_px,"
+            "blur_score,solid_ratio "
             "FROM samples ORDER BY stamp,ordinal"
         ):
             # SQLite stores booleans as integers; Arrow's bool columns require
             # actual bool values when this projection is materialized for recovery.
-            yield ProjectionRow(*row[:2], bool(row[2]), *row[3:8], bool(row[8]))
+            yield ProjectionRow(*row[:2], bool(row[2]), *row[3:8], bool(row[8]), *row[9:14])

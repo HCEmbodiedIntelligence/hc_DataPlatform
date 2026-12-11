@@ -153,6 +153,7 @@ class EpisodeDataReviews:
                 actor_id=actor_id,
                 created_at=datetime.now(UTC),
                 comment=command.comment,
+                reason_codes=command.reason_codes,
                 locations=command.locations,
             )
             cursor.execute(

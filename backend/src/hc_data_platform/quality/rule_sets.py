@@ -46,6 +46,17 @@ BOUNDARY_RULE_CODES = BASE_RULE_CODES | frozenset(
         "QC_NO_COMMON_WINDOW",
     }
 )
+EXTENDED_V6_RULE_CODES = BOUNDARY_RULE_CODES | frozenset(
+    {
+        "QC_IMAGE_OVEREXPOSED",
+        "QC_IMAGE_UNDEREXPOSED",
+        "QC_IMAGE_BLUR_OCCLUSION",
+        "QC_CLOCK_DRIFT_EXCESSIVE",
+        "QC_VIDEO_DROP_RATE",
+        "QC_STATIC_PAUSE_EXCESSIVE",
+        "QC_SOLID_BACKGROUND_EXCESSIVE",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -78,5 +89,6 @@ ARCHIVED_RULE_SETS = (
     EvidenceRuleSet("be06-qc/3", BOUNDARY_RULE_CODES),
     EvidenceRuleSet("be06-qc/4", BOUNDARY_RULE_CODES),
     EvidenceRuleSet("be06-qc/5", BOUNDARY_RULE_CODES),
+    EvidenceRuleSet("be06-qc/6", EXTENDED_V6_RULE_CODES),
 )
 BUILTIN_EVIDENCE_RULE_SETS = EvidenceRuleSets(ARCHIVED_RULE_SETS)

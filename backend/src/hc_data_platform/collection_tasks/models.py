@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from datetime import date, datetime, timezone
 from enum import Enum
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 from pydantic import (
     AfterValidator,
@@ -126,6 +126,8 @@ class CreateCollectionTask(StrictModel):
     description: str = Field(default="", max_length=10_000)
     target: CollectionTarget | None = None
     quality_threshold: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    governance: CollectionTaskGovernance | None = None
+    governance: CollectionTaskGovernance | None = None
     capture_plan: SetTaskPlan | None = None
 
     @model_validator(mode="after")
@@ -166,6 +168,7 @@ class CollectionTask(StrictModel):
     description: str
     target: CollectionTarget | None
     quality_threshold: float | None = Field(ge=0, le=1, allow_inf_nan=False)
+    governance: CollectionTaskGovernance | None = None
     status: CollectionTaskStatus
 
 
@@ -178,6 +181,53 @@ class CollectionTaskRatio(StrictModel):
     numerator: int = Field(ge=0)
     denominator: int = Field(ge=0)
     value: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+
+
+AcceptanceStage = Literal["PILOT_FULL", "PRODUCTION_SAMPLING", "ROLLBACK_FULL"]
+
+
+class CollectionTaskDiversityPolicy(StrictModel):
+    max_venues_per_supplier_type: int | None = Field(default=8, ge=1, le=1000)
+    variation_batch_size: int | None = Field(default=20, ge=1, le=1000)
+    min_background_objects: int | None = Field(default=5, ge=0, le=100)
+    disallow_tablecloth_pseudo_variation: bool = True
+    disallow_connected_phone_in_frame: bool = True
+
+
+class CollectionTaskAcceptancePolicy(StrictModel):
+    stage: Literal["PILOT_FULL", "PRODUCTION_SAMPLING"] = "PILOT_FULL"
+    sampling_ratio: float = Field(default=0.15, gt=0, le=1.0, allow_inf_nan=False)
+    min_sample_count: int = Field(default=20, ge=1, le=100_000)
+    rollback_pass_rate_threshold: float = Field(default=0.85, ge=0, le=1.0, allow_inf_nan=False)
+    pilot_feedback_sla_days: int = Field(default=1, ge=1, le=90)
+    production_feedback_sla_days: int = Field(default=3, ge=1, le=90)
+
+
+class CollectionTaskGovernance(StrictModel):
+    diversity: CollectionTaskDiversityPolicy = Field(default_factory=CollectionTaskDiversityPolicy)
+    acceptance: CollectionTaskAcceptancePolicy = Field(default_factory=CollectionTaskAcceptancePolicy)
+
+
+class CollectionTaskAcceptanceSummary(StrictModel):
+    configured_stage: Literal["PILOT_FULL", "PRODUCTION_SAMPLING"]
+    effective_stage: AcceptanceStage
+    rollback_triggered: bool
+    sampling_ratio: float = Field(gt=0, le=1.0, allow_inf_nan=False)
+    min_sample_count: int = Field(ge=1)
+    sampling_target_count: int = Field(ge=0)
+    rollback_pass_rate_threshold: float = Field(ge=0, le=1.0, allow_inf_nan=False)
+    feedback_sla_days: int = Field(ge=1)
+    manual_reviewed_count: int = Field(ge=0)
+    manual_approved_count: int = Field(ge=0)
+    manual_returned_count: int = Field(ge=0)
+    manual_pass_rate: CollectionTaskRatio
+    auto_passed_duration_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    manual_approved_duration_seconds: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    effective_billable_duration_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    reason_code_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class CollectionTaskTargetMetricStatus(str, Enum):
@@ -252,6 +302,7 @@ class CollectionTaskProgress(StrictModel):
     attainment: CollectionTaskAttainment
     captures: CaptureCounts = Field(default_factory=CaptureCounts)
     observed_sources: ManifestObservedSources
+    acceptance: CollectionTaskAcceptanceSummary | None = None
 
 
 class BatchCollectionTaskProgressRequest(StrictModel):
@@ -308,6 +359,7 @@ class CollectionTaskRecord(StrictModel):
     description: str
     target: CollectionTarget | None
     quality_threshold: float | None
+    governance: CollectionTaskGovernance | None = None
     status: CollectionTaskStatus = CollectionTaskStatus.ACTIVE
     version: int = Field(default=1, ge=1)
     create_fingerprint: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
@@ -336,6 +388,7 @@ class CollectionTaskRecord(StrictModel):
             upload_day_notes=self.upload_day_notes,
             target=self.target,
             quality_threshold=self.quality_threshold,
+            governance=self.governance,
             status=self.status,
         )
 
@@ -353,6 +406,10 @@ class ProgressFacts(StrictModel):
     device_ids: tuple[str, ...] = ()
     camera_ids: tuple[str, ...] = ()
     topic_names: tuple[str, ...] = ()
+    manual_approved_count: int = Field(default=0, ge=0)
+    manual_returned_count: int = Field(default=0, ge=0)
+    manual_approved_duration_seconds: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    reason_code_counts: dict[str, int] = Field(default_factory=dict)
 
     @property
     def evaluated_count(self) -> int:

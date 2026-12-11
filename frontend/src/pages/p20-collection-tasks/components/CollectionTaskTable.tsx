@@ -8,6 +8,7 @@ import {
   Dropdown,
   Progress,
   Tabs,
+  Tag,
   Tooltip,
   type MenuProps,
 } from "antd";
@@ -421,6 +422,33 @@ function QualityProgress({
           </b>
         </small>
       )}
+      {!compact && data.acceptance ? (
+        <small className={styles.qualityRequirement}>
+          <Tag
+            color={
+              data.acceptance.effective_stage === "ROLLBACK_FULL"
+                ? "error"
+                : data.acceptance.effective_stage === "PRODUCTION_SAMPLING"
+                  ? "processing"
+                  : "default"
+            }
+          >
+            {data.acceptance.effective_stage === "ROLLBACK_FULL"
+              ? "已触发回退全检"
+              : data.acceptance.effective_stage === "PRODUCTION_SAMPLING"
+                ? `正式抽检 ${Math.round(data.acceptance.sampling_ratio * 100)}%`
+                : "试采全检"}
+          </Tag>
+          {data.acceptance.manual_reviewed_count > 0 &&
+          data.acceptance.manual_pass_rate.value != null
+            ? ` 人工通过率 ${percentFormat.format(data.acceptance.manual_pass_rate.value)}`
+            : ` 应抽样 >= ${data.acceptance.sampling_target_count} 条`}
+          {data.acceptance.effective_billable_duration_seconds != null
+            ? ` · 折算有效 ${(data.acceptance.effective_billable_duration_seconds / 60).toFixed(1)} min`
+            : ""}
+          {` · SLA T+${data.acceptance.feedback_sla_days}`}
+        </small>
+      ) : null}
     </div>
   );
 }

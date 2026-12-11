@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHECKS
-from hc_data_platform.quality.models import QualityCode
+from hc_data_platform.quality.models import V6_DEFAULTS, QualityCode
 from hc_data_platform.quality.recording_diagnostics import LABELS
 from hc_data_platform.verification.models import VerificationCode
 
@@ -17,7 +17,6 @@ INACTIVE_ENGINE_CODES = frozenset(
     {
         QualityCode.POINT_CLOUD_EMPTY,
         QualityCode.POINT_COUNT_ABNORMAL,
-        QualityCode.COVERAGE_LOW,
     }
 )
 Scalar = float | int | bool | None
@@ -34,6 +33,7 @@ PARAMETERS: dict[QualityCode, tuple[Group, tuple[str, ...]]] = {
     QualityCode.FREQUENCY_LOW: ("timing", pair("minimum_frequency_ratio")),
     QualityCode.GAP_EXCESSIVE: ("timing", pair("maximum_gap_ns")),
     QualityCode.CONSECUTIVE_FRAMES_MISSING: ("timing", pair("maximum_consecutive_missing")),
+    QualityCode.VIDEO_DROP_RATE: ("timing", pair("maximum_drop_rate")),
     QualityCode.COVERAGE_LOW: ("timing", pair("minimum_coverage_ratio")),
     QualityCode.IMAGE_BLACK: (
         "image",
@@ -41,6 +41,38 @@ PARAMETERS: dict[QualityCode, tuple[Group, tuple[str, ...]]] = {
     ),
     QualityCode.IMAGE_REPEATED: ("image", pair("maximum_repeated_frame_ratio")),
     QualityCode.IMAGE_CORRUPT: ("image", pair("maximum_corrupt_frame_ratio")),
+    QualityCode.IMAGE_OVEREXPOSED: (
+        "image",
+        (
+            "overexposed_luma_threshold",
+            "overexposed_pixel_ratio_threshold",
+            *pair("maximum_overexposed_frame_ratio"),
+        ),
+    ),
+    QualityCode.IMAGE_UNDEREXPOSED: (
+        "image",
+        (
+            "underexposed_luma_threshold",
+            "underexposed_pixel_ratio_threshold",
+            *pair("maximum_underexposed_frame_ratio"),
+        ),
+    ),
+    QualityCode.IMAGE_BLUR_OCCLUSION: (
+        "image",
+        (
+            "blur_score_threshold",
+            *pair("maximum_blur_frame_ratio"),
+            "maximum_blur_occlusion_ns_risk",
+        ),
+    ),
+    QualityCode.STATIC_PAUSE_EXCESSIVE: (
+        "image",
+        ("static_motion_threshold", *pair("maximum_static_pause_ns")),
+    ),
+    QualityCode.SOLID_BACKGROUND_EXCESSIVE: (
+        "image",
+        ("solid_background_area_threshold", *pair("maximum_solid_background_frame_ratio")),
+    ),
     QualityCode.ACTION_MISSING: ("action", pair("minimum_observation_count")),
     QualityCode.ACTION_JUMP: ("action", (*pair("maximum_jump"), "dimension_mismatch_is_reject")),
     QualityCode.POINT_CLOUD_EMPTY: ("point_cloud", pair("maximum_empty_ratio")),
@@ -49,6 +81,10 @@ PARAMETERS: dict[QualityCode, tuple[Group, tuple[str, ...]]] = {
         ("minimum_point_count", "maximum_point_count", *pair("maximum_abnormal_count_ratio")),
     ),
     QualityCode.MODALITY_OFFSET: ("synchronization", pair("maximum_p95_offset_ns")),
+    QualityCode.CLOCK_DRIFT_EXCESSIVE: (
+        "synchronization",
+        pair("maximum_clock_drift_ms_per_min"),
+    ),
     QualityCode.COMPLETE_STEP_RATIO_LOW: ("completeness", pair("minimum_ratio")),
 }
 
@@ -97,7 +133,14 @@ def library(db, org: str) -> RuleLibrary:
             rule = EngineRule(
                 code=code,
                 group=group,
-                defaults={field: getattr(settings, field) for field in fields},
+                defaults={
+                    field: (
+                        getattr(settings, field)
+                        if getattr(settings, field) is not None or field not in V6_DEFAULTS
+                        else V6_DEFAULTS[field]
+                    )
+                    for field in fields
+                },
             )
         engine_rules.append(rule)
     rows = db.execute(

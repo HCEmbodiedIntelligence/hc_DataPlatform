@@ -14,7 +14,7 @@ class CaptureTimingRules(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     minimum_frequency_ratio_risk: float = Field(default=0.9, ge=0, le=1)
     minimum_frequency_ratio_reject: float = Field(default=0.75, ge=0, le=1)
-    minimum_coverage_ratio_risk: float = Field(default=0.98, ge=0, le=1)
+    minimum_coverage_ratio_risk: float = Field(default=0.95, ge=0, le=1)
     minimum_coverage_ratio_reject: float = Field(default=0.8, ge=0, le=1)
     maximum_gap_ns_risk: int = Field(default=100_000_000, ge=0)
     maximum_gap_ns_reject: int = Field(default=1_000_000_000, ge=0)
@@ -23,6 +23,8 @@ class CaptureTimingRules(BaseModel):
     maximum_duplicate_timestamps_risk: int = Field(default=0, ge=0)
     maximum_duplicate_timestamps_reject: int | None = Field(default=None, ge=0)
     maximum_backward_timestamps_reject: int = Field(default=0, ge=0)
+    maximum_drop_rate_risk: float = Field(default=0.001, ge=0, le=1)
+    maximum_drop_rate_reject: float = Field(default=0.05, ge=0, le=1)
 
     def compile(self, frequency):
         value = self.model_dump(exclude={"minimum_frequency_ratio_risk", "minimum_frequency_ratio_reject"})
@@ -39,6 +41,8 @@ class CaptureTimingRules(BaseModel):
 class CaptureSynchronizationRules(ModalityOffsetProfileV1):
     maximum_p95_offset_ns_risk: int = Field(default=25_000_000, ge=0)
     maximum_p95_offset_ns_reject: int = Field(default=25_000_000, ge=0)
+    maximum_clock_drift_ms_per_min_risk: float | None = Field(default=0.60, ge=0)
+    maximum_clock_drift_ms_per_min_reject: float | None = Field(default=1.50, ge=0)
 
 
 class CaptureQualityPolicy(BaseModel):

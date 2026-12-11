@@ -8,10 +8,14 @@ import { DataReviewPanel } from "./DataReviewPanel";
 import { loadDataReviews, recordDataReview } from "../../features/datasets/episodes/data-reviews";
 import { dataReviewFixture } from "./testing/data-review-fixture";
 
-vi.mock("../../features/datasets/episodes/data-reviews", () => ({
-  loadDataReviews: vi.fn(),
-  recordDataReview: vi.fn(),
-}));
+vi.mock("../../features/datasets/episodes/data-reviews", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../features/datasets/episodes/data-reviews")>();
+  return {
+    ...actual,
+    loadDataReviews: vi.fn(),
+    recordDataReview: vi.fn(),
+  };
+});
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();

@@ -44,7 +44,7 @@ def test_scheme_rules_change_qc_result_and_preserve_prior_snapshot():
     assert not any(f.code == "QC_JOINT_OUT_OF_RANGE" for f in second.findings)
     evaluation = QualityEngine().evaluate_with_evidence(data, a)
     assert evaluation.report == first
-    assert evaluation.evidence.engine_version == 'be06-qc/5'
+    assert evaluation.evidence.engine_version == 'be06-qc/6'
     assert 'UNSUPPORTED_ENGINE_EVIDENCE' not in evaluation.evidence.model_dump_json()
 
 
@@ -88,7 +88,7 @@ def test_historical_empty_policy_serialization_and_invalid_rules():
 def test_capture_time_limits_are_compiled_into_the_existing_engine():
     _, output = configuration(holobrain=False, clock_evidence="synthetic clock")
     profile = from_snapshot({"output": output.model_dump(mode="json")}, {"/action"}, 40)
-    assert profile.engine_version == "be06-qc/5"
+    assert profile.engine_version == "be06-qc/6"
     assert profile.default_timing.maximum_gap_ns_risk == 100_000_000
     assert profile.default_timing.maximum_gap_ns_reject == 1_000_000_000
     assert profile.modality_offset.maximum_p95_offset_ns_risk == 25_000_000

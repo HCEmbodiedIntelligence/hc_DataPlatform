@@ -14,6 +14,7 @@ export function dataReviewFixture() {
     actor_id: "capture-reviewer",
     created_at: "2026-09-29T10:00:00Z",
     comment: "需补齐任务覆盖",
+    reason_codes: [],
     locations: [],
   };
   const page: DataReviewPage = {
@@ -23,6 +24,7 @@ export function dataReviewFixture() {
     latest: review,
     items: [review],
     next_before: null,
+    reason_catalog: [],
     allowed_actions: [
       {
         action: "SUBMIT_DATA_REVIEW",

@@ -987,3 +987,86 @@ def test_read_captures_passes_task_ids_array() -> None:
     assert executed[0][1] == ("org-a", "proj-a", "cn-hz", None, ["rs-2", "rs-1"])
     assert "raw_source_id = ANY(%s)" in executed[1][0]
     assert executed[1][1] == ("org-a", "proj-a", "cn-hz", ["rs-2", "rs-1"])
+
+
+def test_governance_and_two_stage_acceptance_with_rollback() -> None:
+    from hc_data_platform.collection_tasks.models import (
+        CollectionTaskAcceptancePolicy,
+        CollectionTaskDiversityPolicy,
+        CollectionTaskGovernance,
+        ProgressFacts,
+    )
+    repo = InMemoryCollectionTaskRepository()
+    service = CollectionTaskService(repo)
+    gov = CollectionTaskGovernance(
+        diversity=CollectionTaskDiversityPolicy(max_venues_per_supplier_type=8, variation_batch_size=20),
+        acceptance=CollectionTaskAcceptancePolicy(
+            stage="PRODUCTION_SAMPLING",
+            sampling_ratio=0.20,
+            min_sample_count=10,
+            rollback_pass_rate_threshold=0.85,
+            pilot_feedback_sla_days=1,
+            production_feedback_sla_days=3,
+        ),
+    )
+    created = service.create(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        command=CreateCollectionTask(
+            name="EGO 厨房整理",
+            type="COLLECTION",
+            scenario="kitchen",
+            description="desc",
+            governance=gov,
+        ),
+        idempotency_key="gov-task-1",
+    ).record
+    assert created.governance == gov
+
+    # PATCH without governance leaves existing governance untouched
+    patched = service.update(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        collection_task_id=created.collection_task_id,
+        if_match=service.etag(created),
+        command=UpdateCollectionTask(description="updated only"),
+    )
+    assert patched.governance == gov
+
+    # Case 1: Production sampling passing (9 approved / 1 returned = 90% >= 85%)
+    facts_pass = ProgressFacts(
+        as_of=created.created_at,
+        received_package_count=100,
+        pass_count=100,
+        risk_count=0,
+        reject_count=0,
+        captured_duration_seconds=3600.0,
+        duration_observed_package_count=100,
+        manual_approved_count=18,
+        manual_returned_count=2,
+        manual_approved_duration_seconds=640.0,
+        reason_code_counts={"REDLINE_AIR_MOTION": 2},
+    )
+    prog_pass = service._build_progress(patched, facts_pass)
+    assert prog_pass.acceptance is not None
+    assert prog_pass.acceptance.effective_stage == "PRODUCTION_SAMPLING"
+    assert prog_pass.acceptance.rollback_triggered is False
+    assert prog_pass.acceptance.sampling_target_count == 20
+    assert prog_pass.acceptance.feedback_sla_days == 3
+    assert prog_pass.acceptance.effective_billable_duration_seconds == 3240.0
+    assert prog_pass.acceptance.reason_code_counts == {"REDLINE_AIR_MOTION": 2}
+
+    # Case 2: Sampling drops below 85% (8/10 = 80% < 85%) -> triggers ROLLBACK_FULL
+    facts_fail = facts_pass.model_copy(
+        update={
+            "manual_approved_count": 8,
+            "manual_returned_count": 2,
+            "manual_approved_duration_seconds": 300.0,
+        }
+    )
+    prog_fail = service._build_progress(patched, facts_fail)
+    assert prog_fail.acceptance is not None
+    assert prog_fail.acceptance.effective_stage == "ROLLBACK_FULL"
+    assert prog_fail.acceptance.rollback_triggered is True
+    assert prog_fail.acceptance.feedback_sla_days == 1
+    assert prog_fail.acceptance.effective_billable_duration_seconds == 300.0

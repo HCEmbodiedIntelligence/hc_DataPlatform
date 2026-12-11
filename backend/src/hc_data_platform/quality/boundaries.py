@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 
 from .models import (
+    V6_DEFAULTS,
     FindingSeverity,
     QcFinding,
     QcReportV1,
@@ -14,8 +15,14 @@ from .models import (
 
 BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/3"
 ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/5"
+EXTENDED_QUALITY_ENGINE_VERSION = "be06-qc/6"
 BOUNDARY_ENGINE_VERSIONS = frozenset(
-    {BOUNDARY_QUALITY_ENGINE_VERSION, "be06-qc/4", ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION}
+    {
+        BOUNDARY_QUALITY_ENGINE_VERSION,
+        "be06-qc/4",
+        ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
+        EXTENDED_QUALITY_ENGINE_VERSION,
+    }
 )
 BOUNDARY_CODES = frozenset({QualityCode.LEADING_IDLE, QualityCode.TRAILING_IDLE})
 _SECOND = 1_000_000_000
@@ -31,6 +38,8 @@ def active_topic_timing(
     findings: list[QcFinding],
     required: bool,
     strict_thresholds: bool = False,
+    check_coverage: bool = False,
+    check_drop_rate: bool = False,
 ) -> tuple[TopicTimingMetricsV1, list[QcFinding]]:
     """Consume sorted unique timestamps once; retain every significant interior gap."""
     first = previous = None
@@ -45,6 +54,7 @@ def active_topic_timing(
             QualityCode.GAP_EXCESSIVE,
             QualityCode.FREQUENCY_LOW,
             QualityCode.COVERAGE_LOW,
+            QualityCode.VIDEO_DROP_RATE,
         }
     ]
     hz = thresholds.target_frequency_hz
@@ -173,11 +183,77 @@ def active_topic_timing(
                 threshold=thresholds.minimum_frequency_hz_risk,
             )
         )
+    coverage = round(min(1.0, metrics.unique_frame_count / expected), 9)
+    if check_coverage:
+        if coverage < thresholds.minimum_coverage_ratio_reject:
+            result.append(
+                QcFinding(
+                    code=QualityCode.COVERAGE_LOW,
+                    severity=FindingSeverity.ERROR,
+                    message="topic active coverage ratio is below the profile reject limit",
+                    topic=topic,
+                    start_ns=first,
+                    end_ns=coverage_end,
+                    observed=round(coverage, 6),
+                    threshold=thresholds.minimum_coverage_ratio_reject,
+                )
+            )
+        elif coverage < thresholds.minimum_coverage_ratio_risk:
+            result.append(
+                QcFinding(
+                    code=QualityCode.COVERAGE_LOW,
+                    severity=FindingSeverity.WARNING,
+                    message="topic active coverage ratio is below the profile risk limit",
+                    topic=topic,
+                    start_ns=first,
+                    end_ns=coverage_end,
+                    observed=round(coverage, 6),
+                    threshold=thresholds.minimum_coverage_ratio_risk,
+                )
+            )
+    if check_drop_rate and expected > 0:
+        drop_rate = max(0.0, 1.0 - metrics.unique_frame_count / expected)
+        drop_risk = (
+            thresholds.maximum_drop_rate_risk
+            if thresholds.maximum_drop_rate_risk is not None
+            else float(V6_DEFAULTS["maximum_drop_rate_risk"])
+        )
+        drop_reject = (
+            thresholds.maximum_drop_rate_reject
+            if thresholds.maximum_drop_rate_reject is not None
+            else float(V6_DEFAULTS["maximum_drop_rate_reject"])
+        )
+        if drop_rate >= drop_reject:
+            result.append(
+                QcFinding(
+                    code=QualityCode.VIDEO_DROP_RATE,
+                    severity=FindingSeverity.ERROR,
+                    message="total frame drop rate exceeds the profile reject limit",
+                    topic=topic,
+                    start_ns=first,
+                    end_ns=coverage_end,
+                    observed=round(drop_rate, 6),
+                    threshold=drop_reject,
+                )
+            )
+        elif drop_rate >= drop_risk:
+            result.append(
+                QcFinding(
+                    code=QualityCode.VIDEO_DROP_RATE,
+                    severity=FindingSeverity.WARNING,
+                    message="total frame drop rate exceeds the profile risk limit",
+                    topic=topic,
+                    start_ns=first,
+                    end_ns=coverage_end,
+                    observed=round(drop_rate, 6),
+                    threshold=drop_risk,
+                )
+            )
     return metrics.model_copy(
         update={
             "actual_frequency_hz": round(frequency, 9),
             "expected_frame_count": expected,
-            "coverage_ratio": round(min(1.0, metrics.unique_frame_count / expected), 9),
+            "coverage_ratio": coverage,
             "maximum_gap_ns": maximum_gap,
             "maximum_consecutive_missing": maximum_missing,
         }

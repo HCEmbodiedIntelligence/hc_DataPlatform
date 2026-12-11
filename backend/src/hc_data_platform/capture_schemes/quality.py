@@ -38,7 +38,7 @@ def from_snapshot(snapshot, topics, frequency_hz, *, joint_topic=None, action_to
     action = next((name for name, f in features.items() if f["role"] == "action"), "action")
     policy = CaptureQualityPolicy.model_validate(snapshot.get("quality_policy") or {})
     synchronization = _effective_synchronization(policy, frequency_hz, training_alignment)
-    identity = digest({"compiler": "capture-scheme-qc/5", "engine": "be06-qc/5", "output": output,
+    identity = digest({"compiler": "capture-scheme-qc/6", "engine": "be06-qc/6", "output": output,
                        "quality_policy": policy.model_dump(mode="json"),
                        "feature_topics": feature_topics, "joint_topic": joint_topic, "action_topic": action_topic,
                        **({"training_alignment": training_alignment} if training_alignment else {}),
@@ -55,7 +55,7 @@ def from_snapshot(snapshot, topics, frequency_hz, *, joint_topic=None, action_to
 
     return QualityProfileV1(
         profile_id="capture-scheme-" + identity[:32], profile_version=1,
-        engine_version="be06-qc/5", required_topics=frozenset(topics),
+        engine_version="be06-qc/6", required_topics=frozenset(topics),
         enabled_codes=policy.enabled_codes,
         joint_topic=topic(state),
         action=policy.action.model_copy(update={"topic": topic(action)}),

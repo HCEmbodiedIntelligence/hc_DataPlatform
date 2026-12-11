@@ -33,6 +33,7 @@ const review = z
     actor_id: z.string().min(1),
     created_at: z.iso.datetime({ offset: true }),
     comment: z.string().min(1),
+    reason_codes: z.array(z.string().min(1)).default([]),
     locations: z.array(location).max(100),
   });
 const pageWire = z
@@ -54,6 +55,17 @@ const pageWire = z
           denied_reason: z.literal("MISSING_CAPABILITY").nullable(),
         }),
     ),
+    reason_catalog: z
+      .array(
+        z.object({
+          code: z.string().min(1),
+          category: z.enum(["REDLINE", "PADDING", "STAGING"]),
+          title: z.string().min(1),
+          description: z.string().min(1),
+        }),
+      )
+      .optional()
+      .default([]),
   });
 export type DataReview = z.infer<typeof review>;
 export type DataReviewPage = z.infer<typeof pageWire>;
@@ -172,6 +184,7 @@ export async function recordDataReview(
     value.sequence !== body.expected_sequence + 1 ||
     value.decision !== body.decision ||
     value.comment !== body.comment ||
+    JSON.stringify(value.reason_codes) !== JSON.stringify(body.reason_codes ?? []) ||
     JSON.stringify(value.locations) !==
       JSON.stringify(
         (body.locations ?? []).map((item) =>
@@ -188,3 +201,15 @@ export async function recordDataReview(
   }
   return value;
 }
+
+export const DEFAULT_MANUAL_REVIEW_REASONS = [
+  { code: "REDLINE_PURE_RELOCATION", category: "REDLINE", title: "纯 A→B 搬移", description: "仅从位置 A 移至位置 B 即结束，无二次交互动作。" },
+  { code: "REDLINE_EMPTY_OPEN_CLOSE", category: "REDLINE", title: "无意义开关循环", description: "反复开关抽屉/门/盖，无取放或后续有效操作。" },
+  { code: "REDLINE_IDLE_PAUSE", category: "REDLINE", title: "非任务必需空等 (>2s)", description: "无工艺等待原因下停顿发呆超过 2 秒。" },
+  { code: "REDLINE_STATIC_HOLD", category: "REDLINE", title: "纯静态握持无操作", description: "手持工具或物体长时间静止不动。" },
+  { code: "REDLINE_AIMLESS_SCAN", category: "REDLINE", title: "无意义转头扫视", description: "手部静止仅频繁转头/转动机位扫视环境。" },
+  { code: "REDLINE_AIMLESS_FLIP", category: "REDLINE", title: "无目的翻动物体", description: "无序翻动捏拿物品而无读写/检验/组装目的。" },
+  { code: "REDLINE_AIR_MOTION", category: "REDLINE", title: "空气空操作", description: "挥舞工具或空手做动作未接触目标对象。" },
+  { code: "PADDING_REPETITIVE_NO_CHANGE", category: "PADDING", title: "磨时长无效重复 (>3次)", description: "单一步骤重复超过 3 次或对象状态无变化。" },
+  { code: "STAGING_PSEUDO_VARIATION", category: "STAGING", title: "伪泛化 / 道具桌摆拍", description: "固定道具桌模板化摆拍，换桌布/背景板/机位冒充变化。" },
+] as const;

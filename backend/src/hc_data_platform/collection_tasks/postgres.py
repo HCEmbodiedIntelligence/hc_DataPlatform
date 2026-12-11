@@ -18,6 +18,7 @@ from hc_data_platform.security.audit import canonical_hash
 from .dataset import ensure_task_dataset, task_upload_region
 from .models import (
     CollectionTarget,
+    CollectionTaskGovernance,
     CollectionTaskPackage,
     CollectionTaskPackageState,
     CollectionTaskRecord,
@@ -104,13 +105,13 @@ class PostgresCollectionTaskRepository:
                     INSERT INTO collection_tasks.collection_tasks (
                         collection_task_id, organization_id, project_id, created_by,
                         dataset_id, task_code, name, task_type,
-                        scenario, description, target_json, quality_threshold, status,
-                        version, create_fingerprint, created_at, updated_at, upload_region_code,
-                        collection_description, upload_day_notes
+                        scenario, description, target_json, quality_threshold, governance_json,
+                        status, version, create_fingerprint, created_at, updated_at,
+                        upload_region_code, collection_description, upload_day_notes
                     ) VALUES (
                         %s, %s, %s, %s, %s,
                         lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
-                        %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+                        %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
                     )
                     ON CONFLICT (organization_id, project_id, collection_task_id) DO NOTHING
                     """,
@@ -131,6 +132,7 @@ class PostgresCollectionTaskRepository:
                         task.description,
                         self._target_json(task.target),
                         task.quality_threshold,
+                        self._governance_json(task.governance),
                         task.status.value,
                         task.version,
                         task.create_fingerprint,
@@ -278,6 +280,7 @@ class PostgresCollectionTaskRepository:
             "description": "description",
             "target": "target_json",
             "quality_threshold": "quality_threshold",
+            "governance": "governance_json",
         }
         set_clauses: list[str] = []
         params: list[object] = []
@@ -289,6 +292,9 @@ class PostgresCollectionTaskRepository:
             elif field == "target":
                 set_clauses.append(f"{column} = %s::jsonb")
                 params.append(self._target_json(value))
+            elif field == "governance":
+                set_clauses.append(f"{column} = %s::jsonb")
+                params.append(self._governance_json(value))
             else:
                 set_clauses.append(f"{column} = %s")
                 params.append(value)
@@ -604,6 +610,7 @@ class PostgresCollectionTaskRepository:
                         GROUP BY received.collection_task_id
                     ), duration_rows AS (
                         SELECT t.collection_task_id,
+                               episode.episode_id,
                                revision.revision_document ->> 'duration_ns' AS duration_ns
                         FROM targets t
                         JOIN dataset_registry.dataset_version_episodes episode
@@ -686,6 +693,65 @@ class PostgresCollectionTaskRepository:
                              ) topic
                         WHERE topic ->> 'name' IS NOT NULL
                         GROUP BY collection_task_id
+                    ), episode_durations AS (
+                        SELECT collection_task_id,
+                               episode_id,
+                               max((duration_ns)::numeric) / 1000000000.0 AS duration_s
+                        FROM duration_rows
+                        WHERE duration_ns IS NOT NULL
+                        GROUP BY collection_task_id, episode_id
+                    ), latest_reviews AS (
+                        SELECT DISTINCT ON (t.collection_task_id, r.episode_id)
+                               t.collection_task_id,
+                               r.episode_id,
+                               r.document ->> 'decision' AS decision,
+                               r.document -> 'reason_codes' AS reason_codes,
+                               COALESCE(
+                                   ed.duration_s,
+                                   ((v.receipt_document -> 'data' ->> 'frame_count')::numeric / 30.0),
+                                   0.0
+                               ) AS duration_s
+                        FROM targets t
+                        JOIN episode_store.data_reviews r
+                          ON r.organization_id = %s
+                         AND r.project_id = %s
+                         AND r.region_code = %s
+                         AND r.dataset_id = t.dataset_id
+                        LEFT JOIN episode_store.versions v
+                          ON v.organization_id = r.organization_id
+                         AND v.project_id = r.project_id
+                         AND v.region_code = r.region_code
+                         AND v.data_version_id = r.data_version_id
+                        LEFT JOIN episode_durations ed
+                          ON ed.collection_task_id = t.collection_task_id
+                         AND ed.episode_id = r.episode_id
+                        ORDER BY t.collection_task_id, r.episode_id, r.sequence DESC
+                    ), review_facts AS (
+                        SELECT collection_task_id,
+                               count(*) FILTER (WHERE decision = 'APPROVED')::bigint
+                                   AS manual_approved_count,
+                               count(*) FILTER (WHERE decision = 'RETURNED')::bigint
+                                   AS manual_returned_count,
+                               COALESCE(
+                                   sum(duration_s) FILTER (WHERE decision = 'APPROVED'),
+                                   0.0
+                               )::double precision AS manual_approved_duration_seconds
+                        FROM latest_reviews
+                        GROUP BY collection_task_id
+                    ), reason_rows AS (
+                        SELECT lr.collection_task_id,
+                               code.value AS reason_code,
+                               count(*)::bigint AS reason_count
+                        FROM latest_reviews lr,
+                             jsonb_array_elements_text(
+                                 COALESCE(lr.reason_codes, '[]'::jsonb)
+                             ) AS code(value)
+                        GROUP BY lr.collection_task_id, code.value
+                    ), reason_facts AS (
+                        SELECT collection_task_id,
+                               jsonb_object_agg(reason_code, reason_count) AS reason_code_counts
+                        FROM reason_rows
+                        GROUP BY collection_task_id
                     )
                     SELECT t.collection_task_id, now(),
                            COALESCE(c.received_count, 0), COALESCE(c.pass_count, 0),
@@ -695,18 +761,27 @@ class PostgresCollectionTaskRepository:
                            COALESCE(df.duration_unknown_package_count, 0),
                            COALESCE(s.ids, ARRAY[]::text[]),
                            COALESCE(cam.ids, ARRAY[]::text[]),
-                           COALESCE(tn.names, ARRAY[]::text[])
+                           COALESCE(tn.names, ARRAY[]::text[]),
+                           COALESCE(rf.manual_approved_count, 0),
+                           COALESCE(rf.manual_returned_count, 0),
+                           COALESCE(rf.manual_approved_duration_seconds, 0.0),
+                           COALESCE(rcf.reason_code_counts, '{}'::jsonb)
                     FROM targets t
                     LEFT JOIN counts c ON c.collection_task_id = t.collection_task_id
                     LEFT JOIN duration_facts df ON df.collection_task_id = t.collection_task_id
                     LEFT JOIN source_ids s ON s.collection_task_id = t.collection_task_id
                     LEFT JOIN camera_ids cam ON cam.collection_task_id = t.collection_task_id
                     LEFT JOIN topic_names tn ON tn.collection_task_id = t.collection_task_id
+                    LEFT JOIN review_facts rf ON rf.collection_task_id = t.collection_task_id
+                    LEFT JOIN reason_facts rcf ON rcf.collection_task_id = t.collection_task_id
                     """,
                     (
                         target_tids,
                         target_dids,
                         target_vids,
+                        project_id,
+                        region_code,
+                        organization_id,
                         project_id,
                         region_code,
                         organization_id,
@@ -758,6 +833,14 @@ class PostgresCollectionTaskRepository:
                         device_ids=tuple(map(str, row[9])),
                         camera_ids=tuple(map(str, row[10])),
                         topic_names=tuple(map(str, row[11])),
+                        manual_approved_count=int(row[12]) if len(row) > 12 else 0,
+                        manual_returned_count=int(row[13]) if len(row) > 13 else 0,
+                        manual_approved_duration_seconds=float(row[14]) if len(row) > 14 else 0.0,
+                        reason_code_counts=(
+                            {str(k): int(v) for k, v in (row[15] or {}).items()}
+                            if len(row) > 15
+                            else {}
+                        ),
                     )
                     task_captures = tuple(captures_by_task.get(task.collection_task_id, ()))
                     result[task.collection_task_id] = (
@@ -932,7 +1015,8 @@ class PostgresCollectionTaskRepository:
             "task_code, name, "
             "task_type, scenario, "
             "description, target_json, quality_threshold, status, version, "
-            "create_fingerprint, created_at, updated_at, collection_description, upload_day_notes"
+            "create_fingerprint, created_at, updated_at, collection_description, upload_day_notes, "
+            "governance_json"
         )
 
     def _select_task(
@@ -982,6 +1066,13 @@ class PostgresCollectionTaskRepository:
             updated_at=values[16],
             collection_description=values[17],
             upload_day_notes=values[18],
+            governance=(
+                None
+                if len(values) <= 19 or values[19] is None
+                else CollectionTaskGovernance.model_validate(
+                    json.loads(values[19]) if isinstance(values[19], str) else values[19]
+                )
+            ),
         )
 
     @staticmethod
@@ -992,6 +1083,16 @@ class PostgresCollectionTaskRepository:
             payload = value.model_dump(mode="json")
         else:
             payload = CollectionTarget.model_validate(value).model_dump(mode="json")
+        return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+    @staticmethod
+    def _governance_json(value: object) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, CollectionTaskGovernance):
+            payload = value.model_dump(mode="json")
+        else:
+            payload = CollectionTaskGovernance.model_validate(value).model_dump(mode="json")
         return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
     @staticmethod

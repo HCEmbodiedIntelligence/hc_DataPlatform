@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Typography } from "antd";
+import { Alert, Button, Card, Space, Tag, Typography } from "antd";
 import type { Scope } from "../../shared/scope/model";
 import styles from "./styles.module.css";
 import {
+  DEFAULT_MANUAL_REVIEW_REASONS,
   loadDataReviews,
   recordDataReview,
   type DataReviewCommand,
@@ -15,6 +16,10 @@ const statusLabel = {
   APPROVED: "采集合规通过",
   RETURNED: "需返工",
 };
+
+const reasonTitleByCode: Record<string, string> = Object.fromEntries(
+  DEFAULT_MANUAL_REVIEW_REASONS.map((item) => [item.code, item.title]),
+);
 
 export function DataReviewPanel({
   scope,
@@ -31,6 +36,7 @@ export function DataReviewPanel({
   const [before, setBefore] = useState<number | undefined>();
   const [comment, setComment] = useState("");
   const [decision, setDecision] = useState<"APPROVED" | "RETURNED">("RETURNED");
+  const [reasonCodes, setReasonCodes] = useState<string[]>([]);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const pending = useRef<{
@@ -50,13 +56,26 @@ export function DataReviewPanel({
     enabled: canRead,
     staleTime: 0,
   });
+  const catalog =
+    query.data?.reason_catalog && query.data.reason_catalog.length > 0
+      ? query.data.reason_catalog
+      : DEFAULT_MANUAL_REVIEW_REASONS;
+  const catalogLookup: Record<string, string> = {
+    ...reasonTitleByCode,
+    ...Object.fromEntries(catalog.map((item) => [item.code, item.title])),
+  };
   const mutation = useMutation({
     mutationFn: async () => {
       if (!query.data || !canReview)
         throw new Error("当前数据审核状态或权限不可用。");
+      const activeReasons = decision === "RETURNED" ? reasonCodes : [];
+      const effectiveComment =
+        comment.trim() ||
+        activeReasons.map((code) => catalogLookup[code] ?? code).join("、");
       const draft = JSON.stringify({
-        comment: comment.trim(),
+        comment: effectiveComment,
         decision,
+        reasonCodes: activeReasons,
         start,
         end,
       });
@@ -68,7 +87,8 @@ export function DataReviewPanel({
             expected_content_hash: data.content_hash,
             expected_sequence: query.data.current_sequence,
             decision,
-            comment: comment.trim(),
+            comment: effectiveComment,
+            reason_codes: activeReasons,
             locations:
               start === "" && end === ""
                 ? []
@@ -94,6 +114,7 @@ export function DataReviewPanel({
     onSuccess: async () => {
       pending.current = null;
       setComment("");
+      setReasonCodes([]);
       setStart("");
       setEnd("");
       setBefore(undefined);
@@ -116,6 +137,16 @@ export function DataReviewPanel({
     query.data?.allowed_actions.some(
       (item) => item.action === "SUBMIT_DATA_REVIEW" && item.allowed,
     );
+  const hasCommentOrReason =
+    Boolean(comment.trim()) ||
+    (decision === "RETURNED" && reasonCodes.length > 0);
+  const toggleReason = (code: string) => {
+    setReasonCodes((prev) =>
+      prev.includes(code)
+        ? prev.filter((item) => item !== code)
+        : [...prev, code],
+    );
+  };
   return (
     <Card title="人工数据审核" size="small">
       <Typography.Paragraph>
@@ -150,6 +181,15 @@ export function DataReviewPanel({
                     {item.actor_id} ·{" "}
                     {new Date(item.created_at).toLocaleString()}
                   </Typography.Paragraph>
+                  {item.reason_codes && item.reason_codes.length > 0 && (
+                    <Space wrap size={[4, 4]} style={{ marginBottom: 6 }}>
+                      {item.reason_codes.map((code) => (
+                        <Tag key={code} color="volcano">
+                          {catalogLookup[code] ?? code}
+                        </Tag>
+                      ))}
+                    </Space>
+                  )}
                   <Typography.Paragraph>{item.comment}</Typography.Paragraph>
                   {item.locations.map((location, index) => (
                     <Typography.Paragraph key={index}>
@@ -190,7 +230,7 @@ export function DataReviewPanel({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                if (rangeValid && comment.trim()) mutation.mutate();
+                if (rangeValid && hasCommentOrReason) mutation.mutate();
               }}
             >
               <fieldset
@@ -210,12 +250,34 @@ export function DataReviewPanel({
                     <option value="APPROVED">采集合规通过</option>
                   </select>
                 </label>
+                {decision === "RETURNED" && (
+                  <div style={{ marginBlock: 6 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      反作弊 / 磨时长驳回标签（可多选）：
+                    </Typography.Text>
+                    <Space wrap size={[4, 4]} style={{ marginTop: 4 }}>
+                      {catalog.map((item) => {
+                        const selected = reasonCodes.includes(item.code);
+                        return (
+                          <span key={item.code} title={item.description}>
+                            <Tag.CheckableTag
+                              checked={selected}
+                              onChange={() => toggleReason(item.code)}
+                            >
+                              {item.title}
+                            </Tag.CheckableTag>
+                          </span>
+                        );
+                      })}
+                    </Space>
+                  </div>
+                )}
                 <label>
                   审核意见
                   <textarea
                     value={comment}
                     maxLength={4000}
-                    required
+                    required={reasonCodes.length === 0 || decision !== "RETURNED"}
                     onChange={(event) => setComment(event.target.value)}
                   />
                 </label>
@@ -249,7 +311,7 @@ export function DataReviewPanel({
                 )}
                 <Button
                   htmlType="submit"
-                  disabled={!rangeValid || !comment.trim()}
+                  disabled={!rangeValid || !hasCommentOrReason}
                   loading={mutation.isPending}
                 >
                   提交人工审核

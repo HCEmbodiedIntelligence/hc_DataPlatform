@@ -81,6 +81,34 @@ const qualityFindings = {
     title: "传感器时间不同步",
     description: "分别计算各通道采样时刻与对齐参考时刻之间的绝对时间差，按从小到大排序，取第 95 百分位（P95）。该值严格大于配置的毫秒阈值时触发；没有偏差观测的通道跳过。",
   },
+  QC_IMAGE_OVEREXPOSED: {
+    title: "RGB 画面过曝",
+    description: "统计图像像素亮度过高（默认 >=245 像素占比超 30% 或均亮超 235）的帧比例并附带中心 ROI 亮度均值。过曝比例超过提示（5%）或拒绝（20%）阈值时触发。",
+  },
+  QC_IMAGE_UNDEREXPOSED: {
+    title: "RGB 画面欠曝",
+    description: "统计图像画面偏暗、像素亮度过低（默认 <=15 像素占比超 50% 或均亮 <=35）的非黑帧比例并附带中心 ROI 亮度均值。欠曝比例超过阈值时触发。",
+  },
+  QC_IMAGE_BLUR_OCCLUSION: {
+    title: "图像模糊或镜头遮挡",
+    description: "基于单遍拉普拉斯梯度方差粗检运动模糊与镜头遮挡，当模糊/遮挡帧占比超 10% 或连续遮挡超 1 秒时标为风险待人工复核。",
+  },
+  QC_CLOCK_DRIFT_EXCESSIVE: {
+    title: "跨模态时钟漂移超标",
+    description: "通过普通最小二乘回归计算各通道与参考时钟偏移随时间的线性漂移率（毫秒/分钟），超过 0.60 ms/min 提示、1.50 ms/min 拒绝。",
+  },
+  QC_VIDEO_DROP_RATE: {
+    title: "总丢帧率超标",
+    description: "计算有效去重帧数相对目标频率预期总帧数的总缺失比例，达到 0.1% 提示、5% 拒绝，覆盖除连续缺帧外的整段掉帧。",
+  },
+  QC_STATIC_PAUSE_EXCESSIVE: {
+    title: "异常静态停顿",
+    description: "检测连续多帧像素运动变化量极低的静滞区间，当连续停顿时长超过 2 秒时提示人工排查“空等/静态握持”磨时长行为。",
+  },
+  QC_SOLID_BACKGROUND_EXCESSIVE: {
+    title: "纯色背景占比过大",
+    description: "按量化直方图统计画面主色调占据面积占比，当主纯色占比 >= 1/3 的帧比例超过阈值时提示排查背景泛化不足。",
+  },
   QC_COMPLETE_STEP_RATIO_LOW: {
     title: "完整采样比例不足",
     description: "用完整采样步数除以参与检查的总步数，与方案的最小比例比较。录制提供逐行有效性时使用有效行占比。例如 100 步中有 95 步完整，比例为 95%；低于对应阈值时提示或拒绝。",

@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from hc_data_platform.quality import QualityCode, QualityEngine
-from hc_data_platform.quality.evidence import QcEvaluation, QcRuleEvidence
+from hc_data_platform.quality.evidence import QcEvaluation, QcRuleEvidence, evidence_rule_codes
 from hc_data_platform.quality.models import ImageObservation, QualityStreamObservationV1
 from tests.quality.test_quality import _input, _profile
 
@@ -29,11 +29,7 @@ def test_new_evidence_preserves_archived_report_bytes_and_records_every_rule():
     current = engine.evaluate_with_evidence(data, profile)
     assert current.report.model_dump_json() == archived.model_dump_json()
     assert current.report.content_sha256 == archived.content_sha256
-    assert {item.code for item in current.evidence.rules} == set(QualityCode) - {
-        QualityCode.LEADING_IDLE,
-        QualityCode.TRAILING_IDLE,
-        QualityCode.NO_COMMON_WINDOW,
-    }
+    assert {item.code for item in current.evidence.rules} == evidence_rule_codes("be06-qc/2")
     assert rule(current, QualityCode.FREQUENCY_LOW).status == "pass"
     assert rule(current, QualityCode.IMAGE_CORRUPT).status == "skip"
     assert rule(current, QualityCode.JOINT_OUT_OF_RANGE).reason == "NO_JOINT_LIMITS"
@@ -194,7 +190,7 @@ def test_boundary_engine_evidence_records_information_without_changing_verdict(s
     )
     evaluation = QualityEngine().evaluate_with_evidence(data, profile, observations=observations)
     assert evaluation.report.status.value == "PASS"
-    assert {item.code for item in evaluation.evidence.rules} == set(QualityCode)
+    assert {item.code for item in evaluation.evidence.rules} == evidence_rule_codes("be06-qc/3")
     for code in (QualityCode.LEADING_IDLE, QualityCode.TRAILING_IDLE):
         boundary = rule(evaluation, code, "action")
         assert boundary.status == "info"

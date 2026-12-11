@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,6 +19,8 @@ from hc_data_platform.security.versioning import ResourceVersion
 
 from .models import (
     BatchCollectionTaskProgressResponse,
+    CollectionTaskAcceptancePolicy,
+    CollectionTaskAcceptanceSummary,
     CollectionTaskAttainment,
     CollectionTaskAttainmentStatus,
     CollectionTaskPackageList,
@@ -86,6 +90,8 @@ class CollectionTaskService:
             payload.pop("collection_description")
         if not command.upload_day_notes:
             payload.pop("upload_day_notes")
+        if command.governance is None:
+            payload.pop("governance", None)
         fingerprint = request_fingerprint(payload)
         task_id = str(
             uuid5(_TASK_ID_NAMESPACE, f"{organization_id}\0{project_id}\0{idempotency_key}")
@@ -126,6 +132,7 @@ class CollectionTaskService:
                     description=command.description,
                     target=command.target,
                     quality_threshold=command.quality_threshold,
+                    governance=command.governance,
                     create_fingerprint=fingerprint,
                 ),
                 capture_plan=command.capture_plan,
@@ -473,6 +480,7 @@ class CollectionTaskService:
                 camera_ids=facts.camera_ids,
                 topic_names=facts.topic_names,
             ),
+            acceptance=self._acceptance(task, facts),
         )
 
     def packages(
@@ -501,6 +509,68 @@ class CollectionTaskService:
             project_id=project_id,
             as_of=utc_now(),
             items=items,
+        )
+
+
+    @staticmethod
+    def _acceptance(
+        task: CollectionTaskRecord,
+        facts: ProgressFacts,
+    ) -> CollectionTaskAcceptanceSummary | None:
+        has_reviews = (facts.manual_approved_count + facts.manual_returned_count) > 0
+        if task.governance is None and not has_reviews:
+            return None
+        policy = (
+            task.governance.acceptance
+            if task.governance is not None
+            else CollectionTaskAcceptancePolicy()
+        )
+        reviewed = facts.manual_approved_count + facts.manual_returned_count
+        pass_rate_val = None if reviewed == 0 else facts.manual_approved_count / reviewed
+        rollback = (
+            policy.stage == "PRODUCTION_SAMPLING"
+            and reviewed >= policy.min_sample_count
+            and pass_rate_val is not None
+            and pass_rate_val < policy.rollback_pass_rate_threshold
+        )
+        effective_stage = "ROLLBACK_FULL" if rollback else policy.stage
+        auto_duration = facts.captured_duration_seconds
+        sampling_target = (
+            max(policy.min_sample_count, math.ceil(facts.pass_count * policy.sampling_ratio))
+            if facts.pass_count > 0
+            else policy.min_sample_count
+        )
+        if effective_stage == "PRODUCTION_SAMPLING":
+            billable = (
+                round(auto_duration * pass_rate_val, 3)
+                if auto_duration is not None and pass_rate_val is not None
+                else None
+            )
+            sla_days = policy.production_feedback_sla_days
+        else:
+            billable = round(facts.manual_approved_duration_seconds, 3) if has_reviews else None
+            sla_days = policy.pilot_feedback_sla_days
+        return CollectionTaskAcceptanceSummary(
+            configured_stage=policy.stage,
+            effective_stage=effective_stage,
+            rollback_triggered=rollback,
+            sampling_ratio=policy.sampling_ratio,
+            min_sample_count=policy.min_sample_count,
+            sampling_target_count=sampling_target,
+            rollback_pass_rate_threshold=policy.rollback_pass_rate_threshold,
+            feedback_sla_days=sla_days,
+            manual_reviewed_count=reviewed,
+            manual_approved_count=facts.manual_approved_count,
+            manual_returned_count=facts.manual_returned_count,
+            manual_pass_rate=CollectionTaskRatio(
+                numerator=facts.manual_approved_count,
+                denominator=reviewed,
+                value=pass_rate_val,
+            ),
+            auto_passed_duration_seconds=auto_duration,
+            manual_approved_duration_seconds=round(facts.manual_approved_duration_seconds, 3),
+            effective_billable_duration_seconds=billable,
+            reason_code_counts=dict(facts.reason_code_counts),
         )
 
     @staticmethod

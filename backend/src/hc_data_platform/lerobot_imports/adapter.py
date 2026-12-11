@@ -20,6 +20,9 @@ from hc_data_platform.alignment.models import (
 )
 from hc_data_platform.data_formats import lerobot_g1 as source_reader
 from hc_data_platform.data_formats.feature_names import native_feature_topic
+import numpy as np
+
+from hc_data_platform.quality.image_metrics import analyze_gray_array
 from hc_data_platform.quality.models import (
     ActionObservation,
     JointObservation,
@@ -178,6 +181,7 @@ class EpisodeStream:
                     size = original.width * original.height * (2 if depth else 1)
                     if size > 32 * 1024**2:
                         raise ValueError("video frame exceeds bounded QC decode size")
+                    prev_gray = None
                     for timestamp in self.episode.relative_timestamps_ns:
                         frame = process.stdout.read(size)
                         if len(frame) != size:
@@ -198,10 +202,12 @@ class EpisodeStream:
                                 corrupt=False,
                             )
                             continue
-                        with Image.frombytes(
-                            "L", (original.width, original.height), frame
-                        ) as image:
-                            luma = float(ImageStat.Stat(image).mean[0])
+                        arr = np.frombuffer(frame, dtype=np.uint8).reshape(
+                            original.height, original.width
+                        )
+                        visual = analyze_gray_array(arr, prev_gray=prev_gray, compute_fingerprint=False)
+                        prev_gray = visual.gray_small
+                        luma = visual.luma_mean
                         self.camera_luma[(camera.topic, timestamp)] = luma
                         yield QualityStreamObservationV1(
                             topic=camera.topic,
@@ -209,6 +215,12 @@ class EpisodeStream:
                             is_camera=True,
                             luma_mean=luma,
                             fingerprint=hashlib.sha256(frame).hexdigest(),
+                            roi_luma_mean=visual.roi_luma_mean,
+                            overexposed_pixel_ratio=visual.overexposed_pixel_ratio,
+                            underexposed_pixel_ratio=visual.underexposed_pixel_ratio,
+                            blur_score=visual.blur_score,
+                            solid_color_ratio=visual.solid_color_ratio,
+                            motion_score=visual.motion_score,
                         )
                     if process.wait(timeout=30) != 0:
                         raise RuntimeError("original video decoding failed during quality checks")

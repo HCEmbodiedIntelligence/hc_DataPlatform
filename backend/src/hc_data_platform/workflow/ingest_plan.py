@@ -46,6 +46,7 @@ from hc_data_platform.ingest.projection_metadata import datetime_ns as _datetime
 from hc_data_platform.ingest.schema_planning import DatasetSchemaBuilder, build_dataset_schema
 from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.object_storage.artifacts import StagedArtifactStore
+from hc_data_platform.quality.image_metrics import analyze_pil_image, analyze_rgb_array
 from hc_data_platform.quality.models import (
     ImageObservation,
     QualityInputV1,
@@ -442,6 +443,13 @@ class PostgresIngestWorkflowInputResolver:
             expected_sha256=materialization.content_sha256,
             expected_size=materialization.size_bytes,
         ) as path:
+            optional_cols = (
+                "roi_luma_mean",
+                "overexposed_pixel_ratio",
+                "underexposed_pixel_ratio",
+                "blur_score",
+                "solid_color_ratio",
+            )
             for row in _projection_rows(
                 path,
                 columns=(
@@ -451,7 +459,9 @@ class PostgresIngestWorkflowInputResolver:
                     "luma_mean",
                     "fingerprint",
                     "corrupt",
+                    *optional_cols,
                 ),
+                optional_columns=optional_cols,
             ):
                 yield QualityStreamObservationV1(
                     topic=str(row["topic"]),
@@ -460,6 +470,25 @@ class PostgresIngestWorkflowInputResolver:
                     luma_mean=(None if row["luma_mean"] is None else float(row["luma_mean"])),
                     fingerprint=(None if row["fingerprint"] is None else str(row["fingerprint"])),
                     corrupt=bool(row["corrupt"]),
+                    roi_luma_mean=(
+                        None if row.get("roi_luma_mean") is None else float(row["roi_luma_mean"])
+                    ),
+                    overexposed_pixel_ratio=(
+                        None
+                        if row.get("overexposed_pixel_ratio") is None
+                        else float(row["overexposed_pixel_ratio"])
+                    ),
+                    underexposed_pixel_ratio=(
+                        None
+                        if row.get("underexposed_pixel_ratio") is None
+                        else float(row["underexposed_pixel_ratio"])
+                    ),
+                    blur_score=(None if row.get("blur_score") is None else float(row["blur_score"])),
+                    solid_color_ratio=(
+                        None
+                        if row.get("solid_color_ratio") is None
+                        else float(row["solid_color_ratio"])
+                    ),
                 )
 
     def project_alignment(self, source: IngestProjectionSourceV1) -> AlignmentInputV1:
@@ -732,6 +761,11 @@ class PostgresIngestWorkflowInputResolver:
                     fingerprint=row.fingerprint,
                     perceptual_hash=row.perceptual_hash,
                     corrupt=row.corrupt,
+                    roi_luma_mean=row.roi_luma_mean,
+                    overexposed_pixel_ratio=row.overexposed_pixel_ratio,
+                    underexposed_pixel_ratio=row.underexposed_pixel_ratio,
+                    blur_score=row.blur_score,
+                    solid_color_ratio=row.solid_color_ratio,
                 )
             writer.close()
             content_sha256 = _file_sha256(temporary)
@@ -951,6 +985,11 @@ class _LocalProjectionSession:
             if topic in camera_topics:
                 if self.package_images:
                     frame = self._package_camera(schema, channel, message, topic_counts[topic] - 1)
+                    visual = (
+                        analyze_rgb_array(frame.pixels, compute_fingerprint=False)
+                        if frame.kind == "rgb"
+                        else None
+                    )
                     yield QualityStreamObservationV1(
                         topic=topic,
                         timestamp_ns=timestamp_ns,
@@ -959,14 +998,19 @@ class _LocalProjectionSession:
                         # RGB appearance tests have no physical meaning for raw
                         # depth counts. Source contract/decode errors fail above;
                         # pixel validity/saturation are measured before quantizing.
-                        luma_mean=float(
-                            ImageStat.Stat(Image.fromarray(frame.pixels).convert("L")).mean[0]
-                        )
-                        if frame.kind == "rgb"
-                        else None,
+                        luma_mean=visual.luma_mean if visual is not None else None,
                         fingerprint=hashlib.sha256(frame.pixels.tobytes()).hexdigest()
                         if frame.kind == "rgb"
                         else None,
+                        roi_luma_mean=visual.roi_luma_mean if visual is not None else None,
+                        overexposed_pixel_ratio=(
+                            visual.overexposed_pixel_ratio if visual is not None else None
+                        ),
+                        underexposed_pixel_ratio=(
+                            visual.underexposed_pixel_ratio if visual is not None else None
+                        ),
+                        blur_score=visual.blur_score if visual is not None else None,
+                        solid_color_ratio=visual.solid_color_ratio if visual is not None else None,
                     )
                     continue
                 if channel.message_encoding != "json":
@@ -984,6 +1028,11 @@ class _LocalProjectionSession:
                     luma_mean=observation.luma_mean,
                     fingerprint=observation.fingerprint,
                     corrupt=observation.corrupt,
+                    roi_luma_mean=observation.roi_luma_mean,
+                    overexposed_pixel_ratio=observation.overexposed_pixel_ratio,
+                    underexposed_pixel_ratio=observation.underexposed_pixel_ratio,
+                    blur_score=observation.blur_score,
+                    solid_color_ratio=observation.solid_color_ratio,
                 )
             else:
                 yield QualityStreamObservationV1(
@@ -1155,6 +1204,11 @@ class _LocalProjectionSession:
                 luma_mean=row.luma_mean,
                 fingerprint=row.fingerprint,
                 corrupt=row.corrupt,
+                roi_luma_mean=row.roi_luma_mean,
+                overexposed_pixel_ratio=row.overexposed_pixel_ratio,
+                underexposed_pixel_ratio=row.underexposed_pixel_ratio,
+                blur_score=row.blur_score,
+                solid_color_ratio=row.solid_color_ratio,
             )
 
     def alignment_samples(self) -> Iterator[tuple[str, TimedSampleV1]]:
@@ -1229,6 +1283,11 @@ class _ArrowProjectionWriter:
                 pa.field("fingerprint", pa.string()),
                 pa.field("perceptual_hash", pa.string()),
                 pa.field("corrupt", pa.bool_(), nullable=False),
+                pa.field("roi_luma_mean", pa.float32()),
+                pa.field("overexposed_pixel_ratio", pa.float32()),
+                pa.field("underexposed_pixel_ratio", pa.float32()),
+                pa.field("blur_score", pa.float32()),
+                pa.field("solid_color_ratio", pa.float32()),
             ],
             metadata={
                 b"hc.schema": b"ingest-projection/arrow-v1",
@@ -1300,18 +1359,26 @@ def _projection_value_size(value: object) -> int:
     return 8
 
 
-def _projection_rows(path: Path, *, columns: Sequence[str]):  # type: ignore[no-untyped-def]
+def _projection_rows(
+    path: Path,
+    *,
+    columns: Sequence[str],
+    optional_columns: Sequence[str] = (),
+):  # type: ignore[no-untyped-def]
     """Yield Python rows one bounded record batch at a time; never read_all()."""
 
     import pyarrow as pa
     import pyarrow.ipc as ipc
 
+    optional = set(optional_columns)
     with pa.memory_map(str(path), "r") as source:
         reader = ipc.open_file(source)
         if (reader.schema.metadata or {}).get(b"hc.schema") != b"ingest-projection/arrow-v1":
             raise ValueError("projection artifact schema marker is invalid")
+        available = set(reader.schema.names)
+        selected = [col for col in columns if col not in optional or col in available]
         for index in range(reader.num_record_batches):
-            batch = reader.get_batch(index).select(columns)
+            batch = reader.get_batch(index).select(selected)
             yield from batch.to_pylist()
 
 
@@ -1490,6 +1557,7 @@ def _decode_image_projection(
                 or image.height != payload.get("height")
             ):
                 raise ValueError("camera JPEG properties do not match its envelope")
+            visual = analyze_pil_image(image, compute_fingerprint=False)
             luma = image.convert("L")
             luma_mean = float(ImageStat.Stat(luma).mean[0])
             reduced = luma.resize((9, 8), Image.Resampling.BILINEAR)
@@ -1515,6 +1583,11 @@ def _decode_image_projection(
             timestamp_ns=timestamp_ns,
             luma_mean=luma_mean,
             fingerprint=fingerprint,
+            roi_luma_mean=visual.roi_luma_mean,
+            overexposed_pixel_ratio=visual.overexposed_pixel_ratio,
+            underexposed_pixel_ratio=visual.underexposed_pixel_ratio,
+            blur_score=visual.blur_score,
+            solid_color_ratio=visual.solid_color_ratio,
         ),
         encoded_image,
         perceptual_hash,

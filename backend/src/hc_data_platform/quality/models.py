@@ -79,6 +79,13 @@ class QualityCode(str, Enum):
     IMAGE_BLACK = "QC_IMAGE_BLACK"
     IMAGE_REPEATED = "QC_IMAGE_REPEATED"
     IMAGE_CORRUPT = "QC_IMAGE_CORRUPT"
+    IMAGE_OVEREXPOSED = "QC_IMAGE_OVEREXPOSED"
+    IMAGE_UNDEREXPOSED = "QC_IMAGE_UNDEREXPOSED"
+    IMAGE_BLUR_OCCLUSION = "QC_IMAGE_BLUR_OCCLUSION"
+    CLOCK_DRIFT_EXCESSIVE = "QC_CLOCK_DRIFT_EXCESSIVE"
+    VIDEO_DROP_RATE = "QC_VIDEO_DROP_RATE"
+    STATIC_PAUSE_EXCESSIVE = "QC_STATIC_PAUSE_EXCESSIVE"
+    SOLID_BACKGROUND_EXCESSIVE = "QC_SOLID_BACKGROUND_EXCESSIVE"
     JOINT_OUT_OF_RANGE = "QC_JOINT_OUT_OF_RANGE"
     ACTION_MISSING = "QC_ACTION_MISSING"
     ACTION_JUMP = "QC_ACTION_JUMP"
@@ -86,6 +93,35 @@ class QualityCode(str, Enum):
     POINT_COUNT_ABNORMAL = "QC_POINT_COUNT_ABNORMAL"
     MODALITY_OFFSET = "QC_MODALITY_OFFSET"
     COMPLETE_STEP_RATIO_LOW = "QC_COMPLETE_STEP_RATIO_LOW"
+
+
+# Shared default thresholds for be06-qc/6 extended detectors. Optional fields on
+# profile models remain None by default (and omitted from serialization) so
+# historical be06-qc/1..5 canonical digests remain byte-identical.
+V6_DEFAULTS: dict[str, int | float | None] = {
+    "maximum_drop_rate_risk": 0.001,
+    "maximum_drop_rate_reject": 0.05,
+    "overexposed_luma_threshold": 235.0,
+    "overexposed_pixel_ratio_threshold": 0.30,
+    "maximum_overexposed_frame_ratio_risk": 0.05,
+    "maximum_overexposed_frame_ratio_reject": 0.20,
+    "underexposed_luma_threshold": 35.0,
+    "underexposed_pixel_ratio_threshold": 0.50,
+    "maximum_underexposed_frame_ratio_risk": 0.05,
+    "maximum_underexposed_frame_ratio_reject": 0.20,
+    "blur_score_threshold": 12.0,
+    "maximum_blur_frame_ratio_risk": 0.10,
+    "maximum_blur_frame_ratio_reject": None,
+    "maximum_blur_occlusion_ns_risk": 1_000_000_000,
+    "static_motion_threshold": 1.5,
+    "maximum_static_pause_ns_risk": 2_000_000_000,
+    "maximum_static_pause_ns_reject": None,
+    "solid_background_area_threshold": 0.3333,
+    "maximum_solid_background_frame_ratio_risk": 0.50,
+    "maximum_solid_background_frame_ratio_reject": None,
+    "maximum_clock_drift_ms_per_min_risk": 0.60,
+    "maximum_clock_drift_ms_per_min_reject": 1.50,
+}
 
 
 class TopicTimingProfileV1(BaseModel):
@@ -105,6 +141,12 @@ class TopicTimingProfileV1(BaseModel):
     maximum_duplicate_timestamps_risk: int = Field(default=0, ge=0)
     maximum_duplicate_timestamps_reject: int | None = Field(default=None, ge=0)
     maximum_backward_timestamps_reject: int = Field(default=0, ge=0)
+    maximum_drop_rate_risk: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_drop_rate_reject: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
 
     @field_validator("target_frequency_hz", mode="before")
     @classmethod
@@ -133,6 +175,12 @@ class TopicTimingProfileV1(BaseModel):
             and duplicate_reject < self.maximum_duplicate_timestamps_risk
         ):
             raise ValueError("duplicate reject threshold must be at least risk threshold")
+        if (
+            self.maximum_drop_rate_risk is not None
+            and self.maximum_drop_rate_reject is not None
+            and self.maximum_drop_rate_reject < self.maximum_drop_rate_risk
+        ):
+            raise ValueError("drop-rate reject threshold must be at least risk threshold")
         return self
 
 
@@ -146,6 +194,60 @@ class ImageQualityProfileV1(BaseModel):
     maximum_repeated_frame_ratio_reject: float = Field(default=0.50, ge=0, le=1)
     maximum_corrupt_frame_ratio_risk: float = Field(default=0.0, ge=0, le=1)
     maximum_corrupt_frame_ratio_reject: float = Field(default=0.0, ge=0, le=1)
+    overexposed_luma_threshold: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
+    overexposed_pixel_ratio_threshold: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_overexposed_frame_ratio_risk: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_overexposed_frame_ratio_reject: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    underexposed_luma_threshold: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
+    underexposed_pixel_ratio_threshold: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_underexposed_frame_ratio_risk: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_underexposed_frame_ratio_reject: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    blur_score_threshold: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    maximum_blur_frame_ratio_risk: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_blur_frame_ratio_reject: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_blur_occlusion_ns_risk: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    static_motion_threshold: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
+    maximum_static_pause_ns_risk: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    maximum_static_pause_ns_reject: int | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    solid_background_area_threshold: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_solid_background_frame_ratio_risk: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    maximum_solid_background_frame_ratio_reject: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_threshold_order(self) -> ImageQualityProfileV1:
@@ -156,8 +258,25 @@ class ImageQualityProfileV1(BaseModel):
                 self.maximum_repeated_frame_ratio_reject,
             ),
             (self.maximum_corrupt_frame_ratio_risk, self.maximum_corrupt_frame_ratio_reject),
+            (
+                self.maximum_overexposed_frame_ratio_risk,
+                self.maximum_overexposed_frame_ratio_reject,
+            ),
+            (
+                self.maximum_underexposed_frame_ratio_risk,
+                self.maximum_underexposed_frame_ratio_reject,
+            ),
+            (self.maximum_blur_frame_ratio_risk, self.maximum_blur_frame_ratio_reject),
+            (self.maximum_static_pause_ns_risk, self.maximum_static_pause_ns_reject),
+            (
+                self.maximum_solid_background_frame_ratio_risk,
+                self.maximum_solid_background_frame_ratio_reject,
+            ),
         )
-        if any(reject < risk for risk, reject in pairs):
+        if any(
+            risk is not None and reject is not None and reject < risk
+            for risk, reject in pairs
+        ):
             raise ValueError("image reject thresholds must be at least risk thresholds")
         return self
 
@@ -215,11 +334,23 @@ class ModalityOffsetProfileV1(BaseModel):
 
     maximum_p95_offset_ns_risk: int = Field(default=20_000_000, ge=0)
     maximum_p95_offset_ns_reject: int = Field(default=100_000_000, ge=0)
+    maximum_clock_drift_ms_per_min_risk: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    maximum_clock_drift_ms_per_min_reject: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_threshold_order(self) -> ModalityOffsetProfileV1:
         if self.maximum_p95_offset_ns_reject < self.maximum_p95_offset_ns_risk:
             raise ValueError("offset reject threshold must be at least risk threshold")
+        if (
+            self.maximum_clock_drift_ms_per_min_risk is not None
+            and self.maximum_clock_drift_ms_per_min_reject is not None
+            and self.maximum_clock_drift_ms_per_min_reject < self.maximum_clock_drift_ms_per_min_risk
+        ):
+            raise ValueError("clock drift reject threshold must be at least risk threshold")
         return self
 
 
@@ -287,6 +418,24 @@ class ImageObservation(BaseModel):
     luma_mean: float | None = Field(default=None, ge=0, le=255)
     fingerprint: str | None = None
     corrupt: bool = False
+    roi_luma_mean: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
+    overexposed_pixel_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    underexposed_pixel_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    blur_score: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    solid_color_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    motion_score: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_decoded_fields(self) -> ImageObservation:
@@ -306,6 +455,24 @@ class QualityStreamObservationV1(BaseModel):
     luma_mean: float | None = Field(default=None, ge=0, le=255)
     fingerprint: str | None = None
     corrupt: bool = False
+    roi_luma_mean: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
+    overexposed_pixel_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    underexposed_pixel_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    blur_score: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    solid_color_ratio: float | None = Field(
+        default=None, ge=0, le=1, exclude_if=lambda value: value is None
+    )
+    motion_score: float | None = Field(
+        default=None, ge=0, le=255, exclude_if=lambda value: value is None
+    )
 
 
 class JointObservation(BaseModel):
