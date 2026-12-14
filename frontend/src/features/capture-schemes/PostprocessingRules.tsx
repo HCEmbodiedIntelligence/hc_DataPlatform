@@ -1,7 +1,7 @@
 import { Button, Checkbox, Input, Modal } from "antd";
 import { ChevronRight } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { type ProcessingOperation, type SchemeDocument } from "./contracts";
+import { type McapConfig, type ProcessingOperation, type SchemeDocument } from "./contracts";
 import {
   initialRows,
   labels,
@@ -20,8 +20,23 @@ export function PostprocessingRules({
   document: SchemeDocument;
   onChange: (next: SchemeDocument) => void;
 }) {
-  const adapter = document.adapters.find((a) => a.source_format === "MCAP");
-  const cfg = adapter ? mcapConfiguration(document, "MCAP") : undefined;
+  const mcapLike = document.adapters.find((a) => a.source_format === "MCAP")
+    ? mcapConfiguration(document, "MCAP")
+    : document.adapters.find((a) => a.source_format === "CAPTURE_BUNDLE")
+      ? mcapConfiguration(document, "CAPTURE_BUNDLE")
+      : null;
+  const lerobot = document.adapters.find((a) => a.source_format === "LEROBOT_V3");
+  const hasStateAndAction =
+    Object.values(document.output.features).some((f) => f.role === "state") &&
+    Object.values(document.output.features).some((f) => f.role === "action");
+  const cfg: McapConfig | undefined = mcapLike
+    ? mcapLike
+    : lerobot && hasStateAndAction
+      ? {
+          ...mcapConfiguration(document, "MCAP"),
+          postprocessing_rules: lerobot.postprocessing_rules ?? null,
+        }
+      : undefined;
   const active = cfg ? initialRows(cfg).filter((r) => r.enabled) : [];
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<RuleRow[]>([]);
@@ -51,7 +66,7 @@ export function PostprocessingRules({
     setError("");
   }
   function apply() {
-    if (!cfg || !adapter) return;
+    if (!cfg) return;
     const ops: ProcessingOperation[] = [];
     for (const r of rows) {
       try {
@@ -72,19 +87,20 @@ export function PostprocessingRules({
         return;
       }
     }
+    const rules = { version: 2 as const, rules: ops };
     onChange({
       ...document,
       adapters: document.adapters.map((a) =>
-        a === adapter
-          ? {
-              ...adapter,
+        a.source_format === "LEROBOT_V3"
+          ? { ...a, postprocessing_rules: rules }
+          : {
+              ...a,
               configuration: {
-                ...cfg,
+                ...mcapConfiguration(document, a.source_format),
                 semantic_output: document.output,
-                postprocessing_rules: { version: 2, rules: ops },
+                postprocessing_rules: rules,
               },
-            }
-          : a,
+            },
       ),
     });
     close();
@@ -95,9 +111,9 @@ export function PostprocessingRules({
         <h3>数据后处理规则</h3>
         <p>
           {!cfg
-            ? "选择 MCAP 输入后可配置关节规则。"
+            ? "配置状态与动作字段后可设置关节规则。"
             : (active.map((r) => labels[r.kind]).join("、") || "未启用规则") +
-              " · MCAP 质检前执行"}
+              " · 全部上传格式质检前执行"}
         </p>
       </div>
       {cfg && (

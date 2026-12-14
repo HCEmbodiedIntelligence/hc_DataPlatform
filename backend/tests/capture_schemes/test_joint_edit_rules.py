@@ -129,7 +129,8 @@ def test_new_scheme_with_independent_layout_runs_full_decoder(tmp_path, algorith
         postprocessing_rules={"version":2,"rules":ops})
     doc = complete_adapters({"input_mode":"AUTO","output":output,"adapters":[{"source_format":"MCAP","configuration":cfg}]})
     assert doc["adapters"][1]["configuration"]["postprocessing_rules"]["rules"] == ops
-    assert "postprocessing_rules" not in doc["adapters"][2]["configuration"]
+    assert doc["adapters"][2]["configuration"]["postprocessing_rules"]["rules"] == ops
+    assert doc["adapters"][0]["postprocessing_rules"]["rules"] == ops
     from hc_data_platform.capture_schemes.models import SchemeDraft
     draft=SchemeDraft.model_validate({**doc,"name":"new test rig","expected_revision":0})
     saved=next(a.configuration for a in draft.adapters if a.source_format=="MCAP")
@@ -384,3 +385,278 @@ def test_replay_v2_reads_physical_actions_and_v1_retains_future_state_dependency
     assert "training_joint_values" not in historical
     assert physical["training_joint_values"] == "recorded_positions_by_name/v1"
     assert physical["selected_mcap"]["sha256"] == historical["selected_mcap"]["sha256"]
+
+
+def test_capture_bundle_and_mcap_replay_v3_apply_postprocessing_rules(tmp_path):
+    import av
+    import numpy as np
+    from hc_data_platform.continuous_recordings.mcap_native import prepare
+    from hc_data_platform.continuous_recordings.topic_video import prepare as prepare_bundle
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
+    IMAGE = "std_msgs/Header header\nstring format\nuint8[] data"
+
+    axes = ["Joint1_R", "Joint1_L", "JGJ_Joint", "QG_Joint"]
+    cfg_dict = config().model_dump(mode="json")
+    output = cfg_dict["semantic_output"]
+    output.pop("normalization", None)
+    output["algorithm"] = "capture-structure/v2"
+    output["time_source"] = "RGB_LOG_TIME"
+    output["metadata_features"] = []
+    output["features"] = {
+        "observation.state": {
+            "dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4,
+            "role": "state", "required": True, "missing": "presence_and_validity",
+            "validity_feature": None, "required_axes": None, "media": {},
+        },
+        "action": {
+            "dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4,
+            "role": "action", "required": True, "missing": "presence_and_validity",
+            "validity_feature": None, "required_axes": None, "media": {},
+        },
+        "observation.images.head": {
+            "dtype": "video", "shape": [24, 32, 3], "names": ["height", "width", "channels"], "units": [],
+            "role": "rgb", "required": True, "missing": "presence_and_validity",
+            "validity_feature": None, "required_axes": None, "media": {},
+        },
+    }
+    ops = [
+        {"kind": "zero_joints", "enabled": True, "axes": ["QG_Joint"]},
+        {"kind": "action_from_state", "enabled": True, "axes": ["Joint1_L"], "match": "at_or_after"},
+        {"kind": "fill_position", "enabled": True, "missing_position_axes": [], "nan_position_axes": ["JGJ_Joint"], "max_state_delta_ms": 50.0},
+    ]
+    cfg_dict.update(
+        normalization=None,
+        collection_mode="RGB",
+        time_source="RGB_LOG_TIME",
+        primary_camera="/observation/cameras/head/color/compressed",
+        cameras=[{"camera_id": "head", "topic": "/observation/cameras/head/color/compressed",
+                  "message_type": "sensor_msgs/msg/CompressedImage", "kind": "rgb", "required": True}],
+        numeric_sources={},
+        metadata_sources={},
+        joint_names=axes, joint_units=["rad"] * 4,
+        state_joint_names=axes, state_joint_units=["rad"] * 4,
+        action_joint_names=axes, action_joint_units=["rad"] * 4,
+        state_topic="/observation/joint_states", action_topic="/action/joint_states",
+        semantic_output=output,
+        postprocessing_rules={"version": 2, "rules": ops},
+        fps=30,
+    )
+    cfg = McapProcessingConfig.model_validate(cfg_dict)
+
+    # Build a hc-topic-video/v1 bundle with NaN on JGJ_Joint in /action/joint_states
+    bundle_root = tmp_path / "bundle"
+    (bundle_root / "videos").mkdir(parents=True)
+    mp4_path = bundle_root / "videos/head.mp4"
+    with av.open(str(mp4_path), mode="w") as container:
+        stream = container.add_stream("h264", rate=30)
+        stream.width, stream.height, stream.pix_fmt = 32, 24, "yuv420p"
+        for i in range(6):
+            frame = av.VideoFrame.from_ndarray(np.full((24, 32, 3), 40 + i * 10, dtype=np.uint8), format="rgb24")
+            for pkt in stream.encode(frame):
+                container.mux(pkt)
+        for pkt in stream.encode():
+            container.mux(pkt)
+    session = {
+        "schema_version": "hc-topic-video/v1",
+        "videos": [{"topic": "/observation/cameras/head/color/compressed", "path": "videos/head.mp4",
+                    "kind": "rgb", "codec": "h264", "pix_fmt": "yuv420p", "frame_count": 6}],
+    }
+    (bundle_root / "session.json").write_text(json.dumps(session))
+    (bundle_root / "manifest.json").write_text(json.dumps({"committed": []}))
+
+    encode_js = serialize_dynamic("sensor_msgs/msg/JointState", JOINT)["sensor_msgs/msg/JointState"]
+    raw_mcap = bundle_root / "raw.mcap"
+    origin = 1_790_000_000_000_000_000
+    with raw_mcap.open("wb") as stream:
+        writer = Writer(stream)
+        writer.start(profile="ros2")
+        s_js = writer.register_schema("sensor_msgs/msg/JointState", "ros2msg", JOINT.encode())
+        s_img = writer.register_schema("sensor_msgs/msg/CompressedImage", "ros2msg", IMAGE.encode())
+        c_cam = writer.register_channel("/observation/cameras/head/color/compressed", "hc-topic-video/v1", s_img)
+        c_st = writer.register_channel("/observation/joint_states", "cdr", s_js)
+        c_act = writer.register_channel("/action/joint_states", "cdr", s_js)
+        for i in range(6):
+            t = origin + round(i * 1_000_000_000 / 30)
+            stamp = {"sec": t // 1_000_000_000, "nanosec": t % 1_000_000_000}
+            writer.add_message(c_cam, t, json.dumps({
+                "video_path": "videos/head.mp4", "frame_index": i, "width": 32, "height": 24,
+                "kind": "rgb", "header": {"stamp": stamp, "frame_id": "eye"},
+            }).encode(), t, i)
+            writer.add_message(c_st, t, encode_js({
+                "header": {"stamp": stamp, "frame_id": "base"},
+                "name": axes,
+                "position": [0.1 + i, 0.2 + i, -0.45, 0.99],
+                "velocity": [], "effort": [],
+            }), t, i)
+            writer.add_message(c_act, t, encode_js({
+                "header": {"stamp": stamp, "frame_id": "base"},
+                "name": axes,
+                "position": [1.1 + i, 9.9, float("nan"), 0.88],
+                "velocity": [], "effort": [],
+            }), t, i)
+        writer.finish()
+
+    snapshot = {
+        "schema_version": "capture-recording-snapshot/v1",
+        "organization_id": "01", "project_id": "01", "region_code": "global",
+        "collection_task_id": "t1", "dataset_id": "d1", "robot_id": "r1",
+        "recording_id": "rec1", "plan_revision": 1,
+        "scheme": {"scheme_id": "s1", "version": 1, "content_sha256": "0" * 64},
+        "source_format": "CAPTURE_BUNDLE",
+        "effective_adapter": {"source_format": "CAPTURE_BUNDLE", "parser_version": "capture-bundle/1",
+                              "configuration": cfg.model_dump(mode="json")},
+        "output": output,
+        "output_contract_sha256": "0" * 64,
+        "quality_policy": {},
+    }
+    bundle_dst = tmp_path / "bundle_out"
+    prepare_bundle(bundle_root, bundle_dst, {}, snapshot)
+    with (bundle_dst / "sensors/robot.mcap").open("rb") as stream:
+        states = [json.loads(m.data)["values"] for _, _, m in make_reader(stream).iter_messages(topics=["/observation/state"])]
+    with (bundle_dst / "sensors/robot.mcap").open("rb") as stream:
+        actions = [json.loads(m.data)["values"] for _, _, m in make_reader(stream).iter_messages(topics=["/action"])]
+    assert len(actions) == 6
+    for s_row, a_row in zip(states, actions, strict=True):
+        assert s_row[3] == 0.0  # zero_joints on state
+        assert a_row[3] == 0.0  # zero_joints on action
+        assert a_row[1] == pytest.approx(s_row[1])  # Joint1_L action_from_state
+        assert a_row[2] == pytest.approx(-0.45)  # JGJ_Joint NaN filled from state
+        assert a_row[0] > 1.0  # Joint1_R kept raw action
+
+    # Also test standalone MCAP under lerobot-record-replay/3
+    from hc_data_platform.continuous_recordings.topic_video import restore
+    decoded_mcap = restore(bundle_root, tmp_path / "decoded.mcap")
+    mcap_dst = tmp_path / "mcap_out"
+    _, mcap_prov = prepare(decoded_mcap, mcap_dst, cfg, training_alignment=LEROBOT_RECORD_REPLAY_V3)
+    assert mcap_prov["action_origin"] == "sent_with_state_replacement"
+
+
+def test_lerobot_v3_applies_postprocessing_rules(tmp_path):
+    import math
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from hc_data_platform.capture_schemes.contracts import compare_lerobot
+    from hc_data_platform.capture_schemes.models import OutputContract
+    from hc_data_platform.lerobot_imports.reader import read_episode
+
+    root = tmp_path / "lerobot_ds"
+    (root / "data/chunk-000").mkdir(parents=True)
+    (root / "meta/episodes/chunk-000").mkdir(parents=True)
+    axes = ["j_r", "j_l", "j_zero", "j_nan"]
+    info = {
+        "codebase_version": "v3.0",
+        "fps": 10,
+        "total_episodes": 1,
+        "total_frames": 4,
+        "total_tasks": 1,
+        "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+        "video_path": "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
+        "features": {
+            "observation.state": {"dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4},
+            "action": {"dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4},
+            "action.hand.left": {"dtype": "float64", "shape": [1], "names": ["gripper"], "units": ["command"]},
+            "timestamp": {"dtype": "float64", "shape": [1], "names": None},
+            "frame_index": {"dtype": "int64", "shape": [1], "names": None},
+            "episode_index": {"dtype": "int64", "shape": [1], "names": None},
+            "index": {"dtype": "int64", "shape": [1], "names": None},
+            "task_index": {"dtype": "int64", "shape": [1], "names": None},
+        },
+    }
+    (root / "meta/info.json").write_text(json.dumps(info))
+    pq.write_table(pa.table({"task_index": [0], "task": ["test"]}), root / "meta/tasks.parquet")
+    pq.write_table(
+        pa.table({
+            "episode_index": [0], "length": [4],
+            "dataset_from_index": [0], "dataset_to_index": [4],
+            "data/chunk_index": [0], "data/file_index": [0],
+            "tasks": [["test"]],
+        }),
+        root / "meta/episodes/chunk-000/file-000.parquet",
+    )
+    pq.write_table(
+        pa.table({
+            "episode_index": [0, 0, 0, 0],
+            "frame_index": [0, 1, 2, 3],
+            "index": [0, 1, 2, 3],
+            "task_index": [0, 0, 0, 0],
+            "timestamp": [0.0, 0.1, 0.2, 0.3],
+            "observation.state": [
+                [0.1, 0.5, 9.0, 0.4],
+                [0.2, 0.6, 9.0, 0.4],
+                [0.3, 0.7, 9.0, 0.4],
+                [0.4, 0.8, 9.0, 0.4],
+            ],
+            "action": [
+                [1.1, 9.9, 8.8, math.nan],
+                [math.nan, 9.9, 8.8, math.nan],
+                [1.3, 9.9, 8.8, math.nan],
+                [1.4, 9.9, 8.8, math.nan],
+            ],
+            "action.hand.left": [[0.25], [math.nan], [0.75], [math.nan]],
+        }),
+        root / "data/chunk-000/file-000.parquet",
+    )
+
+    rules_doc = {
+        "version": 2,
+        "rules": [
+            {"kind": "zero_joints", "enabled": True, "axes": ["j_zero"]},
+            {"kind": "action_from_state", "enabled": True, "axes": ["j_l"], "match": "at_or_after"},
+            {"kind": "fill_position", "enabled": True, "missing_position_axes": [], "nan_position_axes": ["j_nan"], "max_state_delta_ms": 50.0},
+            {"kind": "interpolate_short_gaps", "enabled": True},
+            {"kind": "forward_fill_hands", "enabled": True},
+        ],
+    }
+    output_doc = {
+        "algorithm": "capture-structure/v2",
+        "time_source": "FRAME_TIMESTAMP",
+        "features": {
+            "observation.state": {"dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4, "role": "state", "required": True, "missing": "presence_and_validity"},
+            "action": {"dtype": "float64", "shape": [4], "names": axes, "units": ["rad"] * 4, "role": "action", "required": True, "missing": "presence_and_validity"},
+            "action.hand.left": {"dtype": "float64", "shape": [1], "names": ["gripper"], "units": ["command"], "role": "numeric", "required": True, "missing": "presence_and_validity"},
+        },
+    }
+    adapter = {"source_format": "LEROBOT_V3", "parser_version": "lerobot-v3/1", "codebase_version": "v3.0",
+               "feature_sources": {}, "postprocessing_rules": rules_doc}
+    _, _, episode = read_episode(root, 0, preserve_features=True,
+                                 capture_snapshot={"output": output_doc, "effective_adapter": adapter})
+    assert [s[2] for s in episode.joints] == [0.0, 0.0, 0.0, 0.0]
+    assert [a[2] for a in episode.target_joints] == [0.0, 0.0, 0.0, 0.0]
+    assert [a[1] for a in episode.target_joints] == pytest.approx([0.5, 0.6, 0.7, 0.8])
+    assert [a[3] for a in episode.target_joints] == pytest.approx([0.4, 0.4, 0.4, 0.4])
+    assert episode.target_joints[1][0] == pytest.approx(1.2)  # interpolated short gap
+    assert episode.extra_values["action.hand.left"] == ([0.25], [0.25], [0.75], [0.75])
+
+    # Also test generate_action when source LeRobot has no action column
+    no_act_root = tmp_path / "lerobot_no_act"
+    (no_act_root / "data/chunk-000").mkdir(parents=True)
+    (no_act_root / "meta/episodes/chunk-000").mkdir(parents=True)
+    info2 = {**info, "features": {k: v for k, v in info["features"].items() if k not in ("action", "action.hand.left")}}
+    (no_act_root / "meta/info.json").write_text(json.dumps(info2))
+    pq.write_table(pa.table({"task_index": [0], "task": ["test"]}), no_act_root / "meta/tasks.parquet")
+    pq.write_table(
+        pa.table({
+            "episode_index": [0], "length": [4],
+            "dataset_from_index": [0], "dataset_to_index": [4],
+            "data/chunk_index": [0], "data/file_index": [0],
+            "tasks": [["test"]],
+        }),
+        no_act_root / "meta/episodes/chunk-000/file-000.parquet",
+    )
+    pq.write_table(
+        pa.table({
+            "episode_index": [0, 0, 0, 0], "frame_index": [0, 1, 2, 3],
+            "index": [0, 1, 2, 3], "task_index": [0, 0, 0, 0],
+            "timestamp": [0.0, 0.1, 0.2, 0.3],
+            "observation.state": [[0.1, 0.5, 9.0, 0.4]] * 4,
+        }),
+        no_act_root / "data/chunk-000/file-000.parquet",
+    )
+    gen_adapter = {"source_format": "LEROBOT_V3", "parser_version": "lerobot-v3/1", "codebase_version": "v3.0",
+                   "feature_sources": {}, "postprocessing_rules": {"version": 2, "rules": [{"kind": "generate_action", "enabled": True, "source": "state"}]}}
+    gen_out = {**output_doc, "features": {k: v for k, v in output_doc["features"].items() if k != "action.hand.left"}}
+    cmp = compare_lerobot(OutputContract.model_validate(gen_out), gen_adapter, info2)
+    assert cmp["differences"] == []
+    _, _, gen_ep = read_episode(no_act_root, 0, preserve_features=True,
+                                capture_snapshot={"output": gen_out, "effective_adapter": gen_adapter})
+    assert gen_ep.target_joints == ((0.1, 0.5, 9.0, 0.4),) * 4

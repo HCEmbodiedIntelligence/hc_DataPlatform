@@ -83,10 +83,20 @@ def compare_lerobot(output: OutputContract, adapter: Document, info: Document) -
             differences.append({"path": path, "expected": expected, "actual": actual})
 
     compare("codebase_version", adapter["codebase_version"], info.get("codebase_version"))
+    rules_doc = adapter.get("postprocessing_rules") or {}
+    generate_action = (
+        rules_doc.get("version") == 2
+        and any(op.get("kind") == "generate_action" and op.get("enabled", True) for op in rules_doc.get("rules", ()))
+    )
+    state_source = adapter.get("feature_sources", {}).get("observation.state", "observation.state")
+    has_state = info.get("features", {}).get(state_source) is not None
     presence, axis_reorders = {}, {}
     for name, feature in output.features.items():
         source = adapter.get("feature_sources", {}).get(name, name)
         observed = info.get("features", {}).get(source)
+        if observed is None and name == "action" and generate_action and has_state:
+            presence[name] = True
+            continue
         presence[name] = observed is not None
         if observed is None:
             if feature.required:

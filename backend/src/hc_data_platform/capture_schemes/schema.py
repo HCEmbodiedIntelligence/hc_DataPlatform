@@ -166,8 +166,24 @@ def project_info(info: Document, snapshot: Document | None) -> Document:
         # HC training exports have a fixed presentation grid and a separate,
         # exact acquisition clock. Preserve the latter in native Episode data.
         features["source.timestamp_ns"] = info["features"]["hc.timestamp_ns"]
+    rules_doc = adapter.get("postprocessing_rules") or {}
+    generate_action = (
+        rules_doc.get("version") == 2
+        and any(op.get("kind") == "generate_action" and op.get("enabled", True) for op in rules_doc.get("rules", ()))
+    )
     for name, declaration in output["features"].items():
         original = info["features"].get(sources.get(name, name))
+        if original is None and name == "action" and generate_action and "observation.state" in output["features"]:
+            features[name] = {
+                "dtype": declaration["dtype"],
+                "shape": list(declaration["shape"]),
+                "names": list(declaration["names"]),
+                "units": list(declaration.get("units", ())),
+                "role": "action",
+                "required": declaration.get("required", True),
+                "missing": declaration.get("missing", "presence_and_validity"),
+            }
+            continue
         if original is not None:
             features[name] = {
                 **original,

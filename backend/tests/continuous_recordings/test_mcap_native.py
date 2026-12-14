@@ -618,3 +618,83 @@ def test_x1_replay_v3_prepare_and_rebuild(tmp_path):
     storage = SimpleNamespace(read_chunks=lambda _: iter([raw.read_bytes()]))
     materialize_selected(storage, file, evidence, destination, rebuild=True)
     assert destination.read_bytes() == (target / "source/selected.mcap").read_bytes()
+
+
+def test_replay_timing_values_handles_missing_source_without_crash():
+    from hc_data_platform.continuous_recordings.mcap_native import replay_timing_values
+
+    values = replay_timing_values(
+        1_000_000_000,
+        500_000_000,
+        {"observation.state": 995_000_000, "action": None},
+        {},
+        {},
+        {},
+        source_aligned=True,
+    )
+    assert values["observation.source_available"]["values"] == [1.0, 0.0]
+    assert values["observation.source_valid"]["values"] == [1.0, 0.0]
+    assert values["observation.source_time"]["values"] == [0.495, -1.0]
+    assert values["observation.source_age"]["values"] == [0.005, -1.0]
+
+
+def test_x1_replay_v3_handles_action_gap_exceeding_joint_max_age(tmp_path):
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
+
+    raw = tmp_path / "gap.mcap"
+    img_buf = io.BytesIO()
+    Image.new("RGB", (32, 24), (80, 110, 160)).save(img_buf, "JPEG")
+    origin = 1_700_000_000_000_000_000
+    with raw.open("wb") as out:
+        writer = Writer(out)
+        writer.start(profile="ros2")
+        img_s = writer.register_schema(SCHEMA.name, SCHEMA.encoding, SCHEMA.data)
+        js_s = writer.register_schema("sensor_msgs/JointState", "jsonschema", b"{}")
+        c_state = writer.register_channel("/observation/joint_states", "json", js_s)
+        c_act = writer.register_channel("/action/joint_states", "json", js_s)
+        c_cam = writer.register_channel("/camera/front/compressed", "cdr", img_s)
+
+        for i in range(20):
+            t = origin + i * 33_333_333
+            stamp = {"sec": t // 1_000_000_000, "nanosec": t % 1_000_000_000}
+            writer.add_message(c_cam, t, message(img_buf.getvalue(), "jpeg", t).data, t, i)
+            writer.add_message(
+                c_state,
+                t,
+                json.dumps({"header": {"stamp": stamp}, "name": ["j1"], "position": [0.1 * i]}).encode(),
+                t,
+                i,
+            )
+            # Create a >200ms gap in /action/joint_states in the middle
+            if i in (0, 1, 18, 19):
+                writer.add_message(
+                    c_act,
+                    t,
+                    json.dumps({"header": {"stamp": stamp}, "name": ["j1"], "position": [0.2 * i]}).encode(),
+                    t,
+                    i,
+                )
+        writer.finish()
+
+    target = tmp_path / "recording"
+    cfg = dict(
+        state_topic="/observation/joint_states",
+        action_topic="/action/joint_states",
+        state_joint_names=["j1"],
+        state_joint_units=["rad"],
+        action_joint_names=["j1"],
+        action_joint_units=["rad"],
+        primary_camera="/camera/front/compressed",
+        cameras=[
+            {
+                "camera_id": "head",
+                "topic": "/camera/front/compressed",
+                "message_type": "sensor_msgs/msg/CompressedImage",
+                "kind": "rgb",
+                "required": True,
+            }
+        ],
+    )
+    _, evidence = prepare(raw, target, cfg, preserve_source=True, training_alignment=LEROBOT_RECORD_REPLAY_V3)
+    assert evidence["training_alignment"] == LEROBOT_RECORD_REPLAY_V3
+    assert evidence["invalid_frames"] > 0

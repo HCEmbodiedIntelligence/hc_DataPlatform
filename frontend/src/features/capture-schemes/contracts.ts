@@ -150,6 +150,7 @@ export const adapterSchema = z.discriminatedUnion("source_format", [
     parser_version: z.literal("lerobot-v3/1"),
     codebase_version: z.literal("v3.0"),
     feature_sources: z.record(z.string(), z.string()),
+    postprocessing_rules: postprocessingRulesSchema.nullable().optional(),
   }),
 ]);
 export const documentSchema = z.object({

@@ -4,7 +4,7 @@ import math
 from typing import Any
 
 
-def validate_columns(table: Any, features: dict[str, Any]) -> None:
+def validate_columns(table: Any, features: dict[str, Any], *, allow_nonfinite_columns: set[str] | frozenset[str] = frozenset()) -> None:
     import pyarrow as pa
 
     def values(value: Any, shape: list[int], path: str) -> list[Any]:
@@ -41,7 +41,7 @@ def validate_columns(table: Any, features: dict[str, Any]) -> None:
                     f"CAPTURE_MISSING_REPRESENTATION_UNSUPPORTED: nullable {name}[{frame}]; "
                     "use explicit per-axis validity or omit the optional feature"
                 )
-            if any(v is None or (isinstance(v, float) and not math.isfinite(v)) for v in items):
+            if name not in allow_nonfinite_columns and any(v is None or (isinstance(v, float) and not math.isfinite(v)) for v in items):
                 raise ValueError(f"LEROBOT_FEATURE_VALUE: nonfinite or null {name}[{frame}]")
             if (
                 feature.get("role") == "validity"

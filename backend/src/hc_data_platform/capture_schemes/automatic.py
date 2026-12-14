@@ -119,13 +119,15 @@ def complete_adapters(document):
     }
     cfg["collection_mode"] = "RGB" if cfg["cameras"] else "JOINT_ONLY"
     configuration = McapDraftConfig.model_validate(cfg).model_dump(mode="json")
-    lerobot = adapters.get("LEROBOT_V3", {"source_format": "LEROBOT_V3"})
+    lerobot = copy.deepcopy(adapters.get("LEROBOT_V3", {"source_format": "LEROBOT_V3"}))
     lerobot["feature_sources"] = {
         k: v for k, v in lerobot.get("feature_sources", {}).items() if k in features
     }
+    if configuration.get("postprocessing_rules") is not None:
+        lerobot["postprocessing_rules"] = copy.deepcopy(configuration["postprocessing_rules"])
+    else:
+        lerobot.pop("postprocessing_rules", None)
     bundle_cfg = copy.deepcopy(configuration)
-    if (bundle_cfg.get("postprocessing_rules") or {}).get("version") == 2:
-        bundle_cfg.pop("postprocessing_rules")
     result["adapters"] = [
         lerobot,
         {"source_format": "MCAP", "configuration": configuration},

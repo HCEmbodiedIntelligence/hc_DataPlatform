@@ -114,24 +114,27 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
     versioned = output.algorithm in {"capture-structure/v2", "capture-structure/v3"}
     rules = cfg.postprocessing_rules
     edits = rules.active if isinstance(rules, JointEditRules) else {}
+    has_active_rules = bool(edits) or (rules is not None and not isinstance(rules, JointEditRules))
+    apply_postprocessing = source_aligned and has_active_rules
+    use_physical_raw = physical and not apply_postprocessing
     held_hands = HAND_COMMAND_FEATURES.intersection(cfg.numeric_sources) if "forward_fill_hands" in edits else set()
     selection = None
-    if versioned or (isinstance(rules, JointEditRules) and rules.has_joint_edits):
+    if versioned or (isinstance(rules, JointEditRules) and rules.has_joint_edits) or (rules is not None and not isinstance(rules, JointEditRules)):
         selected = destination.parent / (destination.name + "-selected.mcap")
         selection = select_mcap(path, selected, cfg, progress, source_inventory=source_inventory, source_sha256=source_sha256,
                                 preserve_depth_profiles=replay, record_replay=replay)
         path = selected
     from .physical_joint_replay import RecordedJointFields, physical_message_identity, physical_topics
 
-    sensors_cfg = physical_topics(cfg, selection["source_topics"] if selection else {}) if physical else cfg
-    raw_joints = RecordedJointFields(sensors_cfg) if physical else None
-    if physical:
+    sensors_cfg = physical_topics(cfg, selection["source_topics"] if selection else {}) if use_physical_raw else cfg
+    raw_joints = RecordedJointFields(sensors_cfg) if use_physical_raw else None
+    if use_physical_raw:
         held_hands = set()
     base = sensors_cfg.model_copy(update={
         "semantic_output": None, "postprocessing_rules": None, "numeric_sources": {}, "alignment_policy": "PRESERVE",
         **({role + "_required_axes": cfg.required_axes(role) for role in ("state", "action")} if versioned else {}),
     })
-    fill_gaps = "fill_action_from_next_frame" in edits and not replay
+    fill_gaps = "fill_action_from_next_frame" in edits and (not replay or source_aligned)
     dependencies = {}
     if replay and not physical and selection and selection.get("normalization"):
         # A frozen calibration can consume measured axes from a later ROS message.
@@ -149,7 +152,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
     last_raw = None
     if replay and source_inventory and selection:
         relevant = selection["source_topics"]
-        if physical:
+        if use_physical_raw:
             relevant = {sensors_cfg.state_topic, sensors_cfg.action_topic,
                         *(c.topic for c in sensors_cfg.cameras),
                         *(m.topic for m in sensors_cfg.numeric_sources.values())}
@@ -158,7 +161,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
     entry, options = (prepare, {}) if not replay else (_prepare, dict(replay_end=last_raw, cli=cli,
         replay_dependencies=dependencies, replay_required=required_topics,
         replay_extra=[mapping.topic for mapping in sensors_cfg.numeric_sources.values()]))
-    recording, evidence = entry(original_path if physical else path, destination, base, progress, **options, preserve_source=True, training_alignment=training_alignment,
+    recording, evidence = entry(original_path if use_physical_raw else path, destination, base, progress, **options, preserve_source=True, training_alignment=training_alignment,
                                   fill_action_gaps=fill_gaps, interpolate_short_gaps="interpolate_short_gaps" in edits,
                                   preview_frames=preview_frames,
                                   rgb_keyframe_interval=rgb_keyframe_interval,
@@ -180,13 +183,13 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
             evidence["action_origin"] = "sent_with_state_replacement"
         elif normalization.get("postprocessing_rules") and normalization.get("fallback_messages"):
             evidence["action_origin"] = "sent_with_state_fallback"
-        if physical:
+        if use_physical_raw:
             selection["joint_value_semantics"] = evidence["action_origin"]
             evidence["action_origin"] = "as_recorded"
         evidence["selected_mcap"] = selection
         from hc_data_platform.capture_schemes.schema import format_version
         evidence["format_version"] = format_version(cfg.semantic_output)
-    if physical:
+    if use_physical_raw:
         # Re-open the upload for per-topic auxiliary sampling; the selected MCAP is the frozen business view.
         path = original_path
         evidence["training_joint_values"] = "recorded_positions_by_name/v1"
@@ -217,7 +220,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
     origin = None
     reference_frames = {}
     with path.open("rb") as stream:
-        messages = make_reader(stream, validate_crcs=True).iter_messages(log_time_order=not physical)
+        messages = make_reader(stream, validate_crcs=True).iter_messages(log_time_order=not use_physical_raw)
         for message_index, (schema, channel, message) in enumerate(messages):
             progress()
             origin = message.log_time if origin is None else min(origin, message.log_time)

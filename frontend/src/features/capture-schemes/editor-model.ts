@@ -389,7 +389,6 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
   if (doc.input_mode === "AUTO") {
     const configuration = mcapConfiguration(doc);
     const bundleConfiguration = structuredClone(configuration);
-    if (bundleConfiguration.postprocessing_rules?.version === 2) delete bundleConfiguration.postprocessing_rules;
     const lerobot = doc.adapters.find((a) => a.source_format === "LEROBOT_V3");
     return {
       ...doc,
@@ -403,6 +402,9 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
               ([name]) => name in doc.output.features,
             ),
           ),
+          ...(configuration.postprocessing_rules
+            ? { postprocessing_rules: configuration.postprocessing_rules }
+            : {}),
         },
         {
           source_format: "MCAP",
@@ -433,6 +435,9 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
                 ([name]) => name in doc.output.features,
               ),
             ),
+            ...(adapter.postprocessing_rules
+              ? { postprocessing_rules: adapter.postprocessing_rules }
+              : {}),
           },
     ),
   };

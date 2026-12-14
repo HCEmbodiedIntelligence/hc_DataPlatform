@@ -142,6 +142,7 @@ def restore(root, destination, progress=lambda: None, *, normalized=False):
 def prepare(root, destination, command, snapshot, progress=lambda: None):
     from hc_data_platform.capture_schemes.models import OutputContract
     from hc_data_platform.capture_schemes.processing import require_snapshot, validate_mcap_output
+    from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT
 
     from .mcap_native import McapProcessingConfig
     from .mcap_native import prepare as prepare_mcap
@@ -154,13 +155,23 @@ def prepare(root, destination, command, snapshot, progress=lambda: None):
     if session.get("capture_snapshot") and session["capture_snapshot"] != snapshot:
         raise ValueError("CAPTURE_SNAPSHOT_MISMATCH: original bundle has a different frozen plan")
     cfg = McapProcessingConfig.model_validate(snapshot["effective_adapter"]["configuration"])
+    training_alignment = DEFAULT_TRAINING_ALIGNMENT if cfg.action_topic else None
     with TemporaryDirectory(dir=root.parent, prefix="decoded-topic-video-") as temporary:
         source = restore(root, Path(temporary) / "decoded.mcap", progress, normalized=bool(cfg.normalization))
-        config, evidence = prepare_mcap(source, destination, cfg, progress, preserve_source=True)
+        config, evidence = prepare_mcap(
+            source,
+            destination,
+            cfg,
+            progress,
+            preserve_source=True,
+            training_alignment=training_alignment,
+        )
     add_bundle_takeovers(root, cfg.postprocessing_rules, evidence)
     validation = validate_mcap_output(
         OutputContract.model_validate(snapshot["output"]), cfg, evidence
     )
+    if evidence.get("training_alignment"):
+        validation["training_alignment"] = evidence["training_alignment"]
     evidence.update(capture_snapshot=snapshot, capture_validation=validation, source_format=VERSION)
     (destination / "mcap-provenance.json").write_text(json.dumps(evidence))
     camera_files = {"videos/" + c["camera_id"] + ".mp4": c["camera_id"] for c in config["cameras"]}

@@ -509,7 +509,21 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                         )
                     )
                 from hc_data_platform.capture_schemes.schema import recording_modalities
-                training_alignment = receipt[3] if receipt and len(receipt) > 3 else None
+                from hc_data_platform.data_formats.feature_names import native_feature_topic
+                from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT
+
+                if receipt:
+                    training_alignment = receipt[3] if len(receipt) > 3 else None
+                elif (
+                    any(
+                        s.topic == native_feature_topic("observation.source_time")
+                        for s in configuration.sensors
+                    )
+                    and "observation.source_time" not in frozen["output"]["features"]
+                ):
+                    training_alignment = DEFAULT_TRAINING_ALIGNMENT
+                else:
+                    training_alignment = None
                 dataset_id = _DATASET_ID.validate_python(frozen["dataset_id"])
                 modality_keys = recording_modalities(configuration, frozen, training_alignment)
                 from hc_data_platform.capture_schemes.plans import check_dataset
@@ -2067,13 +2081,15 @@ class ContinuousEpisodeProcessingService:
     @staticmethod
     def _preserved_video_observations(path, camera, frames, origin, findings):
         """Decode the CFR media indices selected by the recording's acquisition-time trace."""
-        import hashlib
         import av
+
+        from hc_data_platform.quality.image_metrics import analyze_rgb_array
 
         is_depth = camera.modality_key.endswith("_depth") or camera.camera_id.endswith("_depth")
         fps = Fraction(str(camera.fps))
         first = frames[0][0]
         matched = 0
+        prev_gray = None
         with span("QC_VIDEO_DECODE"), av.open(str(path)) as container:
             video = container.streams.video[0]
             if first:
@@ -2100,19 +2116,28 @@ class ContinuousEpisodeProcessingService:
                         is_camera=True, corrupt=True,
                     )
                     return
-                luma_mean = None
-                fingerprint = None
+                visual_kwargs = {}
                 if not is_depth:
-                    thumb = decoded.reformat(
-                        width=min(decoded.width, 32),
-                        height=min(decoded.height, 32),
-                        format="gray",
+                    rgb = decoded.reformat(
+                        width=min(decoded.width, 64),
+                        height=min(decoded.height, 64),
+                        format="rgb24",
                     ).to_ndarray()
-                    luma_mean = round(float(thumb.mean()), 4)
-                    fingerprint = hashlib.blake2b(thumb.tobytes(), digest_size=8).hexdigest()
+                    visual = analyze_rgb_array(rgb, prev_gray=prev_gray)
+                    prev_gray = visual.gray_small
+                    visual_kwargs = {
+                        "luma_mean": visual.luma_mean,
+                        "fingerprint": visual.fingerprint,
+                        "roi_luma_mean": visual.roi_luma_mean,
+                        "overexposed_pixel_ratio": visual.overexposed_pixel_ratio,
+                        "underexposed_pixel_ratio": visual.underexposed_pixel_ratio,
+                        "blur_score": visual.blur_score,
+                        "solid_color_ratio": visual.solid_color_ratio,
+                        "motion_score": visual.motion_score,
+                    }
                 yield QualityStreamObservationV1(
                     topic=camera.modality_key, timestamp_ns=origin + offset,
-                    is_camera=True, luma_mean=luma_mean, fingerprint=fingerprint, corrupt=False,
+                    is_camera=True, corrupt=False, **visual_kwargs,
                 )
                 matched += 1
                 if matched == len(frames):

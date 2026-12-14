@@ -47,8 +47,11 @@ def replay_timing_values(stamp, start, samples, camera_timing, camera_failures, 
         timing = camera_timing.get(key)
         if timing is None:
             available.append(source is not None)
-            delta = abs(stamp - source) if source_aligned else (stamp - source)
-            valid.append(source is not None and 0 <= delta <= JOINT_MAX_AGE_NS)
+            if source is None:
+                valid.append(False)
+            else:
+                delta = abs(stamp - source) if source_aligned else (stamp - source)
+                valid.append(0 <= delta <= JOINT_MAX_AGE_NS)
         else:
             available.append(timing["arrival_time_ns"] is not None)
             valid.append(timing["topic"] not in camera_failures and timing["topic"] not in source_diagnostics)
@@ -482,7 +485,9 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
         else "source-age-strict/1")
     replay_dependencies = replay_dependencies or {}
     if replay:
-        preserve_source = fill_action_gaps = interpolate_short_gaps = False
+        preserve_source = False
+        if not source_aligned:
+            fill_action_gaps = interpolate_short_gaps = False
     inventory = inspect(path, progress, selected_topics=selected_topics(config)
                         if config.cameras or config.collection_mode == "JOINT_ONLY" else None,
                         depth_profiles=training_alignment in REPLAY_VERSIONS,
@@ -607,11 +612,11 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
         # Nanosecond rounding at fractional periods must not manufacture a frame.
         duration_ns = primary[-1] - start
         if replay:
-            required = [samples[0][0] for samples in numeric.values()]
+            required = [samples[0][0] for samples in numeric.values() if samples]
             required += [samples[0] for topic, samples in times.items()
                          if topic not in declared_cameras or declared_cameras[topic].required or topic == cfg.primary_camera]
             if source_aligned:
-                required_ends = [samples[-1][0] for samples in numeric.values()]
+                required_ends = [samples[-1][0] for samples in numeric.values() if samples]
                 required_ends += [samples[-1] for topic, samples in times.items()
                                   if topic not in declared_cameras or declared_cameras[topic].required or topic == cfg.primary_camera]
                 for topic in replay_required:
@@ -715,11 +720,12 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                 **({"evidence_path": evidence} if c["kind"] == "depth" else {}),
             }
         numeric_times = {k: [x[0] for x in v] for k, v in numeric.items()}
+        grid_times = ticks if replay else primary
         repairs = {}
         if interpolate_short_gaps:
             from .joint_interpolation import short_gap_fills
 
-            repairs = {topic: short_gap_fills(primary, samples, numeric_times[topic], sample_index)
+            repairs = {topic: short_gap_fills(grid_times, [(x[0], x[1]) for x in samples], numeric_times[topic], sample_index)
                        for topic, samples in numeric.items()}
         # This rule uses the preserved training clock. Only the leading and
         # trailing runs outside accepted command frames may use state labels.
@@ -727,11 +733,11 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
         last_command = -1
         if fill_action_gaps:
             action_times = numeric_times[cfg.action_topic]
-            first_command = next((i for i, t in enumerate(primary)
+            first_command = next((i for i, t in enumerate(grid_times)
                                   if sample_index(action_times, t) is not None), count)
             if first_command < count:
                 last_command = next(i for i in range(count - 1, first_command - 1, -1)
-                                    if sample_index(action_times, primary[i]) is not None)
+                                    if sample_index(action_times, grid_times[i]) is not None)
         filled = {"next_frame_state": 0, "terminal_state": 0}
         invalid = 0
         previous_primary = None
@@ -816,13 +822,14 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                             # Use the very same state selection as observation.state on the
                             # next preserved training frame, including its acceptance window.
                             next_index = min(index + 1, count - 1)
-                            state_target = primary[next_index]
+                            state_target = grid_times[next_index]
                             state_pos = sample_index(numeric_times[cfg.state_topic], state_target)
                             origin = {"action_origin": "unfilled_state", "source_frame": next_index,
                                       "state_reference_timestamp_ns": state_target}
                             source_topic = cfg.state_topic
                             if state_pos is not None:
-                                state_time, state = numeric[cfg.state_topic][state_pos]
+                                state_entry = numeric[cfg.state_topic][state_pos]
+                                state_time, state = state_entry[2 if replay else 0], state_entry[1]
                                 if set(cfg.required_axes("action")).issubset(state):
                                     source_time, sample, source_topic = state_time, state, cfg.state_topic
                                     kind = "terminal_state" if next_index == index else "next_frame_state"

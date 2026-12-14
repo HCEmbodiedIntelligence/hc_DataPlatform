@@ -183,7 +183,15 @@ def validate_sample(
                             resolved, sample.source_format, mapping or DeviceMapping()
                         )["configuration"]
                     )
-                    _, decoded = prepare(path, workspace / "decoded", cfg, preserve_source=True)
+                    from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT
+
+                    _, decoded = prepare(
+                        path,
+                        workspace / "decoded",
+                        cfg,
+                        preserve_source=True,
+                        training_alignment=DEFAULT_TRAINING_ALIGNMENT if cfg.action_topic else None,
+                    )
                     from hc_data_platform.continuous_recordings.takeovers import add_bundle_takeovers
 
                     add_bundle_takeovers(root, cfg.postprocessing_rules, decoded)
@@ -237,7 +245,15 @@ def validate_sample(
                     reject("CAPTURE_STRUCTURE_MISMATCH", "深度单位换算必须有明确依据")
                 if output.algorithm not in {"capture-structure/v2", "capture-structure/v3"}:
                     cfg = resolve(cfg, inventory)  # type: ignore[no-untyped-call]
-                _, decoded = prepare(path, workspace / "decoded", cfg, preserve_source=True)  # type: ignore[no-untyped-call]
+                from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT
+
+                _, decoded = prepare(  # type: ignore[no-untyped-call]
+                    path,
+                    workspace / "decoded",
+                    cfg,
+                    preserve_source=True,
+                    training_alignment=DEFAULT_TRAINING_ALIGNMENT if cfg.action_topic else None,
+                )
                 evidence.update(
                     inventory=inventory,
                     frame_count=decoded["frames"],

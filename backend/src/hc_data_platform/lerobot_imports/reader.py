@@ -130,7 +130,21 @@ def read_episode(
     )
     data_file = local_file(root, relative)
     table = pq.read_table(data_file, filters=[("episode_index", "=", index)])
-    sources = (capture_snapshot or {}).get("effective_adapter", {}).get("feature_sources", {})
+    from .postprocessing import (
+        apply_lerobot_postprocessing,
+        has_generate_action,
+        nonfinite_allowed_columns,
+    )
+
+    adapter_doc = (capture_snapshot or {}).get("effective_adapter", {})
+    sources = adapter_doc.get("feature_sources", {})
+    postprocessing_rules = adapter_doc.get("postprocessing_rules")
+    hand_cols = tuple(
+        col for col in ("action.hand.left", "action.hand.right")
+        if col in info["features"]
+    )
+    allowed_logical = nonfinite_allowed_columns(postprocessing_rules, hand_columns=hand_cols)
+    allowed_source = {sources.get(col, col) for col in allowed_logical}
     normalized = (capture_snapshot or {}).get("output", {}).get("algorithm") == "capture-structure/v3"
     if normalized:
         sources = {**sources, "source.timestamp_ns": "hc.timestamp_ns"}
@@ -143,7 +157,27 @@ def read_episode(
                 "required": feature["required"],
                 "role": feature["role"],
             }
-    validate_columns(table, source_features)
+    validate_columns(table, source_features, allow_nonfinite_columns=allowed_source)
+    if (
+        has_generate_action(postprocessing_rules)
+        and sources.get("action", "action") not in table.column_names
+        and "action" in info["features"]
+    ):
+        state_col = sources.get("observation.state", "observation.state")
+        state_src_names = list(source_info["features"][state_col]["names"])
+        state_idx = {n: i for i, n in enumerate(state_src_names)}
+        act_feat = info["features"]["action"]
+        act_rows = [
+            [
+                float(srow[state_idx[n]])
+                if n in state_idx and srow[state_idx[n]] is not None and math.isfinite(float(srow[state_idx[n]]))
+                else math.nan
+                for n in act_feat["names"]
+            ]
+            for srow in table[state_col].to_pylist()
+        ]
+        table = table.append_column("action", pa.array(act_rows, type=pa.list_(pa.from_numpy_dtype(act_feat["dtype"]))))
+        sources = {**sources, "action": "action"}
     if capture_snapshot is not None:
         projected_names = [
             name for name, feature in info["features"].items() if feature["dtype"] != "video"
@@ -155,6 +189,8 @@ def read_episode(
 
         for name, declaration in capture_snapshot["output"]["features"].items():
             original = source_info["features"].get(sources.get(name, name))
+            if original is None:
+                continue
             order = source_axis_order(name, declaration, original or {})
             if order is not None:
                 column = table[name]
@@ -162,7 +198,7 @@ def read_episode(
                     [[value[i] for i in order] for value in column.to_pylist()], type=column.type
                 )
                 table = table.set_column(table.schema.get_field_index(name), name, reordered)
-        validate_columns(table, info["features"])
+        validate_columns(table, info["features"], allow_nonfinite_columns=allowed_logical)
     required = {
         "observation.state",
         "action",
@@ -187,6 +223,20 @@ def read_episode(
         ):
             raise ValueError(f"LEROBOT_VECTOR_TYPE: {key} must contain float32 values")
     rows = table.to_pylist()
+    if postprocessing_rules:
+        apply_lerobot_postprocessing(
+            rows,
+            state_names=profile.state_names,
+            action_names=profile.action_names,
+            rules=postprocessing_rules,
+            hand_columns=hand_cols,
+        )
+        for col in allowed_logical & set(profile.extra_features):
+            for frame_idx, row in enumerate(rows):
+                val = row.get(col)
+                items = val if isinstance(val, (list, tuple)) else [val]
+                if any(v is None or (isinstance(v, float) and not math.isfinite(v)) for v in items):
+                    raise ValueError(f"LEROBOT_FEATURE_VALUE: nonfinite or null {col}[{frame_idx}]")
     if normalized:
         stamps = table["source.timestamp_ns"].to_pylist() if "source.timestamp_ns" in table.column_names else []
         if not stamps or stamps[0] <= 0 or any(a >= b for a, b in zip(stamps, stamps[1:])):

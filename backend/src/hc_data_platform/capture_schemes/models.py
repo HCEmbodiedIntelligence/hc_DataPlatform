@@ -8,6 +8,8 @@ from pydantic import Field, model_serializer, model_validator
 from typing_extensions import Self
 
 from hc_data_platform.continuous_recordings.mcap_contracts import (
+    ActionPostprocessingRules,
+    JointEditRules,
     McapDraftConfig,
     MetadataFeatureKey,
     JointNormalization,
@@ -138,6 +140,14 @@ class LeRobotAdapter(Strict):
     codebase_version: Literal["v3.0"] = "v3.0"
     # Sources are feature keys, not ROS topics.
     feature_sources: dict[str, str] = Field(default_factory=dict)
+    postprocessing_rules: ActionPostprocessingRules | JointEditRules | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_historical_contract(self, handler):
+        value = handler(self)
+        if self.postprocessing_rules is None:
+            value.pop("postprocessing_rules", None)
+        return value
 
 
 class DraftCaptureBundleAdapter(Strict):
@@ -222,10 +232,42 @@ class CaptureDraftDefinition(Strict):
                     raise ValueError("normalization/metadata selection must match the frozen output")
             if self.output.algorithm == "capture-structure/v2" and isinstance(adapter, DraftMcapAdapter) and adapter.parser_version != "native-mcap-recording/3":
                 raise ValueError("capture-structure/v2 requires native-mcap-recording/3")
-            if isinstance(adapter, LeRobotAdapter) and set(adapter.feature_sources) - set(
-                self.output.features
-            ):
-                raise ValueError("source mappings must name output features")
+            if isinstance(adapter, LeRobotAdapter):
+                if set(adapter.feature_sources) - set(self.output.features):
+                    raise ValueError("source mappings must name output features")
+                if isinstance(adapter.postprocessing_rules, JointEditRules):
+                    rules = adapter.postprocessing_rules
+                    state_feat = self.output.features.get("observation.state")
+                    action_feat = self.output.features.get("action")
+                    state_names = state_feat.names if state_feat and isinstance(state_feat.names, tuple) else ()
+                    action_names = action_feat.names if action_feat and isinstance(action_feat.names, tuple) else ()
+                    action_set = set(action_names)
+                    for op in rules.rules:
+                        if not op.enabled:
+                            continue
+                        if op.kind == "action_from_state" and set(op.axes) - action_set:
+                            raise ValueError("action repair axes must be unique named action joints")
+                        if op.kind == "fill_position":
+                            for g in (op.missing_position_axes or (), op.nan_position_axes):
+                                if set(g) - action_set:
+                                    raise ValueError("action repair axes must be unique named action joints")
+                        if op.kind == "zero_joints" and set(op.axes) - (set(state_names) | action_set):
+                            raise ValueError("zero_joints axes must reference declared state or action joints")
+                    if rules.has_joint_edits:
+                        if not state_names or not action_names:
+                            raise ValueError("joint edits require explicitly named state/action layouts")
+                        needed = set(rules.action_from_state)
+                        fill = rules.active.get("fill_position")
+                        if fill:
+                            needed.update(fill.missing_position_axes or ())
+                            needed.update(fill.nan_position_axes)
+                        if (rules.missing_action_topic == "copy_state" or
+                                {"fill_initial_action", "fill_action_from_next_frame"} & rules.active.keys()):
+                            needed.update(action_set - set(rules.zero_joints))
+                        su = dict(zip(state_names, state_feat.units if state_feat else ()))
+                        au = dict(zip(action_names, action_feat.units if action_feat else ()))
+                        if any(n not in su or not su[n] or su[n] != au.get(n) for n in needed):
+                            raise ValueError("state source joints must have matching names and units")
             if not isinstance(adapter, LeRobotAdapter) and adapter.configuration.semantic_output:
                 declared = DraftOutputContract.model_validate(adapter.configuration.semantic_output)
                 if declared.model_dump(mode="json") != self.output.model_dump(mode="json"):
