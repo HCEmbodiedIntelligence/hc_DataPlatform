@@ -31,20 +31,42 @@ def selected_source(package, *, holobrain=False, storage=None):
         from .delivery_errors import failure
         raise failure("MCAP_SELECTION_REQUIRED", "请按所选方案重处理原件后再导出。", 422)
     if holobrain:
-        cfg = provenance.get("config", {})
+        cfg = provenance.get("config") or {}
+        normalization = cfg.get("normalization")
         fields = (cfg.get("semantic_output") or {}).get("features", {})
-        camera_mode = cfg.get("normalization", {}).get("camera_mode")
-        if camera_mode not in {"calibrated", "legacy_reference"}:
-            raise ValueError("HOLOBRAIN_CALIBRATED_EVIDENCE_REQUIRED: dynamic camera pose and RGB-depth registration are unverified")
-        missing = {"observation.state", "action", "action.hand.right", "action.hand.left",
-                   "observation.images.head", "observation.images.head_depth"} - set(fields)
-        meta_keys = set(cfg.get("metadata_sources", {}))
-        required_meta = {"head.camera_info", "head.extrinsics"}
-        if camera_mode == "legacy_reference" and "head.calibration" in meta_keys:
-            required_meta = {"head.calibration", "head.extrinsics"}
-        missing |= required_meta - meta_keys
-        if missing or selection.get("format") != "hc-selected-mcap/2":
-            raise ValueError(f"HOLOBRAIN_DEPENDENCIES_REQUIRED: {sorted(missing)}; requires normalized 17-axis source")
+        meta_keys = set(cfg.get("metadata_sources") or {})
+        if normalization is not None:
+            camera_mode = normalization.get("camera_mode")
+            if camera_mode not in {"calibrated", "legacy_reference"}:
+                raise ValueError("HOLOBRAIN_CALIBRATED_EVIDENCE_REQUIRED: dynamic camera pose and RGB-depth registration are unverified")
+            missing = {"observation.state", "action", "action.hand.right", "action.hand.left",
+                       "observation.images.head", "observation.images.head_depth"} - set(fields)
+            required_meta = {"head.camera_info", "head.extrinsics"}
+            if camera_mode == "legacy_reference" and "head.calibration" in meta_keys:
+                required_meta = {"head.calibration", "head.extrinsics"}
+            missing |= required_meta - meta_keys
+            if missing or selection.get("format") != "hc-selected-mcap/2":
+                raise ValueError(f"HOLOBRAIN_DEPENDENCIES_REQUIRED: {sorted(missing)}; requires normalized 17-axis source")
+        else:
+            from .holobrain_schema import resolve_holobrain_spec
+
+            spec = resolve_holobrain_spec(cfg)
+            missing = set()
+            if fields:
+                missing |= {"observation.state", "action"} - set(fields)
+                anchor_cam = spec.anchor_camera
+                missing |= {f"observation.images.{anchor_cam}", f"observation.images.{anchor_cam}_depth"} - set(fields)
+                for side in ("right", "left"):
+                    if f"action.hand.{side}" in (cfg.get("numeric_sources") or {}):
+                        if f"action.hand.{side}" not in fields:
+                            missing.add(f"action.hand.{side}")
+            anchor_specs = spec.camera_specs[spec.anchor_camera]
+            meta_values = set((cfg.get("metadata_sources") or {}).values())
+            for meta_role in ("camera_info", "extrinsics"):
+                if anchor_specs[meta_role] not in meta_values:
+                    missing.add(f"{spec.anchor_camera}.{meta_role}")
+            if missing or selection.get("format") not in {"hc-selected-mcap/1", "hc-selected-mcap/2"}:
+                raise ValueError(f"HOLOBRAIN_DEPENDENCIES_REQUIRED: {sorted(missing)}; requires schema-compatible calibrated RGB-D source")
     return NativeFile.model_validate(found[0]), provenance
 
 

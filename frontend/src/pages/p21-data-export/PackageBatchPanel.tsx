@@ -55,6 +55,8 @@ function formatName(job: PackageJob) {
   const { plan } = job;
   if (plan.archive_format === "original_collection_zip/1") return "原始文件";
   if (plan.archive_format.startsWith("mcap_collection_zip/")) return "MCAP 集合";
+  if (plan.archive_format === "holobrain_collection_zip/10")
+    return "HoloBrain（双臂和夹爪）";
   if (["holobrain_collection_zip/5", "holobrain_collection_zip/6", "holobrain_collection_zip/7", "holobrain_collection_zip/8", "holobrain_collection_zip/9"].includes(plan.archive_format))
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))

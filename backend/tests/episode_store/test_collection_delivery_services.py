@@ -328,6 +328,7 @@ def test_collection_binds_annotation_and_rechecks_permissions_on_cached_archive(
     [
         ("mcap_collection_zip/10", False, False),
         ("mcap_collection_zip/9", False, False),
+        ("holobrain_collection_zip/10", True, None),
         ("holobrain_collection_zip/9", True, None),
     ],
 )

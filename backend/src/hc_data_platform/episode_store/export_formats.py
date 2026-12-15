@@ -85,20 +85,26 @@ def from_archive(archive):
         return ExportFormat("mcap", archive, "MCAP", False,
                             partial(mcap, committed_rows=True, upload_names=True, legacy_sync=False, fast_png=True),
                             reader_version="hc-selected-mcap/3")
+    if archive == "holobrain_collection_zip/9":
+        return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
+                            partial(holobrain, config_name="16dof", use_committed_actions=True,
+                                    legacy_sync=False, single_arrow=True, include_conversion_report=False),
+                            reader_version="hc_tj_16dof_robo_orchard_0.1.0/v2", standalone_dataset=True)
     if archive == "holobrain_collection_zip/8":
         return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
-                            partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True),
+                            partial(holobrain, config_name="16dof", use_committed_actions=True, legacy_sync=False, single_arrow=True),
                             reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True)
     if archive == "holobrain_collection_zip/7":
         return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
-                            partial(holobrain, use_committed_actions=True, legacy_sync=False),
+                            partial(holobrain, config_name="16dof", use_committed_actions=True, legacy_sync=False),
                             reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True)
     if archive == "holobrain_collection_zip/6":
         return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
-                            partial(holobrain, use_committed_actions=True),
+                            partial(holobrain, config_name="16dof", use_committed_actions=True),
                             reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True)
     if archive == "holobrain_collection_zip/5":
-        return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False, holobrain,
+        return ExportFormat("holobrain", archive, "HoloBrain（16维，双臂和夹爪）", False,
+                            partial(holobrain, config_name="16dof"),
                             reader_version="hc_tj_16dof_robo_orchard_0.1.0/v1", standalone_dataset=True)
     if archive == "holobrain_collection_zip/4":
         return ExportFormat("holobrain", archive, "HoloBrain（19维，含腰部）", False,
@@ -172,7 +178,7 @@ def legacy_selected_mcap(root, selections, *, storage, modalities, checkpoint):
 
 
 def holobrain(root, selections, *, storage, modalities, checkpoint, reference_layout=True,
-              split_annotations=True, config_name="16dof", use_committed_actions=False, legacy_sync=True, single_arrow=False,
+              split_annotations=True, config_name=None, use_committed_actions=False, legacy_sync=True, single_arrow=False,
               include_conversion_report=True):
     from .holobrain_export import write_collection
     manifest, _ = write_collection(
@@ -229,10 +235,10 @@ register(
     )
 )
 register(ExportFormat("original", "original_collection_zip/1", "原始文件", False, original, True))
-register(ExportFormat("holobrain", "holobrain_collection_zip/9", "HoloBrain（16维，双臂和夹爪）", False,
-                      partial(holobrain, use_committed_actions=True, legacy_sync=False, single_arrow=True,
-                              include_conversion_report=False),
-                      reader_version="hc_tj_16dof_robo_orchard_0.1.0/v2", standalone_dataset=True))
+register(ExportFormat("holobrain", "holobrain_collection_zip/10", "HoloBrain（双臂和夹爪）", False,
+                      partial(holobrain, config_name=None, use_committed_actions=True, legacy_sync=False,
+                              single_arrow=True, include_conversion_report=False),
+                      reader_version="hc_robo_orchard_0.1.0/v3", standalone_dataset=True))
 
 
 def hc_lerobot(root, selections, **kwargs):

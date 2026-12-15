@@ -16,19 +16,52 @@ from hc_data_platform.alignment.timing import JOINT_MATCH_MS
 from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERAS
 
 
-def streams_for(active_cameras=("head",), *, joint_match_ms=JOINT_MATCH_MS):
-    streams = [("depth", X1_CAMERAS["head"]["depth"], 50)]
+def _report_hand_streams(spec):
+    if spec is None:
+        return (
+            ("right_finger_command", "/action/right_hand/joint_states"),
+            ("left_finger_command", "/action/left_hand/joint_states"),
+        )
+    entries = []
+    for joint, (topic, _) in spec.hand_sources.items():
+        if joint == "right_gripper":
+            entries.append(("right_finger_command", topic))
+        elif joint == "left_gripper":
+            entries.append(("left_finger_command", topic))
+        else:
+            entries.append((f"{joint}_command", topic))
+    return tuple(entries)
+
+
+def streams_for(
+    active_cameras=("head",),
+    *,
+    joint_match_ms=JOINT_MATCH_MS,
+    camera_specs=None,
+    state_topic="/observation/joint_states",
+    action_topic="/action/joint_states",
+    hand_topics=None,
+    anchor_camera=None,
+):
+    specs = camera_specs if camera_specs is not None else X1_CAMERAS
+    anchor = anchor_camera or (active_cameras[0] if active_cameras else "head")
+    depth_name = "depth" if anchor == "head" else f"{anchor}_depth"
+    streams = [(depth_name, specs[anchor]["depth"], 50)]
     for cam in active_cameras:
-        if cam == "head":
+        if cam == anchor:
             continue
-        streams.append((f"{cam}_color", X1_CAMERAS[cam]["color"], 50))
-        streams.append((f"{cam}_depth", X1_CAMERAS[cam]["depth"], 50))
+        streams.append((f"{cam}_color", specs[cam]["color"], 50))
+        streams.append((f"{cam}_depth", specs[cam]["depth"], 50))
     streams.extend([
-        ("joint_state", "/observation/joint_states", joint_match_ms),
-        ("joint_command", "/action/joint_states", joint_match_ms),
-        ("right_finger_command", "/action/right_hand/joint_states", 150),
-        ("left_finger_command", "/action/left_hand/joint_states", 150),
+        ("joint_state", state_topic, joint_match_ms),
+        ("joint_command", action_topic, joint_match_ms),
     ])
+    resolved_hands = (
+        (("right_finger_command", "/action/right_hand/joint_states"), ("left_finger_command", "/action/left_hand/joint_states"))
+        if hand_topics is None else hand_topics
+    )
+    for name, topic in resolved_hands:
+        streams.append((name, topic, 150))
     return tuple(streams)
 
 
@@ -38,7 +71,7 @@ STREAMS = streams_for(("head",))
 class ReferenceConversionReport:
     """Collect source message counts, RGB alignment errors and exported frames."""
 
-    def __init__(self, source, *, joint_match_ms=JOINT_MATCH_MS, active_cameras=("head",)):
+    def __init__(self, source, *, joint_match_ms=JOINT_MATCH_MS, active_cameras=("head",), spec=None):
         from .episode_outcome import outcome_fields
 
         self.outcome = outcome_fields(source["episode_outcome"]) if "episode_outcome" in source else {}
@@ -47,7 +80,20 @@ class ReferenceConversionReport:
         self.source = {"path": selected["path"], "sha256": selected["sha256"],
                        "size_bytes": selected["size_bytes"]}
         self.joint_match_ms = joint_match_ms
-        self.streams = streams_for(active_cameras, joint_match_ms=joint_match_ms)
+        self.camera_specs = spec.camera_specs if spec is not None else X1_CAMERAS
+        self.state_topic = spec.state_topic if spec is not None else "/observation/joint_states"
+        self.action_topic = spec.action_topic if spec is not None else "/action/joint_states"
+        self.hand_topics = _report_hand_streams(spec)
+        self.anchor_camera = spec.anchor_camera if spec is not None else (active_cameras[0] if active_cameras else "head")
+        self.streams = streams_for(
+            active_cameras,
+            joint_match_ms=joint_match_ms,
+            camera_specs=self.camera_specs,
+            state_topic=self.state_topic,
+            action_topic=self.action_topic,
+            hand_topics=self.hand_topics,
+            anchor_camera=self.anchor_camera,
+        )
         self.messages = Counter()
         self.samples = []
         self.outputs = {}
@@ -55,7 +101,15 @@ class ReferenceConversionReport:
         self.action_origins = {}
 
     def configure_cameras(self, active_cameras):
-        self.streams = streams_for(active_cameras, joint_match_ms=self.joint_match_ms)
+        self.streams = streams_for(
+            active_cameras,
+            joint_match_ms=self.joint_match_ms,
+            camera_specs=self.camera_specs,
+            state_topic=self.state_topic,
+            action_topic=self.action_topic,
+            hand_topics=self.hand_topics,
+            anchor_camera=self.anchor_camera,
+        )
 
     def observe(self, stamp, matches, *, state_label=False, selection_time=None):
         errors, reason = {}, None

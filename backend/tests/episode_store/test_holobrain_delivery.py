@@ -30,7 +30,7 @@ def selected_sources(tmp_path):
     return [a, b]
 
 
-@pytest.mark.parametrize("version", range(1, 10))
+@pytest.mark.parametrize("version", range(1, 11))
 @pytest.mark.parametrize("outcome", ["success", "fail"])
 def test_download_arrow_layout_and_episode_boundaries_by_version(
     tmp_path, monkeypatch, version, outcome
@@ -112,7 +112,7 @@ def test_download_arrow_layout_and_episode_boundaries_by_version(
         report = json.loads((downloaded / "conversion_report.json").read_bytes())
         assert all(row["episode_outcome"] == outcome and "success" not in row
                    for row in report["episodes"])
-    assert get_format("holobrain").archive == "holobrain_collection_zip/9"
+    assert get_format("holobrain").archive == "holobrain_collection_zip/10"
     assert from_archive(archive_format).standalone_dataset == (version >= 3)
 
 

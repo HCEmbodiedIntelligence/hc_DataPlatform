@@ -36,6 +36,7 @@ from .holobrain_schema import (
     create_database,
     features_for,
     profile_name,
+    resolve_holobrain_spec,
     schema,
     tensor,
 )
@@ -136,27 +137,29 @@ def _joint_indices(value, required, error):
     return {name: names.index(name) for name in required}
 
 
-def _hand_gripper_index(value) -> int:
+def _hand_gripper_index(value, preferred_fields=None) -> int:
     names = list(get_field(value, "name", []))
-    for field in (HAND_SOURCE_FIELD, HAND_BIN_FIELD):
+    candidates = preferred_fields or (HAND_SOURCE_FIELD, HAND_BIN_FIELD)
+    for field in candidates:
         if names.count(field) > 1:
             raise ValueError("HOLOBRAIN_HAND_SOURCE_INVALID")
-    for field in (HAND_SOURCE_FIELD, HAND_BIN_FIELD):
+    for field in candidates:
         if names.count(field) == 1:
             return names.index(field)
     raise ValueError("HOLOBRAIN_HAND_SOURCE_INVALID")
 
 
-def joints(sample, hands, missing, joint_names=JOINT_LAYOUTS["16dof"]):
+def joints(sample, hands, missing, joint_names=JOINT_LAYOUTS["16dof"], *, hand_preferred_fields=None):
     value, ref = sample
-    body_joints = tuple(name for name in joint_names if name not in HANDS.values())
+    hand_joint_set = set(hand_preferred_fields.keys()) if hand_preferred_fields is not None else set(HANDS.values())
+    body_joints = tuple(name for name in joint_names if name not in hand_joint_set)
     indices = _joint_indices(
         value, body_joints,
         "HOLOBRAIN_NORMALIZATION_REQUIRED: requires each selected body joint exactly once",
     )
     hand_indices = {
-        joint: _hand_gripper_index(hands[joint][0])
-        for joint in HANDS.values()
+        joint: _hand_gripper_index(hands[joint][0], (hand_preferred_fields or {}).get(joint))
+        for joint in hand_joint_set
         if joint in hands
     }
     result = {"names": list(joint_names), "timestamps": [ref["capture_time_ns"]]}
@@ -180,7 +183,7 @@ def joints(sample, hands, missing, joint_names=JOINT_LAYOUTS["16dof"]):
     return result
 
 
-def committed_action_labels(package, frames):
+def committed_action_labels(package, frames, *, state_topic=STATE):
     """Recover only selected, state-derived action labels from this immutable Episode."""
     import pyarrow.parquet as pq
     from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
@@ -207,7 +210,7 @@ def committed_action_labels(package, frames):
     labels = {}
     for stamp, (index, origin) in fills.items():
         if (not table["hc.valid.action"][index].as_py()
-                or origin.get("source_topic") != STATE
+                or origin.get("source_topic") != state_topic
                 or type(origin.get("source_timestamp_ns")) is not int):
             raise ValueError("HOLOBRAIN_INVALID_COMMITTED_ACTION")
         mask = json.loads(table["hc.axis_validity.action"][index].as_py())
@@ -218,14 +221,14 @@ def committed_action_labels(package, frames):
     return labels
 
 
-def replay_anchors(package, frames):
+def replay_anchors(package, frames, *, anchor_camera="head"):
     """Recover the selected camera exposure for each committed replay tick."""
     anchors, selected_ticks = [], set()
     with package.file("hc/recording/source_frames.jsonl") as path, path.open("rb") as stream:
         for line in stream:
             row = json.loads(line)["row"]
             tick = row["target_time_ns"]
-            rgb = row["camera_timing"]["head"]
+            rgb = row["camera_timing"][anchor_camera]
             arrival, source = rgb["arrival_time_ns"], rgb["source_timestamp_ns"]
             if type(tick) is not int or (anchors and tick <= anchors[-1][0]):
                 raise ValueError("HOLOBRAIN_REPLAY_TICK_ORDER_INVALID")
@@ -242,21 +245,38 @@ def replay_anchors(package, frames):
 
 
 def synchronized(path, temporary, report, checkpoint, reference_report=None, *, joint_names=JOINT_LAYOUTS["16dof"],
-                 action_labels=None, legacy_sync=False, anchors=None, on_cameras=None, selected_frames=None):
+                 action_labels=None, legacy_sync=False, anchors=None, on_cameras=None, selected_frames=None, spec=None):
     """Two-pass synchronization: index timestamps first, then decode/validate only retained images once."""
     del temporary  # Kept for signature compatibility with existing callers.
     joint_match_ns = (20 if legacy_sync else JOINT_MATCH_MS) * 1_000_000
     action_labels = action_labels or {}
     decoder = McapRos2DecoderProbe()
-    numeric = {topic: [] for topic in (STATE, ACTION, *HANDS)}
+
+    state_topic = spec.state_topic if spec is not None else STATE
+    action_topic = spec.action_topic if spec is not None else ACTION
+    hand_topic_to_joint = (
+        {topic: joint for joint, (topic, _) in spec.hand_sources.items()}
+        if spec is not None else HANDS
+    )
+    hand_preferred_fields = (
+        {joint: fields for joint, (_, fields) in spec.hand_sources.items()}
+        if spec is not None else None
+    )
+    camera_specs = spec.camera_specs if spec is not None else X1_CAMERAS
+    anchor_camera = spec.anchor_camera if spec is not None else "head"
+    anchor_rgb_topic = camera_specs[anchor_camera]["color"]
+    if spec is not None:
+        joint_names = spec.joint_names
+
+    numeric = {topic: [] for topic in (state_topic, action_topic, *hand_topic_to_joint)}
     camera_topics = {
-        X1_CAMERAS[cam][role]: (cam, role)
-        for cam in X1_CAMERA_NAMES
+        camera_specs[cam][role]: (cam, role)
+        for cam in camera_specs
         for role in ("color", "depth", "camera_info", "extrinsics")
     }
     topic_counts = Counter()
-    camera_infos = {cam: [] for cam in X1_CAMERA_NAMES}
-    extrinsics_streams = {cam: [] for cam in X1_CAMERA_NAMES}
+    camera_infos = {cam: [] for cam in camera_specs}
+    extrinsics_streams = {cam: [] for cam in camera_specs}
     image_seq = Counter()
     image_index = {}
 
@@ -290,7 +310,12 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
             ref = reference(m, stamp, ordinal)
             numeric[c.topic].append((value, ref))
 
-    active_cameras = detect_active_cameras(topic_counts, require_rgbd_metadata=True)
+    active_cameras = detect_active_cameras(
+        topic_counts,
+        require_rgbd_metadata=True,
+        camera_specs=camera_specs,
+        anchor_camera=anchor_camera,
+    )
     report["active_cameras"] = list(active_cameras)
     if reference_report is not None:
         reference_report.configure_cameras(active_cameras)
@@ -300,18 +325,18 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
     for cam in active_cameras:
         infos = camera_infos[cam]
         if not infos or any(v != infos[0] for v in infos):
-            raise ValueError(f"HOLOBRAIN_CALIBRATION_CHANGED_OR_MISSING: {X1_CAMERAS[cam]['camera_info']}")
+            raise ValueError(f"HOLOBRAIN_CALIBRATION_CHANGED_OR_MISSING: {camera_specs[cam]['camera_info']}")
         if not extrinsics_streams[cam]:
-            raise ValueError(f"HOLOBRAIN_CALIBRATION_CHANGED_OR_MISSING: {X1_CAMERAS[cam]['extrinsics']}")
+            raise ValueError(f"HOLOBRAIN_CALIBRATION_CHANGED_OR_MISSING: {camera_specs[cam]['extrinsics']}")
 
     static_cameras = {cam: _camera_static_fields(camera_infos[cam][0]) for cam in active_cameras}
 
     empty = [topic for topic, values in numeric.items()
-             if not values and not (topic == ACTION and action_labels)]
+             if not values and not (topic == action_topic and action_labels)]
     for cam in active_cameras:
         for role in ("color", "depth"):
             if not image_index.get((cam, role)):
-                empty.append(X1_CAMERAS[cam][role])
+                empty.append(camera_specs[cam][role])
     if empty:
         raise ValueError(f"HOLOBRAIN_EMPTY_REQUIRED_MODALITY: {', '.join(empty)}")
 
@@ -322,25 +347,25 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
     ordered_images = {}
     for cam in active_cameras:
         for role in ("color", "depth"):
-            if (cam, role) == ("head", "color"):
+            if (cam, role) == (anchor_camera, "color"):
                 continue
             entries = sorted(image_index[(cam, role)], key=lambda item: (item[0], item[2]))
             ordered_images[(cam, role)] = entries
-            times[X1_CAMERAS[cam][role]] = [item[0] for item in entries]
+            times[camera_specs[cam][role]] = [item[0] for item in entries]
 
     for topic, stamps in times.items():
         if len(set(stamps)) != len(stamps):
             raise ValueError(f"HOLOBRAIN_DUPLICATE_ACQUISITION_TIME: {topic}")
 
     if anchors is None:
-        head_entries = sorted(image_index[("head", "color")], key=lambda item: (item[0], item[2]))
-        head_stamps = [item[0] for item in head_entries]
-        if len(set(head_stamps)) != len(head_stamps):
-            raise ValueError(f"HOLOBRAIN_DUPLICATE_ACQUISITION_TIME: {RGB}")
-        candidates = [(stamp, stamp, seq_id, ref) for stamp, _, seq_id, ref in head_entries]
+        anchor_entries = sorted(image_index[(anchor_camera, "color")], key=lambda item: (item[0], item[2]))
+        anchor_stamps = [item[0] for item in anchor_entries]
+        if len(set(anchor_stamps)) != len(anchor_stamps):
+            raise ValueError(f"HOLOBRAIN_DUPLICATE_ACQUISITION_TIME: {anchor_rgb_topic}")
+        candidates = [(stamp, stamp, seq_id, ref) for stamp, _, seq_id, ref in anchor_entries]
     else:
         by_arrival_stamp = {}
-        for stamp, arrival, seq_id, ref in image_index[("head", "color")]:
+        for stamp, arrival, seq_id, ref in image_index[(anchor_camera, "color")]:
             by_arrival_stamp.setdefault((arrival, stamp), (seq_id, ref))
         candidates = []
         for tick, arrival, source in anchors:
@@ -374,15 +399,15 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
     for cand_idx, (selected_tick, stamp, rgb_id, rgb_ref) in enumerate(candidates):
         checkpoint()
         chosen = {
-            topic: nearest_index(times[topic], stamp, 150_000_000 if topic in HANDS else joint_match_ns)
+            topic: nearest_index(times[topic], stamp, 150_000_000 if topic in hand_topic_to_joint else joint_match_ns)
             for topic in numeric_keys
         }
         matched_images = {}
         for cam in active_cameras:
             for role in ("color", "depth"):
-                if (cam, role) == ("head", "color"):
+                if (cam, role) == (anchor_camera, "color"):
                     continue
-                topic = X1_CAMERAS[cam][role]
+                topic = camera_specs[cam][role]
                 matched_images[(cam, role)] = nearest_index(times[topic], stamp, 50_000_000)
 
         matched_extrinsics = {}
@@ -393,9 +418,9 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                 ex_idx = pos if pos >= 0 else 0
             matched_extrinsics[cam] = ex_idx
 
-        label = action_labels.get(selected_tick) if legacy_sync or chosen[ACTION] is None else None
+        label = action_labels.get(selected_tick) if legacy_sync or chosen[action_topic] is None else None
         if label is not None:
-            del chosen[ACTION]
+            del chosen[action_topic]
 
         if reference_report is not None:
             observe_matches = {
@@ -403,14 +428,14 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                 for topic, index in chosen.items()
             }
             for (cam, role), idx in matched_images.items():
-                topic = X1_CAMERAS[cam][role]
+                topic = camera_specs[cam][role]
                 observe_matches[topic] = times[topic][idx] if idx is not None else None
             reference_report.observe(stamp, observe_matches, state_label=label is not None, selection_time=selected_tick)
 
         missing = (
             [topic for topic, index in chosen.items() if index is None]
-            + [X1_CAMERAS[cam][role] for (cam, role), idx in matched_images.items() if idx is None]
-            + [X1_CAMERAS[cam]["extrinsics"] for cam, idx in matched_extrinsics.items() if idx is None]
+            + [camera_specs[cam][role] for (cam, role), idx in matched_images.items() if idx is None]
+            + [camera_specs[cam]["extrinsics"] for cam, idx in matched_extrinsics.items() if idx is None]
         )
         if missing:
             report["sync_drops"].append({"rgb_time_ns": stamp, "missing": missing})
@@ -421,7 +446,7 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
             report["selection_excluded_frames"] = report.get("selection_excluded_frames", 0) + 1
             continue
 
-        needed_images.add(("head", "color", rgb_id))
+        needed_images.add((anchor_camera, "color", rgb_id))
         for (cam, role), idx in matched_images.items():
             needed_images.add((cam, role, ordered_images[(cam, role)][idx][2]))
         kept_plans.append((cand_idx, selected_tick, stamp, rgb_id, rgb_ref, chosen, label, matched_images, matched_extrinsics))
@@ -459,35 +484,47 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
         report["candidate_frames"] = base_candidates + cand_idx + 1
         samples = {topic: numeric[topic][index] for topic, index in chosen.items()}
         if label is not None:
-            samples[ACTION] = label
-        hand_samples = {joint: samples[topic] for topic, joint in HANDS.items()}
+            samples[action_topic] = label
+        hand_samples = {joint: samples[topic] for topic, joint in hand_topic_to_joint.items()}
         missing_zero = Counter()
 
         row = {
-            "joints": joints(samples[STATE], hand_samples, missing_zero, joint_names),
-            "actions": joints(samples[ACTION], hand_samples, missing_zero, joint_names),
+            "joints": joints(
+                samples[state_topic],
+                hand_samples,
+                missing_zero,
+                joint_names,
+                hand_preferred_fields=hand_preferred_fields,
+            ),
+            "actions": joints(
+                samples[action_topic],
+                hand_samples,
+                missing_zero,
+                joint_names,
+                hand_preferred_fields=hand_preferred_fields,
+            ),
         }
         refs = {topic: ref for topic, (_, ref) in samples.items()}
-        refs[RGB] = rgb_ref
+        refs[anchor_rgb_topic] = rgb_ref
         cam_stamps = [stamp]
 
         for cam in active_cameras:
             cam_info = camera_infos[cam][0]
             cam_static = static_cameras[cam]
             cam_tf = extrinsics_values[cam][matched_extrinsics[cam]]
-            if cam == "head":
-                row["head"] = camera(
+            if cam == anchor_camera:
+                row[cam] = camera(
                     None,
                     stamp,
-                    RGB,
+                    anchor_rgb_topic,
                     cam_info,
                     cam_tf,
                     depth=False,
-                    prevalidated_body=validated_images[("head", "color", rgb_id)],
+                    prevalidated_body=validated_images[(anchor_camera, "color", rgb_id)],
                     static_info=cam_static,
                 )
             else:
-                col_topic = X1_CAMERAS[cam]["color"]
+                col_topic = camera_specs[cam]["color"]
                 col_stamp, _, col_id, col_ref = ordered_images[(cam, "color")][matched_images[(cam, "color")]]
                 row[cam] = camera(
                     None,
@@ -502,7 +539,7 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
                 refs[col_topic] = col_ref
                 cam_stamps.append(col_stamp)
 
-            depth_topic = X1_CAMERAS[cam]["depth"]
+            depth_topic = camera_specs[cam]["depth"]
             dep_stamp, _, dep_id, dep_ref = ordered_images[(cam, "depth")][matched_images[(cam, "depth")]]
             row[f"{cam}_depth"] = camera(
                 None,
@@ -524,7 +561,7 @@ def synchronized(path, temporary, report, checkpoint, reference_report=None, *, 
             "rgb_time_ns": stamp,
             "sources": refs,
             "missing_zero": dict(missing_zero),
-            "hand_state": "command_proxy",
+            "hand_state": "command_proxy" if hand_topic_to_joint else "none",
             "all_modalities_min_ns": min(r["capture_time_ns"] for r in refs.values()),
             "all_modalities_max_ns": max(r["capture_time_ns"] for r in refs.values()),
             "image_sha256": {
@@ -547,17 +584,16 @@ def _write_arrow_batch(writer, rows, arrow_schema):
 
 
 def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=True,
-                  reference_report=False, config_name="16dof", legacy_sync=False, single_arrow=True):
+                  reference_report=False, config_name=None, legacy_sync=False, single_arrow=True):
     """Write validated IPC streams/official DuckDB metadata before publication."""
     from .episode_outcome import outcome_fields
 
-    joint_names = JOINT_LAYOUTS[config_name]
-    profile = profile_name(config_name)
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
     reports, episodes, tasks, shards = [], [], [], []
     reference_episodes = []
     total, logical_bytes = 0, 0
+    dataset_spec = None
     dataset_cameras = None
     dataset_features = None
     arrow_schema = None
@@ -579,11 +615,22 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
     with (root / "alignment_provenance.jsonl").open("wb") as trace_file, ExitStack() as streams:
         for source_index, source in enumerate(sources):
             outcome = outcome_fields(source["episode_outcome"]) if "episode_outcome" in source else {}
-            reference_rep = ReferenceConversionReport(source, joint_match_ms=20 if legacy_sync else JOINT_MATCH_MS) if reference_report else None
             provenance = source["provenance"]
-            policy = provenance["config"]["normalization"]
-            if policy["profile"] != "hc_tj_17dof/v1" or policy["camera_mode"] not in {"calibrated", "legacy_reference"}:
-                raise ValueError("HOLOBRAIN_PROFILE_MISMATCH")
+            spec = resolve_holobrain_spec(provenance.get("config") or {}, config_name=config_name)
+            if dataset_spec is None:
+                dataset_spec = spec
+            elif (
+                spec.joint_names != dataset_spec.joint_names
+                or spec.hand_proxy_indices != dataset_spec.hand_proxy_indices
+                or spec.anchor_camera != dataset_spec.anchor_camera
+                or spec.config_name != dataset_spec.config_name
+            ):
+                raise ValueError("HOLOBRAIN_JOINT_LAYOUT_MISMATCH")
+            profile = profile_name(dataset_spec.config_name)
+            reference_rep = (
+                ReferenceConversionReport(source, joint_match_ms=20 if legacy_sync else JOINT_MATCH_MS, spec=spec)
+                if reference_report else None
+            )
             report = {
                 "source_sha256": provenance["selected_mcap"]["source_sha256"],
                 "selected_sha256": provenance["selected_mcap"]["sha256"],
@@ -611,15 +658,15 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
                     audit_rows = json.loads(body)["messages"]
                     action_audit = {
                         (r["action"]["log_time_ns"], r["action"]["sequence"]): r
-                        for r in audit_rows if r["topic"] == ACTION
+                        for r in audit_rows if r.get("topic") == spec.action_topic and "action" in r
                     }
 
             current_segment, episode = None, None
             for row, trace in synchronized(
                 source["path"], None, report, checkpoint, reference_rep,
-                joint_names=joint_names, action_labels=source.get("action_labels"),
+                joint_names=spec.joint_names, action_labels=source.get("action_labels"),
                 legacy_sync=legacy_sync, anchors=source.get("replay_anchors"),
-                on_cameras=lock_cameras, selected_frames=source.get("frames"),
+                on_cameras=lock_cameras, selected_frames=source.get("frames"), spec=spec,
             ):
                 stamp = trace.get("training_tick_ns", trace["rgb_time_ns"])
                 selected = source.get("frames")
@@ -630,7 +677,7 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
                     report["selection_excluded_frames"] += 1
                     continue
                 report["missing_zero"].update(trace["missing_zero"])
-                ref = trace["sources"][ACTION]
+                ref = trace["sources"][spec.action_topic]
                 if "origin" in ref or action_audit is None:
                     trace["action_normalization"] = ref
                 else:
@@ -652,11 +699,14 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
                         "info": {
                             **outcome,
                             "target_profile": profile,
+                            "joint_names": list(spec.joint_names),
+                            "hand_proxy_indices": list(spec.hand_proxy_indices),
+                            "anchor_camera": spec.anchor_camera,
                             "source_sha256": report["source_sha256"],
                             "source_selection": source.get("identity"),
                             "camera_mode": "calibrated",
                             "active_cameras": list(dataset_cameras),
-                            "hand_state": "command_proxy",
+                            "hand_state": "command_proxy" if spec.hand_proxy_indices else "none",
                             "velocity_effort": "missing_zero",
                             "frame_policy": frame_policy,
                             "normalization": report["normalization"],
@@ -709,11 +759,12 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
         name = f"data-{index:05d}-of-{len(shards):05d}.arrow"
         path.rename(root / name)
         files.append({"filename": name})
-    create_database(root / "meta_db.duckdb", f"hc_tj_{config_name}", tasks, episodes)
+    profile = profile_name(dataset_spec.config_name)
+    create_database(root / "meta_db.duckdb", dataset_spec.robot_name, tasks, episodes)
     info = {
         "features": dataset_features,
         "builder_name": "hc_tj",
-        "config_name": config_name,
+        "config_name": dataset_spec.config_name,
         "version": {"version_str": "0.1.0", "major": 0, "minor": 1, "patch": 0},
         "dataset_size": logical_bytes,
         "size_in_bytes": logical_bytes,
@@ -733,13 +784,17 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
     conversion = {
         "target_profile": profile,
         "dataset_format_version": "0.1.0",
+        "joint_names": list(dataset_spec.joint_names),
+        "hand_proxy_indices": list(dataset_spec.hand_proxy_indices),
+        "anchor_camera": dataset_spec.anchor_camera,
         "sources": reports,
         "frame_policy": frame_policy,
         "tasks": tasks,
         "episode_frame_counts": [e["frames"] for e in episodes],
         "frames": total,
         "episodes": len(episodes),
-        "hand_proxy_values": total * 2,
+        "hand_proxy_values": total * len(dataset_spec.hand_proxy_indices),
+        "hand_state": "command_proxy" if dataset_spec.hand_proxy_indices else "none",
         "camera_mode": "calibrated",
         "active_cameras": list(dataset_cameras),
         "unverified_geometry": [],
@@ -778,7 +833,7 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
 
 
 def write_collection(root, selections, *, storage, modalities, checkpoint=lambda: None,
-                     compact_invalid=True, reference_report=False, split_annotations=True, config_name="16dof",
+                     compact_invalid=True, reference_report=False, split_annotations=True, config_name=None,
                      use_committed_actions=False, legacy_sync=False, single_arrow=True):
     if modalities != "rgbd":
         raise ValueError("HOLOBRAIN_REQUIRES_RGBD")
@@ -811,8 +866,11 @@ def write_collection(root, selections, *, storage, modalities, checkpoint=lambda
                     "provenance": resolved.provenance,
                     "frames": resolved.frames,
                     "replay_anchors": resolved.replay_anchors,
-                    "action_labels": committed_action_labels(selected.package, resolved.frames)
-                    if use_committed_actions else {},
+                    "action_labels": committed_action_labels(
+                        selected.package,
+                        resolved.frames,
+                        state_topic=(resolved.provenance.get("config") or {}).get("state_topic") or STATE,
+                    ) if use_committed_actions else {},
                     "identity": identity,
                 }
 

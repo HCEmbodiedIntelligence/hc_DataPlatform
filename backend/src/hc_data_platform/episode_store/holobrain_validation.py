@@ -8,8 +8,6 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 
-from hc_data_platform.continuous_recordings.joint_normalization import X1_CAMERA_NAMES
-
 from .holobrain_schema import JOINT_LAYOUTS, camera_columns, features_for, profile_name, schema
 
 
@@ -23,10 +21,8 @@ def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = Fals
     conversion = json.loads((root / "conversion_report.json").read_bytes())
     reference_report = set(conversion) == {"episode_count", "episodes", "total_frames"}
     config_name = info.get("config_name")
-    if config_name not in JOINT_LAYOUTS:
+    if not isinstance(config_name, str) or not config_name:
         raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
-    joint_names = list(JOINT_LAYOUTS[config_name])
-    width = len(joint_names)
     profile = profile_name(config_name)
 
     features = info.get("features") or {}
@@ -35,11 +31,7 @@ def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = Fals
         if isinstance(spec, dict) and spec.get("_type") == "BatchCameraDataEncodedFeature"
     ]
     active_cameras = tuple(col for col in cam_cols if not col.endswith("_depth"))
-    if (
-        "head" not in active_cameras
-        or any(cam not in X1_CAMERA_NAMES for cam in active_cameras)
-        or cam_cols != camera_columns(active_cameras)
-    ):
+    if not active_cameras or cam_cols != camera_columns(active_cameras):
         raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
 
     if (state["robo_orchard_state"]["dataset_format_version"] != "0.1.0"
@@ -53,6 +45,40 @@ def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = Fals
     total = 0
     db = duckdb.connect(str(root / "meta_db.duckdb"), read_only=True)
     try:
+        ep_info_row = db.execute('SELECT info FROM episode ORDER BY "index" LIMIT 1').fetchone()
+        ep_info = json.loads(ep_info_row[0]) if ep_info_row and ep_info_row[0] else {}
+        if "joint_names" in conversion:
+            joint_names = list(conversion["joint_names"])
+        elif "joint_names" in ep_info:
+            joint_names = list(ep_info["joint_names"])
+        elif config_name in JOINT_LAYOUTS:
+            joint_names = list(JOINT_LAYOUTS[config_name])
+        else:
+            raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
+        if (
+            not joint_names
+            or any(not isinstance(n, str) or not n for n in joint_names)
+            or len(set(joint_names)) != len(joint_names)
+            or config_name != f"{len(joint_names)}dof"
+        ):
+            raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
+        width = len(joint_names)
+
+        if "hand_proxy_indices" in conversion:
+            raw_hand_indices = conversion["hand_proxy_indices"]
+        elif "hand_proxy_indices" in ep_info:
+            raw_hand_indices = ep_info["hand_proxy_indices"]
+        elif config_name in JOINT_LAYOUTS:
+            raw_hand_indices = (7, 15)
+        else:
+            raw_hand_indices = ()
+        hand_proxy_indices = tuple(raw_hand_indices)
+        if any(type(idx) is not int or idx < 0 or idx >= width for idx in hand_proxy_indices):
+            raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
+
+        anchor_camera = conversion.get("anchor_camera") or ep_info.get("anchor_camera") or active_cameras[0]
+        if anchor_camera not in active_cameras:
+            raise ValueError("HOLOBRAIN_METADATA_MISMATCH")
         tasks = {r[0] for r in db.execute('SELECT "index" FROM task').fetchall()}
         instructions = {r[0] for r in db.execute('SELECT "index" FROM instruction').fetchall()}
         with (root / "alignment_provenance.jsonl").open() as traces:
@@ -78,7 +104,7 @@ def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = Fals
                                     or (previous is not None
                                         and (parent_index <= previous[0] or selection_time <= previous[1]))):
                                 raise ValueError("HOLOBRAIN_SOURCE_FRAME_MAP_INVALID")
-                            if row["head"]["timestamps"] != [rgb_stamp]:
+                            if row[anchor_camera]["timestamps"] != [rgb_stamp]:
                                 raise ValueError("HOLOBRAIN_SOURCE_TIMESTAMP_MISMATCH")
                             source_positions[trace["source_index"]] = (parent_index, selection_time)
                             if row["task_index"] not in tasks or row["instruction_index"] not in instructions or row["robot_index"] != 0:
@@ -92,7 +118,7 @@ def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = Fals
                                         raise ValueError("HOLOBRAIN_TENSOR_INVALID")
                                 if len(row[key]["timestamps"]) != 1:
                                     raise ValueError("HOLOBRAIN_TIMESTAMP_INVALID")
-                            for joint_index in (7, 15):
+                            for joint_index in hand_proxy_indices:
                                 if row["joints"]["position"]["data"][joint_index] != row["actions"]["position"]["data"][joint_index]:
                                     raise ValueError("HOLOBRAIN_HAND_PROXY_MISMATCH")
                             stamps = []

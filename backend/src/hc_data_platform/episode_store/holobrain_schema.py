@@ -1,18 +1,270 @@
 """RoboOrchard 0.1.0 storage contract, checked against official feature types."""
 
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import re
 
 import numpy as np
 import pyarrow as pa
 
-from hc_data_platform.continuous_recordings.joint_normalization import HOLOBRAIN_JOINTS
+from hc_data_platform.continuous_recordings.joint_normalization import (
+    HANDS,
+    HAND_BIN_FIELD,
+    HAND_SOURCE_FIELD,
+    HOLOBRAIN_JOINTS,
+    X1_CAMERAS,
+    get_field,
+)
 
 # Historical archives append the three waist axes after both arm/hand groups.
 JOINT_LAYOUTS = {"16dof": HOLOBRAIN_JOINTS[:16], "19dof": HOLOBRAIN_JOINTS}
 CONTRACT = json.loads(Path(__file__).with_name("holobrain_contract.json").read_text())
 METADATA_FEATURES = {k: v for k, v in CONTRACT["features"].items() if v.get("_type") == "Value"}
+
+_EXCLUDED_AXIS_TOKENS = frozenset({
+    "leg", "zhi", "head", "neck", "waist", "torso", "spine", "trunk",
+    "wheel", "base", "chassis", "jgj", "qgj", "ygj", "qg",
+    "thumb", "index", "middle", "ring", "pinky", "finger",
+})
+_GRIPPER_AXIS_TOKENS = frozenset({"gripper", "ban", "jaw", "claw"})
+
+
+@dataclass(frozen=True)
+class HoloBrainSpec:
+    config_name: str
+    joint_names: tuple[str, ...]
+    body_joints: tuple[str, ...]
+    state_topic: str
+    action_topic: str
+    hand_sources: dict[str, tuple[str, tuple[str, ...]]]
+    hand_proxy_indices: tuple[int, ...]
+    camera_specs: dict[str, dict[str, str]]
+    anchor_camera: str
+    is_legacy_x1: bool
+    robot_name: str
+
+
+def _tokenize_axis_name(name: str) -> list[str]:
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return [tok.lower() for tok in re.split(r"[_\-./]+", normalized) if tok]
+
+
+def _classify_dual_arm_axes(body_names) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    right_arm: list[str] = []
+    left_arm: list[str] = []
+    inline_right: list[str] = []
+    inline_left: list[str] = []
+    non_excluded: list[str] = []
+    for axis in body_names:
+        tokens = _tokenize_axis_name(axis)
+        if not tokens or any(tok in _EXCLUDED_AXIS_TOKENS for tok in tokens):
+            continue
+        non_excluded.append(axis)
+        is_right = "right" in tokens or tokens[0] == "r" or tokens[-1] == "r"
+        is_left = "left" in tokens or tokens[0] == "l" or tokens[-1] == "l"
+        is_gripper = any(tok in _GRIPPER_AXIS_TOKENS for tok in tokens)
+        if is_right and not is_left:
+            (inline_right if is_gripper else right_arm).append(axis)
+        elif is_left and not is_right:
+            (inline_left if is_gripper else left_arm).append(axis)
+    return right_arm, left_arm, inline_right, inline_left, non_excluded
+
+
+def _preferred_hand_fields(fields) -> tuple[str, ...]:
+    candidates = [HAND_SOURCE_FIELD, HAND_BIN_FIELD]
+    plain = [
+        f[len("position."):] if f.startswith("position.") else f
+        for f in (fields or ())
+    ]
+    non_finger = [
+        name for name in plain
+        if name not in candidates and not any(
+            tok in _EXCLUDED_AXIS_TOKENS for tok in _tokenize_axis_name(name)
+        )
+    ]
+    for extra in non_finger:
+        candidates.append(extra)
+    return tuple(dict.fromkeys(candidates))
+
+
+def _resolve_camera_specs(cfg: dict, *, legacy_x1: bool) -> tuple[dict[str, dict[str, str]], str]:
+    raw_cameras = cfg.get("cameras") or ()
+    meta = cfg.get("metadata_sources") or {}
+    primary_topic = cfg.get("primary_camera")
+
+    partial_specs: dict[str, dict[str, str]] = {}
+    for entry in raw_cameras:
+        cam_id = get_field(entry, "camera_id", None)
+        topic = get_field(entry, "topic", None)
+        kind = get_field(entry, "kind", "rgb")
+        if not cam_id or not topic:
+            continue
+        if kind == "depth" or cam_id.endswith("_depth"):
+            base_id = cam_id[:-len("_depth")] if cam_id.endswith("_depth") else cam_id
+            partial_specs.setdefault(base_id, {})["depth"] = topic
+        else:
+            partial_specs.setdefault(cam_id, {})["color"] = topic
+
+    for cam_id, roles in partial_specs.items():
+        cam_info = meta.get(f"{cam_id}.camera_info") or meta.get(f"{cam_id}.calibration")
+        extrinsics = meta.get(f"{cam_id}.extrinsics")
+        if cam_info:
+            roles["camera_info"] = cam_info
+        if extrinsics:
+            roles["extrinsics"] = extrinsics
+
+    if legacy_x1 and not partial_specs:
+        partial_specs = {cam: dict(roles) for cam, roles in X1_CAMERAS.items()}
+
+    calibrated = {
+        cam_id: dict(roles)
+        for cam_id, roles in partial_specs.items()
+        if {"color", "depth", "camera_info", "extrinsics"} <= roles.keys()
+    }
+    if not calibrated:
+        raise ValueError(
+            "HOLOBRAIN_CALIBRATED_EVIDENCE_REQUIRED: requires at least one calibrated RGB-D camera with camera_info and extrinsics"
+        )
+
+    anchor = None
+    if primary_topic:
+        for cam_id, roles in calibrated.items():
+            if roles["color"] == primary_topic:
+                anchor = cam_id
+                break
+    if anchor is None:
+        anchor = "head" if "head" in calibrated else next(iter(calibrated))
+
+    ordered = {anchor: calibrated[anchor]}
+    for cam_id, roles in calibrated.items():
+        if cam_id != anchor:
+            ordered[cam_id] = roles
+    return ordered, anchor
+
+
+def resolve_holobrain_spec(cfg: dict, *, config_name: str | None = None) -> HoloBrainSpec:
+    """Resolve HoloBrain joint layout, hand topics, and calibrated cameras from frozen scheme config."""
+    cfg = cfg or {}
+    norm = cfg.get("normalization")
+    state_topic = cfg.get("state_topic") or "/observation/joint_states"
+    action_topic = cfg.get("action_topic") or "/action/joint_states"
+    numeric_sources = cfg.get("numeric_sources") or {}
+
+    if norm is not None:
+        if norm.get("profile") != "hc_tj_17dof/v1" or norm.get("camera_mode") not in {"calibrated", "legacy_reference"}:
+            raise ValueError("HOLOBRAIN_PROFILE_MISMATCH")
+        effective_config = config_name or "16dof"
+        if effective_config not in JOINT_LAYOUTS:
+            raise ValueError("HOLOBRAIN_PROFILE_MISMATCH")
+        joint_names = tuple(JOINT_LAYOUTS[effective_config])
+        hand_sources: dict[str, tuple[str, tuple[str, ...]]] = {}
+        for side, output_joint in (("right", "right_gripper"), ("left", "left_gripper")):
+            mapping = numeric_sources.get(f"action.hand.{side}")
+            if mapping is not None:
+                topic = get_field(mapping, "topic")
+                preferred = _preferred_hand_fields(get_field(mapping, "fields", ()))
+            else:
+                topic = next((t for t, j in HANDS.items() if j == output_joint))
+                preferred = (HAND_SOURCE_FIELD, HAND_BIN_FIELD)
+            hand_sources[output_joint] = (topic, preferred)
+        hand_proxy_indices = tuple(i for i, name in enumerate(joint_names) if name in hand_sources)
+        body_joints = tuple(name for name in joint_names if name not in hand_sources)
+        camera_specs, anchor = _resolve_camera_specs(cfg, legacy_x1=True)
+        return HoloBrainSpec(
+            config_name=effective_config,
+            joint_names=joint_names,
+            body_joints=body_joints,
+            state_topic=state_topic,
+            action_topic=action_topic,
+            hand_sources=hand_sources,
+            hand_proxy_indices=hand_proxy_indices,
+            camera_specs=camera_specs,
+            anchor_camera=anchor,
+            is_legacy_x1=True,
+            robot_name=f"hc_tj_{effective_config}",
+        )
+
+    semantic_features = (cfg.get("semantic_output") or {}).get("features") or {}
+    state_names = tuple(
+        cfg.get("state_joint_names")
+        or cfg.get("joint_names")
+        or (semantic_features.get("observation.state") or {}).get("names")
+        or ()
+    )
+    action_names = tuple(
+        cfg.get("action_joint_names")
+        or cfg.get("joint_names")
+        or (semantic_features.get("action") or {}).get("names")
+        or ()
+    )
+    if action_names and state_names:
+        state_set = set(state_names)
+        common_body = [n for n in action_names if n in state_set]
+    else:
+        common_body = list(action_names or state_names)
+    if not common_body:
+        raise ValueError("HOLOBRAIN_PROFILE_MISMATCH: missing state/action joint names")
+
+    hand_sources = {}
+    for side, output_joint in (("right", "right_gripper"), ("left", "left_gripper")):
+        mapping = numeric_sources.get(f"action.hand.{side}")
+        if mapping is not None:
+            topic = get_field(mapping, "topic", None)
+            if topic:
+                preferred = _preferred_hand_fields(get_field(mapping, "fields", ()))
+                hand_sources[output_joint] = (topic, preferred)
+
+    right_arm, left_arm, inline_r, inline_l, non_excluded = _classify_dual_arm_axes(common_body)
+    if right_arm or left_arm:
+        ordered_joints: list[str] = []
+        ordered_joints.extend(right_arm)
+        if "right_gripper" in hand_sources:
+            ordered_joints.append("right_gripper")
+        elif inline_r:
+            ordered_joints.append(inline_r[0])
+        ordered_joints.extend(left_arm)
+        if "left_gripper" in hand_sources:
+            ordered_joints.append("left_gripper")
+        elif inline_l:
+            ordered_joints.append(inline_l[0])
+    else:
+        ordered_joints = list(non_excluded or common_body)
+        ordered_joints.extend(hand_sources.keys())
+
+    if not ordered_joints:
+        raise ValueError("HOLOBRAIN_PROFILE_MISMATCH: no exportable arm/gripper joints")
+
+    joint_names = tuple(ordered_joints)
+    effective_config = f"{len(joint_names)}dof"
+    if config_name is not None and config_name != effective_config:
+        if config_name in JOINT_LAYOUTS and joint_names == JOINT_LAYOUTS[config_name]:
+            effective_config = config_name
+        else:
+            raise ValueError("HOLOBRAIN_PROFILE_MISMATCH")
+
+    hand_proxy_indices = tuple(i for i, name in enumerate(joint_names) if name in hand_sources)
+    body_joints = tuple(name for name in joint_names if name not in hand_sources)
+    camera_specs, anchor = _resolve_camera_specs(cfg, legacy_x1=False)
+    robot_name = (
+        f"hc_tj_{effective_config}"
+        if effective_config in JOINT_LAYOUTS and joint_names == tuple(JOINT_LAYOUTS[effective_config])
+        else f"hc_robot_{effective_config}"
+    )
+    return HoloBrainSpec(
+        config_name=effective_config,
+        joint_names=joint_names,
+        body_joints=body_joints,
+        state_topic=state_topic,
+        action_topic=action_topic,
+        hand_sources=hand_sources,
+        hand_proxy_indices=hand_proxy_indices,
+        camera_specs=camera_specs,
+        anchor_camera=anchor,
+        is_legacy_x1=False,
+        robot_name=robot_name,
+    )
 
 
 def camera_columns(active_cameras=("head",)):

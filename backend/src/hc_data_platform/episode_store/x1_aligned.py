@@ -57,21 +57,31 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def detect_active_cameras(topics_with_counts, *, require_rgbd_metadata: bool = True) -> tuple[str, ...]:
-    """Detect active X1 cameras from recorded topic counts."""
+def detect_active_cameras(
+    topics_with_counts,
+    *,
+    require_rgbd_metadata: bool = True,
+    camera_specs: dict[str, dict[str, str]] | None = None,
+    anchor_camera: str | None = None,
+) -> tuple[str, ...]:
+    """Detect active calibrated cameras from recorded topic counts."""
     if isinstance(topics_with_counts, dict):
         counts = {k: int(v) for k, v in topics_with_counts.items()}
     else:
         counts = {k: 1 for k in topics_with_counts}
 
+    specs = camera_specs if camera_specs is not None else X1_CAMERAS
+    anchor = anchor_camera if anchor_camera is not None else ("head" if "head" in specs else next(iter(specs), "head"))
+    ordered = ([anchor] if anchor in specs else []) + [c for c in specs if c != anchor]
+
     active: list[str] = []
-    for cam in X1_CAMERA_NAMES:
-        roles = X1_CAMERAS[cam]
+    for cam in ordered:
+        roles = specs[cam]
         present = {role for role, topic in roles.items() if counts.get(topic, 0) > 0}
-        if cam == "head":
+        if cam == anchor:
             required = {"color", "depth", "camera_info", "extrinsics"} if require_rgbd_metadata else {"color"}
             if not required <= present:
-                raise ValueError("X1_CAMERA_STREAMS_INCOMPLETE: head")
+                raise ValueError(f"X1_CAMERA_STREAMS_INCOMPLETE: {cam}")
             active.append(cam)
             continue
         if not present or present == {"extrinsics"}:
@@ -599,8 +609,16 @@ def resolve_mcap_source_and_frames(
         frames = normalized_export.frame_selection(
             selected, compact_invalid=compact_invalid, split_annotations=split_annotations
         )
+        anchor_camera = "head"
+        if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS:
+            from .holobrain_schema import resolve_holobrain_spec
+
+            try:
+                anchor_camera = resolve_holobrain_spec(provenance.get("config") or {}).anchor_camera
+            except Exception:
+                anchor_camera = "head"
         anchors = (
-            holobrain_export.replay_anchors(selected.package, frames)
+            holobrain_export.replay_anchors(selected.package, frames, anchor_camera=anchor_camera)
             if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS
             else None
         )

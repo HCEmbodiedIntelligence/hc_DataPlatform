@@ -727,6 +727,15 @@ it("displays the 16-DOF label for holobrain_collection_zip/9 jobs", async () => 
   expect(await screen.findByText(/HoloBrain（16维，双臂和夹爪）/)).toBeVisible();
 });
 
+it("displays the dynamic dual-arm label for holobrain_collection_zip/10 jobs", async () => {
+  const f = mount();
+  expect(await screen.findByText("暂无导出记录")).toBeVisible();
+  f.job.plan.archive_format = "holobrain_collection_zip/10";
+  vi.mocked(listPackageJobs).mockResolvedValue([f.job]);
+  await userEvent.setup().click(screen.getByRole("button", { name: "刷新状态" }));
+  expect(await screen.findByText(/HoloBrain（双臂和夹爪）/)).toBeVisible();
+});
+
 it("displays original upload filenames in upload-filtered candidate and selected lists", async () => {
   const f = packageDeliveryFixture();
   vi.mocked(loadUploadCandidates).mockResolvedValueOnce({
