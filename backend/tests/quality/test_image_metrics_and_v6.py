@@ -1,4 +1,6 @@
 import random
+
+import pytest
 """Tests for single-pass image_metrics and be06-qc/6 P0+P1 quality rules."""
 
 import time
@@ -256,3 +258,76 @@ def test_v6_clock_drift_catches_real_drift_under_quantization_noise():
     ]
     assert len(drift_findings) == 1
     assert drift_findings[0].severity == FindingSeverity.ERROR
+
+
+@pytest.mark.parametrize("n_frames", [595, 596, 597, 600])
+@pytest.mark.parametrize("rounding", ["floor", "round"])
+@pytest.mark.parametrize("streamed", [False, True])
+def test_v6_drop_rate_no_false_positive_on_30hz_sub_ns_quantization(
+    n_frames, rounding, streamed
+):
+    start_ns = 1_797_314_813_606_872_000
+    if rounding == "floor":
+        stamps = tuple(start_ns + (i * SECOND) // 30 for i in range(n_frames))
+    else:
+        stamps = tuple(start_ns + round(i * SECOND / 30) for i in range(n_frames))
+    end_ns = start_ns + (n_frames * SECOND + 29) // 30
+    profile = _v6_profile(
+        default_timing={
+            "target_frequency_hz": 30,
+            "minimum_frequency_hz_risk": 28.5,
+            "minimum_frequency_hz_reject": 22.5,
+            "minimum_coverage_ratio_risk": 0.95,
+            "minimum_coverage_ratio_reject": 0.80,
+            "maximum_drop_rate_risk": 0.001,
+            "maximum_drop_rate_reject": 0.05,
+        }
+    )
+    data = QualityInputV1(
+        rollout_id=f"v6-30hz-quant-{n_frames}-{rounding}",
+        source_sha256="b" * 64,
+        start_ns=start_ns,
+        end_ns=end_ns,
+        topic_timestamps_ns={} if streamed else {"/camera/front": stamps},
+    )
+    engine = QualityEngine()
+    if streamed:
+        obs = tuple(QualityStreamObservationV1(topic="/camera/front", timestamp_ns=t) for t in stamps)
+        evaluation = engine.evaluate_with_evidence(data, profile, observations=obs)
+    else:
+        evaluation = engine.evaluate_with_evidence(data, profile)
+    metric = evaluation.report.topic_metrics[0]
+    assert metric.expected_frame_count == n_frames
+    assert all(f.code != QualityCode.VIDEO_DROP_RATE for f in evaluation.report.findings)
+    assert evaluation.report.status == QualityStatus.PASS
+
+
+def test_v6_drop_rate_still_detects_real_single_frame_drop_on_596_grid():
+    start_ns = 1_797_314_813_606_872_000
+    full_stamps = tuple(start_ns + round(i * SECOND / 30) for i in range(596))
+    stamps = full_stamps[:300] + full_stamps[301:]
+    end_ns = start_ns + (596 * SECOND + 29) // 30
+    profile = _v6_profile(
+        default_timing={
+            "target_frequency_hz": 30,
+            "minimum_frequency_hz_risk": 28.5,
+            "minimum_frequency_hz_reject": 22.5,
+            "minimum_coverage_ratio_risk": 0.95,
+            "minimum_coverage_ratio_reject": 0.80,
+            "maximum_drop_rate_risk": 0.001,
+            "maximum_drop_rate_reject": 0.05,
+        }
+    )
+    data = QualityInputV1(
+        rollout_id="v6-30hz-real-drop",
+        source_sha256="c" * 64,
+        start_ns=start_ns,
+        end_ns=end_ns,
+        topic_timestamps_ns={"/camera/front": stamps},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, profile)
+    metric = evaluation.report.topic_metrics[0]
+    assert metric.expected_frame_count == 596
+    drop_findings = [f for f in evaluation.report.findings if f.code == QualityCode.VIDEO_DROP_RATE]
+    assert len(drop_findings) == 1
+    assert drop_findings[0].severity == FindingSeverity.WARNING

@@ -158,6 +158,7 @@ class QualityEngine:
                     in {ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION, EXTENDED_QUALITY_ENGINE_VERSION},
                     check_coverage=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
                     check_drop_rate=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
+                    expected_frames=expected_frames.get(topic),
                 )
             metrics.append(topic_metrics)
             findings.extend(topic_findings)
@@ -302,6 +303,7 @@ class QualityEngine:
                             },
                             check_coverage=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
                             check_drop_rate=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
+                            expected_frames=expected_frames.get(topic),
                         )
                     metrics.append(topic_metrics)
                     findings.extend(topic_findings)

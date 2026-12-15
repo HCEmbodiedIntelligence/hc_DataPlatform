@@ -1,6 +1,7 @@
 """Separate normal recording boundaries from gaps inside an active topic."""
 
 from collections.abc import Iterable
+from fractions import Fraction
 
 from .models import (
     V6_DEFAULTS,
@@ -40,6 +41,7 @@ def active_topic_timing(
     strict_thresholds: bool = False,
     check_coverage: bool = False,
     check_drop_rate: bool = False,
+    expected_frames: int | None = None,
 ) -> tuple[TopicTimingMetricsV1, list[QcFinding]]:
     """Consume sorted unique timestamps once; retain every significant interior gap."""
     first = previous = None
@@ -57,11 +59,13 @@ def active_topic_timing(
             QualityCode.VIDEO_DROP_RATE,
         }
     ]
-    hz = thresholds.target_frequency_hz
-    period = (_SECOND + hz - 1) // hz
+    rate = Fraction(str(thresholds.target_frequency_hz))
+    step_num = rate.numerator
+    step_den = _SECOND * rate.denominator
+    period = (step_den + step_num - 1) // step_num
 
     def slot(stamp: int) -> int:
-        return ((stamp - data.start_ns) * hz + _SECOND // 2) // _SECOND
+        return ((stamp - data.start_ns) * step_num + step_den // 2) // step_den
 
     for stamp in timestamps:
         if first is None:
@@ -129,7 +133,13 @@ def active_topic_timing(
                 )
     duration = coverage_end - first
     frequency = metrics.unique_frame_count * _SECOND / duration
-    expected = max(1, (duration * hz + _SECOND - 1) // _SECOND)
+    # Guard against <=2 ns overshoot from ceil(1s / hz) period rounding + 1 ns integer timestamp truncation
+    # (e.g., 596 uniform 30 Hz frames -> duration=19,866,666,667 ns -> duration*30 = 596e9 + 10 ns -> false 597).
+    expected = (
+        expected_frames
+        if expected_frames is not None
+        else max(1, (max(0, duration - 2) * step_num + step_den - 1) // step_den)
+    )
     if strict_thresholds:
         if maximum_gap > thresholds.maximum_gap_ns_reject:
             result.append(
