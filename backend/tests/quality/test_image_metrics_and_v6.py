@@ -1,3 +1,4 @@
+import random
 """Tests for single-pass image_metrics and be06-qc/6 P0+P1 quality rules."""
 
 import time
@@ -207,3 +208,51 @@ def test_v6_clock_drift_ols_risk_and_reject():
     drift_rej = [f for f in eval_rej.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE]
     assert len(drift_rej) == 1
     assert drift_rej[0].severity == FindingSeverity.ERROR
+def test_v6_clock_drift_ignores_short_clip_quantization_noise():
+    # 13.2s clip at 30 Hz (396 frames) with +-5 ms nearest-neighbor quantization jitter
+    # and a non-significant ~0.9 ms wobble so raw OLS > 3.0 ms/min while |t_stat| < 3.5.
+    rng = random.Random(42)
+    step_ns = 33_333_333
+    stamps = tuple(i * step_ns for i in range(396))
+    offsets = tuple(
+        rng.randint(-5_000_000, 5_000_000) + round(i * (900_000 / 396))
+        for i in range(396)
+    )
+    data = QualityInputV1(
+        rollout_id="v6-drift-short-noise",
+        source_sha256="e" * 64,
+        start_ns=0,
+        end_ns=13_200_000_000,
+        topic_timestamps_ns={"/camera/front": stamps},
+        modality_offsets_ns={"/action": offsets},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+    drift_findings = [
+        f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+    ]
+    assert drift_findings == []
+
+
+def test_v6_clock_drift_catches_real_drift_under_quantization_noise():
+    # 60s clip at 30 Hz (1800 frames) with +-5 ms quantization jitter + real 2.2 ms/min drift.
+    rng = random.Random(7)
+    step_ns = 33_333_333
+    stamps = tuple(i * step_ns for i in range(1800))
+    offsets = tuple(
+        rng.randint(-5_000_000, 5_000_000) + round(i * (2_200_000 / 1800))
+        for i in range(1800)
+    )
+    data = QualityInputV1(
+        rollout_id="v6-drift-real-noisy",
+        source_sha256="f" * 64,
+        start_ns=0,
+        end_ns=60 * SECOND,
+        topic_timestamps_ns={"/camera/front": stamps},
+        modality_offsets_ns={"/action": offsets},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+    drift_findings = [
+        f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+    ]
+    assert len(drift_findings) == 1
+    assert drift_findings[0].severity == FindingSeverity.ERROR

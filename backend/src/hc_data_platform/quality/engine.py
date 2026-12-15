@@ -1708,25 +1708,41 @@ def _accumulate_image_observation(state: dict[str, Any], observation: Any, thres
     state["last_timestamp"] = ts
 
 
+_CLOCK_DRIFT_MIN_DURATION_NS = 5_000_000_000
+_CLOCK_DRIFT_MIN_T_STAT = 3.5
+
+
 def _clock_drift_ms_per_min(values: Iterable[int], duration_ns: int) -> float | None:
-    if duration_ns < 5_000_000_000:
+    if duration_ns < _CLOCK_DRIFT_MIN_DURATION_NS:
         return None
     n = 0
+    y0 = 0
     sum_y = 0.0
     sum_iy = 0.0
+    sum_yy = 0.0
     for i, value in enumerate(values):
-        val = float(value)
-        sum_y += val
-        sum_iy += i * val
+        if n == 0:
+            y0 = value
+        dy = (value - y0) / 1_000_000.0
+        sum_y += dy
+        sum_iy += i * dy
+        sum_yy += dy * dy
         n += 1
     if n < 10:
         return None
-    sum_i = n * (n - 1) / 2.0
-    sum_ii = n * (n - 1) * (2 * n - 1) / 6.0
-    denom = n * sum_ii - sum_i * sum_i
-    if denom <= 0:
+    mean_i = (n - 1) / 2.0
+    s_xx = n * (n * n - 1) / 12.0
+    if s_xx <= 0.0:
         return None
-    slope_ns_per_step = (n * sum_iy - sum_i * sum_y) / denom
-    total_drift_ns = abs(slope_ns_per_step) * (n - 1)
+    s_xy = sum_iy - mean_i * sum_y
+    slope_ms_per_step = s_xy / s_xx
+    mean_y = sum_y / n
+    s_yy = max(0.0, sum_yy - n * mean_y * mean_y)
+    rss = max(0.0, s_yy - slope_ms_per_step * s_xy)
+    if rss > 0.0:
+        se_slope = math.sqrt((rss / (n - 2)) / s_xx)
+        if se_slope > 0.0 and abs(slope_ms_per_step) / se_slope < _CLOCK_DRIFT_MIN_T_STAT:
+            return 0.0
+    total_drift_ms = abs(slope_ms_per_step) * (n - 1)
     duration_min = duration_ns / 60_000_000_000.0
-    return (total_drift_ns / 1_000_000.0) / duration_min
+    return total_drift_ms / duration_min
