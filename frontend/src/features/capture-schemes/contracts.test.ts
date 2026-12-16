@@ -419,3 +419,71 @@ it("propagates postprocessing_rules to MCAP, CAPTURE_BUNDLE, and LEROBOT_V3 adap
   expect(explicitLerobot?.source_format === "LEROBOT_V3" ? explicitLerobot.postprocessing_rules : null).toEqual(rules);
   expect(explicitBundle?.source_format === "CAPTURE_BUNDLE" ? explicitBundle.configuration.postprocessing_rules : null).toEqual(rules);
 });
+
+
+it("unifies v2 postprocessing_rules from MCAP across EXPLICIT CAPTURE_BUNDLE and LEROBOT_V3 adapters", () => {
+  const doc = fixtureDocument();
+  doc.input_mode = "EXPLICIT";
+  doc.output.algorithm = "capture-structure/v2";
+  const rules = {
+    version: 2 as const,
+    rules: [
+      { kind: "action_from_state" as const, enabled: true, axes: ["Joint1_L"], match: "at_or_after" as const },
+    ],
+  };
+  doc.output.features["observation.state"] = {
+    role: "state",
+    dtype: "float64",
+    shape: [2],
+    names: ["Joint1_R", "Joint1_L"],
+    units: ["rad", "rad"],
+    required: true,
+    missing: "presence_and_validity",
+    validity_feature: null,
+    media: {},
+  };
+  doc.output.features["action"] = {
+    role: "action",
+    dtype: "float64",
+    shape: [2],
+    names: ["Joint1_R", "Joint1_L"],
+    units: ["rad", "rad"],
+    required: true,
+    missing: "presence_and_validity",
+    validity_feature: null,
+    media: {},
+  };
+  const cfg = {
+    ...mcapConfiguration(doc),
+    state_joint_names: ["Joint1_R", "Joint1_L"],
+    state_joint_units: ["rad", "rad"],
+    action_joint_names: ["Joint1_R", "Joint1_L"],
+    action_joint_units: ["rad", "rad"],
+  };
+  doc.adapters = [
+    {
+      source_format: "MCAP",
+      parser_version: "native-mcap-recording/3",
+      configuration: { ...cfg, postprocessing_rules: rules },
+    },
+    {
+      source_format: "CAPTURE_BUNDLE",
+      parser_version: "capture-bundle/1",
+      configuration: { ...cfg, postprocessing_rules: null },
+    },
+    {
+      source_format: "LEROBOT_V3",
+      parser_version: "lerobot-v3/1",
+      codebase_version: "v3.0",
+      feature_sources: {},
+    },
+  ];
+
+  const normalized = normalizeAdapters(doc);
+  const mcap = normalized.adapters.find((a) => a.source_format === "MCAP");
+  const bundle = normalized.adapters.find((a) => a.source_format === "CAPTURE_BUNDLE");
+  const lerobot = normalized.adapters.find((a) => a.source_format === "LEROBOT_V3");
+  expect(mcap?.source_format === "MCAP" ? mcap.configuration.postprocessing_rules : null).toEqual(rules);
+  expect(bundle?.source_format === "CAPTURE_BUNDLE" ? bundle.configuration.postprocessing_rules : null).toEqual(rules);
+  expect(lerobot?.source_format === "LEROBOT_V3" ? lerobot.postprocessing_rules : null).toEqual(rules);
+});

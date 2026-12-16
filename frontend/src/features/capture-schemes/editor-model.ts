@@ -365,6 +365,43 @@ export function mcapConfiguration(
       : {}),
   };
 }
+export function schemePostprocessingRules(doc: SchemeDocument) {
+  const order = ["MCAP", "CAPTURE_BUNDLE", "LEROBOT_V3"] as const;
+  for (const fmt of order) {
+    const adapter = doc.adapters.find((a) => a.source_format === fmt);
+    if (!adapter) continue;
+    const rules =
+      adapter.source_format === "LEROBOT_V3"
+        ? adapter.postprocessing_rules
+        : adapter.configuration.postprocessing_rules;
+    if (rules?.version === 2) return rules;
+  }
+  for (const adapter of doc.adapters) {
+    const rules =
+      adapter.source_format === "LEROBOT_V3"
+        ? adapter.postprocessing_rules
+        : adapter.configuration.postprocessing_rules;
+    if (rules) return rules;
+  }
+  return null;
+}
+
+const JOINT_EDIT_KINDS = new Set([
+  "zero_joints",
+  "action_from_state",
+  "fill_position",
+  "fill_initial_action",
+  "fill_action_from_next_frame",
+  "generate_action",
+]);
+
+function v2NeedsSemanticOutput(rules: NonNullable<ReturnType<typeof schemePostprocessingRules>>): boolean {
+  return (
+    rules.version === 2 &&
+    rules.rules.some((op) => (op.enabled ?? true) && JOINT_EDIT_KINDS.has(op.kind))
+  );
+}
+
 export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
   const features = { ...doc.output.features };
   for (const [name, feature] of Object.entries(features)) {
@@ -386,8 +423,14 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
     },
   };
 
+  const unified = schemePostprocessingRules(doc);
+  const unifiedV2 = unified?.version === 2 ? unified : null;
   if (doc.input_mode === "AUTO") {
-    const configuration = mcapConfiguration(doc);
+    const rawConfiguration = mcapConfiguration(doc);
+    const configuration =
+      unifiedV2 && !rawConfiguration.postprocessing_rules
+        ? { ...rawConfiguration, postprocessing_rules: structuredClone(unifiedV2) }
+        : rawConfiguration;
     const bundleConfiguration = structuredClone(configuration);
     const lerobot = doc.adapters.find((a) => a.source_format === "LEROBOT_V3");
     return {
@@ -419,27 +462,46 @@ export function normalizeAdapters(doc: SchemeDocument): SchemeDocument {
       ],
     };
   }
+  const needsSemantic = unifiedV2 ? v2NeedsSemanticOutput(unifiedV2) : false;
   return {
     ...doc,
-    adapters: doc.adapters.map((adapter) =>
-      adapter.source_format === "MCAP" ? { ...adapter, parser_version: doc.output.algorithm === "capture-structure/v3" ? "native-mcap-recording/4" as const : doc.output.algorithm === "capture-structure/v2" ? "native-mcap-recording/3" as const : adapter.parser_version, configuration: mcapConfiguration(doc, "MCAP") } :
-      adapter.source_format !== "LEROBOT_V3"
-        ? {
-            ...adapter,
-            configuration: mcapConfiguration(doc, adapter.source_format),
-          }
-        : {
-            ...adapter,
-            feature_sources: Object.fromEntries(
-              Object.entries(adapter.feature_sources).filter(
-                ([name]) => name in doc.output.features,
-              ),
+    adapters: doc.adapters.map((adapter) => {
+      if (adapter.source_format === "LEROBOT_V3") {
+        const lerobotRules = adapter.postprocessing_rules ?? unifiedV2;
+        return {
+          ...adapter,
+          feature_sources: Object.fromEntries(
+            Object.entries(adapter.feature_sources).filter(
+              ([name]) => name in doc.output.features,
             ),
-            ...(adapter.postprocessing_rules
-              ? { postprocessing_rules: adapter.postprocessing_rules }
-              : {}),
-          },
-    ),
+          ),
+          ...(lerobotRules ? { postprocessing_rules: structuredClone(lerobotRules) } : {}),
+        };
+      }
+      const nextCfg = mcapConfiguration(doc, adapter.source_format);
+      const syncedCfg =
+        unifiedV2 &&
+        !nextCfg.postprocessing_rules &&
+        (nextCfg.semantic_output != null || !needsSemantic)
+          ? { ...nextCfg, postprocessing_rules: structuredClone(unifiedV2) }
+          : nextCfg;
+      if (adapter.source_format === "MCAP") {
+        return {
+          ...adapter,
+          parser_version:
+            doc.output.algorithm === "capture-structure/v3"
+              ? ("native-mcap-recording/4" as const)
+              : doc.output.algorithm === "capture-structure/v2"
+                ? ("native-mcap-recording/3" as const)
+                : adapter.parser_version,
+          configuration: syncedCfg,
+        };
+      }
+      return {
+        ...adapter,
+        configuration: syncedCfg,
+      };
+    }),
   };
 }
 export function validateEditor(doc: SchemeDocument): string[] {

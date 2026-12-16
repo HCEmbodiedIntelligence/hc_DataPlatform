@@ -660,3 +660,86 @@ def test_lerobot_v3_applies_postprocessing_rules(tmp_path):
     _, _, gen_ep = read_episode(no_act_root, 0, preserve_features=True,
                                 capture_snapshot={"output": gen_out, "effective_adapter": gen_adapter})
     assert gen_ep.target_joints == ((0.1, 0.5, 9.0, 0.4),) * 4
+
+
+
+def _explicit_multi_adapter_scheme_doc(*, bundle_rules=None, lerobot_rules=None):
+    from copy import deepcopy
+    from hc_data_platform.capture_schemes.automatic import complete_adapters
+
+    axes = ["Joint1_R", "Joint1_L"]
+    cfg = config().model_dump(mode="json")
+    output = deepcopy(cfg["semantic_output"])
+    output.pop("normalization", None)
+    output["algorithm"] = "capture-structure/v2"
+    output["time_source"] = "RGB_LOG_TIME"
+    for key in ("observation.state", "action"):
+        output["features"][key].update(names=axes, shape=[2], units=["rad", "rad"])
+        output["features"][key].pop("required_axes", None)
+    mcap_rules = {
+        "version": 2,
+        "rules": [{"kind": "action_from_state", "enabled": True, "axes": ["Joint1_L"], "match": "at_or_after"}],
+    }
+    cfg.update(
+        normalization=None,
+        maximum_time_error_ms=output.get("validity_max_age_ms", 50),
+        joint_names=[],
+        joint_units=[],
+        state_topic="/observation/joint_states",
+        action_topic="/action/joint_states",
+        state_joint_names=axes,
+        state_joint_units=["rad", "rad"],
+        action_joint_names=axes,
+        action_joint_units=["rad", "rad"],
+        postprocessing_rules=mcap_rules,
+    )
+    base = complete_adapters({"input_mode": "AUTO", "output": output, "adapters": [{"source_format": "MCAP", "configuration": cfg}]})
+    base["input_mode"] = "EXPLICIT"
+    for adapter in base["adapters"]:
+        if adapter["source_format"] == "MCAP":
+            adapter["parser_version"] = "native-mcap-recording/3"
+        elif adapter["source_format"] == "CAPTURE_BUNDLE":
+            if bundle_rules is None:
+                adapter["configuration"].pop("postprocessing_rules", None)
+            else:
+                adapter["configuration"]["postprocessing_rules"] = bundle_rules
+        elif adapter["source_format"] == "LEROBOT_V3":
+            if lerobot_rules is None:
+                adapter.pop("postprocessing_rules", None)
+            else:
+                adapter["postprocessing_rules"] = lerobot_rules
+    return base, mcap_rules
+
+
+def test_explicit_scheme_unifies_v2_postprocessing_rules_across_all_adapters():
+    from pydantic import ValidationError
+    from hc_data_platform.capture_schemes.models import SchemeDraft
+
+    doc, expected_rules = _explicit_multi_adapter_scheme_doc()
+    draft = SchemeDraft.model_validate({**doc, "name": "x1l explicit test", "expected_revision": 0})
+    dumped = draft.model_dump(mode="json")
+    by_fmt = {a["source_format"]: a for a in dumped["adapters"]}
+    assert by_fmt["MCAP"]["configuration"]["postprocessing_rules"] == expected_rules
+    assert by_fmt["CAPTURE_BUNDLE"]["configuration"]["postprocessing_rules"] == expected_rules
+    assert by_fmt["LEROBOT_V3"]["postprocessing_rules"] == expected_rules
+
+    conflicting = {
+        "version": 2,
+        "rules": [{"kind": "zero_joints", "enabled": True, "axes": ["Joint1_R"]}],
+    }
+    bad_doc, _ = _explicit_multi_adapter_scheme_doc(bundle_rules=conflicting)
+    with pytest.raises(ValidationError):
+        SchemeDraft.model_validate({**bad_doc, "name": "conflicting rules", "expected_revision": 0})
+
+
+def test_effective_adapter_applies_scheme_postprocessing_rules_to_all_formats_even_for_existing_v4_scheme():
+    from hc_data_platform.capture_schemes.contracts import effective_adapter
+    from hc_data_platform.capture_schemes.models import DeviceMapping
+
+    doc, expected_rules = _explicit_multi_adapter_scheme_doc()
+    mcap_eff = effective_adapter(doc, "MCAP", DeviceMapping())
+    bundle_eff = effective_adapter(doc, "CAPTURE_BUNDLE", DeviceMapping())
+    lerobot_eff = effective_adapter(doc, "LEROBOT_V3", DeviceMapping())
+    assert mcap_eff["configuration"]["postprocessing_rules"] == expected_rules
+    assert bundle_eff["configuration"]["postprocessing_rules"] == expected_rules
+    assert lerobot_eff["postprocessing_rules"] == expected_rules

@@ -10,7 +10,7 @@ import {
   type Kind,
   type RuleRow,
 } from "./rule-options";
-import { mcapConfiguration } from "./editor-model";
+import { mcapConfiguration, schemePostprocessingRules } from "./editor-model";
 import styles from "./postprocessing.module.css";
 
 export function PostprocessingRules({
@@ -29,12 +29,13 @@ export function PostprocessingRules({
   const hasStateAndAction =
     Object.values(document.output.features).some((f) => f.role === "state") &&
     Object.values(document.output.features).some((f) => f.role === "action");
+  const unifiedRules = schemePostprocessingRules(document);
   const cfg: McapConfig | undefined = mcapLike
-    ? mcapLike
+    ? { ...mcapLike, postprocessing_rules: unifiedRules ?? mcapLike.postprocessing_rules ?? null }
     : lerobot && hasStateAndAction
       ? {
           ...mcapConfiguration(document, "MCAP"),
-          postprocessing_rules: lerobot.postprocessing_rules ?? null,
+          postprocessing_rules: unifiedRules ?? lerobot.postprocessing_rules ?? null,
         }
       : undefined;
   const active = cfg ? initialRows(cfg).filter((r) => r.enabled) : [];

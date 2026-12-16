@@ -20,6 +20,67 @@ def structure_summary(info: Document) -> Document:
     }
 
 
+_FORMAT_PRIORITY = ("MCAP", "CAPTURE_BUNDLE", "LEROBOT_V3")
+_JOINT_EDIT_KINDS = frozenset({
+    "zero_joints",
+    "action_from_state",
+    "fill_position",
+    "fill_initial_action",
+    "fill_action_from_next_frame",
+    "generate_action",
+})
+
+
+def _v2_requires_semantic_output(rules_doc: Document) -> bool:
+    return any(
+        isinstance(op, dict) and op.get("enabled", True) and op.get("kind") in _JOINT_EDIT_KINDS
+        for op in rules_doc.get("rules", ())
+    )
+
+
+def scheme_postprocessing_rules(document: Document) -> Document | None:
+    """Return canonical scheme-level v2 postprocessing rules, independent of upload format."""
+    top = document.get("postprocessing_rules")
+    if isinstance(top, dict) and top.get("version") == 2:
+        return copy.deepcopy(top)
+    by_format = {
+        item.get("source_format"): item
+        for item in document.get("adapters", ())
+        if isinstance(item, dict)
+    }
+    for fmt in _FORMAT_PRIORITY:
+        item = by_format.get(fmt)
+        if item is None:
+            continue
+        rules = (
+            item.get("postprocessing_rules")
+            if fmt == "LEROBOT_V3"
+            else (item.get("configuration") or {}).get("postprocessing_rules")
+        )
+        if isinstance(rules, dict) and rules.get("version") == 2:
+            return copy.deepcopy(rules)
+    return None
+
+
+def apply_scheme_postprocessing_rules(document: Document, adapter: Document) -> Document:
+    """Ensure an adapter inherits scheme-level v2 postprocessing rules across all upload formats."""
+    fmt = adapter.get("source_format")
+    if fmt == "LEROBOT_V3":
+        if adapter.get("postprocessing_rules") is None:
+            unified = scheme_postprocessing_rules(document)
+            if unified is not None:
+                adapter["postprocessing_rules"] = unified
+    elif fmt in {"MCAP", "CAPTURE_BUNDLE"}:
+        cfg = adapter.get("configuration")
+        if isinstance(cfg, dict) and cfg.get("postprocessing_rules") is None:
+            unified = scheme_postprocessing_rules(document)
+            if unified is not None and (
+                cfg.get("semantic_output") is not None or not _v2_requires_semantic_output(unified)
+            ):
+                cfg["postprocessing_rules"] = unified
+    return adapter
+
+
 def adapter_for(document: Document, source_format: str) -> Document:
     adapter = next(
         (item for item in document["adapters"] if item["source_format"] == source_format), None
@@ -30,7 +91,7 @@ def adapter_for(document: Document, source_format: str) -> Document:
 
 
 def effective_adapter(document: Document, source_format: str, mapping: DeviceMapping) -> Document:
-    adapter = adapter_for(document, source_format)
+    adapter = apply_scheme_postprocessing_rules(document, adapter_for(document, source_format))
     sources_map = mapping.sources.get(source_format, {})
     if source_format == "LEROBOT_V3":
         allowed = set(document["output"]["features"])

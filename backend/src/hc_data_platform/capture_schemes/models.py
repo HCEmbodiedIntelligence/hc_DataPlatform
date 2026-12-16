@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+import copy
+import json
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_serializer, model_validator
 from typing_extensions import Self
@@ -169,8 +171,83 @@ DraftAdapter = Annotated[
 ]
 
 
+_V2_JOINT_EDIT_KINDS = frozenset({
+    "zero_joints",
+    "action_from_state",
+    "fill_position",
+    "fill_initial_action",
+    "fill_action_from_next_frame",
+    "generate_action",
+})
+
+
+def _extract_v2_rules(obj: Any) -> dict[str, Any] | None:
+    if isinstance(obj, JointEditRules):
+        return obj.model_dump(mode="json")
+    if isinstance(obj, dict) and obj.get("version") == 2:
+        return obj
+    return None
+
+
+def _unify_v2_postprocessing_rules(value: Any) -> Any:
+    if not isinstance(value, dict) or not isinstance(value.get("adapters"), (list, tuple)):
+        return value
+    doc = copy.deepcopy(value)
+    top_rules = _extract_v2_rules(doc.pop("postprocessing_rules", None))
+    collected: list[dict[str, Any]] = []
+    if top_rules is not None:
+        collected.append(top_rules)
+    for adapter in doc["adapters"]:
+        if not isinstance(adapter, dict):
+            continue
+        fmt = adapter.get("source_format")
+        raw_rules = (
+            adapter.get("postprocessing_rules")
+            if fmt == "LEROBOT_V3"
+            else (adapter.get("configuration") or {}).get("postprocessing_rules")
+            if isinstance(adapter.get("configuration"), dict)
+            else None
+        )
+        v2 = _extract_v2_rules(raw_rules)
+        if v2 is not None:
+            collected.append(v2)
+    if not collected:
+        return doc
+    by_canonical: dict[str, dict[str, Any]] = {}
+    for rules in collected:
+        key = json.dumps(rules, sort_keys=True, ensure_ascii=False)
+        by_canonical.setdefault(key, rules)
+    if len(by_canonical) > 1:
+        raise ValueError(
+            "\u91c7\u96c6\u65b9\u6848\u7684\u6570\u636e\u540e\u5904\u7406\u89c4\u5219\u5fc5\u987b\u5728\u6240\u6709\u4e0a\u4f20\u683c\u5f0f\u95f4\u4fdd\u6301\u4e00\u81f4\uff0c\u4e0d\u80fd\u6309\u683c\u5f0f\u5206\u522b\u914d\u7f6e"
+        )
+    unified = next(iter(by_canonical.values()))
+    needs_semantic = any(
+        isinstance(op, dict) and op.get("enabled", True) and op.get("kind") in _V2_JOINT_EDIT_KINDS
+        for op in unified.get("rules", ())
+    )
+    for adapter in doc["adapters"]:
+        if not isinstance(adapter, dict):
+            continue
+        fmt = adapter.get("source_format")
+        if fmt == "LEROBOT_V3":
+            adapter["postprocessing_rules"] = copy.deepcopy(unified)
+        elif fmt in {"MCAP", "CAPTURE_BUNDLE"} and isinstance(adapter.get("configuration"), dict):
+            cfg = adapter["configuration"]
+            if cfg.get("postprocessing_rules") is None and (
+                cfg.get("semantic_output") is not None or not needs_semantic
+            ):
+                cfg["postprocessing_rules"] = copy.deepcopy(unified)
+    return doc
+
+
 class CaptureDraftDefinition(Strict):
     input_mode: Literal["EXPLICIT", "AUTO"] = "EXPLICIT"
+
+    @model_validator(mode="before")
+    @classmethod
+    def unify_postprocessing_rules(cls, value):
+        return _unify_v2_postprocessing_rules(value)
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=10000)
     software: str = Field(default="", max_length=120)
@@ -290,7 +367,9 @@ class SchemeDraft(CaptureDraftDefinition):
     def automatic_inputs(cls, value):
         from .automatic import complete_adapters
 
-        return complete_adapters(value) if isinstance(value, dict) else value
+        if not isinstance(value, dict):
+            return value
+        return _unify_v2_postprocessing_rules(complete_adapters(_unify_v2_postprocessing_rules(value)))
 
 
 class Revision(Strict):
