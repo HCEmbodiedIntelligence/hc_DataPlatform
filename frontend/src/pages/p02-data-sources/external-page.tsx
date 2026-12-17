@@ -610,11 +610,18 @@ export default function ExternalDataSourcesPage() {
           </Flex>
         }
         summary={
+          summaryState === "ready" && sourceSummary && Number(sourceSummary.totalCount) === 0 ? (
+            <div className={styles.externalZeroBar} role="status">
+              <span>
+                外部连接器 <strong>0</strong> 台（在线 0 · 停用 0 · 异常 0）— 当前项目未配置外部数据源，可通过右侧「新建外部数据源」接入，或直接使用数据上传。
+              </span>
+            </div>
+          ) : (
           <div
             className={`${styles.sourceMetricStrip} ${styles.externalMetrics}`}
           >
             <SourceMetricTile
-              eyebrow="CONNECTORS"
+              eyebrow="连接器"
               label="连接器总数"
               value={sourceSummaryValue(
                 sourceSummary?.totalCount,
@@ -624,7 +631,7 @@ export default function ExternalDataSourcesPage() {
               icon={<Database size={30} strokeWidth={1.65} />}
             />
             <SourceMetricTile
-              eyebrow="ONLINE"
+              eyebrow="连通状态"
               label="已观测连接"
               value={sourceSummaryValue(
                 sourceSummary?.onlineCount,
@@ -635,7 +642,7 @@ export default function ExternalDataSourcesPage() {
               tone="success"
             />
             <SourceMetricTile
-              eyebrow="ISSUES"
+              eyebrow="异常告警"
               label="需处理连接"
               value={sourceSummaryValue(
                 sourceSummary?.abnormalCount,
@@ -646,6 +653,7 @@ export default function ExternalDataSourcesPage() {
               tone="warning"
             />
           </div>
+          )
         }
         filters={
           <FilterToolbar

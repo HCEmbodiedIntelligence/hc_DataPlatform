@@ -112,12 +112,12 @@ describe("P20 generated-contract gateway", () => {
   });
 
   it.each([
-    [409, "VERSION_CONFLICT"],
-    [422, "VALIDATION_ERROR"],
-    [429, "RATE_LIMITED"],
+    [409, "VERSION_CONFLICT", "数据状态刚发生变化，请刷新页面后重试"],
+    [422, "VALIDATION_ERROR", "提交的信息未通过格式校验，请核对后重试"],
+    [429, "RATE_LIMITED", "操作过于频繁，请稍候再试"],
   ] as const)(
     "preserves RFC 9457 details for HTTP %s",
-    async (status, code) => {
+    async (status, code, expectedMessage) => {
       vi.stubGlobal(
         "fetch",
         vi.fn(
@@ -156,7 +156,7 @@ describe("P20 generated-contract gateway", () => {
       ).rejects.toMatchObject({
         code,
         problemCode: `P20_${status}`,
-        message: `P20 ${status} detail`,
+        message: expectedMessage,
         requestId: `request-${status}`,
         httpStatus: status,
       });

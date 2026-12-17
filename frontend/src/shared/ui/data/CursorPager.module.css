@@ -10,7 +10,7 @@
 .pager span {
   min-width: 0;
   overflow-wrap: anywhere;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.45;

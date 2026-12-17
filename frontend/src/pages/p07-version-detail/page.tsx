@@ -212,28 +212,28 @@ export function VersionDetailPage() {
 
   if (!valid)
     return (
-      <main className={styles.page} data-page-id="P07">
+      <div className={styles.page} data-page-id="P07">
         <PageState
           state="not-found"
           description="必须提供稳定 Dataset ID 与 Version ID；latest/current 不被接受。"
         />
-      </main>
+      </div>
     );
   if (capabilities.loading || bootstrap.isPending)
     return (
-      <main className={styles.page} data-page-id="P07">
+      <div className={styles.page} data-page-id="P07">
         <PageState state="loading" label="版本详情" />
-      </main>
+      </div>
     );
   if (capabilities.failed || !capabilities.has("dataset_version.read"))
     return (
-      <main className={styles.page} data-page-id="P07">
+      <div className={styles.page} data-page-id="P07">
         <PageState state="forbidden" />
-      </main>
+      </div>
     );
   if (bootstrap.isError)
     return (
-      <main className={styles.page} data-page-id="P07">
+      <div className={styles.page} data-page-id="P07">
         <RegionState
           state={datasetRegionStateForError(bootstrap.error)}
           message={
@@ -243,7 +243,7 @@ export function VersionDetailPage() {
           }
           onRetry={() => void bootstrap.refetch()}
         />
-      </main>
+      </div>
     );
 
   const data = bootstrap.data;
@@ -330,7 +330,7 @@ export function VersionDetailPage() {
   };
 
   return (
-    <main className={styles.page} data-page-id="P07">
+    <div className={styles.page} data-page-id="P07">
       <DetailPageScaffold
         resourceId={versionId}
         header={{
@@ -740,7 +740,7 @@ export function VersionDetailPage() {
           setDiffIntentKey(null);
         }}
       />
-    </main>
+    </div>
   );
 }
 

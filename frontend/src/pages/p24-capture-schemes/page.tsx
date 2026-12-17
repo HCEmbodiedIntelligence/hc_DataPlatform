@@ -228,11 +228,13 @@ function Library({ org }: { org: string }) {
           {
             title: "格式",
             render: (_, item) =>
-              item.draft.adapters
-                .map((a) =>
-                  a.source_format === "LEROBOT_V3" ? "LeRobot v3" : "MCAP",
-                )
-                .join(" / "),
+              [
+                ...new Set(
+                  item.draft.adapters.map((a) =>
+                    a.source_format === "LEROBOT_V3" ? "LeRobot v3" : "MCAP",
+                  ),
+                ),
+              ].join(" / "),
           },
           { title: "数据摘要", render: (_, item) => dataSummary(item.draft) },
           {

@@ -9,7 +9,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Alert, Button, Modal, Progress, Space, Tag } from "antd";
+import { Alert, Button, Checkbox, Modal, Progress, Space, Tag } from "antd";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 const OriginalSourceBrowser = lazy(
@@ -60,6 +60,7 @@ export function LeRobotProcessingRecords({
   readonly compact?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [showDiscarded, setShowDiscarded] = useState(false);
   const recordsId = useId();
   const [offset, setOffset] = useState(0);
   const [openedId, setOpenedId] = useState<string | null>(null);
@@ -205,7 +206,16 @@ export function LeRobotProcessingRecords({
       ) : null}
       <div id={recordsId} hidden={compact && !expanded}>
         <div className={recordStyles.list}>
-          {records.data?.map((item) => (
+          {!compact && (records.data ?? []).some((item) => item.status === "DISCARDED") ? (
+            <div style={{ marginBottom: 8 }}>
+              <Checkbox checked={showDiscarded} onChange={(e) => setShowDiscarded(e.target.checked)}>
+                显示已删除记录
+              </Checkbox>
+            </div>
+          ) : null}
+          {(records.data ?? [])
+            .filter((item) => showDiscarded || item.status !== "DISCARDED")
+            .map((item) => (
             <article className={recordStyles.batch} key={item.import_id}>
               <details className={recordStyles.batchDetails}>
                 <summary className={recordStyles.batchHeader}>

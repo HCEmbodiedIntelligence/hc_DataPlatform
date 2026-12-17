@@ -298,3 +298,25 @@ it("discovers four execution kinds, validates inputs, submits a simulation and d
   await user.click(screen.getByRole("button", { name: /expand row|展开行/i }));
   expect(await screen.findByText(/评测报告 · report · eval@2/)).toBeVisible();
 }, 15000);
+
+it("shows feedback when rechecking unconfigured training availability", async () => {
+  setupSession();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ configured: false })),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={client}>
+      <Component />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "重新检查" }));
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    /当前环境仍未接入训练服务/,
+  );
+});

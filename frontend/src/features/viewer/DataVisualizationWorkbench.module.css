@@ -229,10 +229,27 @@
   overflow: hidden;
 }
 
-.timelineTools {
+.timelineDockHeader {
+  display: flex;
   min-width: 0;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 3px 10px;
   border-bottom: 1px solid var(--hc-color-border-subtle);
+  background: var(--hc-color-surface-muted);
+}
+
+.timelineTools {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .actions {
@@ -675,15 +692,15 @@
 
 .timeline :global(.viewer-playback-controls) {
   display: flex;
-  min-height: 36px;
-  flex: 0 0 36px;
+  min-height: 32px;
+  flex: 0 0 auto;
   align-items: center;
   gap: 4px;
   margin: 0;
-  padding: 3px 7px;
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--hc-color-border-subtle);
   border-radius: 0;
+  background: transparent;
 }
 
 .timeline :global(.viewer-playback-controls button) {
@@ -712,10 +729,9 @@
 }
 
 .timeline :global(.viewer-timeline__viewport) {
-  height: calc(100% - 56px);
+  height: calc(100% - 42px);
   overflow: auto;
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 .timeline :global(.viewer-timeline__surface) {
@@ -1042,4 +1058,59 @@
   .workbench[data-layout="preview"] .media :global(.viewer-media-grid) {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+
+/* Wave A-2 Compact NLE Timeline & Studio Media */
+.timelineDockHeader {
+  min-height: 36px;
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--hc-color-border-subtle, #e2e8f0);
+}
+
+.timeline :global(.viewer-timeline__toolbar) {
+  min-height: 24px;
+  padding: 2px 8px;
+}
+
+.timeline :global(.viewer-timeline__ruler) {
+  height: 20px;
+}
+
+.timeline :global(.viewer-timeline__track) {
+  min-height: 22px;
+}
+
+.timeline :global(.viewer-timeline__track > div) {
+  min-height: 22px;
+}
+
+.studioTopBar {
+  grid-area: header;
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 48px;
+  padding: 6px 14px;
+  border: 1px solid var(--hc-color-border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--hc-color-surface, #ffffff);
+}
+
+.studioTopBar > .workbenchHeader {
+  grid-area: unset;
+  flex: 0 1 auto;
+  min-height: 34px;
+  gap: 10px;
+}
+
+.studioTopBar > .workspaceToolbar {
+  grid-area: unset;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }

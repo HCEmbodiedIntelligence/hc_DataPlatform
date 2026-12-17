@@ -284,12 +284,12 @@ describe("P03 formal upload contract helpers", () => {
   });
 
   it.each([
-    [403, "FORBIDDEN", "当前授权不能上传"],
-    [409, "VERSION_CONFLICT", "数据包事实发生冲突"],
-    [429, "RATE_LIMITED", "请求频率受限"],
+    [403, "FORBIDDEN", "当前授权不能上传", "请确认项目、区域和上传权限后重试。"],
+    [409, "VERSION_CONFLICT", "数据包事实发生冲突", "该数据包标识、内容或来源已存在冲突，请核对数据清单和上传记录。"],
+    [429, "RATE_LIMITED", "请求频率受限", "请按服务端重试提示等待，不要连续重复提交。"],
   ] as const)(
     "keeps HTTP %s failures visible without a Mock fallback",
-    (status, code, title) => {
+    (status, code, title, expectedDetail) => {
       const problem = uploadProblemCopy(
         createDomainError({
           code,
@@ -304,7 +304,7 @@ describe("P03 formal upload contract helpers", () => {
         }),
       );
       expect(problem.title).toBe(title);
-      expect(problem.detail).toBe(`real api ${status}`);
+      expect(problem.detail).toBe(expectedDetail);
       expect(problem.requestId).toBe(`req-${status}`);
     },
   );

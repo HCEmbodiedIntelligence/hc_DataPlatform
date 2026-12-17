@@ -6,19 +6,19 @@
 }
 
 .heading > span {
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 
 .segments summary {
   width: fit-content;
-  color: var(--hc-color-primary, #4c57c6);
+  color: var(--hc-color-primary, #1D4ED8);
   cursor: pointer;
 }
 
 .segments p {
   margin: 10px 0;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 

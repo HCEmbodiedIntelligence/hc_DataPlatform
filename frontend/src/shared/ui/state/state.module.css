@@ -6,7 +6,7 @@
 
 .pageState {
   overflow: hidden;
-  border: 1px solid var(--hc-color-border, #d9ddea);
+  border: 1px solid var(--hc-color-border, #E2E8F0);
   border-radius: var(--hc-radius-md, 12px);
   background: var(--hc-color-surface, #fff);
   box-shadow: var(--hc-shadow-sm);
@@ -42,7 +42,7 @@
 .skeletonPanel,
 .skeletonToolbar,
 .skeletonTimeline {
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: var(--hc-radius-md, 12px);
   background: var(--hc-color-surface, #fff);
 }
@@ -71,9 +71,9 @@
 .skeletonTimeline {
   background: linear-gradient(
     90deg,
-    var(--hc-color-border-subtle, #e7e9f2) 22%,
+    var(--hc-color-border-subtle, #EDF2F7) 22%,
     var(--hc-color-surface-muted, #f6f7fb) 50%,
-    var(--hc-color-border-subtle, #e7e9f2) 78%
+    var(--hc-color-border-subtle, #EDF2F7) 78%
   );
   background-size: 220% 100%;
   animation: page-state-shimmer 1.5s ease-in-out infinite;
@@ -201,7 +201,7 @@
   align-items: center;
   justify-content: center;
   margin-top: var(--hc-layout-section-gap, 16px);
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 14px;
   font-weight: 550;
 }
@@ -209,8 +209,8 @@
 .loadingSpinner {
   width: 22px;
   height: 22px;
-  border: 2px solid var(--hc-color-border, #d9ddea);
-  border-top-color: var(--hc-color-primary, #5965d8);
+  border: 2px solid var(--hc-color-border, #E2E8F0);
+  border-top-color: var(--hc-color-primary, #2563EB);
   border-radius: 50%;
   animation: page-state-spin 0.8s linear infinite;
 }
@@ -224,7 +224,7 @@
   position: absolute;
   inset: 50% auto auto 50%;
   width: min(560px, calc(100% - 32px));
-  border: 1px solid var(--hc-color-border, #d9ddea);
+  border: 1px solid var(--hc-color-border, #E2E8F0);
   border-radius: var(--hc-radius-md, 12px);
   background: var(--hc-color-surface, #fff);
   box-shadow: var(--hc-shadow-md);
@@ -279,17 +279,18 @@
   display: block;
   max-width: 54ch;
   margin-top: var(--hc-space-2, 8px);
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
 }
 
 .statusTag {
   display: inline-flex;
+  flex-shrink: 0;
   gap: var(--hc-space-1, 4px);
   align-items: center;
   max-width: 100%;
   margin-inline-end: 0;
   font-weight: 600;
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .statusTag[data-tone="neutral"]:global(.ant-tag) {
@@ -299,27 +300,27 @@
 }
 
 .statusTag[data-tone="info"]:global(.ant-tag) {
-  color: var(--hc-color-info-text, #1e4e9b) !important;
-  border-color: var(--hc-color-info-border, #aabbdf) !important;
-  background: var(--hc-color-info-surface, #dce8ff) !important;
+  color: var(--hc-color-info-text, #1D4ED8) !important;
+  border-color: var(--hc-color-info-border, #BFDBFE) !important;
+  background: var(--hc-color-info-surface, #EFF6FF) !important;
 }
 
 .statusTag[data-tone="success"]:global(.ant-tag) {
-  color: var(--hc-color-success-text, #1f5f4d) !important;
-  border-color: var(--hc-color-success-border, #a5ccbc) !important;
-  background: var(--hc-color-success-surface, #dcefe7) !important;
+  color: var(--hc-color-success-text, #047857) !important;
+  border-color: var(--hc-color-success-border, #A7F3D0) !important;
+  background: var(--hc-color-success-surface, #ECFDF5) !important;
 }
 
 .statusTag[data-tone="warning"]:global(.ant-tag) {
-  color: var(--hc-color-warning-text, #7a4706) !important;
-  border-color: var(--hc-color-warning-border, #e5be7f) !important;
-  background: var(--hc-color-warning-surface, #fff0d5) !important;
+  color: var(--hc-color-warning-text, #B45309) !important;
+  border-color: var(--hc-color-warning-border, #FDE68A) !important;
+  background: var(--hc-color-warning-surface, #FFFBEB) !important;
 }
 
 .statusTag[data-tone="danger"]:global(.ant-tag) {
-  color: var(--hc-color-error-text, #8e2d2d) !important;
-  border-color: var(--hc-color-error-border, #e0ada7) !important;
-  background: var(--hc-color-error-surface, #f9dedb) !important;
+  color: var(--hc-color-error-text, #B91C1C) !important;
+  border-color: var(--hc-color-error-border, #FECACA) !important;
+  background: var(--hc-color-error-surface, #FEF2F2) !important;
 }
 
 .metricCard {
@@ -327,8 +328,8 @@
 }
 
 .metricCard :global(.ant-card) {
-  --metric-accent: #5965d8;
-  --metric-accent-soft: rgb(89 101 216 / 11%);
+  --metric-accent: #2563EB;
+  --metric-accent-soft: rgb(37 99 235 / 11%);
 
   position: relative;
   height: 100%;
@@ -347,8 +348,8 @@
 }
 
 .metricCard[data-tone="success"] :global(.ant-card) {
-  --metric-accent: var(--hc-color-success, #2f7d66);
-  --metric-accent-soft: rgb(47 125 102 / 11%);
+  --metric-accent: var(--hc-color-success, #10B981);
+  --metric-accent-soft: rgb(16 185 129 / 11%);
 }
 
 .metricCard[data-tone="warning"] :global(.ant-card) {
@@ -446,7 +447,7 @@
 
 .metricLabel {
   margin: 0;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.8125rem;
   font-weight: 680;
   letter-spacing: 0.012em;
@@ -463,7 +464,7 @@
 }
 
 .metricValue strong {
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: clamp(1.875rem, 1.5rem + 0.82vw, 2.375rem);
   font-variant-numeric: tabular-nums;
   font-weight: 740;
@@ -474,7 +475,7 @@
 .metricUnit,
 .metricDescription,
 .metricMetadata {
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.75rem;
   line-height: 1.55;
 }
@@ -500,7 +501,7 @@
 
 .metricMetadata dd {
   overflow-wrap: anywhere;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
 }
 
 .metricAction {
@@ -603,4 +604,8 @@
   .metricValue {
     flex-wrap: wrap;
   }
+}
+
+.metricCard {
+  font-variant-numeric: tabular-nums;
 }

@@ -81,7 +81,7 @@
   display: grid;
   place-items: center;
   border-radius: 7px;
-  background: #f0f2f8;
+  background: #F5F7FA;
   color: #586581;
 }
 .row[data-selected="true"] .fileIcon {

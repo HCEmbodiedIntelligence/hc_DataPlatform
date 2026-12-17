@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import {
   CameraViewToolbar,
   DataVisualizationWorkbench,
+  formatCameraDisplayName,
+  isDepthStream,
   selectCameraStreams,
   type StreamDescriptor,
 } from "../../features/viewer";
@@ -19,11 +21,16 @@ export function EpisodePreview({
   readonly streams: readonly StreamDescriptor[];
   readonly onClose: () => void;
 }) {
-  const [cameraView, setCameraView] = useState("__quad__");
+  const [cameraView, setCameraView] = useState("__all__");
+  const [showDepth, setShowDepth] = useState(false);
   const clock = usePlaybackClock(String(slice.startNs), String(slice.endNs), slice.episodeId);
+  const hasDepthCameras = useMemo(
+    () => streams.some(isDepthStream),
+    [streams],
+  );
   const cameraStreams = useMemo(
-    () => selectCameraStreams(streams, cameraView, clock),
-    [streams, cameraView, clock],
+    () => selectCameraStreams(streams, cameraView, clock, { showDepth }),
+    [streams, cameraView, clock, showDepth],
   );
   return (
     <VideoPreviewModal
@@ -53,10 +60,13 @@ export function EpisodePreview({
               view={cameraView}
               cameras={streams.map((stream) => ({
                 id: stream.id,
-                label: stream.displayName,
+                label: formatCameraDisplayName(stream),
               }))}
               visibleStreams={cameraStreams}
               onViewChange={setCameraView}
+              hasDepthCameras={hasDepthCameras}
+              showDepth={showDepth}
+              onShowDepthChange={setShowDepth}
             />
           ),
         }}

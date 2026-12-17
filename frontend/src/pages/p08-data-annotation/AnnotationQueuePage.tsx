@@ -1,7 +1,9 @@
 import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
 import { withinTimeRange } from "../../shared/lib/time-range";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import {
   ResourceLabel,
+  formatReadableDataTitle,
   readableFallback,
   taskNumber,
   useResourceNames,
@@ -157,11 +159,25 @@ function taskTarget(task: RuntimeAnnotationTask, returnTo: string): string {
   return annotationRoutes.task.build({ taskId: task.task_id }, { returnTo });
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatAssignee(
+  assigneeId: string | null | undefined,
+  actorId: string | null,
+  actorLabel: string | null,
+): string {
+  if (!assigneeId) return "未领取";
+  if (actorId && assigneeId === actorId) return actorLabel || "当前用户";
+  if (UUID_PATTERN.test(assigneeId)) return `成员 ${assigneeId.slice(0, 8)}`;
+  return assigneeId;
+}
+
 function QueueRow(props: {
   readonly task: RuntimeAnnotationTask;
   readonly label?: string;
   readonly scope: RuntimeAnnotationScope;
   readonly actorId: string | null;
+  readonly actorLabel: string | null;
   readonly canClaim: boolean;
   readonly canEdit: boolean;
   readonly canSave: boolean;
@@ -288,7 +304,14 @@ function QueueRow(props: {
           className="p08-cell-primary p08-truncate"
           title={props.label ? `${props.label} (${props.task.rollout_id})` : props.task.rollout_id}
         >
-          {props.label ?? readableFallback("rollout", props.task.rollout_id)}
+          {props.label ??
+            (props.task.collection_task_name || props.task.source_display_name || props.task.source_file_name
+              ? formatReadableDataTitle({
+                  taskName: props.task.collection_task_name,
+                  sourceDisplayName: props.task.source_display_name,
+                  rawPath: props.task.source_file_name,
+                })
+              : readableFallback("rollout", props.task.rollout_id))}
         </span>
       </th>
       <td>
@@ -311,17 +334,19 @@ function QueueRow(props: {
         </small>
       </td>
       <td>
-        {props.task.base_step_count === null ||
-        props.task.base_step_count === undefined
+        {props.task.duration_sec == null && props.task.base_step_count == null
           ? "未返回"
-          : `${props.task.base_step_count.toLocaleString("zh-CN")} 步`}
+          : formatMediaDuration({
+              durationSec: props.task.duration_sec ?? null,
+              frameCount: props.task.base_step_count ?? null,
+            })}
       </td>
       <td>
         <span
           className="p08-truncate"
           title={props.task.assignee_id ?? "未领取"}
         >
-          {props.task.assignee_id ?? "未领取"}
+          {formatAssignee(props.task.assignee_id, props.actorId, props.actorLabel)}
         </span>
       </td>
       <td>{props.task.uploaded_at
@@ -410,6 +435,7 @@ function RuntimeAnnotationQueuePage({
       state.scope === null,
   );
   const actorId = useShellStore((state) => state.principal?.actorId ?? null);
+  const actorLabel = useShellStore((state) => state.principal?.displayName ?? null);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const defaultStage: AnnotationQueueStage =
@@ -419,8 +445,7 @@ function RuntimeAnnotationQueuePage({
     false,
     defaultStage,
   );
-  const [rangeField, setRangeField] = useState<"upload" | "update">("upload");
-  const activeRangeField = queueSearch.timeRange ? "update" : queueSearch.uploadRange ? "upload" : rangeField;
+
   const queryText = queueSearch.q ?? "";
   const deferredQueryText = useDeferredValue(queryText);
   const scope = useMemo<RuntimeAnnotationScope | null>(() => {
@@ -628,19 +653,10 @@ function RuntimeAnnotationQueuePage({
       density="compact"
       headerActions={
         <>
-          <select className="p08-range-field" aria-label="时间筛选依据" value={activeRangeField}
-            onChange={event => {
-              setRangeField(event.target.value === "update" ? "update" : "upload");
-              updateFilters({ timeRange: undefined, uploadRange: undefined });
-            }}>
-            <option value="upload">上传时间</option>
-            <option value="update">最近更新</option>
-          </select>
-          <TimeRangeFilter key={activeRangeField}
-            label={activeRangeField === "upload" ? "数据上传时间" : "标注任务更新时间"}
-            range={activeRangeField === "upload" ? queueSearch.uploadRange : queueSearch.timeRange}
-            onChange={range => updateFilters(activeRangeField === "upload"
-              ? { uploadRange: range, timeRange: undefined } : { timeRange: range, uploadRange: undefined })} />
+          <TimeRangeFilter
+            label="按上传时间筛选"
+            range={queueSearch.uploadRange}
+            onChange={range => updateFilters({ uploadRange: range, timeRange: undefined })} />
           <Link
             className="p08-secondary-action"
             to={annotationRoutes.revisions.pattern}
@@ -726,6 +742,7 @@ function RuntimeAnnotationQueuePage({
             {pageTasks.map((task) => (
               <QueueRow
                 actorId={actorId}
+                actorLabel={actorLabel}
                 canClaim={capabilities.has("annotation_task.claim")}
                 canEdit={
                   capabilities.has("annotation.edit") &&

@@ -5,7 +5,7 @@ import { uiTheme } from '../theme/component-theme';
 
 export function UiProvider({ children }: { children: ReactNode }) {
   return (
-    <ConfigProvider locale={zhCN} theme={uiTheme} componentSize="middle">
+    <ConfigProvider locale={zhCN} theme={uiTheme} componentSize="middle" button={{ autoInsertSpace: false }}>
       <AntApp
         notification={{
           placement: 'bottomRight',

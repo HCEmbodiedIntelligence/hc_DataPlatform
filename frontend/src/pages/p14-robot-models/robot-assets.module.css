@@ -21,10 +21,10 @@
   width: 64px;
   height: 64px;
   margin-bottom: 18px;
-  color: #5965d8;
+  color: #2563EB;
   border: 1px solid #dfe2fa;
   border-radius: 18px;
-  background: #f3f4ff;
+  background: #F8FAFC;
   place-items: center;
 }
 
@@ -34,7 +34,7 @@
 }
 
 .emptyWorkspace h2 {
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   font-size: 19px;
 }
 
@@ -93,7 +93,7 @@
 }
 
 .listHeader h2 {
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   font-size: 14px;
 }
 
@@ -110,7 +110,7 @@
   padding: 0 8px;
   color: #4f59c7;
   border-radius: 9px;
-  background: #eef0ff;
+  background: #EFF6FF;
   font-size: 12px;
   font-weight: 700;
   place-items: center;
@@ -144,7 +144,7 @@
 }
 
 .robotCard:focus-visible {
-  box-shadow: 0 0 0 3px rgb(89 101 216 / 20%);
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 20%);
 }
 
 .robotCardActive {
@@ -157,9 +157,9 @@
   display: grid;
   width: 36px;
   height: 36px;
-  color: #5965d8;
+  color: #2563EB;
   border-radius: 10px;
-  background: #eef0ff;
+  background: #EFF6FF;
   place-items: center;
 }
 
@@ -177,7 +177,7 @@
 }
 
 .robotCardCopy strong {
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   font-size: 13px;
 }
 
@@ -209,7 +209,7 @@
 
 .detailHeader h2 {
   margin-top: 2px;
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   font-size: 19px;
   line-height: 1.3;
 }
@@ -221,7 +221,7 @@
 }
 
 .detailEyebrow {
-  color: #5965d8;
+  color: #2563EB;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -253,7 +253,7 @@
 
 .previewHeader h3,
 .modelPanelHeader h3 {
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   font-size: 13px;
 }
 
@@ -276,10 +276,7 @@
   overflow: hidden;
   border: 1px solid var(--ant-color-border-secondary, #e1e4ef);
   border-radius: 12px;
-  background:
-    linear-gradient(rgb(89 101 216 / 7%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(89 101 216 / 7%) 1px, transparent 1px),
-    radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
+  background: radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
   background-size:
     28px 28px,
     28px 28px,

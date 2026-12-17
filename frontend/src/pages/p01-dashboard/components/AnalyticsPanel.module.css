@@ -1,196 +1,101 @@
 .grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 14px;
+  align-items: stretch;
 }
 .card {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: clamp(16px, 2vw, 26px);
-  border: 1px solid var(--hc-color-border, #d9ddea);
-  border-radius: var(--hc-radius-md, 12px);
+  padding: 16px 18px;
+  border: 1px solid var(--hc-color-border, #E2E8F0);
+  border-radius: var(--hc-radius-lg, 10px);
   background: var(--hc-color-surface, white);
   box-shadow: var(--hc-shadow-sm);
 }
-.volume {
-  grid-column: 1 / -1;
-}
 .card h2 {
   margin: 0;
-  font-size: 1rem;
+  color: var(--hc-color-text, #0F172A);
+  font-size: 0.9375rem;
+  font-weight: 680;
 }
-.card p,
-.card small,
-.axis {
-  color: var(--hc-color-text-muted, #62677c);
-  font-size: 0.8rem;
+.subHeading {
+  margin: 0 0 8px;
+  color: var(--hc-color-text-muted, #475569);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
-.card p {
-  margin: 4px 0 12px;
+.card p, .card small, .axis {
+  color: var(--hc-color-text-muted, #475569);
+  font-size: 0.75rem;
 }
-.header,
-.totals,
-.breakdown {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  flex-wrap: wrap;
-}
+.card p { margin: 2px 0 0; }
 .header {
+  display: flex;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-bottom: 12px;
 }
-.totals {
-  gap: 48px;
-  margin: 12px 0 20px;
+.inlineStats { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.statChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
+  border-radius: 8px;
+  background: var(--hc-color-surface-muted, #F8FAFC);
+  font-size: 0.75rem;
+  color: var(--hc-color-text-muted, #475569);
 }
-.totals > div {
-  display: grid;
-  gap: 2px;
-}
-.totals strong,
-.ring strong {
-  font-size: 1.5rem;
+.statChip strong {
+  color: var(--hc-color-text, #0F172A);
+  font-size: 0.9375rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.plot {
-  display: flex;
-  gap: 8px;
-  padding: 0 14px 26px 0;
-}
-.axis {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  font-size: 0.72rem;
-}
+.plot { display: flex; flex: 1 1 auto; gap: 8px; padding: 4px 6px 20px 0; }
+.axis { display: flex; flex-direction: column; justify-content: space-between; font-size: 0.7rem; font-variant-numeric: tabular-nums; }
 .bars {
   display: flex;
   flex: 1;
-  gap: min(0.65vw, 10px);
-  height: 112px;
+  gap: min(0.6vw, 8px);
+  height: 144px;
   align-items: end;
-  border-bottom: 1px solid var(--hc-color-border, #d9ddea);
-  background-image: linear-gradient(to bottom, #e7e9f2 1px, transparent 1px);
+  border-bottom: 1px solid var(--hc-color-border, #E2E8F0);
+  background-image: linear-gradient(to bottom, var(--hc-color-border-subtle, #EDF2F7) 1px, transparent 1px);
 }
-.column {
-  position: relative;
-  flex: 1;
-  height: 100%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+.column { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.column i { width: 100%; max-width: 18px; border-radius: 3px 3px 0 0; background: linear-gradient(180deg, #2563EB 0%, #60A5FA 100%); }
+.column small { position: absolute; top: 100%; margin-top: 5px; white-space: nowrap; font-size: 0.7rem; }
+.bars[data-zero] { border-bottom: 2px solid var(--hc-color-primary, #2563EB); }
+.healthGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 16px; flex: 1 1 auto; align-items: start; }
+.breakdown { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ring { background: var(--hc-color-border, #E2E8F0); width: 108px; aspect-ratio: 1; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; }
+.ring > div { width: 74%; aspect-ratio: 1; border-radius: 50%; background: var(--hc-color-surface, white); display: grid; align-content: center; justify-items: center; }
+.ring strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.breakdown ul { flex: 1 1 110px; list-style: none; margin: 0; padding: 0; }
+.breakdown li { display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 6px; padding: 3px 0; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.breakdown li i { width: 8px; height: 8px; border-radius: 2px; }
+.reportMeta { margin-top: 8px !important; font-size: 0.72rem; color: var(--hc-color-text-muted, #475569); }
+.issueSide { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-left: 14px; border-left: 1px solid var(--hc-color-border-subtle, #EDF2F7); }
+.issueList { list-style: none; padding: 0; margin: 4px 0 0; max-height: 150px; overflow: auto; }
+.issueList li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; margin: 0 4px 8px 0; font-size: 0.78rem; }
+.issueList li > div { grid-column: 1 / -1; background: var(--hc-color-border-subtle, #EDF2F7); border-radius: 999px; overflow: hidden; }
+.issueList i { display: block; height: 4px; border-radius: inherit; }
+.emptyHealthState {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 132px; padding: 16px;
+  border: 1px solid var(--hc-color-success-border, #A7F3D0);
+  border-radius: 8px; background: var(--hc-color-success-surface, #ECFDF5);
+  color: var(--hc-color-success-text, #047857); text-align: center;
 }
-.column i {
-  background: #5966d9;
-  width: min(85%, 42px);
-  border-radius: 3px 3px 0 0;
-}
-.column small {
-  position: absolute;
-  top: 100%;
-  margin-top: 5px;
-  white-space: nowrap;
-  font-size: 0.72rem;
-}
-.bars[data-zero] {
-  border-bottom: 2px solid #5966d9;
-}
-.ring {
-  background: var(--hc-color-border, #d9ddea);
-  width: 112px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-.ring > div {
-  width: 76%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--hc-color-surface, white);
-  display: grid;
-  align-content: center;
-  justify-items: center;
-}
-.breakdown ul {
-  flex: 1 1 170px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 220px;
-  overflow: auto;
-}
-.breakdown li {
-  display: grid;
-  grid-template-columns: 9px 1fr auto;
-  align-items: baseline;
-  gap: 8px;
-  padding: 5px 0;
-  font-size: 0.85rem;
-}
-.breakdown li span {
-  overflow-wrap: anywhere;
-}
-.breakdown li i {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-}
-@media (max-width: 850px) {
-  .grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.issueList {
-  list-style: none;
-  padding: 0;
-  margin: 12px 0 0;
-  max-height: 220px;
-  overflow: auto;
-}
-.issueList li {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 3px 12px;
-  margin: 0 4px 10px 0;
-  font-size: 0.85rem;
-}
-.issueList li > div {
-  grid-column: 1 / -1;
-  background: var(--hc-color-border, #e7e9f2);
-  border-radius: 2px;
-}
-.issueList i {
-  display: block;
-  height: 4px;
-  border-radius: inherit;
-}
-
-.emptyIssuePlot {
-  margin-top: 12px;
-}
-.emptyIssueGrid {
-  display: grid;
-  place-items: center;
-  min-height: 82px;
-  border-inline: 1px solid var(--hc-color-border, #d9ddea);
-  border-bottom: 1px solid var(--hc-color-border, #d9ddea);
-  background: linear-gradient(
-    to right,
-    transparent calc(50% - 0.5px),
-    #e7e9f2 50%,
-    transparent calc(50% + 0.5px)
-  );
-}
-.emptyIssueGrid small {
-  padding: 0 6px;
-  background: var(--hc-color-surface, white);
-}
-.percentAxis {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 4px;
-  font-size: 0.72rem;
-  color: var(--hc-color-text-muted, #62677c);
+.emptyHealthState strong { font-size: 0.875rem; font-weight: 700; }
+.emptyHealthState span { font-size: 0.75rem; }
+@media (max-width: 960px) {
+  .grid, .healthGrid { grid-template-columns: minmax(0, 1fr); }
+  .issueSide { padding-left: 0; padding-top: 12px; border-left: 0; border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7); }
 }

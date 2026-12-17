@@ -309,9 +309,14 @@ function InputSourceFields({
                       }
                     />
                   </Form.Item>
-                  <Form.Item label="读取字段（按输出顺序，用逗号分隔）">
-                    <Input
+                  <Form.Item
+                    label="读取字段（按输出顺序，用逗号分隔）"
+                    extra={`共 ${source.fields.filter(Boolean).length} 个字段，支持逗号或换行分隔`}
+                  >
+                    <Input.TextArea
                       aria-label={`${name} 读取字段`}
+                      autoSize={{ minRows: 2, maxRows: 10 }}
+                      className={styles.fieldListInput}
                       value={source.fields.join(",")}
                       onChange={(e) =>
                         changeMcap(
@@ -321,7 +326,7 @@ function InputSourceFields({
                               [name]: {
                                 ...source,
                                 fields: e.target.value
-                                  .split(",")
+                                  .split(/[,\r\n]/)
                                   .map((s) => s.trim()),
                               },
                             },

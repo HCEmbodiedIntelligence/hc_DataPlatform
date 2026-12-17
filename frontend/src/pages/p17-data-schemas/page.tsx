@@ -607,7 +607,7 @@ export function Component() {
   ) : null;
 
   return (
-    <main className={workspace.page} data-page-id="P17">
+    <div className={workspace.page} data-page-id="P17">
       <StandardPageScaffold
         header={{
           title: "数据结构",
@@ -1276,7 +1276,7 @@ export function Component() {
           </label>
         </Drawer>
       </StandardPageScaffold>
-    </main>
+    </div>
   );
 }
 

@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { HelpCircle } from "lucide-react";
 import type {
   CSSProperties,
   JSX,
@@ -542,6 +543,20 @@ function SharedSignalTimelineInner({
             onClick={() => setZoom((value) => Math.min(8, value * 2))}
           >
             ＋
+          </button>
+          <button
+            type="button"
+            className="viewer-timeline__help"
+            aria-label="时间轴快捷键说明"
+            title={
+              hasEditableSegments
+                ? "快捷键：空格 播放/暂停 · J/L ±1.00s · ←/→ ±0.10s · Home/End 首尾 · 右击或 Delete 删除选中 Tag"
+                : variant === "signals"
+                  ? "快捷键：空格 播放/暂停 · J/L ±1.00s · ←/→ ±0.10s · Home/End 跳转边界 · 只有一条共享播放时间轴"
+                  : "快捷键：空格 播放/暂停 · ←/→ ±0.10s · 拖拽空白新建区间，拖动两端手柄调边界"
+            }
+          >
+            <HelpCircle aria-hidden="true" size={14} />
           </button>
         </div>
       </header>

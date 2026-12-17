@@ -2,6 +2,7 @@ import { cachePolicies, cacheRule, isCacheAction } from "./cache-policies";
 import {
   Alert,
   Button,
+  Checkbox,
   Form,
   Input,
   InputNumber,
@@ -418,12 +419,21 @@ export function LifecyclePolicyTable({
   );
 }
 
+function friendlyAuditActor(actorId: string): string {
+  if (/^(?:cache-lifecycle-worker|lifecycle-worker|retention-worker|system)$/iu.test(actorId.trim())) {
+    return "系统自动清理";
+  }
+  return actorId;
+}
 function AuditIdentity({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
   return (
     <span className={styles.cellStack}>
       <code>{event.policy_id}</code>
-      <small>操作者 {event.actor_id}</small>
-      <small>请求 {event.request_id}</small>
+      <small>执行方：{friendlyAuditActor(event.actor_id)}</small>
+      <details>
+        <summary>请求信息</summary>
+        <small>{event.request_id}</small>
+      </details>
     </span>
   );
 }
@@ -450,6 +460,18 @@ function AuditChange({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
   );
 }
 
+function isZeroCleanupEvent(event: LifecycleAuditEvent): boolean {
+  if (!event.action.endsWith(".expired")) return false;
+  const d = event.details ?? {};
+  const bytes = Number(d.reclaimed_bytes ?? 0);
+  const deletedEntries = Number(d.deleted_entries ?? 0);
+  const deletedSummaries = Number(d.deleted_summaries ?? 0);
+  return (
+    (Number.isFinite(bytes) ? bytes <= 0 : true) &&
+    (Number.isFinite(deletedEntries) ? deletedEntries <= 0 : true) &&
+    (Number.isFinite(deletedSummaries) ? deletedSummaries <= 0 : true)
+  );
+}
 function LifecycleAuditTable({
   items,
   refreshing,
@@ -457,6 +479,9 @@ function LifecycleAuditTable({
   items: readonly LifecycleAuditEvent[];
   refreshing: boolean;
 }>) {
+  const [showNoop, setShowNoop] = useState(false);
+  const noopCount = items.filter(isZeroCleanupEvent).length;
+  const visibleItems = showNoop ? items : items.filter((e) => !isZeroCleanupEvent(e));
   const columns = useMemo<readonly ColumnDef<LifecycleAuditEvent, unknown>[]>(
     () => [
       {
@@ -494,13 +519,25 @@ function LifecycleAuditTable({
   );
 
   return (
-    <DataTable
-      data={items}
-      columns={columns}
-      getRowId={(event) => event.audit_id}
-      caption="生命周期变更审计"
-      state={refreshing ? "loading" : undefined}
-    />
+    <>
+      {noopCount > 0 && (
+        <div style={{ marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ color: "var(--hc-color-text-muted)", fontSize: 12 }}>
+            {showNoop ? `已显示全部 ${items.length} 条记录` : `已隐藏 ${noopCount} 条无实际释放空间的空扫描记录`}
+          </span>
+          <Checkbox checked={showNoop} onChange={(e) => setShowNoop(e.target.checked)}>
+            显示 0 MiB 记录
+          </Checkbox>
+        </div>
+      )}
+      <DataTable
+        data={visibleItems}
+        columns={columns}
+        getRowId={(event) => event.audit_id}
+        caption="生命周期变更审计"
+        state={refreshing ? "loading" : undefined}
+      />
+    </>
   );
 }
 

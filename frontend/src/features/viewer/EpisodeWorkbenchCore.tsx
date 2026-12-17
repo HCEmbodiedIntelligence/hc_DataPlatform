@@ -2,6 +2,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import type {
   JSX,
@@ -215,6 +216,12 @@ export function ViewerMediaSurface({
     () => new Map(streams.map((stream) => [stream.id, stream])),
     [streams],
   );
+  const [expandedPanelId, setExpandedPanelId] = useState<string | null>(null);
+  const effectiveExpandedPanelId =
+    composition.panels.length > 1 &&
+    composition.panels.some((panel) => panel.panelId === expandedPanelId)
+      ? expandedPanelId
+      : null;
   const hasRobotPanel = Boolean(robotScene || robotSceneUnavailableReason);
   const panelCount =
     composition.panels.length +
@@ -228,9 +235,13 @@ export function ViewerMediaSurface({
         ? "single"
         : cameraCount === 2
           ? "pair"
-          : cameraCount <= 4
-            ? "quad"
-            : "many";
+          : cameraCount === 3
+            ? "triple"
+            : cameraCount === 4
+              ? "quad"
+              : cameraCount <= 6
+                ? "hex"
+                : "many";
 
   return (
     <section
@@ -241,7 +252,7 @@ export function ViewerMediaSurface({
       <div
         className="viewer-media-grid"
         data-camera-count={composition.panels.length}
-        data-camera-layout={cameraLayout}
+        data-camera-layout={effectiveExpandedPanelId ? "single" : cameraLayout}
         tabIndex={0}
       >
         {composition.panels.map((panel) => {
@@ -266,10 +277,27 @@ export function ViewerMediaSurface({
                 onResourceError={onResourceError}
                 panel={panel}
                 stream={stream}
+                expanded={effectiveExpandedPanelId === panel.panelId}
+                onToggleExpand={
+                  composition.panels.length > 1
+                    ? () =>
+                        setExpandedPanelId((current) =>
+                          current === panel.panelId ? null : panel.panelId,
+                        )
+                    : undefined
+                }
               />
             );
           return (
-            <div className="viewer-panel-slot" key={panel.panelId}>
+            <div
+              className="viewer-panel-slot"
+              key={panel.panelId}
+              data-hidden-by-expand={
+                effectiveExpandedPanelId && effectiveExpandedPanelId !== panel.panelId
+                  ? "true"
+                  : undefined
+              }
+            >
               {renderPanel
                 ? renderPanel({ panel, stream, clock, defaultPanel })
                 : defaultPanel}

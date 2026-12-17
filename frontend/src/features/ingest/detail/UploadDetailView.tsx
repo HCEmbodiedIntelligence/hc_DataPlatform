@@ -977,57 +977,57 @@ export default function UploadDetailView({
 
   if (!stableId) {
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState
           state="not-found"
           label="上传详情"
           description="请从上传记录打开一个确定的会话 ID。"
           action={<Button href={uploadRecordsPath}>返回上传记录</Button>}
         />
-      </main>
+      </div>
     );
   }
   if (!scope) {
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState
           state="feature-unavailable"
           label="上传详情"
           description="请先在顶部选择项目和区域。"
         />
-      </main>
+      </div>
     );
   }
   if (capabilities.loading) {
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState state="loading" label="上传详情" layout="workbench" />
-      </main>
+      </div>
     );
   }
   if (!canReadSession) {
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState
           state="forbidden"
           label="上传详情"
           description="当前会话没有读取上传记录的 capability。"
         />
-      </main>
+      </div>
     );
   }
   const active = session && canReadManifest ? detail : summary;
   if (active.isPending) {
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState state="loading" label="上传详情" layout="workbench" />
-      </main>
+      </div>
     );
   }
   if (active.isError) {
     const error = active.error;
     return (
-      <main className={styles.statePage}>
+      <div className={styles.statePage}>
         <PageState
           state={pageStateFromError(error)}
           label="上传详情"
@@ -1041,7 +1041,7 @@ export default function UploadDetailView({
           }
           action={<Button href={uploadRecordsPath}>返回上传记录</Button>}
         />
-      </main>
+      </div>
     );
   }
 
@@ -1067,7 +1067,7 @@ export default function UploadDetailView({
   if (!session) return null;
   if (!canReadManifest || !canReadQuality || !detail.data) {
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <PageHeader title="上传详情" breadcrumbs={[
           { key: "uploads", label: "上传记录", to: uploadRecordsPath },
           { key: "detail", label: session.data_package_id },
@@ -1077,20 +1077,20 @@ export default function UploadDetailView({
         {workflow.isError && <p role="alert">{problemDescription(workflow.error)}</p>}
         {canReadManifest && detail.data && <ManifestDiscoveryPanel manifest={detail.data.manifest} />}
         <RawMediaEvidence {...rawMediaView} />
-      </main>
+      </div>
     );
   }
 
   if (detail.data.quality === null) {
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <PendingQualityUploadDetail
           detail={detail.data}
           workflowMedia={workflowMedia}
           rawMedia={rawMediaView}
           onRefreshQuality={() => void detail.refetch()}
         />
-      </main>
+      </div>
     );
   }
 
@@ -1100,7 +1100,7 @@ export default function UploadDetailView({
   };
 
   return (
-    <main className={styles.page}>
+    <div className={styles.page}>
       {resolvedDetail.quality.status === "PASS" ? (
         <PassedUploadDetail
           detail={resolvedDetail}
@@ -1121,6 +1121,6 @@ export default function UploadDetailView({
           />
         </>
       )}
-    </main>
+    </div>
   );
 }

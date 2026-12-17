@@ -17,6 +17,7 @@ import { useSearchParams } from "react-router-dom";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { StandardPageScaffold } from "../../shared/ui";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import type { Scope } from "../../shared/scope/model";
 import {
   suggestNames,
@@ -70,6 +71,7 @@ function Search({
       <label htmlFor="trace-identifier">文件名或 ID</label>
       <AutoComplete
         id="trace-identifier"
+        className={styles.searchInput}
         value={draft}
         allowClear
         placeholder="输入导出文件名、部分名称或样本 ID"
@@ -82,7 +84,7 @@ function Search({
         onFocus={() => setTyping(true)}
         onBlur={() => setTyping(false)}
       >
-        <Input maxLength={256} />
+        <Input maxLength={256} className={styles.searchInput} />
       </AutoComplete>
       <Button htmlType="submit" type="primary" disabled={!term}>
         查找上传批次
@@ -182,9 +184,20 @@ export function Component() {
                 {origins.isFetching && <p role="status">正在查找上传记录…</p>}
                 {origins.error && (
                   <Alert
+                    className={styles.notice}
                     type="error"
+                    showIcon
                     title="上传记录读取失败"
                     description={origins.error.message}
+                    action={
+                      <Button
+                        size="small"
+                        loading={origins.isFetching}
+                        onClick={() => void origins.refetch()}
+                      >
+                        重试
+                      </Button>
+                    }
                   />
                 )}
                 {origins.data?.length === 0 &&
@@ -192,9 +205,20 @@ export function Component() {
                     <p role="status">正在检索匹配项…</p>
                   ) : related.error ? (
                     <Alert
+                      className={styles.notice}
                       type="error"
+                      showIcon
                       title="文件名检索失败"
                       description={related.error.message}
+                      action={
+                        <Button
+                          size="small"
+                          loading={related.isFetching}
+                          onClick={() => void related.refetch()}
+                        >
+                          重试
+                        </Button>
+                      }
                     />
                   ) : related.data?.length ? (
                     <div className={styles.matches}>
@@ -254,7 +278,22 @@ export function Component() {
                       />
                     </label>
                   ) : (
-                    <Alert type="info" title="该版本没有可追溯的上传批次记录" />
+                    <Alert
+                      className={styles.notice}
+                      type="info"
+                      showIcon
+                      title="该版本暂无可追溯的上传批次记录"
+                      description="该数据版本可能来自历史迁移、直接入库或尚未登记上传批次；下方仍可查看样本基础信息与同步回放。"
+                      action={
+                        <Button
+                          size="small"
+                          loading={origins.isFetching}
+                          onClick={() => void origins.refetch()}
+                        >
+                          重新查询
+                        </Button>
+                      }
+                    />
                   ))}
               </Card>
               {seed && (
@@ -308,8 +347,18 @@ export function Component() {
                   {list.error ? (
                     <Alert
                       type="error"
+                      showIcon
                       title="同批数据读取失败"
                       description={list.error.message}
+                      action={
+                        <Button
+                          size="small"
+                          loading={list.isFetching}
+                          onClick={() => void list.refetch()}
+                        >
+                          重试
+                        </Button>
+                      }
                     />
                   ) : (
                     <Table<Member>
@@ -321,37 +370,60 @@ export function Component() {
                       scroll={{ x: 780 }}
                       columns={[
                         {
-                          title: "样本 / 上传",
+                          title: "同批样本 / 上传来源",
                           key: "sample",
                           render: (_, r) => (
                             <div className={styles.identifier}>
-                              {r.data?.identity.episode_id || r.upload_id}
-                              {r.data && (
-                                <small>
-                                  v{r.data.version} · {r.data.frame_count} 帧 ·{" "}
-                                  {r.upload_id}
-                                </small>
-                              )}
-                              {(seed?.data
-                                ? r.data?.data_version_id === seed.identifier
-                                : r.upload_id === seed?.identifier) && (
-                                <Tag color="gold">问题来源</Tag>
-                              )}
+                              <div className={styles.rowTitleGroup}>
+                                <strong>{r.data?.identity.episode_id || r.upload_id}</strong>
+                                {(seed?.data
+                                  ? r.data?.data_version_id === seed.identifier
+                                  : r.upload_id === seed?.identifier) && (
+                                  <Tag color="gold">问题来源</Tag>
+                                )}
+                              </div>
+                              <small style={{ color: "var(--hc-color-text-muted)", fontVariantNumeric: "tabular-nums" }}>
+                                {r.upload_id.length > 14 ? `${r.upload_id.slice(0, 8)}…` : r.upload_id}
+                              </small>
                             </div>
                           ),
                         },
                         {
-                          title: "采集描述",
-                          dataIndex: "collection_description",
-                          render: (v) => v || "未记录",
+                          title: "版本与时长",
+                          key: "duration",
+                          width: 170,
+                          render: (_, r) =>
+                            r.data ? (
+                              <span className={styles.tabularMeta}>
+                                v{r.data.version} · {formatMediaDuration({ frameCount: r.data.frame_count })}
+                              </span>
+                            ) : (
+                              <Tag>原始未切分</Tag>
+                            ),
                         },
                         {
-                          title: "上传日备注",
-                          dataIndex: "upload_note",
-                          render: (v) => v || "未记录",
+                          title: "数据形态",
+                          key: "kind",
+                          width: 120,
+                          render: (_, r) =>
+                            r.data ? <Tag color="blue">标准 Episode</Tag> : <Tag>原始录制 ({r.raw_source_ids.length})</Tag>,
                         },
+                        ...((list.data?.items ?? []).some((item) => item.collection_description?.trim())
+                          ? [{
+                              title: "采集描述",
+                              dataIndex: "collection_description",
+                              render: (v: string | null) => v || "—",
+                            }]
+                          : []),
+                        ...((list.data?.items ?? []).some((item) => item.upload_note?.trim())
+                          ? [{
+                              title: "上传日备注",
+                              dataIndex: "upload_note",
+                              render: (v: string | null) => v || "—",
+                            }]
+                          : []),
                         {
-                          title: "核查",
+                          title: "操作",
                           key: "inspect",
                           render: (_, r) =>
                             r.data ? (

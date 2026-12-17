@@ -47,7 +47,7 @@
 }
 
 .inspectorEyebrow {
-  color: var(--hc-color-primary, #5965d8);
+  color: var(--hc-color-primary, #2563EB);
   font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -96,7 +96,7 @@
   border: 1px solid var(--hc-color-border, #d7e2df);
   border-radius: var(--hc-radius-sm, 4px);
   background:
-    linear-gradient(135deg, rgb(89 101 216 / 5%), transparent 42%),
+    linear-gradient(135deg, rgb(37 99 235 / 5%), transparent 42%),
     var(--hc-color-surface, #fff);
 }
 
@@ -148,14 +148,14 @@
   flex-direction: column;
   gap: 10px;
   padding: 11px;
-  border: 1px solid rgb(89 101 216 / 15%);
+  border: 1px solid rgb(37 99 235 / 15%);
   border-radius: var(--hc-radius-sm, 4px);
   background: rgb(255 255 255 / 76%);
 }
 
 .governanceCardTitle {
   gap: 7px;
-  color: var(--hc-color-primary, #5965d8);
+  color: var(--hc-color-primary, #2563EB);
 }
 
 .retentionFields {
@@ -298,11 +298,11 @@
       > tr:has(.identityButton[aria-current="true"])
       > td
   ) {
-  background: rgb(89 101 216 / 7%);
+  background: rgb(37 99 235 / 7%);
 }
 
 .identityButton[aria-current="true"] strong {
-  color: var(--hc-color-primary, #5965d8);
+  color: var(--hc-color-primary, #2563EB);
 }
 
 .identity {
@@ -315,9 +315,9 @@
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border: 1px solid rgb(89 101 216 / 20%);
+  border: 1px solid rgb(37 99 235 / 20%);
   border-radius: var(--hc-radius-sm, 4px);
-  background: rgb(89 101 216 / 6%);
+  background: rgb(37 99 235 / 6%);
   color: var(--hc-color-text-muted, #64736f);
   font-size: 0.8125rem;
 }
@@ -395,7 +395,7 @@
 
 .unavailableNotice > svg,
 .unavailableNotice strong {
-  color: var(--hc-color-primary, #5965d8);
+  color: var(--hc-color-primary, #2563EB);
 }
 
 .page :global(.hc-data-table .ant-table) {

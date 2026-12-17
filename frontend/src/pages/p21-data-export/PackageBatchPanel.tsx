@@ -1,5 +1,6 @@
 import { MAX_EXPORT_ITEMS } from "../../shared/lib/ordered-transfer";
-import { ResourceLabel } from "../../shared/lib/resource-labels";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
+import { formatReadableDataTitle, readableSourceTitle, ResourceLabel } from "../../shared/lib/resource-labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
@@ -113,26 +114,39 @@ function depthSummary(job: PackageJob) {
   return excluded ? `已排除 ${count} 项深度数据` : `含 ${count} 项深度数据`;
 }
 
+const formatDescriptions: Record<string, string> = {
+  original: "保留入库原样录制与原始标注，不做任何格式转码",
+  mcap: "保留原始 ROS 2 话题流，适合回放核验与离线重处理",
+  lerobot: "仅含彩色视频与状态 Parquet，体积精简，适合纯视觉策略训练",
+  lerobot_rgbd: "包含彩色与深度图完整模态，适合多模态/3D 策略训练",
+  holobrain: "按机器人关节维度规范对齐生成 HoloBrain 训练数据集",
+  hc_lerobot: "保留原始 MCAP 对齐结构并封装为 HC-LeRobot 格式",
+};
+
 const builtInFormats = [
   {
     value: "original",
     title: "原始文件",
     label: "原始文件及标注",
+    description: formatDescriptions.original,
   },
   {
     value: "mcap",
     title: "MCAP",
     label: "MCAP 数据包集合",
+    description: formatDescriptions.mcap,
   },
   {
     value: "lerobot",
     title: "LeRobot（RGB）",
     label: "LeRobot（RGB，默认）",
+    description: formatDescriptions.lerobot,
   },
   {
     value: "lerobot_rgbd",
     title: "LeRobot（RGB-D）",
     label: "LeRobot（RGB-D，含深度）",
+    description: formatDescriptions.lerobot_rgbd,
   },
 ] as const;
 export function PackageBatchPanel({
@@ -149,6 +163,8 @@ export function PackageBatchPanel({
   canDownload,
   canDownloadData = () => canDownload,
   historyOnly = false,
+  activeView = "all",
+  onExportStarted,
 }: {
   scope: Scope | null;
   datasets: { id: string; name: string }[];
@@ -163,6 +179,8 @@ export function PackageBatchPanel({
   canDownload: boolean;
   canDownloadData?: (data: PackageData) => boolean;
   historyOnly?: boolean;
+  activeView?: "all" | "compose" | "history";
+  onExportStarted?: () => void;
 }) {
   const formats = useQuery({
     queryKey: ["export-formats", scope],
@@ -181,6 +199,9 @@ export function PackageBatchPanel({
         value: f.id,
         title: f.title,
         label: f.title,
+        description:
+          formatDescriptions[f.id] ??
+          (f.id.startsWith("holobrain") ? formatDescriptions.holobrain : "按平台训练规范对齐的标准交付集合"),
       })),
   ];
   const [datasetId, setDatasetId] = useState(datasets[0]?.id);
@@ -255,11 +276,20 @@ export function PackageBatchPanel({
   const sourceFileNames = new Map<string, string>(
     filter ? selectedPageFileNames.current : [],
   );
+  const candidateMeta = new Map<
+    string,
+    { taskName?: string | null; sourceDisplayName?: string | null; durationSec?: number | null }
+  >();
   if (filter) {
     for (const row of uploaded) {
       if (row.source_file_name) {
         sourceFileNames.set(row.data.data_version_id, row.source_file_name);
       }
+      candidateMeta.set(row.data.data_version_id, {
+        taskName: row.task_name ?? null,
+        sourceDisplayName: row.source_display_name ?? null,
+        durationSec: row.duration_sec ?? null,
+      });
     }
   } else {
     for (const page of candidates.data?.pages ?? []) {
@@ -448,7 +478,10 @@ export function PackageBatchPanel({
       {!historyOnly && <section
         className={styles.composer}
         aria-label="导出数据和格式"
+        hidden={activeView === "history"}
       >
+        <div className={styles.composeSplit}>
+        <div className={styles.composeLeft}>
         <section
           className={styles.section}
           aria-labelledby="package-source-title"
@@ -520,6 +553,22 @@ export function PackageBatchPanel({
               <div className={styles.candidateList}>
                 {items.map((data) => {
                   const sourceFileName = sourceFileNames.get(data.data_version_id);
+                  const meta = candidateMeta.get(data.data_version_id);
+                  const readableSource =
+                    readableSourceTitle(meta?.sourceDisplayName) ??
+                    readableSourceTitle(sourceFileName);
+                  const hasReadable = Boolean(meta?.taskName || readableSource);
+                  const readableTitle = hasReadable
+                    ? formatReadableDataTitle({
+                        taskName: meta?.taskName,
+                        sourceDisplayName: meta?.sourceDisplayName,
+                        rawPath: sourceFileName,
+                      })
+                    : null;
+                  const durationLabel = formatMediaDuration({
+                    durationSec: meta?.durationSec ?? null,
+                    frameCount: data.frame_count,
+                  });
                   return (
                   <Checkbox
                     className={styles.candidate}
@@ -531,9 +580,9 @@ export function PackageBatchPanel({
                     <span className={styles.candidateContent}>
                       <span
                         className={styles.episodeName}
-                        title={sourceFileName ?? data.identity.episode_id}
+                        title={readableTitle ?? sourceFileName ?? data.identity.episode_id}
                       >
-                        {sourceFileName ?? (
+                        {readableTitle ?? (
                           <ResourceLabel
                             kind="episode"
                             id={data.identity.episode_id}
@@ -544,7 +593,7 @@ export function PackageBatchPanel({
                       <span className={styles.episodeMeta}>
                         {showDatasetName && <>{datasetNames.get(data.identity.dataset_id)} · </>}
                         {filter && <>{batchLabels.get(data.data_version_id)} · </>}数据 v{data.version} ·{" "}
-                        {data.frame_count.toLocaleString("zh-CN")} 帧
+                        {durationLabel}
                       </span>
                     </span>
                   </Checkbox>
@@ -623,12 +672,19 @@ export function PackageBatchPanel({
             }}>逐条选择分段</Checkbox>
           )}
         </section>
-        <section
-          className={styles.section}
+        </div>
+        <aside
+          className={`${styles.section} ${styles.configCard}`}
           aria-labelledby="package-format-title"
         >
-          <div className={styles.formatRow}>
-            <h3 id="package-format-title">格式</h3>
+          <div className={styles.configHeader}>
+            <h3 id="package-format-title">导出配置</h3>
+            <span className={styles.selectedPill} aria-live="polite">
+              已选 {selections.length} 条
+            </span>
+          </div>
+          <div className={styles.formatGroup}>
+            <span className={styles.configSubLabel}>交付格式</span>
             <Radio.Group
               className={styles.formatOptions}
               aria-label="标准包交付格式"
@@ -645,26 +701,13 @@ export function PackageBatchPanel({
                   value={format.value}
                   aria-label={format.label}
                 >
-                  {format.title}
+                  <span className={styles.formatOptionBody}>
+                    <strong>{format.title}</strong>
+                    <small>{format.description}</small>
+                  </span>
                 </Radio.Button>
               ))}
             </Radio.Group>
-            <ExportControls
-              selection={exportDestination}
-              canPublish={canCreate}
-              busy={false}
-              disabled={
-                !scope || !canCreate || selectingAll ||
-                !selections.length || !selections.every(canDownloadData) ||
-                missingAnnotations || incompatibleFormat ||
-                ((annotated || labelFilter.active) && !canReadAnnotations)
-              }
-              onExport={destination => {
-                if (!scope) return;
-                mutation.reset();
-                void startJob("create", destination);
-              }}
-            />
           </div>
           {incompatibleFormat && <Alert type="warning" title="按标签导出片段请选择 LeRobot、MCAP 或 HoloBrain。" />}
           {scope && annotated && !canReadAnnotations && (
@@ -700,10 +743,30 @@ export function PackageBatchPanel({
               标注尚未就绪，请查看上方读取状态或分段提示。
             </span>
           )}
-        </section>
+          <ExportControls
+            stacked
+            selection={exportDestination}
+            canPublish={canCreate}
+            busy={false}
+            disabled={
+              !scope || !canCreate || selectingAll ||
+              !selections.length || !selections.every(canDownloadData) ||
+              missingAnnotations || incompatibleFormat ||
+              ((annotated || labelFilter.active) && !canReadAnnotations)
+            }
+            onExport={destination => {
+              if (!scope) return;
+              mutation.reset();
+              void startJob("create", destination);
+              onExportStarted?.();
+            }}
+          />
+        </aside>
+        </div>
         {mutation.error && <Alert type="error" title="取消导出失败" description={mutation.error.message} />}
       </section>}
       <ExportTaskList scope={scope} serverTasks={activeServerTasks} />
+      <div className={styles.historyWrap} hidden={activeView === "compose"}>
       <Card
         className={styles.jobsCard}
         title="导出记录"
@@ -833,6 +896,7 @@ export function PackageBatchPanel({
           )}
         </div>
       </Card>
+      </div>
     </div>
   );
 }

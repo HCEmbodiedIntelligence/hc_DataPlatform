@@ -25,6 +25,12 @@
   gap: 12px 24px;
   padding: 16px 0;
 }
+.counts > span {
+  white-space: nowrap;
+}
+.counts .issue {
+  color: var(--hc-color-error, #c04444);
+}
 .counts b {
   font-size: 22px;
   color: var(--hc-color-text);
@@ -102,6 +108,9 @@
   color: var(--hc-color-text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.summary > span {
+  white-space: nowrap;
 }
 .summary b {
   color: var(--hc-color-text);

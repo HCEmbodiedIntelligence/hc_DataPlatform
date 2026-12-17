@@ -136,7 +136,7 @@ it("publishes the ready collection to the chosen destination and displays the OS
   vi.mocked(createPackageBatch).mockResolvedValue(f.job);
   vi.mocked(exportToOss).mockResolvedValue({ kind: "oss", uri, bytes: 75 });
   await user.click(await screen.findByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) }));
-  await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
+  await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
   expect(await screen.findByText(uri)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
@@ -183,7 +183,7 @@ it.each([false, true])("shows only the latest QC OSS receipt (earlier bundle sti
   }));
   const user = userEvent.setup();
   await user.click(await screen.findByRole("checkbox", { name: "全选筛选结果" }));
-  await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
+  await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   const submit = screen.getByRole("button", { name: "导出" });
   await user.click(submit);
@@ -786,7 +786,7 @@ it("displays original upload filenames in upload-filtered candidate and selected
   const f = packageDeliveryFixture();
   vi.mocked(loadUploadCandidates).mockResolvedValueOnce({
     total: 1,
-    items: [{ data: f.data, batch_numbers: [795], source_file_name: "teleop_20261118_091410.mcap" }],
+    items: [{ data: f.data, batch_numbers: [795], source_file_name: "teleop_20261118_091410" }],
     next_after: null,
   });
   const client = new QueryClient({
@@ -818,12 +818,12 @@ it("displays original upload filenames in upload-filtered candidate and selected
       />
     </QueryClientProvider>,
   );
-  const candidate = await screen.findByRole("checkbox", { name: /teleop_20261118_091410\.mcap/ });
-  expect(screen.getByText("teleop_20261118_091410.mcap")).toBeVisible();
+  const candidate = await screen.findByRole("checkbox", { name: /teleop_20261118_091410/ });
+  expect(screen.getByText("teleop_20261118_091410")).toBeVisible();
   const user = userEvent.setup();
   await user.click(candidate);
   await user.click(screen.getByText("查看已选数据（1）"));
-  expect(screen.getAllByText(/teleop_20261118_091410\.mcap/).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText(/teleop_20261118_091410/).length).toBeGreaterThanOrEqual(2);
 });
 
 it("displays source_file_names from package candidates and falls back when absent", async () => {
@@ -867,8 +867,8 @@ it("displays source_file_names from package candidates and falls back when absen
       />
     </QueryClientProvider>,
   );
-  expect(await screen.findByRole("checkbox", { name: /teleop_20261118_111944\.mcap/ })).toBeInTheDocument();
-  expect(screen.getByText("teleop_20261118_111944.mcap")).toBeVisible();
+  expect(await screen.findByRole("checkbox", { name: /teleop_20261118_111944/ })).toBeInTheDocument();
+  expect(screen.getByText("teleop_20261118_111944")).toBeVisible();
   expect(screen.getByRole("checkbox", { name: /Episode 9/ })).toBeInTheDocument();
   expect(screen.getByText("Episode 9")).toBeVisible();
 });

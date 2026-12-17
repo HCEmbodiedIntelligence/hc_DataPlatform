@@ -781,7 +781,7 @@ export function CollectionTaskDrawer({
             </fieldset>
 
             <Form.Item
-              extra="可留空；填写 0–100，页面按百分比换算正式合同的 0–1 比率。"
+              extra="可留空；填写 0–100，页面按百分比换算为 0–1 比率。"
               label="质量通过阈值（%）"
               name="qualityThresholdPercent"
               rules={[
@@ -818,11 +818,11 @@ export function CollectionTaskDrawer({
               items={[
                 {
                   key: "governance",
-                  label: "采集治理与两段式验收（选填）",
+                  label: "采集防抖与分级抽检（选填）",
                   children: (
                     <div>
                       <Form.Item name="enableGovernance" valuePropName="checked">
-                        <Checkbox>启用场景多样性防摆拍与两段式验收配置</Checkbox>
+                        <Checkbox>启用场景多样性检查与分级抽检配置</Checkbox>
                       </Form.Item>
                       <Form.Item noStyle shouldUpdate={(prev, next) => prev.enableGovernance !== next.enableGovernance}>
                         {({ getFieldValue }) =>

@@ -95,7 +95,7 @@ function ConnectionForm({
         <>
           <p>
             {query.data.config
-              ? `当前项目模型 · ${query.data.config.model}（API Key 已配置）`
+              ? `当前项目模型 · ${query.data.config.model}（接口密钥已配置）`
               : "当前项目尚未配置模型。"}
           </p>
           <Space wrap>
@@ -125,7 +125,7 @@ function ConnectionForm({
             )}
             {query.data.config && (
               <Button loading={test.isPending} onClick={() => test.mutate()}>
-                测试 Chat Completions 连接
+                测试模型对话接口连接
               </Button>
             )}
           </Space>
@@ -160,7 +160,7 @@ function ConnectionForm({
                     )
                   ) {
                     throw new Error(
-                      "配置文件仅支持 endpoint、model、sample_frames 和 camera，API Key 请单独填写",
+                      "配置文件仅支持 endpoint、model、sample_frames 和 camera，接口密钥请单独填写",
                     );
                   }
                   setEdit((current) =>
@@ -185,7 +185,7 @@ function ConnectionForm({
           <Form.Item
             label="模型配置（JSON）"
             htmlFor="model-config-json"
-            extra="两种标注方式共用 endpoint、model、API Key 和 camera。兼容地址可填 HTTPS 服务根地址或 /v1。抽帧标注使用 Chat Completions 和 sample_frames，Codex 整段视频标注使用 Responses。camera 留空时自动选择 RGB 相机。"
+            extra="两种标注方式两种标注方式共用接口地址（endpoint）、模型名称、接口密钥与默认相机。兼容地址可填 HTTPS 服务根地址或 /v1，留空相机时自动选择 RGB 相机。"
           >
             <Input.TextArea
               id="model-config-json"
@@ -194,13 +194,13 @@ function ConnectionForm({
               onChange={(e) => setEdit({ ...edit, json: e.target.value })}
             />
           </Form.Item>
-          <Form.Item label="API Key" htmlFor="model-api-key">
+          <Form.Item label="接口密钥" htmlFor="model-api-key">
             <Input.Password
               id="model-api-key"
               value={secret}
               autoComplete="new-password"
               placeholder={
-                edit.revision ? "留空沿用已保存的密钥" : "输入 API Key"
+                edit.revision ? "留空沿用已保存的密钥" : "输入接口密钥"
               }
               onChange={(e) => setSecret(e.target.value)}
             />

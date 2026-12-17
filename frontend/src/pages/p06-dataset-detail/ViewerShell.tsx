@@ -6,7 +6,8 @@ import { DataTraceLink } from "../../features/datasets/episodes/DataTraceLink";
 import { ResourceLabel } from "../../shared/lib/resource-labels";
 import { describeEpisodeRobotPreview } from "../../features/datasets/episodes/robot-preview-provenance";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, Card, Drawer, Typography } from "antd";
+import { Alert, Button, Card, Drawer, Tooltip, Typography } from "antd";
+import { ArrowLeft, Check, Copy, Database, FolderOpen } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { isDatasetId, type DatasetId } from "../../entities/dataset";
 import {
@@ -17,6 +18,8 @@ import { isEpisodeId, type EpisodeId } from "../../entities/episode";
 import {
   SynchronizedEpisodeWorkbench,
   CameraViewToolbar,
+  formatCameraDisplayName,
+  isDepthStream,
   selectCameraStreams,
   usePlaybackClock,
 } from "../../features/viewer";
@@ -75,7 +78,8 @@ export function EpisodeViewerShell() {
   );
   const [dataInfoOpen, setDataInfoOpen] = useState(false);
   const [dataInfoTab, setDataInfoTab] = useState("playback");
-  const [cameraView, setCameraView] = useState("__quad__");
+  const [cameraView, setCameraView] = useState("__all__");
+  const [showDepth, setShowDepth] = useState(false);
 
   const revision = query.data?.revision;
   const reviewTarget = useMemo(() => {
@@ -162,9 +166,13 @@ export function EpisodeViewerShell() {
       ),
     [streams],
   );
+  const hasDepthCameras = useMemo(
+    () => cameras.some(isDepthStream),
+    [cameras],
+  );
   const cameraStreams = useMemo(
-    () => selectCameraStreams(cameras, cameraView, clock),
-    [cameras, cameraView, clock],
+    () => selectCameraStreams(cameras, cameraView, clock, { showDepth }),
+    [cameras, cameraView, clock, showDepth],
   );
   const jointAngleStream = useMemo(
     () => selectEpisodeJointStream(streams),
@@ -178,44 +186,47 @@ export function EpisodeViewerShell() {
       : null,
     describeEpisodeRobotPreview(query.data?.episode.robotId ?? null),
   );
+  const [versionCopied, setVersionCopied] = useState(false);
   useEffect(() => {
-    setCameraView("__quad__");
+    setCameraView("__all__");
+    setShowDepth(false);
     setDataInfoOpen(false);
+    setVersionCopied(false);
   }, [datasetId, versionId, episodeId]);
 
   if (!valid)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState
           state="not-found"
           description="URL 中的 Dataset、Version 或 Episode 稳定 ID 无效。"
         />
-      </main>
+      </div>
     );
   if (capabilities.loading)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState state="loading" label="只读 Episode Viewer" />
-      </main>
+      </div>
     );
   if (capabilities.failed || !capabilities.has("episode.read"))
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState
           state="forbidden"
           description="只读 Viewer 需要 episode.read。"
         />
-      </main>
+      </div>
     );
   if (query.isPending)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState state="loading" label="只读 Episode Viewer" />
-      </main>
+      </div>
     );
   if (query.isError)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <RegionState
           state={datasetRegionStateForError(query.error)}
           message={
@@ -223,7 +234,7 @@ export function EpisodeViewerShell() {
           }
           onRetry={() => void query.refetch()}
         />
-      </main>
+      </div>
     );
 
   const fallback = routes.datasetDetail.build({
@@ -233,7 +244,7 @@ export function EpisodeViewerShell() {
   });
   const returnTo = search.returnTo ?? fallback;
   return (
-    <main
+    <div
       className={styles.page}
       data-page-id="P06"
       data-page-kind="episode-viewer"
@@ -260,7 +271,7 @@ export function EpisodeViewerShell() {
       <SynchronizedEpisodeWorkbench
         adapter={{
           id: `episode-${episodeId}`,
-          title: `Episode ${query.data!.episode.ordinal} · 数据查看`,
+          title: `Episode ${query.data!.episode.ordinal + 1} · 数据查看`,
           mode: "published-readonly",
           readOnly: true,
           clock,
@@ -280,29 +291,38 @@ export function EpisodeViewerShell() {
         slots={{
           workspaceToolbar: () => (
             <div className={styles.viewerToolbar}>
-              <Button onClick={() => void navigate(returnTo)}>
+              <Button
+                size="small"
+                icon={<ArrowLeft size={14} aria-hidden="true" />}
+                onClick={() => void navigate(returnTo)}
+              >
                 {returnTo.startsWith("/manual/issues") ? "返回问题数据" : returnTo.startsWith("/data-trace?") ? "返回数据回溯" : "返回数据集"}
               </Button>
+              <Tooltip title={versionCopied ? `已复制 ${versionId}` : `点击复制完整版本 ID：${versionId}`}>
+                <button
+                  type="button"
+                  className={styles.versionCopyPill}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(versionId).then(() => {
+                      setVersionCopied(true);
+                      window.setTimeout(() => setVersionCopied(false), 1800);
+                    }).catch(() => undefined);
+                  }}
+                >
+                  <span>
+                    {versionId.length > 20
+                      ? `${versionId.slice(0, 11)}…${versionId.slice(-6)}`
+                      : versionId}
+                  </span>
+                  {versionCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                </button>
+              </Tooltip>
               {reviewTarget.data && (
                 <DataTraceLink identifier={reviewTarget.data.data_version_id} />
               )}
-              <Typography.Text type="secondary">
-                当前版本 {versionId} · 只读查看
-              </Typography.Text>
-            </div>
-          ),
-          mediaHeader: () => (
-            <CameraViewToolbar
-              view={cameraView}
-              cameras={cameras.map((camera) => ({
-                id: camera.id,
-                label: camera.displayName,
-              }))}
-              visibleStreams={cameraStreams}
-              onViewChange={setCameraView}
-            >
               <Button
                 size="small"
+                icon={<Database size={13} aria-hidden="true" />}
                 onClick={() => {
                   setDataInfoTab("playback");
                   setDataInfoOpen(true);
@@ -313,6 +333,7 @@ export function EpisodeViewerShell() {
               {capabilities.has("upload.read") && reviewTarget.data && (
                 <Button
                   size="small"
+                  icon={<FolderOpen size={13} aria-hidden="true" />}
                   onClick={() => {
                     setDataInfoTab("original-files");
                     setDataInfoOpen(true);
@@ -321,7 +342,21 @@ export function EpisodeViewerShell() {
                   原始文件
                 </Button>
               )}
-            </CameraViewToolbar>
+            </div>
+          ),
+          mediaHeader: () => (
+            <CameraViewToolbar
+              view={cameraView}
+              cameras={cameras.map((camera) => ({
+                id: camera.id,
+                label: formatCameraDisplayName(camera),
+              }))}
+              visibleStreams={cameraStreams}
+              onViewChange={setCameraView}
+              hasDepthCameras={hasDepthCameras}
+              showDepth={showDepth}
+              onShowDepthChange={setShowDepth}
+            />
           ),
           timelineTools: () => <>
             {visibleReports.map(issue => <Alert key={issue.id} type="warning"
@@ -386,7 +421,7 @@ export function EpisodeViewerShell() {
           </div>
         )}
       </Drawer>
-    </main>
+    </div>
   );
 }
 

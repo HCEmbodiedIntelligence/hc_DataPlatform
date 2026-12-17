@@ -123,7 +123,7 @@
   min-width: 0;
 }
 .file + .file {
-  border-top: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7);
 }
 .fileRow {
   grid-template-columns: auto minmax(0, 1fr) auto auto;

@@ -6,6 +6,8 @@ import {
 import type { JSX } from "react";
 import {
   Bot,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   VideoOff,
 } from "lucide-react";
@@ -14,6 +16,7 @@ import type {
   PlaybackClockUpdate,
 } from "./PlaybackClock";
 import { RobotSceneCore } from "./RobotSceneCore";
+import { formatCameraDisplayName } from "./SynchronizedEpisodeWorkbench";
 import { ViewerResourceRegistry } from "./runtime/ViewerResourceRegistry";
 import { usePanelVisibility } from "./runtime/use-panel-visibility";
 import { attachAuthorizedMedia } from "./runtime/authorized-media";
@@ -44,11 +47,15 @@ function StreamPanelInner({
   stream,
   clock,
   onResourceError,
+  expanded = false,
+  onToggleExpand,
 }: {
   panel: ViewerPanelSpec;
   stream: StreamDescriptor;
   clock: PlaybackClock;
   onResourceError?: EpisodeWorkbenchCoreProps["onResourceError"];
+  expanded?: boolean;
+  onToggleExpand?: () => void;
 }): JSX.Element {
   const hostRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -512,10 +519,41 @@ function StreamPanelInner({
       aria-labelledby={`${panel.panelId}-title`}
     >
       <header>
-        <h3 id={`${panel.panelId}-title`}>{panel.title}</h3>
-        <span>
-          {cameraSlotPlaceholder ? "未接入" : buffering ? "视频缓冲中…" : panelStateLabel(panel.state)}
-        </span>
+        <div className="viewer-panel-title-group">
+          {isVideo ? (
+            <i
+              className="viewer-panel-dot"
+              data-state={cameraSlotPlaceholder ? "missing" : panel.state}
+              aria-hidden="true"
+            />
+          ) : null}
+          <h3 id={`${panel.panelId}-title`} title={panel.title}>
+            {isVideo ? formatCameraDisplayName(stream) : panel.title}
+          </h3>
+        </div>
+        <div className="viewer-panel-header-actions">
+          <span>
+            {cameraSlotPlaceholder
+              ? "未接入"
+              : buffering
+                ? "视频缓冲中…"
+                : panel.kind === "depth" && panel.state === "ready"
+                  ? "深度"
+                  : panelStateLabel(panel.state)}
+          </span>
+          {isVideo && onToggleExpand ? (
+            <button
+              type="button"
+              className="viewer-panel-expand"
+              aria-label={expanded ? "还原多路视图" : "放大此路视频"}
+              aria-pressed={expanded}
+              title={expanded ? "还原多路视图" : "放大此路视频"}
+              onClick={onToggleExpand}
+            >
+              {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
+            </button>
+          ) : null}
+        </div>
       </header>
       {error ? (
         <div className="viewer-panel__error" role="alert">

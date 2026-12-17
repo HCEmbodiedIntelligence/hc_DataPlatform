@@ -289,6 +289,9 @@ export async function loadUploadCandidates(scope: Scope, filter: PackageExportFi
       data: dataWire,
       batch_numbers: z.array(count.positive()),
       source_file_name: z.string().nullish(),
+      source_display_name: z.string().nullish(),
+      task_name: z.string().nullish(),
+      duration_sec: z.number().nullish(),
     })),
     total: count, next_after: z.string().nullable(),
   }).parse(await request({

@@ -1,4 +1,4 @@
-import { Alert, Button, Form, Input, Space, Table } from "antd";
+import { Alert, Button, Form, Input, Space, Table, Tooltip } from "antd";
 import { useState } from "react";
 import {
   useCreateLibraryTag,
@@ -61,14 +61,35 @@ function Library({ org }: { org: string }) {
               }}
             />
           </Form.Item>
-          <Button
-            htmlType="submit"
-            type="primary"
-            loading={create.isPending}
-            disabled={!name.trim() || duplicate}
+          <Tooltip
+            title={
+              duplicate
+                ? "该标签名称已存在，请更换名称"
+                : !name.trim()
+                  ? "请先输入标签名称后再创建"
+                  : undefined
+            }
           >
-            创建标签
-          </Button>
+            <span style={{ display: "inline-flex" }}>
+              <Button
+                htmlType="submit"
+                type="primary"
+                loading={create.isPending}
+                disabled={!name.trim() || duplicate}
+              >
+                创建标签
+              </Button>
+            </span>
+          </Tooltip>
+          {!name.trim() ? (
+            <span style={{ color: "var(--hc-color-text-subtle, #64748B)", fontSize: 12 }}>
+              请先输入标签名称
+            </span>
+          ) : duplicate ? (
+            <span style={{ color: "var(--hc-color-warning-text, #B45309)", fontSize: 12 }}>
+              标签名称已存在
+            </span>
+          ) : null}
         </Form>
       )}
       <Space orientation="vertical" style={{ width: "100%", marginTop: 16 }}>

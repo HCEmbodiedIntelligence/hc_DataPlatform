@@ -19,6 +19,7 @@ type ResponsiveBreakpoint = 'xxl' | 'xl' | 'lg' | 'md' | 'sm' | 'xs';
 declare module '@tanstack/react-table' {
   interface ColumnMeta<TData extends RowData, TValue> {
     responsive?: readonly ResponsiveBreakpoint[];
+    fixed?: 'left' | 'right';
   }
 }
 
@@ -137,6 +138,9 @@ export function DataTable<TData>({
             : { width: column.columnDef.size }),
         ...(!stableColumnLayout && column.columnDef.meta?.responsive
           ? { responsive: [...column.columnDef.meta.responsive] }
+          : {}),
+        ...(column.columnDef.meta?.fixed
+          ? { fixed: column.columnDef.meta.fixed }
           : {}),
         title:
           header === undefined || header.isPlaceholder ? null : sortable ? (

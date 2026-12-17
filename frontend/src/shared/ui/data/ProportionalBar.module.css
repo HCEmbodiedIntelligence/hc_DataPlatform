@@ -1,0 +1,65 @@
+.wrapper {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.track {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hc-color-border-subtle, #E2E8F0);
+  gap: 2px;
+}
+
+.segment {
+  min-width: 4px;
+  height: 100%;
+  transition: opacity 150ms ease;
+}
+
+.segment:first-child {
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+}
+
+.segment:last-child {
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--hc-color-text-muted, #475569);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 2px;
+}
+
+.legendValue {
+  color: var(--hc-color-text, #0F172A);
+  font-weight: 600;
+}
+
+.legendPercent {
+  color: var(--hc-color-text-subtle, #64748B);
+}

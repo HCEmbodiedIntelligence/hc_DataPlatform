@@ -424,7 +424,7 @@ describe("AnnotationQueuePage row entry", () => {
     const row = (
       await screen.findByRole("button", { name: "进入标注" })
     ).closest("tr")!;
-    const cell = within(row).getByText("900 步");
+    const cell = within(row).getByText("30 秒");
     fireEvent.click(cell);
     fireEvent.click(cell);
 
@@ -510,7 +510,7 @@ describe("AnnotationQueuePage row entry", () => {
       "href",
       "/annotations/tag-review/task-submitted",
     );
-    fireEvent.click(within(link.closest("tr")!).getByText("900 步"));
+    fireEvent.click(within(link.closest("tr")!).getByText("30 秒"));
     await waitFor(() =>
       expect(screen.getByLabelText("当前位置").textContent).toBe(
         "/annotations/tag-review/task-submitted",
@@ -526,7 +526,7 @@ describe("AnnotationQueuePage row entry", () => {
     const row = (
       await screen.findByRole("button", { name: "查看任务" })
     ).closest("tr")!;
-    fireEvent.click(within(row).getByText("900 步"));
+    fireEvent.click(within(row).getByText("30 秒"));
     await waitFor(() =>
       expect(screen.getByLabelText("当前位置").textContent).toContain(
         "/annotations/tasks/task-draft?",
@@ -545,7 +545,7 @@ describe("AnnotationQueuePage row entry", () => {
     const row = entry.closest("tr")!;
     expect(entry).toBeDisabled();
     expect(row).not.toHaveAttribute("tabindex");
-    fireEvent.click(within(row).getByText("900 步"));
+    fireEvent.click(within(row).getByText("30 秒"));
     fireEvent.keyDown(row, { key: "Enter" });
     expect(screen.getByLabelText("当前位置").textContent).toBe(
       "/annotations/annotate",

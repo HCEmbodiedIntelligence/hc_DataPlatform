@@ -1,4 +1,4 @@
-import { Button, Grid, Pagination, Typography } from "antd";
+import { Button, Grid, Pagination, Select, Typography } from "antd";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -67,11 +67,22 @@ export function ManualIssuesPage() {
     capabilities.has("manual_issue.read");
   const [params, setParams] = useSearchParams();
   const search = useMemo(() => manualIssuesQueryCodec.parse(params), [params]);
+  const effectiveSearch = useMemo(
+    () =>
+      search.view !== "all" &&
+      !search.discarded &&
+      !search.status?.length &&
+      !search.assigneeId
+        ? { ...search, status: ["OPEN"] as const }
+        : search,
+    [search],
+  );
   const summarySearch = useMemo(
     () =>
       manualIssuesQueryCodec.parse(
         manualIssuesQueryCodec.build({
           ...search,
+          view: "all",
           discarded: false,
           status: undefined,
           assigneeId: undefined,
@@ -82,25 +93,21 @@ export function ManualIssuesPage() {
     [search],
   );
   const manualSourceAllowed =
-    !search.discoverySource?.length ||
-    search.discoverySource.some((source) => source !== "AUTO_QC");
+    !effectiveSearch.discoverySource?.length ||
+    effectiveSearch.discoverySource.some((source) => source !== "AUTO_QC");
   const manualSummarySourceAllowed =
     !summarySearch.discoverySource?.length ||
     summarySearch.discoverySource.some((source) => source !== "AUTO_QC");
   const autoSourceAllowed =
-    !search.discoverySource?.length ||
-    search.discoverySource.includes("AUTO_QC");
-  const manualType = search.problemType?.startsWith("manual:")
-    ? search.problemType.slice(7)
+    !effectiveSearch.discoverySource?.length ||
+    effectiveSearch.discoverySource.includes("AUTO_QC");
+  const manualType = effectiveSearch.problemType?.startsWith("manual:")
+    ? effectiveSearch.problemType.slice(7)
     : undefined;
   const manualLeaf = Boolean(manualType && manualSourceAllowed);
 
-  const list = useManualIssues(
-    manualType ? { ...search, issueType: [manualType] } : search,
-    canRead && manualLeaf,
-  );
   const groupStats = useManualIssuesPage(
-    search,
+    effectiveSearch,
     canRead && manualSourceAllowed,
   );
   const summary = useManualIssuesPage(
@@ -143,11 +150,11 @@ export function ManualIssuesPage() {
       search.discoverySource?.length ||
       search.assigneeId,
   );
-  const currentReturn = cleaningRoutes.manualIssues.build(search);
+  const currentReturn = cleaningRoutes.manualIssues.build(effectiveSearch);
   const changing = triage.isPending || resolve.isPending;
   const visibleAutoProblems = useMemo(
-    () => filteredAutoProblems(autoProblems.data?.items ?? [], search),
-    [autoProblems.data?.items, search],
+    () => filteredAutoProblems(autoProblems.data?.items ?? [], effectiveSearch),
+    [autoProblems.data?.items, effectiveSearch],
   );
   const summaryAutoProblems = useMemo(
     () => filteredAutoProblems(autoProblems.data?.items ?? [], summarySearch),
@@ -199,6 +206,16 @@ export function ManualIssuesPage() {
 
   const atRoot = search.taskGroup === undefined;
   const atLeaf = !atRoot && Boolean(search.problemType);
+  const totalGroupRecords = useMemo(
+    () => [...groups.values()].reduce((sum, group) => sum + group.count, 0),
+    [groups],
+  );
+  const smallQueuePreview =
+    atRoot && !manualLeaf && totalGroupRecords > 0 && totalGroupRecords < 20;
+  const list = useManualIssues(
+    manualType ? { ...effectiveSearch, issueType: [manualType] } : effectiveSearch,
+    canRead && (manualLeaf || (smallQueuePreview && manualSourceAllowed)),
+  );
   const currentTask = groups.get(search.taskGroup ?? "");
   const taskLabel = (id: string) =>
     id ? (
@@ -260,7 +277,22 @@ export function ManualIssuesPage() {
   const rows = manualLeaf
     ? leafRows
     : leafRows.slice(offset, offset + search.limit);
-  const currentView = activeWorkView(search);
+  const currentView = activeWorkView(effectiveSearch);
+  const inlinePreviewRows = useMemo(() => {
+    if (!smallQueuePreview) return [];
+    const combined = [
+      ...(manualSourceAllowed ? (list.data?.items ?? []).map(manualProblemRow) : []),
+      ...(autoSourceAllowed ? visibleAutoProblems.map(autoProblemRow) : []),
+    ];
+    return sortProblemRows(combined, effectiveSearch.sort);
+  }, [
+    smallQueuePreview,
+    manualSourceAllowed,
+    autoSourceAllowed,
+    list.data?.items,
+    visibleAutoProblems,
+    effectiveSearch.sort,
+  ]);
 
   const countWithAutomatic = (
     value: string | undefined,
@@ -302,6 +334,7 @@ export function ManualIssuesPage() {
       all: undefined,
     };
     update({
+      view: view === "all" ? "all" : undefined,
       taskGroup: undefined,
       problemType: undefined,
       issueId: undefined,
@@ -411,29 +444,42 @@ export function ManualIssuesPage() {
       caption="Episode 问题明细"
     />
   ) : (
-    <div className={styles.groupList}>
-      {groupedItems.slice(offset, offset + search.limit).map((item) => (
-        <button
-          key={item.key}
-          type="button"
-          onClick={() =>
-            update(
-              atRoot
-                ? { taskGroup: item.key, problemType: undefined }
-                : { problemType: item.key },
-            )
-          }
-        >
-          <strong>
-            {atRoot ? taskLabel(item.key) : labelForProblemType(item.key)}
-          </strong>
-          <span>
-            {atRoot && `${item.types} 类问题 · `}
-            {item.count} 条记录　›
-          </span>
-        </button>
-      ))}
-    </div>
+    <>
+      <div className={styles.groupList}>
+        {groupedItems.slice(offset, offset + search.limit).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() =>
+              update(
+                atRoot
+                  ? { taskGroup: item.key, problemType: undefined }
+                  : { problemType: item.key },
+              )
+            }
+          >
+            <strong>
+              {atRoot ? taskLabel(item.key) : labelForProblemType(item.key)}
+            </strong>
+            <span>
+              {atRoot && `${item.types} 类问题 · `}
+              {item.count} 条记录　›
+            </span>
+          </button>
+        ))}
+      </div>
+      {inlinePreviewRows.length > 0 && (
+        <section aria-label="待处理问题明细">
+          <DataTable
+            columnLayout="stable"
+            data={inlinePreviewRows}
+            columns={tableColumns}
+            getRowId={(issue) => issue.id}
+            caption="待处理问题直览"
+          />
+        </section>
+      )}
+    </>
   );
 
   const emptyTitle = currentView
@@ -441,7 +487,7 @@ export function ManualIssuesPage() {
     : "当前筛选没有匹配的问题";
 
   return (
-    <main className={styles.page} data-page-id="P09">
+    <div className={styles.page} data-page-id="P09">
       <StandardPageScaffold
         header={{
           title: "问题数据",
@@ -484,7 +530,7 @@ export function ManualIssuesPage() {
         filters={
           canRead || unscopedAccount ? (
             <IssueFiltersBar
-              search={search}
+              search={effectiveSearch}
               filtered={filtered}
               assignees={summary.data?.facets.assignees ?? []}
               onReset={resetFilters}
@@ -509,37 +555,50 @@ export function ManualIssuesPage() {
           ) : undefined
         }
         pagination={
-          manualLeaf && list.data ? (
-            <CursorPager
-              pageInfo={{
-                startCursor: list.data.pageInfo.before,
-                endCursor: list.data.pageInfo.after,
-                hasPreviousPage: list.data.pageInfo.hasPrevious,
-                hasNextPage: list.data.pageInfo.hasNext,
-              }}
-              busy={dataFetching}
-              windowLabel={`本页 ${rows.length} 个问题`}
-              onChange={(request) =>
-                update(
-                  "before" in request
-                    ? { before: request.before, after: undefined }
-                    : { after: request.after, before: undefined },
-                )
-              }
-            />
-          ) : totalItems > 0 ? (
-            <Pagination
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {manualLeaf && list.data ? (
+              <CursorPager
+                pageInfo={{
+                  startCursor: list.data.pageInfo.before,
+                  endCursor: list.data.pageInfo.after,
+                  hasPreviousPage: list.data.pageInfo.hasPrevious,
+                  hasNextPage: list.data.pageInfo.hasNext,
+                }}
+                busy={dataFetching}
+                windowLabel={`本页 ${rows.length} 个问题`}
+                onChange={(request) =>
+                  update(
+                    "before" in request
+                      ? { before: request.before, after: undefined }
+                      : { after: request.after, before: undefined },
+                  )
+                }
+              />
+            ) : totalItems > 0 ? (
+              <Pagination
+                size="small"
+                current={pageNumber}
+                pageSize={search.limit}
+                total={totalItems}
+                showSizeChanger={false}
+                showTotal={(total) =>
+                  `共 ${total} ${atRoot ? "个任务分组" : atLeaf ? "条记录" : "类问题"}`
+                }
+                onChange={(groupPage) => update({ groupPage })}
+              />
+            ) : null}
+            <Select
+              aria-label="每页数量"
               size="small"
-              current={pageNumber}
-              pageSize={search.limit}
-              total={totalItems}
-              showSizeChanger={false}
-              showTotal={(total) =>
-                `共 ${total} ${atRoot ? "个任务分组" : atLeaf ? "条记录" : "类问题"}`
-              }
-              onChange={(groupPage) => update({ groupPage })}
+              style={{ width: 96 }}
+              value={search.limit}
+              onChange={(value) => update({ limit: value })}
+              options={([20, 50, 100] as const).map((value) => ({
+                value,
+                label: `${value} 条/页`,
+              }))}
             />
-          ) : undefined
+          </div>
         }
       >
         <div
@@ -550,47 +609,39 @@ export function ManualIssuesPage() {
           }
         >
           <div className={styles.tableRegion}>
-            <nav aria-label="问题分类" className={styles.groupPath}>
-              <button
-                disabled={atRoot}
-                onClick={() =>
-                  update({
-                    taskGroup: undefined,
-                    problemType: undefined,
-                    issueId: undefined,
-                  })
-                }
-              >
-                采集任务
-              </button>
-              {!atRoot && (
-                <>
-                  {" "}
-                  /{" "}
-                  <button
-                    disabled={!atLeaf}
-                    onClick={() =>
-                      update({ problemType: undefined, issueId: undefined })
-                    }
-                  >
-                    {taskLabel(search.taskGroup!)}
-                  </button>
-                </>
-              )}
-              {atLeaf && (
-                <>
-                  {" "}
-                  / <strong>{labelForProblemType(search.problemType!)}</strong>
-                </>
-              )}
-            </nav>
+            {!atRoot && (
+              <nav aria-label="问题分类" className={styles.groupPath}>
+                <button
+                  onClick={() =>
+                    update({
+                      taskGroup: undefined,
+                      problemType: undefined,
+                      issueId: undefined,
+                    })
+                  }
+                >
+                  采集任务
+                </button>
+                {" "}
+                /{" "}
+                <button
+                  disabled={!atLeaf}
+                  onClick={() =>
+                    update({ problemType: undefined, issueId: undefined })
+                  }
+                >
+                  {taskLabel(search.taskGroup!)}
+                </button>
+                {atLeaf && (
+                  <>
+                    {" "}
+                    / <strong>{labelForProblemType(search.problemType!)}</strong>
+                  </>
+                )}
+              </nav>
+            )}
             {listState === "ready" || listState === "refreshing" ? (
               <>
-                {!manualLeaf && autoSourceAllowed && autoProblems.isLoading && (
-                  <span role="status">
-                    已显示人工上报，正在载入自动质检记录…
-                  </span>
-                )}
                 {!manualLeaf && autoSourceAllowed && autoProblems.isError && (
                   <Button onClick={() => void autoProblems.refetch()}>
                     重试加载自动质检记录
@@ -609,7 +660,7 @@ export function ManualIssuesPage() {
                 }
                 description={
                   listState === "empty"
-                    ? "自动质检发现与标注、审核、数据查看中的人工上报都会进入这里，等待分诊、清洗和闭环。"
+                    ? "自动质检发现与标注、审核、数据查看中的人工上报都会进入这里，等待确认、清洗和闭环。"
                     : listState === "filtered-empty"
                       ? "可以切换工作视图，或清除筛选条件后查看其他问题。"
                       : undefined
@@ -697,7 +748,7 @@ export function ManualIssuesPage() {
         triage={triage}
         resolve={resolve}
       />
-    </main>
+    </div>
   );
 }
 

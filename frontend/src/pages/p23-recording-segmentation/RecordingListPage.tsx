@@ -314,7 +314,7 @@ export function RecordingListPage({
         }
         tableLabel="录制表"
         table={
-          <table>
+          <table className={styles.recordingTable}>
             <caption>{stage} 录制列表</caption>
             <thead>
               <tr>
@@ -325,7 +325,7 @@ export function RecordingListPage({
                 <th>时长</th>
                 <th>原始视频</th>
                 <th>切片版本</th>
-                <th>操作</th>
+                <th className={styles.actionCol}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -353,7 +353,7 @@ export function RecordingListPage({
                 >
                   <th scope="row">
                     <span
-                      className={styles.recordingPrimary}
+                      className={styles.recordingFileName}
                       title={recordingFileName(recording)}
                     >
                       {recordingFileName(recording)}
@@ -367,7 +367,12 @@ export function RecordingListPage({
                     >
                       {recordingRobotName(recording)}
                     </span>
-                    <small>{recordingTaskNumber(recording)}</small>
+                    <small>
+                      {(() => {
+                        const taskNum = recordingTaskNumber(recording);
+                        return taskNum === "—" ? "—" : `任务 #${taskNum}`;
+                      })()}
+                    </small>
                   </td>
                   <td>
                     <time dateTime={recording.capture_started_at}>
@@ -393,18 +398,20 @@ export function RecordingListPage({
                       r{recording.current_revision}
                     </span>
                   </td>
-                  <td>
-                    <Button
-                      type="link"
-                      onClick={() => openRecording(recording)}
-                    >
-                      {recordingRowActionLabel(recording)}
-                    </Button>
-                    {recording.schema_version === "continuous-recording/v2" && (
-                      <Link to={recordingPreviewPath(recording.recording_id)}>
-                        预览原始数据
-                      </Link>
-                    )}
+                  <td className={styles.actionCol}>
+                    <div className={styles.actionCell}>
+                      <Button
+                        type="link"
+                        onClick={() => openRecording(recording)}
+                      >
+                        {recordingRowActionLabel(recording)}
+                      </Button>
+                      {recording.schema_version === "continuous-recording/v2" && (
+                        <Link to={recordingPreviewPath(recording.recording_id)}>
+                          预览原始数据
+                        </Link>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

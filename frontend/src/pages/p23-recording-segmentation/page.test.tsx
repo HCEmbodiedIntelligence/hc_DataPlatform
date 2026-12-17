@@ -680,7 +680,7 @@ describe("P23 recording segmentation", () => {
     ).toBeVisible();
     expect(await screen.findByText(recording.file_name!)).toBeVisible();
     expect(screen.getByText("G1 测试机")).toBeVisible();
-    expect(screen.getByText("1", { selector: "small" })).toBeVisible();
+    expect(screen.getByText("任务 #1", { selector: "small" })).toBeVisible();
     expect(screen.queryByText(recording.recording_id)).not.toBeInTheDocument();
     expect(
       screen.queryByText(recording.collection_task_id),
@@ -935,8 +935,10 @@ describe("P23 recording segmentation", () => {
     });
     renderPage(gateway, "/recordings/recording_three_hours/slice");
     const select = await screen.findByRole("combobox", { name: "显示视频" });
-    expect(select).toHaveValue("__quad__");
+    expect(select).toHaveValue("__all__");
     expect(await screen.findByLabelText("front 媒体")).toBeVisible();
+    expect(screen.queryByLabelText("front_depth 媒体")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("显示深度图"));
     expect(screen.getByLabelText("front_depth 媒体")).toBeVisible();
     expect(
       screen.getAllByRole("slider", { name: "共享播放位置" }),
@@ -957,10 +959,12 @@ describe("P23 recording segmentation", () => {
     await user.click(screen.getByRole("button", { name: "预览 Episode 1" }));
     const preview = within(await screen.findByRole("dialog"));
     const previewSelect = preview.getByRole("combobox", { name: "显示视频" });
-    expect(previewSelect).toHaveValue("__quad__");
+    expect(previewSelect).toHaveValue("__all__");
     await waitFor(() =>
       expect(preview.getByLabelText("front 媒体")).toBeVisible(),
     );
+    expect(preview.queryByLabelText("front_depth 媒体")).not.toBeInTheDocument();
+    await user.click(preview.getByLabelText("显示深度图"));
     expect(preview.getByLabelText("front_depth 媒体")).toBeVisible();
     expect(
       preview.getAllByRole("slider", { name: "共享播放位置" }),

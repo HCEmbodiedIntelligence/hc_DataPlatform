@@ -5,7 +5,7 @@
 }
 .search {
   display: grid;
-  grid-template-columns: auto minmax(12rem, 1fr) auto;
+  grid-template-columns: auto minmax(20rem, 1fr) auto;
   align-items: center;
   gap: 12px;
 }
@@ -58,4 +58,132 @@
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: left;
+}
+
+.searchInput {
+  width: 100%;
+  min-width: 0;
+}
+.notice {
+  margin-top: 12px;
+}
+.degradedFacts {
+  margin-top: 10px;
+}
+
+
+/* Wave B-4 Trace 4-Col Summary & CTA */
+.playbackCta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.playbackCta:hover,
+.playbackCta:focus-visible {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.sampleBody {
+  display: grid;
+  gap: 12px;
+}
+
+.sampleHeadline {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.sampleHeadline strong {
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.sampleIdDisclosure {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.sampleIdDisclosure summary {
+  cursor: pointer;
+}
+
+.sampleIdDisclosure code {
+  font-size: 11px;
+}
+
+.sampleSummaryGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.summaryCell {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.summaryLabel {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.summaryValue {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.summarySub {
+  color: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowTitleGroup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tabularMeta {
+  color: #334155;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .sampleSummaryGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .sampleSummaryGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

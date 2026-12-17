@@ -695,7 +695,7 @@ describe("P22 platform operations production client path", () => {
 
     expect(await screen.findByText("集群自动升级未就绪")).toBeVisible();
     expect(
-      screen.getByText(/此门禁仅控制 K8s\/Helm 集群自动化滚动升级/),
+      screen.getByText(/此门禁仅控制 集群自动化滚动升级/),
     ).toBeVisible();
     expect(
       screen.getByText("未检测到发布清单（单机 / DSW 运行模式正常现象）"),

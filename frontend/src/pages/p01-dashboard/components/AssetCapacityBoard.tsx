@@ -3,7 +3,6 @@ import {
   Camera,
   ChevronRight,
   CircleAlert,
-  CircleMinus,
   CloudDownload,
   Database,
   Send,
@@ -45,6 +44,17 @@ const stageOrder = [
   "REVIEW",
   "PUBLICATION",
 ] as const satisfies readonly TaskStageCode[];
+
+const stageTargetRoutes: Record<TaskStageCode, string> = {
+  TASK_EXECUTION: "/collection-tasks",
+  PACKAGE_UPLOAD: "/ingest/uploads/records",
+  RAW_RECEIPT: "/recordings",
+  AUTOMATIC_VALIDATION: "/manual/issues",
+  STANDARDIZATION: "/datasets",
+  ANNOTATION: "/annotations/annotate",
+  REVIEW: "/annotations/review",
+  PUBLICATION: "/exports",
+};
 
 const stagePresentation: Readonly<
   Record<
@@ -115,8 +125,7 @@ function stageMeta(
     );
   if (stage.blocked > 0 && stage.stage !== "STANDARDIZATION")
     parts.push(`阻塞 ${countFormatter.format(stage.blocked)}`);
-  if (stage.cancelled > 0)
-    parts.push(`已取消 ${countFormatter.format(stage.cancelled)}`);
+
   if (stage.unavailable > 0)
     parts.push(`不可用 ${countFormatter.format(stage.unavailable)}`);
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -126,10 +135,12 @@ export function AssetCapacityBoard({
   taskStatus,
   onTaskChange,
   scope,
+  hideTaskSelector = false,
 }: Readonly<{
   scope?: DashboardScope;
   taskStatus: DashboardTaskStatus;
   onTaskChange: (taskId: string | null) => void;
+  hideTaskSelector?: boolean;
 }>) {
   const selected = taskStatus.selected;
   const pipeline = taskStatus.pipeline;
@@ -141,6 +152,7 @@ export function AssetCapacityBoard({
     category: DashboardDataIssue["category"];
   } | null>(null);
   const issues = pipeline.issues ?? [];
+  const totalCancelled = pipeline.stages.reduce((max, s) => Math.max(max, s.cancelled ?? 0), 0);
   const uploadQuery = new URLSearchParams({ unfinished: "1" });
   if (taskStatus.selectedTaskId)
     uploadQuery.set("taskId", taskStatus.selectedTaskId);
@@ -167,7 +179,19 @@ export function AssetCapacityBoard({
         </div>
 
         <div className={styles.taskContext}>
-          {taskStatus.tasks.length > 0 ? (
+          {totalCancelled > 0 || (pipeline.qc.discarded ?? 0) > 0 ? (
+            <div className={styles.headerPills}>
+              {totalCancelled > 0 ? (
+                <span className={styles.headerPill}>已取消 {countFormatter.format(totalCancelled)}</span>
+              ) : null}
+              {(pipeline.qc.discarded ?? 0) > 0 ? (
+                <span className={styles.headerPill} title="已移除的数据包，不再计入后续待办">
+                  已移除 {countFormatter.format(pipeline.qc.discarded!)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {!hideTaskSelector && taskStatus.tasks.length > 0 ? (
             <label className={styles.taskSelector}>
               <span>任务范围</span>
               <Select
@@ -231,6 +255,7 @@ export function AssetCapacityBoard({
         </div>
       </header>
 
+      <div className={styles.railScroll}>
       <ol className={styles.rail} aria-label="采集到发布的固定八阶段">
         {stageOrder.map((stageCode) => {
           const stage = stagesByCode.get(stageCode);
@@ -259,14 +284,18 @@ export function AssetCapacityBoard({
                 selected?.currentStage === stageCode ? "true" : undefined
               }
             >
-              <span className={styles.stageLabel}>{label}</span>
-              <span className={styles.stageIcon} aria-hidden="true">
-                <Icon size={20} strokeWidth={1.8} />
-              </span>
-              <strong>{eyebrow}</strong>
-              <span className={styles.stageFact}>
-                {countFormatter.format(stage?.succeeded ?? 0)} 个数据包
-              </span>
+              <Link className={styles.stageNav} to={stageTargetRoutes[stageCode]}>
+                <div className={styles.stageHeadRow}>
+                  <span className={styles.stageLabel}>{label}</span>
+                  <span className={styles.stageIcon} aria-hidden="true">
+                    <Icon size={15} strokeWidth={1.9} />
+                  </span>
+                </div>
+                <div className={styles.stageCountValue}>
+                  {countFormatter.format(stage?.succeeded ?? 0)} 个数据包
+                </div>
+                <strong className={styles.stageEyebrow}>{eyebrow}</strong>
+              </Link>
               {stageCode === "PACKAGE_UPLOAD" &&
               stage &&
               stage.waiting + stage.running + stage.blocked + stage.failed >
@@ -348,24 +377,12 @@ export function AssetCapacityBoard({
                     </button>
                   ) : null,
                 )}
-                {stageCode === "STANDARDIZATION" &&
-                (pipeline.qc.discarded ?? 0) > 0 ? (
-                  <span
-                    className={styles.stageBadge}
-                    title="已移除的数据包，不再计入后续待办"
-                  >
-                    <CircleMinus size={12} aria-hidden="true" />
-                    <span className={styles.badgeLabel}>已移除</span>
-                    <span className={styles.badgeCount}>
-                      {countFormatter.format(pipeline.qc.discarded!)}
-                    </span>
-                  </span>
-                ) : null}
               </div>
             </li>
           );
         })}
       </ol>
+      </div>
 
       {issueFilter ? (
         <Suspense fallback={<span role="status">正在加载问题数据…</span>}>

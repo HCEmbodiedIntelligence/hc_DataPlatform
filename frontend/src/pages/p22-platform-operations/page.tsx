@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "antd";
-import { ArchiveRestore, Boxes, Clock3, RefreshCw, Server } from "lucide-react";
+import { ArchiveRestore, Boxes, Building2, Clock3, DatabaseBackup, LayoutGrid, RefreshCw, Rocket, ScrollText, Server } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import {
   approvePlatformRelease,
@@ -55,6 +55,9 @@ export function PlatformOperationsPage() {
     {},
   );
   const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<
+    "all" | "org-project" | "release-nodes" | "logs" | "backups-init"
+  >("all");
 
   const overview = useQuery({
     queryKey: ["platform-operations", "global", "overview"],
@@ -169,105 +172,163 @@ export function PlatformOperationsPage() {
         ),
       }}
     >
-      <div className={styles.pageGrid}>
-        {canConfigureObjectStore ? (
-          <section
-            className={styles.initializationPanel}
-            id="platform-initialization"
-            aria-labelledby="platform-initialization-title"
-          >
-            <div className={styles.initializationHeading}>
-              <div>
-                <span className={styles.eyebrow}>FIRST-RUN SETUP</span>
-                <h2 id="platform-initialization-title">平台初始化</h2>
+      <div className={styles.opsWorkspace}>
+        <nav className={styles.subNav} aria-label="平台设置分类导航">
+          {[
+            { key: "all" as const, label: "全部总览", icon: LayoutGrid },
+            ...(canConfigureObjectStore
+              ? [{ key: "org-project" as const, label: "组织与项目", icon: Building2 }]
+              : []),
+            { key: "release-nodes" as const, label: "版本发布与节点", icon: Rocket },
+            { key: "backups-init" as const, label: "备份与初始化", icon: DatabaseBackup },
+            { key: "logs" as const, label: "运行日志", icon: ScrollText },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={styles.subNavItem}
+                aria-pressed={activeSection === item.key}
+                onClick={() => setActiveSection(item.key)}
+              >
+                <Icon size={15} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className={styles.pageGrid}>
+          {canConfigureObjectStore ? (
+            <section
+              className={styles.initializationPanel}
+              id="platform-initialization"
+              aria-labelledby="platform-initialization-title"
+              hidden={activeSection !== "all" && activeSection !== "org-project"}
+            >
+              <div className={styles.initializationHeading}>
+                <div>
+                  <span className={styles.eyebrow}>首次初始化</span>
+                  <h2 id="platform-initialization-title">组织与项目</h2>
+                </div>
               </div>
-            </div>
-            <div className={styles.initializationGrid}>
-              <OrganizationInitializationPanel />
-              <ProjectInitializationPanel />
-              <ObjectStoreConfigurationPanel
-                key={currentOrgId}
-                organizationId={currentOrgId}
-              />
-              <ModelConnectionPanel />
-            </div>
-          </section>
-        ) : null}
-
-        {pageState}
-
-        {overview.data ? (
-          <>
-            <ReleaseIdentityPanel overview={overview.data} />
-            <ReleaseGateRail preflight={overview.data.upgrade_preflight} />
-
-            <div className={styles.signalStrip} aria-label="升级信号摘要">
-              <div>
-                <Server aria-hidden="true" />
-                <span>活动进程</span>
-                <strong>{overview.data.node_count}</strong>
+              <div className={styles.initializationGrid}>
+                <OrganizationInitializationPanel />
+                <ProjectInitializationPanel />
               </div>
-              <div>
-                <Boxes aria-hidden="true" />
-                <span>配置修订</span>
-                <strong>
-                  {overview.data.nodes[0]?.applied_config_revision ?? "—"}
-                </strong>
-              </div>
-              <div>
-                <ArchiveRestore aria-hidden="true" />
-                <span>目录备份</span>
-                <strong>{overview.data.backup_count}</strong>
-              </div>
-              <div>
-                <Clock3 aria-hidden="true" />
-                <span>日志窗口</span>
-                <strong>≤ 7 天</strong>
-              </div>
-            </div>
+            </section>
+          ) : null}
 
-            <div className={styles.twoColumn}>
-              <NodesPanel nodes={overview.data.nodes} />
-              <BackupsPanel backups={overview.data.backups} />
-            </div>
+          {pageState}
 
-            {releaseHistory.isPending ? (
-              <PageState state="loading" label="升级历史" />
-            ) : releaseHistory.isError ? (
-              <PageState
-                state={errorState(releaseHistory.error)}
-                label="升级历史"
-                description="当前版本状态仍可使用；升级历史暂时不可用。"
-                onRetry={() => void releaseHistory.refetch()}
-              />
-            ) : (
-              <ReleaseHistoryPanel
-                approvalDrafts={approvalDrafts}
-                approvalError={approvalError}
-                approvingReleaseId={
-                  approval.isPending ? approval.variables.releaseId : null
-                }
-                canApprove={canApproveRelease}
-                history={releaseHistory.data}
-                onApprove={approveRelease}
-                onDraftChange={(releaseId, value) =>
-                  setApprovalDrafts((current) => ({
-                    ...current,
-                    [releaseId]: value,
-                  }))
-                }
-              />
-            )}
+          {overview.data ? (
+            <>
+              <div
+                className={styles.sectionStack}
+                hidden={activeSection !== "all" && activeSection !== "release-nodes"}
+              >
+                <ReleaseIdentityPanel overview={overview.data} />
+                <ReleaseGateRail preflight={overview.data.upgrade_preflight} />
 
-            <RuntimeLogsPanel
-              filterError={filterError}
-              form={form}
-              logs={logs}
-              onFormChange={setForm}
-              onSubmit={submitFilters}
-            />
-          </>
-        ) : null}
+                <div className={styles.signalStrip} aria-label="升级信号摘要">
+                  <div>
+                    <Server aria-hidden="true" />
+                    <span>活动进程</span>
+                    <strong>{overview.data.node_count}</strong>
+                  </div>
+                  <div>
+                    <Boxes aria-hidden="true" />
+                    <span>配置修订</span>
+                    <strong>
+                      {overview.data.nodes[0]?.applied_config_revision ?? "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    <ArchiveRestore aria-hidden="true" />
+                    <span>目录备份</span>
+                    <strong>{overview.data.backup_count}</strong>
+                  </div>
+                  <div>
+                    <Clock3 aria-hidden="true" />
+                    <span>日志窗口</span>
+                    <strong>≤ 7 天</strong>
+                  </div>
+                </div>
+
+                <NodesPanel nodes={overview.data.nodes} />
+
+                {releaseHistory.isPending ? (
+                  <PageState state="loading" label="升级历史" />
+                ) : releaseHistory.isError ? (
+                  <PageState
+                    state={errorState(releaseHistory.error)}
+                    label="升级历史"
+                    description="当前版本状态仍可使用；升级历史暂时不可用。"
+                    onRetry={() => void releaseHistory.refetch()}
+                  />
+                ) : (
+                  <ReleaseHistoryPanel
+                    approvalDrafts={approvalDrafts}
+                    approvalError={approvalError}
+                    approvingReleaseId={
+                      approval.isPending ? approval.variables.releaseId : null
+                    }
+                    canApprove={canApproveRelease}
+                    history={releaseHistory.data}
+                    onApprove={approveRelease}
+                    onDraftChange={(releaseId, value) =>
+                      setApprovalDrafts((current) => ({
+                        ...current,
+                        [releaseId]: value,
+                      }))
+                    }
+                  />
+                )}
+              </div>
+
+              <div
+                className={styles.sectionStack}
+                hidden={activeSection !== "all" && activeSection !== "backups-init"}
+              >
+                {canConfigureObjectStore ? (
+                  <section
+                    className={styles.initializationPanel}
+                    aria-labelledby="platform-storage-init-title"
+                  >
+                    <div className={styles.initializationHeading}>
+                      <div>
+                        <span className={styles.eyebrow}>存储与模型对接</span>
+                        <h2 id="platform-storage-init-title">备份与初始化配置</h2>
+                      </div>
+                    </div>
+                    <div className={styles.initializationGrid}>
+                      <ObjectStoreConfigurationPanel
+                        key={currentOrgId}
+                        organizationId={currentOrgId}
+                      />
+                      <ModelConnectionPanel />
+                    </div>
+                  </section>
+                ) : null}
+                <BackupsPanel backups={overview.data.backups} />
+              </div>
+
+              <div
+                className={styles.sectionStack}
+                hidden={activeSection !== "all" && activeSection !== "logs"}
+              >
+                <RuntimeLogsPanel
+                  filterError={filterError}
+                  form={form}
+                  logs={logs}
+                  onFormChange={setForm}
+                  onSubmit={submitFilters}
+                />
+              </div>
+            </>
+          ) : null}
+        </div>
       </div>
     </StandardPageScaffold>
   );

@@ -14,7 +14,7 @@
 
 .pageTitle.pageTitle {
   margin: 0;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: clamp(1.5rem, 1.34rem + 0.34vw, 1.75rem);
   font-weight: 680;
   line-height: 1.22;
@@ -25,7 +25,7 @@
 .pageDescription {
   max-width: 72ch;
   margin-top: var(--hc-space-1, 4px);
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.875rem;
   line-height: 1.55;
 }
@@ -51,7 +51,7 @@
   gap: var(--hc-space-2, 8px);
   align-items: center;
   margin-top: var(--hc-space-2, 8px);
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.875rem;
 }
 
@@ -66,14 +66,14 @@
   gap: var(--hc-space-2, 8px);
   padding: 0;
   margin: 0;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 0.75rem;
   list-style: none;
 }
 
 .breadcrumbs li:not(:last-child)::after {
   padding-left: var(--hc-space-2, 8px);
-  color: var(--hc-color-border, #d9ddea);
+  color: var(--hc-color-border, #E2E8F0);
   content: "/";
 }
 
@@ -84,7 +84,7 @@
 }
 
 .breadcrumbLink:hover {
-  color: var(--hc-color-primary, #4c57c6);
+  color: var(--hc-color-primary, #1D4ED8);
   text-decoration: underline;
 }
 
@@ -125,7 +125,7 @@
 .workbenchEditor,
 .workbenchInspector,
 .workbenchTimeline {
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: var(--hc-radius-md, 12px);
   background: var(--hc-color-surface, #fff);
   box-shadow: var(--hc-shadow-sm);
@@ -161,7 +161,7 @@
 
 .resourceIdentity code {
   overflow-wrap: anywhere;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
 }
 
 .detailGrid {
@@ -186,7 +186,7 @@
 .filterToolbarCompact,
 .workbenchToolbar {
   padding: var(--hc-space-3, 12px) var(--hc-space-4, 16px);
-  border: 1px solid var(--hc-color-border, #d9ddea);
+  border: 1px solid var(--hc-color-border, #E2E8F0);
   border-radius: var(--hc-radius-md, 12px);
   background: var(--hc-color-surface, #fff);
 }
@@ -245,7 +245,7 @@
 .filterHeading h2 {
   flex: 0 0 auto;
   margin: 0;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: 14px;
   font-weight: 680;
   line-height: 1.4;
@@ -253,7 +253,7 @@
 
 .filterSummary {
   overflow: hidden;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
   line-height: 1.5;
   text-overflow: ellipsis;
@@ -263,17 +263,17 @@
 .filterToggle:global(.ant-btn) {
   flex: 0 0 auto;
   min-height: 36px;
-  color: var(--hc-color-info-text, #1e4e9b);
+  color: var(--hc-color-info-text, #1D4ED8);
   font-weight: 600;
 }
 
 .filterToggle:global(.ant-btn:focus-visible) {
-  outline: 2px solid var(--hc-color-focus, #5965d8);
+  outline: 2px solid var(--hc-color-focus, #2563EB);
   outline-offset: 2px;
 }
 
 .collapsibleBody {
-  border-top: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7);
 }
 
 .filterToolbarCollapsible .filterForm {

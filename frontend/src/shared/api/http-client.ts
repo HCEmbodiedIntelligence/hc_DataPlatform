@@ -1,5 +1,6 @@
 import { getRuntimeConfig } from "../config/runtime";
 import { makeScopeKey, type Scope } from "../scope/model";
+import { sanitizeErrorText } from "../lib/error-copy";
 import { camelToSnake } from "../lib/case-convert";
 import { getShellState, useShellStore } from "../scope/shell-store";
 import { hasSessionScopeAccess } from "../scope/session-access";
@@ -168,7 +169,7 @@ export function domainErrorFromResponse(
     (entry) => ({
       path: text(entry.path, "/"),
       code: text(entry.code, "INVALID"),
-      message: text(entry.message, "字段值无效"),
+      message: sanitizeErrorText(text(entry.message), status, "VALIDATION_ERROR", "字段值无效"),
     }),
   );
   const operationErrors = asIssueArray<DomainOperationError>(
@@ -177,7 +178,7 @@ export function domainErrorFromResponse(
       const operationId = text(entry.operation_id);
       return {
         code: text(entry.code, "OPERATION_FAILED"),
-        message: text(entry.message, "操作失败"),
+        message: sanitizeErrorText(text(entry.message), status, undefined, "操作未能完成"),
         ...(operationId ? { operationId } : {}),
       };
     },
@@ -186,14 +187,18 @@ export function domainErrorFromResponse(
     structuredDetails?.blocked_reasons,
     (entry) => ({
       code: text(entry.code, "BLOCKED"),
-      message: text(entry.message, "当前资源不可执行此操作"),
+      message: sanitizeErrorText(text(entry.message), status, undefined, "当前操作暂不可执行"),
     }),
   );
-  const message = nonEmptyText(payload?.detail) ?? nonEmptyText(payload?.title);
+  const rawMessage = nonEmptyText(payload?.detail) ?? nonEmptyText(payload?.title);
+  const code = domainErrorCodeForStatus(status);
+  const message = rawMessage
+    ? sanitizeErrorText(rawMessage, status, code)
+    : "请求未成功完成";
   return createDomainError({
-    code: domainErrorCodeForStatus(status),
+    code,
     problemCode: nonEmptyText(metadata?.code),
-    message: message ?? "请求未成功完成",
+    message,
     fieldErrors,
     operationErrors,
     blockedReasons,

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Space, Typography } from "antd";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import {
   decodedFileName,
   readableFallback,
@@ -76,7 +77,7 @@ export function ExportContents({
                     scope={scope}
                   />
                   {item.version !== undefined && ` · 数据 v${item.version}`}
-                  {item.frames !== undefined && ` · ${item.frames} 帧`}
+                  {item.frames !== undefined && ` · ${formatMediaDuration({ frameCount: item.frames })}`}
                   {item.sourceFormat && ` · ${item.sourceFormat.toUpperCase()}`}
                   {item.episodes !== undefined &&
                     ` · ${item.episodes} 条 Episode`}

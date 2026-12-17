@@ -240,7 +240,7 @@ export function UploadConfirmationDialog(props: {
             type="warning"
             showIcon
             title="网络未连接"
-            description="恢复网络后才能确认并提交服务端预检。"
+            description="恢复网络后才能确认并提交上传前检查。"
           />
         ) : null}
 

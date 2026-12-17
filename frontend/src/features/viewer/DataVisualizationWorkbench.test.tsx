@@ -182,7 +182,9 @@ describe("DataVisualizationWorkbench camera composition", () => {
     [0, "empty"],
     [1, "single"],
     [2, "pair"],
+    [3, "triple"],
     [4, "quad"],
+    [6, "hex"],
     [8, "many"],
   ] as const)(
     "adapts the Manifest camera grid for %i cameras",

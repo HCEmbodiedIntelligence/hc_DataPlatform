@@ -36,3 +36,14 @@ describe('metric presentation', () => {
     expect(formatTimeRange('2', '1')).toBe('范围未知');
   });
 });
+
+
+describe("formatMediaDuration", () => {
+  it("prefers explicit duration seconds/ms and falls back to frames/fps", async () => {
+    const { formatMediaDuration } = await import("./metric-presentation");
+    expect(formatMediaDuration({ durationSeconds: 12.91, frameCount: 307 })).toBe("12.9 秒");
+    expect(formatMediaDuration({ durationMs: 85_000 })).toBe("1 分 25 秒");
+    expect(formatMediaDuration({ frameCount: 430, fps: 30 })).toBe("14.3 秒");
+    expect(formatMediaDuration({})).toBe("未知");
+  });
+});

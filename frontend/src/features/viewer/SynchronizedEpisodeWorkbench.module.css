@@ -7,7 +7,7 @@
   --desk-line: #dde4ed;
   --desk-surface: #ffffff;
   --desk-inset: #f5f7fb;
-  --desk-accent: #5359c9;
+  --desk-accent: #2563EB;
 }
 
 .workbenchFrame
@@ -56,6 +56,29 @@
   white-space: nowrap;
 }
 
+.depthToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 10px;
+  border: 1px solid var(--hc-color-border);
+  border-radius: 999px;
+  background: var(--hc-color-surface-muted, #F8FAFC);
+  color: var(--hc-color-text);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.depthToggle:has(input:checked) {
+  border-color: var(--hc-color-info-border, #BFDBFE);
+  background: var(--hc-color-surface-tint, #EFF6FF);
+  color: var(--hc-color-info-text, #1D4ED8);
+}
+.depthToggle input {
+  margin: 0;
+  accent-color: var(--hc-color-primary, #2563EB);
+}
 .cameraToolbar select {
   max-width: 138px;
   min-height: 30px;
@@ -247,15 +270,14 @@
   .workbenchFrame :global(.viewer-robot-panel .robot-scene-core),
   .workbenchFrame :global(.viewer-robot-placeholder) {
     width: 100%;
-    min-height: 120px;
-    max-height: min(26vh, 240px);
+    min-height: 0;
     flex: 0 0 auto;
-    aspect-ratio: auto 16 / 9;
+    aspect-ratio: 16 / 9;
   }
 
   .workbenchFrame :global(.viewer-panel > video) {
     height: auto;
-    background: #111827;
+    background: #0F172A;
     object-fit: contain;
   }
 
@@ -263,8 +285,37 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="pair"]) {
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="pair"]),
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="triple"]) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:first-child),
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel:first-child) {
+    grid-column: 1 / -1;
+  }
+
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="hex"]),
+  .workbenchFrame :global(.viewer-media-grid[data-camera-layout="many"]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .workbenchFrame :global(.viewer-media-grid:is([data-camera-layout="hex"], [data-camera-layout="many"]) .viewer-panel > video),
+  .workbenchFrame :global(.viewer-media-grid:is([data-camera-layout="hex"], [data-camera-layout="many"]) .viewer-panel > canvas) {
+    min-height: 96px;
+    max-height: min(21dvh, 188px);
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+  }
+
+  @media (max-width: 960px) {
+    .workbenchFrame :global(.viewer-media-grid[data-camera-layout="triple"]),
+    .workbenchFrame :global(.viewer-media-grid[data-camera-layout="hex"]),
+    .workbenchFrame :global(.viewer-media-grid[data-camera-layout="many"]) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   .workbenchFrame :global(.viewer-panel__error),
@@ -453,7 +504,7 @@
   }
 
   .cameraToolbarSummary > span,
-  .cameraToolbar label > span {
+  .cameraToolbar label:not(.depthToggle) > span {
     display: none;
   }
 }
@@ -471,9 +522,9 @@
     width: 100%;
     max-width: none;
     margin-inline: 0;
-    grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+    grid-template-columns: minmax(0, 66fr) minmax(300px, 34fr);
     grid-template-rows:
-      auto auto auto minmax(360px, auto) minmax(160px, auto)
+      auto auto auto clamp(250px, 34dvh, 360px) minmax(215px, 28dvh)
       auto;
     grid-template-areas:
       "header header"
@@ -557,14 +608,14 @@
     flex-wrap: wrap;
     gap: 6px;
     padding: 8px;
-    border-color: var(--desk-line);
-    color: var(--desk-muted);
+    border-color: #1e293b;
+    color: #cbd5e1;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     .cameraToolbarSummary
     > span {
-    color: var(--desk-ink);
+    color: #e2e8f0;
     font-size: 12px;
     font-weight: 650;
     white-space: nowrap;
@@ -575,7 +626,7 @@
     small,
   .workbenchFrame[data-workspace-layout="synchronized"]
     .cameraToolbar
-    label
+    label:not(.depthToggle)
     > span {
     display: none;
   }
@@ -587,8 +638,68 @@
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global(.viewer-media-surface) {
-    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 8px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid:is([data-camera-layout="single"], [data-camera-layout="pair"])) {
+    height: auto;
+    min-height: 0;
+    grid-auto-rows: max-content;
+    align-content: start;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"]) {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: max-content;
+    align-content: start;
+    gap: 8px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:first-child),
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel:first-child) {
+    grid-column: 1 / -1;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid:is([data-camera-layout="single"], [data-camera-layout="pair"], [data-camera-layout="triple"], [data-camera-layout="quad"]) .viewer-panel) {
+    height: auto;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid:is([data-camera-layout="single"], [data-camera-layout="pair"]) .viewer-panel > video) {
+    height: auto;
+    min-height: 0;
+    max-height: clamp(240px, 46dvh, 440px);
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] .viewer-panel > video) {
+    height: auto;
+    min-height: 0;
+    max-height: clamp(150px, 23dvh, 210px);
+    flex: 0 0 auto;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:first-child .viewer-panel > video),
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel:first-child > video) {
+    max-height: clamp(195px, 31dvh, 270px);
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -651,7 +762,8 @@
   .workbenchFrame[data-workspace-layout="synchronized"]
     .robotPoseInspector
     :global(.robot-scene-core) {
-    min-height: 330px;
+    min-height: 210px;
+    height: 100%;
     max-height: none;
     flex: 1 1 auto;
     aspect-ratio: auto;
@@ -678,28 +790,29 @@
   .workbenchFrame[data-workspace-layout="synchronized"]
     .jointAngleDock
     :global(.viewer-joint-curves__chart) {
-    min-height: 112px;
+    min-height: 132px;
+    flex: 1 1 auto;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     .jointAngleDock
     :global(.viewer-joint-curves__legend) {
-    max-height: 68px;
+    max-height: 52px;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     .jointAngleDock
     :global(.viewer-joint-curves__empty) {
-    min-height: 170px;
-    padding: 14px;
+    min-height: 140px;
+    padding: 12px;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global(.viewer-playback-controls) {
-    min-height: 36px;
-    padding: 3px 10px;
-    border-color: var(--desk-line);
-    background: var(--desk-inset);
+    min-height: 30px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
   }
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global(
@@ -711,12 +824,8 @@
         )
         > section[aria-label="共享视频时间轴区域"]
     ) {
-    position: sticky;
-    top: auto;
-    bottom: 0;
-    z-index: 20;
-    align-self: end;
-    box-shadow: 0 -4px 18px rgb(36 50 71 / 12%);
+    position: relative;
+    z-index: 5;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -726,24 +835,22 @@
     :global([data-mode="published-readonly"])
     .jointAngleDock
     :global(.viewer-joint-curves) {
-    height: auto;
+    height: 100%;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global([data-mode="published-readonly"])
     .jointAngleDock
     :global(.viewer-joint-curves__chart) {
-    height: clamp(140px, 20dvh, 200px);
-    flex: 0 0 auto;
+    height: clamp(140px, 20dvh, 215px);
+    flex: 1 1 auto;
   }
 
-  /* Reserve a row for the floating timeline; scroll each data panel within
-     the remaining viewport instead of letting it extend behind the controls. */
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global([data-mode="published-readonly"][data-navigation-visible="false"]) {
     height: auto;
     min-height: calc(100dvh - 104px);
-    grid-template-rows: auto auto auto clamp(360px, 48dvh, 540px) minmax(160px, auto) auto;
+    grid-template-rows: auto auto auto clamp(250px, 34dvh, 360px) minmax(215px, 28dvh) auto;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -759,17 +866,52 @@
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline__toolbar) {
+    min-height: 26px;
+    padding: 2px 10px;
+    border-bottom: 1px solid var(--desk-line);
+    background: var(--desk-surface);
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline__readout strong) {
+    display: none;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline__surface) {
+    padding: 4px 10px 6px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline__ruler) {
+    height: 18px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline[data-variant="signals"] .viewer-timeline__filmstrip) {
+    height: 20px;
+    margin-block: 2px 4px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
     :global(.viewer-timeline__viewport) {
-    max-height: min(104px, 18dvh);
+    max-height: min(110px, 18dvh);
     overflow-y: auto;
+    scrollbar-gutter: auto;
     scrollbar-width: thin;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global(.viewer-timeline__tools button) {
-    min-height: 28px;
-    padding: 3px 8px;
-    font-size: 12px;
+    min-height: 24px;
+    padding: 2px 7px;
+    font-size: 11px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-timeline__hint) {
+    display: none;
   }
 }
 
@@ -797,4 +939,219 @@
   max-height: none;
   aspect-ratio: auto 16 / 9;
   object-fit: contain;
+}
+
+
+/* Wave A-2 Robotics Studio Overhaul */
+.depthSegmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: #0b1120;
+  gap: 2px;
+}
+
+.depthSegmentBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.depthSegmentBtn:hover {
+  color: #f8fafc;
+}
+
+.depthSegmentBtn[data-active="true"] {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.workbenchFrame :global([data-camera-toolbar="true"]) {
+  border-bottom: 1px solid #1e293b;
+  background: #0f172a;
+  color: #cbd5e1;
+}
+
+.workbenchFrame :global([data-camera-toolbar="true"]) select {
+  border-color: #334155;
+  background: #1e293b;
+  color: #f8fafc;
+}
+
+@media (min-width: 1024px) {
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(
+      [data-navigation-visible="false"]:is(
+        [data-mode="annotation"],
+        [data-mode="episode-slicing"],
+        [data-mode="tag-review"],
+        [data-mode="published-readonly"]
+      )
+    ) {
+    grid-template-columns: minmax(0, 65fr) minmax(300px, 35fr);
+    grid-template-rows: auto auto auto minmax(260px, 1fr) minmax(260px, 1fr) auto;
+    grid-template-areas:
+      "header header"
+      "banner banner"
+      "toolbar toolbar"
+      "media inspector"
+      "media actions"
+      "timeline timeline";
+    gap: 10px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"][data-mode="published-readonly"]) {
+    grid-template-rows: auto auto minmax(270px, 1fr) minmax(270px, 1fr) auto;
+    grid-template-areas:
+      "header header"
+      "banner banner"
+      "media inspector"
+      "media actions"
+      "timeline timeline";
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"][data-mode="published-readonly"] [data-studio-top-bar="true"] > header > div > span:first-child) {
+    display: none;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"] > section[aria-label="相机与同步信号"]) {
+    border: 1px solid #1e293b;
+    border-radius: 10px;
+    background: #0b1120;
+    overflow: hidden;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"] > section[aria-label="相机与同步信号"] > header:first-child) {
+    display: none;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"] > section[aria-label="模式工具与发现"]),
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"] > section[aria-label="诊断动作边界"]) {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"] .robotPoseInspector {
+    padding: 0;
+    background: transparent;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"] .robotPoseInspector :global(.viewer-robot-panel) {
+    height: 100%;
+    min-height: 100%;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"] .jointAngleDock {
+    height: 100%;
+    min-height: 0;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global([data-navigation-visible="false"] > section[aria-label="共享视频时间轴区域"]) {
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #ffffff;
+    overflow: hidden;
+  }
+}
+
+
+/* Final Studio Polish: High-contrast dark toolbar & 1+2 triple camera hero grid */
+.workbenchFrame :global([data-camera-toolbar="true"]) .cameraToolbarSummary > span {
+  color: #e2e8f0;
+}
+
+.workbenchFrame :global([data-camera-toolbar="true"]) .cameraToolbarSummary small,
+.workbenchFrame :global([data-camera-toolbar="true"]) .cameraToolbarTools {
+  color: #cbd5e1;
+}
+
+@media (min-width: 961px) {
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"]) {
+    height: 100%;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: stretch;
+    align-content: stretch;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:first-child),
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel:first-child) {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:nth-child(2)) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot:nth-child(3)) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot > .viewer-panel) {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot > .viewer-panel > video),
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    :global(.viewer-media-grid[data-camera-layout="triple"] > .viewer-panel-slot > .viewer-panel > canvas) {
+    flex: 1 1 auto;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    margin-block: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+  }
 }

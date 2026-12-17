@@ -833,7 +833,7 @@ export function CollectionTaskPage({
             className={styles.paginationBar}
             aria-label="采集任务数据窗口分页"
           >
-            <span className={styles.paginationHint}>按游标浏览任务窗口</span>
+            <span className={styles.paginationHint}>分页浏览采集任务</span>
             <Space wrap>
               <Button
                 disabled={cursorTrail.length === 0 || list.isFetching}
@@ -843,7 +843,7 @@ export function CollectionTaskPage({
                   changeSearch({ cursor: previous || undefined }, false);
                 }}
               >
-                上一窗口
+                上一页
               </Button>
               <Button
                 disabled={!list.data.next_cursor || list.isFetching}
@@ -854,7 +854,7 @@ export function CollectionTaskPage({
                   });
                 }}
               >
-                下一窗口
+                下一页
               </Button>
             </Space>
           </nav>

@@ -1,13 +1,27 @@
-import { Button, Form, Input, Select, Table, Tag, Tooltip } from "antd";
+import { Alert, Button, Form, Input, Select, Table, Tag, Tooltip } from "antd";
 import { Layers3, Search } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import type { components } from "../../shared/api/generated/platform";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
+import { readableSourceTitle } from "../../shared/lib/resource-labels";
 import { withinTimeRange, type TimeRange } from "../../shared/lib/time-range";
 import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
 import styles from "./styles.module.css";
 
-export type Episode = components["schemas"]["ModelEpisode"];
+export type Episode = components["schemas"]["ModelEpisode"] & {
+  readonly collection_task_name?: string | null;
+  readonly source_file_name?: string | null;
+  readonly source_display_name?: string | null;
+  readonly duration_sec?: number | null;
+};
 const statuses = ["全部", "未标注", "已有标注", "待修改"] as const;
+const hasAllowedTags = (item: Pick<Episode, "allowed_tags">) =>
+  Array.isArray(item.allowed_tags) && item.allowed_tags.some((tag) => tag.trim().length > 0);
+const disabledCheckboxReason = (item: Episode, blockMessage?: string) =>
+  !hasAllowedTags(item)
+    ? "采集方案尚未配置可用标签，请先前往采集方案或标签库配置"
+    : blockMessage;
 const time = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
   month: "2-digit",
@@ -68,6 +82,9 @@ export function EpisodePicker({
     };
     const searchable = [
       item.label,
+      item.collection_task_name,
+      item.source_display_name,
+      item.source_file_name,
       item.episode_id,
       item.task_id,
       item.collection_task_code,
@@ -90,7 +107,7 @@ export function EpisodePicker({
         (status === "待修改" && item.status === "NEEDS_REVISION"))
     );
   });
-  const selectable = visible.filter((item) => !blocked(item));
+  const selectable = visible.filter((item) => !blocked(item) && hasAllowedTags(item));
   const keys = new Set(selected);
   const available = selectable.filter((item) => !keys.has(item.task_id));
   const filtered = !!(
@@ -112,24 +129,65 @@ export function EpisodePicker({
   return (
     <section className={styles.picker} aria-labelledby="episode-heading">
       <div className={styles.sectionHead}>
-        <h2 id="episode-heading">
-          <Layers3 aria-hidden="true" size={20} />
-          Episode 列表
-        </h2>
-        <Input
-          aria-label="搜索 Episode"
-          placeholder="搜索任务名、Episode 或 ID"
-          prefix={<Search size={15} aria-hidden="true" />}
-          value={search}
-          allowClear
-          disabled={busy}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setPage(1);
-          }}
-        />
+        <div className={styles.headerPrimary}>
+          <h2 id="episode-heading">
+            <Layers3 aria-hidden="true" size={20} />
+            Episode 列表
+          </h2>
+          <div role="group" aria-label="标注状态" className={styles.tabs}>
+            {statuses.map((value) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={status === value}
+                disabled={busy}
+                onClick={() => {
+                  setStatus(value);
+                  setPage(1);
+                }}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={styles.headerMeta}>
+          <span className={styles.matchCount}>
+            匹配 <strong>{visible.length}</strong> 项
+          </span>
+          {filtered && (
+            <Button type="link" size="small" onClick={reset} disabled={busy}>
+              重置筛选
+            </Button>
+          )}
+          <Button
+            type="link"
+            size="small"
+            disabled={busy || !available.length}
+            onClick={() =>
+              setSelected([...selected, ...available.map((item) => item.task_id)])
+            }
+          >
+            选择全部匹配项
+          </Button>
+        </div>
       </div>
       <Form layout="vertical" disabled={busy} className={styles.filters}>
+        <Form.Item label="关键词搜索" htmlFor="model-search">
+          <Input
+            id="model-search"
+            aria-label="搜索 Episode"
+            placeholder="搜索任务名、Episode 或 ID"
+            prefix={<Search size={15} aria-hidden="true" />}
+            value={search}
+            allowClear
+            disabled={busy}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
+          />
+        </Form.Item>
         <Form.Item label="采集任务" htmlFor="model-collection">
           <Select
             id="model-collection"
@@ -177,44 +235,20 @@ export function EpisodePicker({
           />
         </Form.Item>
       </Form>
-      <div className={styles.statusBar}>
-        <div role="group" aria-label="标注状态" className={styles.tabs}>
-          {statuses.map((value) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={status === value}
-              disabled={busy}
-              onClick={() => {
-                setStatus(value);
-                setPage(1);
-              }}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
-        {filtered && (
-          <Button type="link" size="small" onClick={reset} disabled={busy}>
-            重置筛选
-          </Button>
-        )}
-      </div>
-      <div className={styles.listBar}>
-        <span>
-          匹配 <strong>{visible.length}</strong> 项
-        </span>
-        <Button
-          type="link"
-          size="small"
-          disabled={busy || !available.length}
-          onClick={() =>
-            setSelected([...selected, ...available.map((item) => item.task_id)])
+      {visible.some((item) => !hasAllowedTags(item)) ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 10 }}
+          title={
+            <span>
+              部分数据的采集方案尚未配置可用标签，请先前往{" "}
+              <Link to="/settings/capture-schemes">配置采集方案</Link> 或{" "}
+              <Link to="/settings/annotation-tags">标签库</Link>
+            </span>
           }
-        >
-          选择全部匹配项
-        </Button>
-      </div>
+        />
+      ) : null}
       <Table<Episode>
         size="small"
         rowKey="task_id"
@@ -245,9 +279,21 @@ export function EpisodePicker({
           preserveSelectedRowKeys: true,
           onChange: (ids) => setSelected(ids.map(String)),
           getCheckboxProps: (item) => ({
-            disabled: busy || !!blocked(item),
+            disabled: busy || !!disabledCheckboxReason(item, blocked(item)),
             "aria-label": `选择 ${item.label}`,
           }),
+          renderCell: (_checked, item, _index, originNode) => {
+            const reason = disabledCheckboxReason(item, blocked(item));
+            return reason ? (
+              <Tooltip title={reason}>
+                <span style={{ display: "inline-flex" }} title={reason}>
+                  {originNode}
+                </span>
+              </Tooltip>
+            ) : (
+              originNode
+            );
+          },
           getTitleCheckboxProps: () => ({
             "aria-label": "选择本页可用 Episode",
           }),
@@ -258,12 +304,19 @@ export function EpisodePicker({
             key: "episode",
             render: (_, item) => (
               <div className={styles.identity}>
-                <strong>{item.label}</strong>
+                <strong title={item.label}>
+                  {readableSourceTitle(item.label) ?? item.label}
+                  {item.duration_sec != null
+                    ? ` · ${formatMediaDuration({ durationSec: item.duration_sec })}`
+                    : ""}
+                </strong>
                 {blocked(item) ? (
                   <small>{blocked(item)}</small>
                 ) : (
-                  !item.allowed_tags.length && (
-                    <small>采集方案尚未配置可用标签</small>
+                  !hasAllowedTags(item) && (
+                    <Tooltip title="采集方案尚未配置可用标签">
+                      <Tag color="warning" style={{ width: "fit-content" }}>未配标签</Tag>
+                    </Tooltip>
                   )
                 )}
               </div>

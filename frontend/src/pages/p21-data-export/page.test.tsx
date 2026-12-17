@@ -273,7 +273,7 @@ describe("P21 data export page", () => {
       return new HttpResponse('{"uploaded_bytes":2}\n' + JSON.stringify({ uploaded_bytes: 4, oss_uri: ossUri }) + '\n',
         { headers: { "Content-Type": "application/x-ndjson" } });
     }));
-    await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
+    await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
     await user.click(button);
     expect(await screen.findByText(ossUri)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
@@ -530,7 +530,7 @@ describe("P21 data export page", () => {
     await waitFor(() => expect(screen.getByText(/查看已选数据（2）/)).toBeVisible());
     expect(screen.getByRole("radio", { name: "LeRobot（RGB，默认）" })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: /原始文件/ }).closest("label")!);
-    if (destination === "oss") await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
+    if (destination === "oss") await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
     await user.click(screen.getByRole("button", { name: "导出" }));
     await waitFor(() => expect(queued).toHaveBeenCalledTimes(1));
     expect(archived).not.toHaveBeenCalled();
@@ -559,6 +559,7 @@ describe("P21 data export page", () => {
       await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
       await user.click(screen.getByRole("link", { name: "数据集列表" }));
       await user.click(screen.getByRole("link", { name: "返回数据导出" }));
+      await user.click(screen.getByRole("tab", { name: "导出任务与历史" }));
       const copy = await screen.findByRole("button", { name: "复制 OSS 地址" });
       expect(screen.queryByText("已导出到 OSS")).toBeNull();
       expect(await screen.findByText("原始文件 · 2 条数据")).toBeVisible();

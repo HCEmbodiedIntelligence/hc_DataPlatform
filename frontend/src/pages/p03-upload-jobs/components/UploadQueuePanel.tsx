@@ -38,7 +38,7 @@ const transferLabels: Readonly<
   offline: "断网，传输已停止",
   failed: "传输失败",
   finalizing: "正在提交数据清单",
-  committed: "Raw 已提交",
+  committed: "已入库",
   cancelled: "上传已取消",
   "needs-file": "等待重新选择原文件",
 };

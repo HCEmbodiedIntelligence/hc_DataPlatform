@@ -36,7 +36,12 @@ import type {
 } from "../../viewer/index";
 import type { PlaybackClock } from "../../viewer/index";
 
-export type RuntimeAnnotationTask = components["schemas"]["AnnotationTask"];
+export type RuntimeAnnotationTask = components["schemas"]["AnnotationTask"] & {
+  readonly duration_sec?: number | null;
+  readonly collection_task_name?: string | null;
+  readonly source_file_name?: string | null;
+  readonly source_display_name?: string | null;
+};
 export type RuntimeAnnotationDraft = components["schemas"]["AnnotationDraft"];
 export type RuntimeAnnotationHistory =
   components["schemas"]["AnnotationHistory"];
@@ -502,12 +507,20 @@ function withQueueMetadata(task: RuntimeAnnotationTask, listed?: RuntimeAnnotati
   const projection = {
     collection_task_id: listed.collection_task_id ?? task.collection_task_id,
     collection_task_code: listed.collection_task_code ?? task.collection_task_code,
+    collection_task_name: listed.collection_task_name ?? task.collection_task_name,
+    source_file_name: listed.source_file_name ?? task.source_file_name,
+    source_display_name: listed.source_display_name ?? task.source_display_name,
+    duration_sec: listed.duration_sec ?? task.duration_sec,
     display_label: listed.display_label ?? task.display_label,
     uploaded_at: listed.uploaded_at ?? task.uploaded_at,
     upload_batches: listed.upload_batches ?? task.upload_batches,
   };
   if (projection.collection_task_id === task.collection_task_id &&
       projection.collection_task_code === task.collection_task_code &&
+      projection.collection_task_name === task.collection_task_name &&
+      projection.source_file_name === task.source_file_name &&
+      projection.source_display_name === task.source_display_name &&
+      projection.duration_sec === task.duration_sec &&
       projection.display_label === task.display_label &&
       projection.uploaded_at === task.uploaded_at &&
       projection.upload_batches === task.upload_batches) return task;

@@ -1,5 +1,6 @@
 .shell {
   min-height: 100vh;
+  overflow-x: clip;
   background: var(--hc-color-page);
 }
 
@@ -196,6 +197,29 @@
   flex: 0 1 236px;
 }
 
+.regionField :global(.ant-select) {
+  border-radius: 999px !important;
+  border-color: #cbd5e1 !important;
+  background: #f8fafc !important;
+}
+
+.regionField :global(.ant-select:hover) {
+  border-color: var(--hc-color-primary) !important;
+  background: #ffffff !important;
+}
+
+.regionField :global(.ant-select-selection-item),
+.regionField :global(.ant-select-selection-placeholder) {
+  color: #334155 !important;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.regionField :global(.ant-select-disabled .ant-select-selection-item),
+.regionField :global(.ant-select-disabled .ant-select-selection-placeholder) {
+  color: #475569 !important;
+}
+
 .businessRegionField {
   width: 150px;
   flex: 0 1 150px;
@@ -204,7 +228,7 @@
 .scopeField :global(.ant-select) {
   width: 100%;
   padding-inline-start: 36px !important;
-  border-color: var(--hc-color-border) !important;
+  border-color: #CBD5E1 !important;
   border-radius: var(--hc-radius-sm) !important;
   background: var(--hc-color-surface) !important;
   box-shadow: none !important;
@@ -222,7 +246,7 @@
 .scopeField :global(.ant-select-focused),
 .scopeField :global(.ant-select:focus-within) {
   border-color: var(--hc-color-primary) !important;
-  box-shadow: 0 0 0 2px rgb(89 101 216 / 17%) !important;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 17%) !important;
 }
 
 .scopeIcon {
@@ -371,6 +395,7 @@
   height: calc(100% - 48px);
   overflow: hidden auto;
   padding: 8px 6px 12px;
+  scroll-behavior: smooth;
   scrollbar-width: thin;
 }
 
@@ -387,20 +412,20 @@
 
 .navigation :global(.ant-menu-item) {
   position: relative;
-  min-height: 34px;
-  height: 34px;
-  margin: 2px 0;
+  min-height: 32px;
+  height: 32px;
+  margin: 1px 0;
   border-radius: 8px;
-  line-height: 34px;
+  line-height: 32px;
 }
 
 .navigation :global(.ant-menu-item-group-title) {
-  padding: 9px 10px 3px;
-  color: var(--hc-color-text-muted);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-  line-height: 18px;
+  padding: 8px 10px 3px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 16px;
 }
 
 .navigation :global(.ant-menu-item-group-list) {
@@ -518,12 +543,9 @@
 
 .content {
   min-width: 0;
+  overflow-x: clip;
   padding: 24px var(--hc-page-gutter) 32px;
-  background:
-    linear-gradient(rgb(89 101 216 / 2%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(89 101 216 / 2%) 1px, transparent 1px),
-    var(--hc-color-page);
-  background-size: 32px 32px;
+  background: var(--hc-color-page);
 }
 
 .content:focus-visible {
@@ -544,7 +566,7 @@
 .accountDropdown :global(.ant-dropdown-menu) {
   border: 1px solid var(--hc-color-border);
   border-radius: var(--hc-radius-md);
-  box-shadow: 0 22px 58px rgb(27 31 68 / 20%);
+  box-shadow: var(--hc-shadow-lg);
 }
 
 .accountDropdown :global(.ant-dropdown-menu-item) {

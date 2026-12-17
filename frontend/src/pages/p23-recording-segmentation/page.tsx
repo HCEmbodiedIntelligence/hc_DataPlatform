@@ -12,6 +12,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useProblemLocations } from "../../features/quality/ProblemLocations";
 import {
   CameraViewToolbar,
+  formatCameraDisplayName,
+  isDepthStream,
   selectCameraStreams,
   SynchronizedEpisodeWorkbench,
 } from "../../features/viewer";
@@ -140,7 +142,8 @@ function RecordingSegmentationPage({
   );
   const [markInNs, setMarkInNs] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [cameraView, setCameraView] = useState("__quad__");
+  const [cameraView, setCameraView] = useState("__all__");
+  const [showDepth, setShowDepth] = useState(false);
   const [previewSlice, setPreviewSlice] = useState<EditableSlice | null>(null);
   const [originalFilesOpen, setOriginalFilesOpen] = useState(false);
   const [finalizedNoticeClosed, setFinalizedNoticeClosed] = useState(false);
@@ -278,9 +281,13 @@ function RecordingSegmentationPage({
       }),
     [gateway, recordingId, scope, sources.data?.sources],
   );
+  const hasDepthCameras = useMemo(
+    () => cameraStreams.some(isDepthStream),
+    [cameraStreams],
+  );
   const visibleCameraStreams = useMemo(
-    () => selectCameraStreams(cameraStreams, cameraView, clock),
-    [cameraStreams, cameraView, clock],
+    () => selectCameraStreams(cameraStreams, cameraView, clock, { showDepth }),
+    [cameraStreams, cameraView, clock, showDepth],
   );
   const selectedSlice = slices.find((slice) => slice.episodeId === selectedId);
 
@@ -974,10 +981,13 @@ function RecordingSegmentationPage({
                 view={cameraView}
                 cameras={cameraStreams.map((stream) => ({
                   id: stream.id,
-                  label: stream.displayName,
+                  label: formatCameraDisplayName(stream),
                 }))}
                 visibleStreams={visibleCameraStreams}
                 onViewChange={setCameraView}
+                hasDepthCameras={hasDepthCameras}
+                showDepth={showDepth}
+                onShowDepthChange={setShowDepth}
               >
                 {sources.isFetching ? <span>正在授权视频…</span> : null}
               </CameraViewToolbar>

@@ -17,7 +17,7 @@
 .dropZone:hover,
 .dropZone:focus-visible,
 .dropZoneActive {
-  border-color: var(--ant-color-primary, #5965d8);
+  border-color: var(--ant-color-primary, #2563EB);
   background: var(--ant-color-primary-bg, #f0f2ff);
   box-shadow: 0 0 0 3px var(--ant-color-primary-bg-hover, #e8ebff);
 }
@@ -26,7 +26,7 @@
   display: grid;
   gap: 8px;
   max-width: 520px;
-  color: var(--ant-color-text, #171a2a);
+  color: var(--ant-color-text, #0F172A);
   text-align: center;
   place-items: center;
 }
@@ -35,9 +35,9 @@
   display: grid;
   width: 44px;
   height: 44px;
-  color: var(--ant-color-primary, #5965d8);
+  color: var(--ant-color-primary, #2563EB);
   border-radius: 12px;
-  background: var(--ant-color-primary-bg, #eef0ff);
+  background: var(--ant-color-primary-bg, #EFF6FF);
   place-items: center;
 }
 

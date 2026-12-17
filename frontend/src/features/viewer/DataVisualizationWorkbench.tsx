@@ -288,17 +288,51 @@ export function DataVisualizationWorkbench({
       data-read-only={adapter.readOnly || undefined}
       aria-labelledby={`${adapter.id}-title`}
     >
-      <header className={styles.workbenchHeader}>
-        <div className={styles.titleBlock}>
-          <span className={styles.eyebrow}>UNIFIED DATA VIEWER</span>
-          <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
-          {adapter.description ? <p>{adapter.description}</p> : null}
+      {adapter.mode === "published-readonly" &&
+      !navigationVisible &&
+      slots?.workspaceToolbar ? (
+        <div className={styles.studioTopBar} data-studio-top-bar="true">
+          <header className={styles.workbenchHeader}>
+            <div className={styles.titleBlock}>
+              <span className={styles.eyebrow}>UNIFIED DATA VIEWER</span>
+              <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
+              {adapter.description ? <p>{adapter.description}</p> : null}
+            </div>
+            <span className={styles.readOnlyBadge}>
+              <LockKeyhole aria-hidden="true" size={14} />
+              {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
+            </span>
+          </header>
+          <section
+            className={styles.workspaceToolbar}
+            aria-label="页面工作模式与操作"
+          >
+            {slots.workspaceToolbar(slotContext)}
+          </section>
         </div>
-        <span className={styles.readOnlyBadge}>
-          <LockKeyhole aria-hidden="true" size={14} />
-          {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
-        </span>
-      </header>
+      ) : (
+        <>
+          <header className={styles.workbenchHeader}>
+            <div className={styles.titleBlock}>
+              <span className={styles.eyebrow}>UNIFIED DATA VIEWER</span>
+              <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
+              {adapter.description ? <p>{adapter.description}</p> : null}
+            </div>
+            <span className={styles.readOnlyBadge}>
+              <LockKeyhole aria-hidden="true" size={14} />
+              {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
+            </span>
+          </header>
+          {slots?.workspaceToolbar ? (
+            <section
+              className={styles.workspaceToolbar}
+              aria-label="页面工作模式与操作"
+            >
+              {slots.workspaceToolbar(slotContext)}
+            </section>
+          ) : null}
+        </>
+      )}
       {adapter.banner ? (
         <div
           className={styles.banner}
@@ -318,14 +352,6 @@ export function DataVisualizationWorkbench({
             <small>{adapter.banner.description}</small>
           </span>
         </div>
-      ) : null}
-      {slots?.workspaceToolbar ? (
-        <section
-          className={styles.workspaceToolbar}
-          aria-label="页面工作模式与操作"
-        >
-          {slots.workspaceToolbar(slotContext)}
-        </section>
       ) : null}
       {navigationVisible ? (
         <section className={styles.navigation} aria-label="采集条目导航">
@@ -370,12 +396,14 @@ export function DataVisualizationWorkbench({
         </section>
       ) : null}
       <section className={styles.timeline} aria-label="共享视频时间轴区域">
-        <ViewerPlaybackControls clock={adapter.clock} />
-        {slots?.timelineTools ? (
-          <div className={styles.timelineTools}>
-            {slots.timelineTools(slotContext)}
-          </div>
-        ) : null}
+        <div className={styles.timelineDockHeader}>
+          <ViewerPlaybackControls clock={adapter.clock} />
+          {slots?.timelineTools ? (
+            <div className={styles.timelineTools}>
+              {slots.timelineTools(slotContext)}
+            </div>
+          ) : null}
+        </div>
         <SharedSignalTimeline
           clock={adapter.clock}
           disabled={

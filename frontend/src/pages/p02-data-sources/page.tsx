@@ -11,7 +11,7 @@ export default function DataSourcesPage() {
   const tab =
     params.get("tab") ?? (params.has("sourceId") ? "external" : "robots");
   return (
-    <main className={styles.page} data-page-id="P02">
+    <div className={styles.page} data-page-id="P02">
       <PageHeader
         title="数据源"
         breadcrumbs={[
@@ -40,6 +40,6 @@ export default function DataSourcesPage() {
           },
         ]}
       />
-    </main>
+    </div>
   );
 }

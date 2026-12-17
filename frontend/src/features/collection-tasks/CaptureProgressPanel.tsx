@@ -160,8 +160,13 @@ export function CaptureProgressPanel({
           )}
         </div>
         <div className={styles.headerActions}>
-          {taskId && canManage && <FailedMcapRetry key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}/${taskId}`}
-            scope={scope} taskId={taskId} />}
+          {taskId && canManage && (!counts || counts.failed_episode_count > 0 || counts.failed_count > 0) && (
+            <FailedMcapRetry
+              key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}/${taskId}`}
+              scope={scope}
+              taskId={taskId}
+            />
+          )}
           <Button
             size={compact ? "small" : "middle"}
             type={unfinishedOnly ? "primary" : "default"}
@@ -251,10 +256,12 @@ export function CaptureProgressPanel({
             <span>
               已入库 <b>{counts.ready_episode_count}</b> 条
             </span>
-            <span>
-              未通过 <b>{counts.failed_episode_count}</b> 条成片 /{" "}
-              <b>{counts.failed_count}</b> 次采集
-            </span>
+            {(counts.failed_episode_count > 0 || counts.failed_count > 0) && (
+              <span className={styles.issue}>
+                未通过 <b>{counts.failed_episode_count}</b> 条成片 /{" "}
+                <b>{counts.failed_count}</b> 次采集
+              </span>
+            )}
           </div>
         )}
         <div className={styles.rows}>

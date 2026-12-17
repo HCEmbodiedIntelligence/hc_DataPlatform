@@ -474,11 +474,13 @@ export async function createThreeRobotSceneRuntime(
   keyLight.shadow.camera.far = Math.max(20, extent * 12);
   keyLight.shadow.camera.updateProjectionMatrix();
 
-  const distance = extent * 1.65;
+  const distance = extent * 1.25;
   camera.position.set(center.x + distance, center.y - distance, center.z + distance * 0.72);
   camera.lookAt(center);
   controls.target.copy(center);
   controls.update();
+  const initialCameraPosition = camera.position.clone();
+  const initialTarget = controls.target.clone();
 
   let disposed = false;
   let frame: number | null = null;
@@ -510,6 +512,14 @@ export async function createThreeRobotSceneRuntime(
 
   return {
     canvas,
+    resetView() {
+      if (disposed) return;
+      camera.position.copy(initialCameraPosition);
+      controls.target.copy(initialTarget);
+      camera.lookAt(initialTarget);
+      controls.update();
+      scheduleRender();
+    },
     applyTime(ns) {
       canvas.dataset.timeNs = ns;
       if (assets.jointFrameSource) {

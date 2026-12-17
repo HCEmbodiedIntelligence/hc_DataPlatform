@@ -117,7 +117,7 @@ export function formatInstant(value: string): string {
 }
 
 export function shortDigest(value: string): string {
-  if (value === "unreleased") return value;
+  if (value === "unreleased") return "当前开发版";
   const digest = value.replace(/^sha256:/u, "");
   return `${digest.slice(0, 12)}…${digest.slice(-6)}`;
 }

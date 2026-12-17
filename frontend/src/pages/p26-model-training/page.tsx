@@ -48,6 +48,7 @@ const states = {
 } as const;
 
 function TrainingEntry(props: { scope: Scope | null; children: ReactNode }) {
+  const [recheckHint, setRecheckHint] = useState<string | null>(null);
   const availability = useScopedQuery(
     props.scope,
     "training",
@@ -77,10 +78,31 @@ function TrainingEntry(props: { scope: Scope | null; children: ReactNode }) {
       <Empty description="尚未接入训练服务。接入后可选择数据集并查看训练任务。">
         <Button
           loading={availability.isFetching}
-          onClick={() => void availability.refetch()}
+          onClick={() => {
+            void availability.refetch().then((result) => {
+              if (result.error || result.data?.configured) {
+                setRecheckHint(null);
+                return;
+              }
+              const now = new Intl.DateTimeFormat("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+                hour12: false,
+              }).format(new Date());
+              setRecheckHint(
+                `已于 ${now} 完成检查：当前环境仍未接入训练服务，请联系平台管理员在服务端配置训练服务地址。`,
+              );
+            });
+          }}
         >
           重新检查
         </Button>
+        {recheckHint ? (
+          <p role="status" style={{ marginTop: 12, color: "var(--hc-color-text-muted)" }}>
+            {recheckHint}
+          </p>
+        ) : null}
       </Empty>
     );
   return <>{props.children}</>;

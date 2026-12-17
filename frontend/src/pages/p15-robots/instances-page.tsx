@@ -416,6 +416,7 @@ export function Component() {
           render: (_value, robot) => (
             <StatusTag
               status={robot.connectivity}
+              label={{ ONLINE: "在线", OFFLINE: "离线", DEGRADED: "降级", UNKNOWN: "未知" }[robot.connectivity]}
               known={robot.connectivity !== "UNKNOWN"}
               tone={robot.connectivity === "ONLINE" ? "success" : "neutral"}
             />
@@ -484,7 +485,7 @@ export function Component() {
   if (!canRead) return <PageState state="forbidden" label="机器人实例" />;
 
   return (
-    <main className={styles.page} data-page-id="P15">
+    <div className={styles.page} data-page-id="P15">
       {deleteNotice && (
         <Alert
           type="success"
@@ -1041,7 +1042,7 @@ export function Component() {
           }
         />
       )}
-    </main>
+    </div>
   );
 }
 

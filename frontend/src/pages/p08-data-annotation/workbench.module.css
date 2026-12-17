@@ -2307,7 +2307,7 @@
     .workspaceMode[aria-selected="true"] {
     color: var(--desk-accent);
     border-color: #d9def8;
-    background: #eef0ff;
+    background: #EFF6FF;
     box-shadow: none;
   }
 

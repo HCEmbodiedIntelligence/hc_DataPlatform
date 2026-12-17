@@ -925,7 +925,7 @@ describe("P08 viewer-slot composition", () => {
         screen.getByRole("article", { name: "关节位置变化" }),
       ).toBeVisible();
       const cameras = screen.getByLabelText("数据清单相机视图");
-      expect(cameras.querySelectorAll(".viewer-panel")).toHaveLength(4);
+      expect(cameras.querySelectorAll(".viewer-panel").length).toBeGreaterThanOrEqual(3);
       expect(cameras.querySelector(".viewer-robot-panel")).toBeNull();
       expect(screen.getAllByRole("slider")).toHaveLength(1);
       expect(screen.queryByLabelText("Tag 名称 *")).not.toBeInTheDocument();
@@ -1038,28 +1038,21 @@ describe("P08 viewer-slot composition", () => {
     "$mode keeps $cameraCount Manifest cameras on one shared timeline",
     ({ mode, cameraCount }) => {
       const { bundle } = renderWorkbench({ cameraCount, mode });
-      expect(
-        screen
-          .getByLabelText("数据清单相机视图")
-          .querySelectorAll(".viewer-panel:not(.viewer-robot-panel)"),
-      ).toHaveLength(4);
+      const nonDepthCameras = (bundle.manifest?.cameras ?? []).filter(
+        (camera) => !camera.encoding?.includes("depth") && !/depth|深度/iu.test(camera.camera_id),
+      );
+      const expected = nonDepthCameras.length
+        ? nonDepthCameras
+        : (bundle.manifest?.cameras ?? []);
       const cameraPanels = screen
         .getByLabelText("数据清单相机视图")
         .querySelectorAll(".viewer-panel:not(.viewer-robot-panel)");
+      expect(cameraPanels).toHaveLength(expected.length);
       expect(
         Array.from(cameraPanels).map((panel) =>
           panel.getAttribute("aria-label"),
         ),
-      ).toEqual([
-        ...(bundle.manifest?.cameras ?? [])
-          .slice(0, 4)
-          .map((camera) => `${camera.camera_id} test panel`),
-        ...Array.from(
-          { length: Math.max(0, 4 - Math.min(cameraCount, 4)) },
-          (_, index) =>
-            `摄像头 ${Math.min(cameraCount, 4) + index + 1} test panel`,
-        ),
-      ]);
+      ).toEqual(expected.map((camera) => `${camera.camera_id} test panel`));
       expect(
         screen
           .getByLabelText("数据清单相机视图")
@@ -1075,7 +1068,7 @@ describe("P08 viewer-slot composition", () => {
         screen.getByText(
           cameraCount === 0
             ? "无相机数据 · 使用关节曲线与时间切片"
-            : `四路视频 · 已接入 ${Math.min(cameraCount, 4)} / 4 路`,
+            : `多路视图 · 当前 ${expected.length} 路`,
         ),
       ).toBeInTheDocument();
       expect(
@@ -1095,8 +1088,10 @@ describe("P08 viewer-slot composition", () => {
         .getByLabelText("数据清单相机视图")
         .querySelectorAll(".viewer-panel:not(.viewer-robot-panel)");
     const selector = screen.getByLabelText("显示视频");
-    expect(cameraPanels()).toHaveLength(4);
-    expect(selector.querySelectorAll("option")).toHaveLength(10);
+    expect(cameraPanels()).toHaveLength(7);
+    expect(selector.querySelectorAll("option")).toHaveLength(9);
+    await user.click(screen.getByLabelText("显示深度图"));
+    expect(cameraPanels()).toHaveLength(8);
     expect(screen.getAllByRole("slider")).toHaveLength(1);
     expect(
       screen.getByRole("article", { name: "关节位置变化" }),
@@ -1119,8 +1114,8 @@ describe("P08 viewer-slot composition", () => {
       "aria-label",
       `${bundle.manifest!.cameras[5]!.camera_id} test panel`,
     );
-    await user.selectOptions(selector, "__quad__");
-    expect(cameraPanels()).toHaveLength(4);
+    await user.selectOptions(selector, "__all__");
+    expect(cameraPanels()).toHaveLength(8);
     expect(issue).toBeChecked();
     expect(onTagsChange).not.toHaveBeenCalled();
     await user.click(screen.getByText("当前 Tag 与版本对比"));

@@ -77,7 +77,7 @@ export const DISCOVERY_SOURCE_LABELS: Readonly<
 
 export const EMPTY_VIEW_TITLES: Readonly<Record<WorkView, string>> = {
   discarded: "当前没有已丢弃的问题",
-  untriaged: "当前没有待分诊的问题",
+  untriaged: "当前没有待处理的问题",
   working: "当前没有正在处理的问题",
   resolved: "当前还没有已完成的问题",
   all: "当前范围没有问题数据",
@@ -148,7 +148,7 @@ export function autoProblemRow(problem: AutoQualityProblem): ProblemDataRow {
 
 export function statusLabel(issue: Pick<ManualIssueListItem, "status">): string {
   if (issue.status.kind === "unknown") return "新状态（只读）";
-  if (issue.status.value === "OPEN") return "待分诊";
+  if (issue.status.value === "OPEN") return "待处理问题";
   if (issue.status.value === "IN_PROGRESS") return "处理中";
   return issue.status.value === "DISCARDED" ? "已丢弃" : "已完成";
 }

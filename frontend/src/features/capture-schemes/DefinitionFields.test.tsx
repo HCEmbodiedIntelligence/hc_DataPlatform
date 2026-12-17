@@ -6,12 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DefinitionFields } from "./DefinitionFields";
 import { AdapterFields } from "./AdapterFields";
-import {
-  candidateFromInfo,
+import {candidateFromInfo,
   validateEditor,
   normalizeAdapters,
-  emptyDocument,
-} from "./editor-model";
+  emptyDocument, mcapConfiguration} from "./editor-model";
 import { fixtureDocument } from "./fixtures.test-support";
 import { documentSchema, type SchemeDocument } from "./contracts";
 
@@ -289,4 +287,58 @@ it("loads the 22-topic standard preset and edits metadata features and sources",
   const mcap = current.adapters.find((a) => a.source_format === "MCAP");
   expect(mcap && "configuration" in mcap ? mcap.configuration.metadata_sources?.["head.camera_info"] : undefined)
     .toBe("/custom/head/camera_info");
+});
+
+
+it("renders numeric_sources 读取字段 as a multiline textarea and parses comma/newline lists", () => {
+  let current: SchemeDocument = {
+    ...fixtureDocument(),
+    adapters: [
+      {
+        source_format: "MCAP",
+        parser_version: "native-mcap-recording/4",
+        configuration: {
+          ...mcapConfiguration(fixtureDocument(), "MCAP"),
+          numeric_sources: {
+            "observation.left_hand.state": {
+              topic: "/observation/left_hand/joint_states",
+              message_type: "sensor_msgs/msg/JointState",
+              fields: ["position.L_thumb_roll_joint", "position.L_index_joint"],
+            },
+          },
+        },
+      },
+    ],
+  };
+  function Editor() {
+    const [doc, set] = useState<SchemeDocument>(current);
+    return (
+      <AdapterFields
+        document={doc}
+        onChange={(next) => {
+          current = next;
+          set(next);
+        }}
+      />
+    );
+  }
+  render(<Editor />);
+  const fieldInput = screen.getByLabelText("observation.left_hand.state 读取字段");
+  expect(fieldInput.tagName).toBe("TEXTAREA");
+  expect(screen.getByText("共 2 个字段，支持逗号或换行分隔")).toBeInTheDocument();
+  fireEvent.change(fieldInput, {
+    target: {
+      value: "position.L_thumb_roll_joint, position.L_index_joint\nposition.L_middle_joint",
+    },
+  });
+  const mcap = current.adapters.find((a) => a.source_format === "MCAP");
+  expect(
+    mcap && "configuration" in mcap
+      ? mcap.configuration.numeric_sources?.["observation.left_hand.state"]?.fields
+      : null,
+  ).toEqual([
+    "position.L_thumb_roll_joint",
+    "position.L_index_joint",
+    "position.L_middle_joint",
+  ]);
 });

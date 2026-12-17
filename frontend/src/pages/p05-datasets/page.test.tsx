@@ -157,10 +157,14 @@ describe("P05 datasets page filters", () => {
     );
 
     expect(await screen.findByText("共 2 个数据集")).toBeVisible();
-    expect(
-      screen.getByRole("heading", { name: "筛选条件（4）" }),
-    ).toBeVisible();
-    expect(screen.getByRole("button", { name: "展开" })).toHaveAttribute(
+    expect(screen.getByRole("textbox", { name: "数据集名称搜索" })).toHaveValue(
+      "assembly",
+    );
+    expect(screen.getByRole("button", { name: "待复核" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: /高级筛选（4）/ })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -195,7 +199,7 @@ describe("P05 datasets page filters", () => {
       </ProviderHarness>,
     );
     expect(await screen.findByText("共 2 个数据集")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "展开" }));
+    await user.click(screen.getByRole("button", { name: /高级筛选/ }));
 
     await user.click(screen.getByRole("combobox", { name: "采集任务" }));
     await user.click(
@@ -205,7 +209,7 @@ describe("P05 datasets page filters", () => {
     );
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
 
-    expect(screen.getByRole("button", { name: "展开" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /高级筛选/ })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
@@ -227,14 +231,14 @@ describe("P05 datasets page filters", () => {
       </ProviderHarness>,
     );
     expect(await screen.findByText("共 2 个数据集")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "展开" }));
+    await user.click(screen.getByRole("button", { name: /高级筛选/ }));
     await user.click(screen.getByRole("button", { name: "重置" }));
 
     await waitFor(() => {
       expect(router.state.location.search).toBe("?sort=nameAsc&limit=50");
     });
-    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute(
-      "aria-expanded",
+    expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute(
+      "aria-pressed",
       "true",
     );
   });

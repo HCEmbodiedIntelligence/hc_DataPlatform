@@ -1,8 +1,8 @@
 .panel {
   display: grid;
   min-width: 0;
-  gap: 16px;
-  padding: 12px 16px 16px;
+  gap: 12px;
+  padding: 10px 14px 12px;
 }
 
 .composer {
@@ -16,7 +16,7 @@
 }
 
 .section + .section {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .sectionHeading,
@@ -30,7 +30,7 @@
 .sectionHeading h3,
 .formatRow h3 {
   margin: 0;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: 12px;
   font-weight: 600;
   line-height: 24px;
@@ -38,7 +38,7 @@
 
 .count {
   margin-left: auto;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 
@@ -52,7 +52,7 @@
   gap: 8px;
   margin: 4px 0 0;
   padding: 8px 12px;
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: 6px;
 }
 
@@ -71,7 +71,7 @@
 .candidates {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: 6px;
 }
 
@@ -89,7 +89,7 @@
 }
 
 .candidate + .candidate {
-  border-top: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7);
 }
 
 .candidate:hover,
@@ -113,7 +113,7 @@
 
 .episodeName {
   overflow: hidden;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -123,7 +123,7 @@
 .selectionDetails,
 .annotationHint,
 .jobMeta {
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 
@@ -181,7 +181,7 @@
 
 .formatOptions :global(.ant-radio-button-wrapper) {
   padding-inline: 10px;
-  border: 1px solid var(--hc-color-border, #d9ddea);
+  border: 1px solid var(--hc-color-border, #E2E8F0);
   border-radius: 5px;
   font-size: 12px;
 }
@@ -210,7 +210,7 @@
 
 .annotationRow {
   padding: 8px 10px;
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: 6px;
   font-size: 12px;
 }
@@ -218,7 +218,7 @@
 .empty,
 .jobsEmpty {
   padding: 16px;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
   text-align: center;
 }
@@ -235,7 +235,7 @@
 .jobsCard:global(.ant-card) {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   border-radius: 6px;
   scroll-margin-top: calc(var(--hc-shell-header-height, 68px) + 12px);
 }
@@ -265,7 +265,7 @@
 }
 
 .jobRow + .jobRow {
-  border-top: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7);
 }
 
 .jobInfo {
@@ -279,7 +279,7 @@
 }
 
 .jobStatus {
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 
@@ -332,5 +332,132 @@
   .jobActions {
     grid-column: 2;
     grid-row: 1 / 3;
+  }
+}
+
+
+/* Wave A-4 Dual-Column Compose & Sticky Config Cart */
+.composeSplit {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 65fr) minmax(300px, 35fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.composeLeft {
+  min-width: 0;
+}
+
+.composeLeft .candidateList {
+  max-height: 460px;
+}
+
+.configCard {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.configHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.configHeader h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.selectedPill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.formatGroup {
+  display: grid;
+  gap: 8px;
+}
+
+.configSubLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.configCard .formatOptions:global(.ant-radio-group) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.configCard .formatOptions :global(.ant-radio-button-wrapper) {
+  width: 100%;
+  height: auto;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #ffffff;
+  text-align: left;
+  line-height: 1.35;
+}
+
+.configCard .formatOptions :global(.ant-radio-button-wrapper:hover) {
+  border-color: #93c5fd;
+}
+
+.configCard .formatOptions :global(.ant-radio-button-wrapper-checked) {
+  border-color: #2563eb;
+  background: #eff6ff;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.2);
+}
+
+.formatOptionBody {
+  display: grid;
+  gap: 2px;
+  white-space: normal;
+}
+
+.formatOptionBody strong {
+  font-size: 13px;
+  font-weight: 650;
+  color: #0f172a;
+}
+
+.formatOptionBody small {
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.historyWrap {
+  display: grid;
+  gap: 12px;
+}
+
+@media (max-width: 1024px) {
+  .composeSplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .configCard {
+    position: static;
   }
 }

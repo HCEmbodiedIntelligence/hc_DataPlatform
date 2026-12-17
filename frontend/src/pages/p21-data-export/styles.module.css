@@ -1,9 +1,11 @@
 .page {
   width: 100%;
+  min-width: 0;
   max-width: 1540px;
   min-height: calc(100vh - 68px);
   margin: 0 auto;
-  color: var(--hc-color-text, #171a2a);
+  overflow-x: clip;
+  color: var(--hc-color-text, #0F172A);
 }
 
 .page :global([data-layout="standard-page"]) {
@@ -26,14 +28,16 @@
 
 .workspace {
   display: grid;
-  gap: 16px;
+  min-width: 0;
+  gap: 12px;
 }
 
 .sourceCard {
   min-width: 0;
-  overflow: clip;
+  max-width: 100%;
+  overflow: hidden;
   container-type: inline-size;
-  border-color: var(--hc-color-border, #d9ddea);
+  border-color: var(--hc-color-border, #E2E8F0);
   border-radius: 10px;
   box-shadow: none;
 }
@@ -41,7 +45,7 @@
 .sourceCard > :global(.ant-card-head) {
   min-height: 52px;
   padding: 0 18px;
-  border-bottom-color: var(--hc-color-border-subtle, #e7e9f2);
+  border-bottom-color: var(--hc-color-border-subtle, #EDF2F7);
   background: #fff;
 }
 
@@ -65,16 +69,16 @@
 }
 
 .filterSection {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--hc-color-border-subtle, #e7e9f2);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hc-color-border-subtle, #EDF2F7);
   background: #fbfcfe;
 }
 
 .filterGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) minmax(320px, 1.45fr) minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(240px, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
-  gap: 12px;
+  gap: 10px;
 }
 
 .filterField {
@@ -85,15 +89,20 @@
 }
 
 .filterField > label {
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   font-size: 12px;
   font-weight: 680;
   line-height: 18px;
 }
 
-.filterField :global(.ant-picker) {
+.filterField :global(.ant-picker),
+.filterField :global(.ant-select) {
   min-width: 0;
+  max-width: 100%;
   width: 100%;
+}
+.filterField :global(.ant-picker-input > input) {
+  min-width: 0;
 }
 
 .filterActions {
@@ -108,7 +117,7 @@
 .filterHint {
   display: block;
   margin-top: 5px;
-  color: var(--hc-color-text-muted, #676b80);
+  color: var(--hc-color-text-muted, #475569);
   font-size: 12px;
 }
 
@@ -123,6 +132,8 @@
 
 .filterField :global(.ant-select-selection-overflow) {
   flex-wrap: nowrap;
+  overflow: hidden;
+  min-width: 0;
 }
 
 .filterField :global(.ant-select-selection-item) {
@@ -132,11 +143,11 @@
 }
 
 .filterField :global(.ant-select-focused .ant-select-selector) {
-  outline: 2px solid var(--hc-color-focus, #5965d8);
+  outline: 2px solid var(--hc-color-focus, #2563EB);
   outline-offset: 1px;
 }
 
-@container (max-width: 1100px) {
+@container (max-width: 1240px) {
   .filterGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -184,4 +195,16 @@
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+
+/* Wave A-4 Top Tabs */
+.topTabsWrap {
+  padding: 4px 16px 0;
+  border-bottom: 1px solid #edf2f7;
+  background: #ffffff;
+}
+
+.topTabsWrap :global(.ant-tabs-nav) {
+  margin-bottom: 0;
 }

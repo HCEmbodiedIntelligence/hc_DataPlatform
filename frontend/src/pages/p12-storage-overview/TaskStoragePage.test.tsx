@@ -17,6 +17,7 @@ import {
 } from "../../features/storage-overview/persistent-exports-api";
 
 vi.mock("../../features/storage-overview/persistent-exports-api", () => ({
+  persistentExportsQueryKey: vi.fn(() => ["storage", "persistent-exports"]),
   usePersistentExports: vi.fn(),
   useDeletePersistentExport: vi.fn(),
 }));
@@ -163,7 +164,9 @@ describe("task storage usage", () => {
     expect(
       screen.queryByText("opaque-internal-file-id"),
     ).not.toBeInTheDocument();
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(
+      screen.queryAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual(["/storage/lifecycle", "#persistent-exports-section"]);
     expect(window.location.href).toBe(before);
   });
 });
@@ -279,6 +282,60 @@ describe("persistent exports management", () => {
     );
 
     expect(screen.getByRole("button", { name: /删除释放空间/ })).toBeDisabled();
+  });
+
+  it("shows loading state without rendering 0 项 · 0 B while pending", () => {
+    vi.mocked(usePersistentExports).mockReturnValue({
+      isPending: true,
+      isFetching: true,
+      isError: false,
+      data: undefined,
+      refetch: vi.fn(),
+    } as never);
+    vi.mocked(useDeletePersistentExport).mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as never);
+
+    render(
+      <PersistentExportsSection
+        scope={{ organizationId: "org-a", projectId: "project-a", regionCode: "global" }}
+        canManage={true}
+      />,
+    );
+
+    expect(screen.getByText("正在读取…")).toBeVisible();
+    expect(screen.getByLabelText("持久化导出文件加载中")).toBeVisible();
+    expect(screen.queryByText(/0 项 · 0 B/)).toBeNull();
+    expect(screen.queryByText("当前项目暂无持久化导出文件")).toBeNull();
+  });
+
+  it("shows error state without rendering 0 项 · 0 B on query failure", () => {
+    vi.mocked(usePersistentExports).mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      isError: true,
+      data: undefined,
+      refetch: vi.fn(),
+    } as never);
+    vi.mocked(useDeletePersistentExport).mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as never);
+
+    render(
+      <PersistentExportsSection
+        scope={{ organizationId: "org-a", projectId: "project-a", regionCode: "global" }}
+        canManage={true}
+      />,
+    );
+
+    expect(screen.getByText("暂不可用")).toBeVisible();
+    expect(screen.queryByText(/0 项 · 0 B/)).toBeNull();
   });
 });
 

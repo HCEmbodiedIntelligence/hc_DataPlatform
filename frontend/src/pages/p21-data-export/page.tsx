@@ -3,7 +3,7 @@ import { ExportDestinationProvider } from "../../features/exports/ExportControls
 import { BatchQCDownload } from "../../features/exports/BatchQCDownload";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Button, Card, Checkbox, DatePicker, Radio, Select } from "antd";
+import { Button, Card, Checkbox, DatePicker, Radio, Select, Tabs } from "antd";
 import dayjs from "dayjs";
 import { RefreshCcw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -68,6 +68,7 @@ function toSource(item: DatasetListItemVm) {
 
 export function DataExportPage() {
   const [params, setParams] = useSearchParams();
+  const [exportTab, setExportTab] = useState<"compose" | "history">("compose");
   const capabilities = useCapabilities();
   const scope = useShellStore((state) => state.scope);
   const scopeKey = useShellStore((state) => state.scopeKey);
@@ -421,7 +422,7 @@ export function DataExportPage() {
   };
   return (
     <ExportDestinationProvider>
-    <main className={styles.page} data-page-id="P21">
+    <div className={styles.page} data-page-id="P21">
       <StandardPageScaffold
         header={{
           title: "数据导出",
@@ -453,6 +454,17 @@ export function DataExportPage() {
                 />
               ) : (
                 <>
+                  <div className={styles.topTabsWrap}>
+                    <Tabs
+                      activeKey={exportTab}
+                      onChange={(key) => setExportTab(key as "compose" | "history")}
+                      items={[
+                        { key: "compose", label: "新建导出" },
+                        { key: "history", label: "导出任务与历史" },
+                      ]}
+                    />
+                  </div>
+                  <div hidden={exportTab === "history"}>
                   <div
                     className={`${styles.filterSection} ${styles.stageSelector}`}
                   >
@@ -686,6 +698,7 @@ export function DataExportPage() {
                         </span>
                       )}
                   </section>
+                  </div>
 
                   {scope && emptyBatchSelection ? (
                     <>
@@ -693,10 +706,12 @@ export function DataExportPage() {
                       {scope && canRead && <ExportTaskList scope={scope} />}
                     </>
                   ) : dataStage === "raw" ? (
-                    <Suspense
-                      fallback={<PageState state="loading" label="原始数据" />}
-                    >
-                      <RawDataExportPanel
+                    <>
+                      <div hidden={exportTab === "history"}>
+                      <Suspense
+                        fallback={<PageState state="loading" label="原始数据" />}
+                      >
+                        <RawDataExportPanel
                         datasetNumbers={datasetNumbers}
                         scope={scope}
                         datasetIds={
@@ -718,9 +733,25 @@ export function DataExportPage() {
                         canDownloadDataset={id => capabilities.has("dataset_version.download_raw") ||
                           Boolean(id && capabilities.has("dataset_version.download_raw/dataset:" + id))}
                       />
-                    </Suspense>
+                      </Suspense>
+                      </div>
+                      {exportTab === "history" && (
+                        <PackageBatchPanel
+                          scope={scope}
+                          datasets={[]}
+                          annotated={false}
+                          historyOnly
+                          activeView="history"
+                          canReadAnnotations={capabilities.has("annotation_task.read")}
+                          canCreate={false}
+                          canDownload={canDownloadPackage}
+                        />
+                      )}
+                    </>
                   ) : (
                     <PackageBatchPanel
+                      activeView={exportTab}
+                      onExportStarted={() => setExportTab("history")}
                       datasetNumbers={datasetNumbers}
                       key={`${scopeKey}:${dataStage}:${uploadedFrom ?? ""}:${uploadedBefore ?? ""}:${batchTags.join(",")}:${appliedDatasetIds.join(",")}:${requestedSources.map((s) => s.datasetId).join(",")}:${appliedTasks.join(",")}:${activeSourceFilterCount}`}
                       scope={scope}
@@ -766,7 +797,7 @@ export function DataExportPage() {
           </div>
         }
       />
-    </main>
+    </div>
     </ExportDestinationProvider>
   );
 }

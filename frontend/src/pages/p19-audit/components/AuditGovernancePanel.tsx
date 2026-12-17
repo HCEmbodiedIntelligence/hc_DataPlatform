@@ -199,7 +199,7 @@ export function AuditGovernancePanel({
         <article className={styles.governanceCard}>
           <div className={styles.governanceCardTitle}>
             <FileLock2 aria-hidden="true" size={17} />
-            <strong>Legal Hold</strong>
+            <strong>合规冻结</strong>
           </div>
           {activeHolds.length ? (
             <ul className={styles.holdList}>
@@ -239,7 +239,7 @@ export function AuditGovernancePanel({
                 value={holdReason}
                 maxLength={2000}
                 placeholder="冻结原因（覆盖当前筛选时间窗）"
-                aria-label="Legal Hold 原因"
+                aria-label="合规冻结原因"
                 onChange={(event) => setHoldReason(event.target.value)}
               />
               <Button
@@ -262,7 +262,7 @@ export function AuditGovernancePanel({
         <article className={styles.governanceCard}>
           <div className={styles.governanceCardTitle}>
             <Download aria-hidden="true" size={17} />
-            <strong>脱敏 JSONL 导出</strong>
+            <strong>导出脱敏日志</strong>
           </div>
           {job ? (
             <div className={styles.exportStatus} role="status">

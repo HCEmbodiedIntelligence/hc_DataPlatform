@@ -10,7 +10,8 @@ import {
   Table,
   Tag,
 } from "antd";
-import { Cloud, Copy, FolderOpen, HardDrive, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, ChevronRight, Cloud, Copy, FolderOpen, HardDrive, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   useTaskFiles,
@@ -22,13 +23,14 @@ import {
 } from "../../features/storage-overview/task-usage-api";
 import type { CapacityScope } from "../../features/storage-overview/capacity-api";
 import {
+  persistentExportsQueryKey,
   useDeletePersistentExport,
   usePersistentExports,
   type PersistentExportItem,
 } from "../../features/storage-overview/persistent-exports-api";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { PageState } from "../../shared/ui";
+import { PageState, ProportionalBar } from "../../shared/ui";
 import styles from "./task-storage.module.css";
 
 const categories: {
@@ -40,37 +42,37 @@ const categories: {
   {
     key: "RAW",
     label: "原始数据",
-    color: "#4f6de5",
+    color: "#2563EB",
     description: "上传与 OSS 导入的原始录制及清单",
   },
   {
     key: "EPISODE",
     label: "入库数据",
-    color: "#238672",
+    color: "#10B981",
     description: "独立成片数据包，含保留版本",
   },
   {
     key: "PROCESSING",
     label: "预览及处理",
-    color: "#bd8128",
+    color: "#F59E0B",
     description: "解析、播放预览与处理产物",
-  },
-  {
-    key: "ANNOTATION",
-    label: "标注文件",
-    color: "#9364c4",
-    description: "标签和时间段记录，含历史修订",
   },
   {
     key: "EXPORT",
     label: "导出包",
-    color: "#cb6481",
+    color: "#EC4899",
     description: "已生成的实际下载包",
+  },
+  {
+    key: "ANNOTATION",
+    label: "标注文件",
+    color: "#0891B2",
+    description: "标签和时间段记录，含历史修订",
   },
   {
     key: "OTHER",
     label: "其他文件",
-    color: "#7a8495",
+    color: "#64748B",
     description: "已登记的其他项目文件",
   },
 ];
@@ -100,117 +102,73 @@ const date = (value: string) =>
   new Date(value).toLocaleString("zh-CN", { hour12: false });
 
 export function StorageFlow({ data }: { data: Pick<TaskUsage, "categories"> }) {
-  const node = (key: UsageCategory, x: number, y: number, subtitle: string) => {
-    const info = categories.find((c) => c.key === key)!;
-    return (
-      <g key={key} transform={`translate(${x},${y})`}>
-        <rect
-          width="210"
-          height="98"
-          rx="12"
-          fill="white"
-          stroke={info.color}
-          strokeOpacity=".35"
-        />
-        <rect x="14" y="17" width="4" height="17" rx="2" fill={info.color} />
-        <text x="28" y="31" className={styles.flowTitle}>
-          {info.label}
-        </text>
-        <text x="16" y="60" className={styles.flowValue}>
-          {storageBytes(bytesFor(data, key))}
-        </text>
-        <text x="16" y="82" className={styles.flowSmall}>
-          {countFor(data, key).toLocaleString()} 个文件 · {subtitle}
-        </text>
-      </g>
-    );
-  };
+  const steps = [
+    {
+      key: "RAW" as const,
+      title: "1. 原始采集包",
+      color: "#2563EB",
+      bytes: storageBytes(bytesFor(data, "RAW")),
+      detail: `${countFor(data, "RAW").toLocaleString()} 个文件 · 含上传与 OSS 导入（物理占用）`,
+      action: null,
+    },
+    {
+      key: "EPISODE" as const,
+      title: "2. 标准成片",
+      color: "#10B981",
+      bytes: storageBytes(bytesFor(data, "EPISODE")),
+      detail: `${countFor(data, "EPISODE").toLocaleString()} 个文件 · 独立成片（主包留存）`,
+      action: null,
+    },
+    {
+      key: "PROCESSING" as const,
+      title: "3. 预览及缓存",
+      color: "#F59E0B",
+      bytes: storageBytes(bytesFor(data, "PROCESSING")),
+      detail: `${countFor(data, "PROCESSING").toLocaleString()} 个文件 · 预览与中间产物（过期可重建）`,
+      action: { label: "清理策略", href: "/storage/lifecycle", icon: "arrow" as const },
+    },
+    {
+      key: "EXPORT" as const,
+      title: "4. 标注与导出包",
+      color: "#EC4899",
+      bytes: (
+        <span className={styles.lifecycleSplitMetrics}>
+          <span>标注 <b>{storageBytes(bytesFor(data, "ANNOTATION"))}</b></span>
+          <span>导出 <b>{storageBytes(bytesFor(data, "EXPORT"))}</b></span>
+        </span>
+      ),
+      detail: `标注不复制整份视频（仅标签索引）· 导出包按需归档`,
+      action: { label: "管理导出包", href: "#persistent-exports-section", icon: "down" as const },
+    },
+  ];
   return (
-    <section className={styles.flowCard} aria-label="数据关系与实际占用">
-      <div className={styles.sectionHeading}>
-        <div>
-          <h2>数据从哪里来，空间用在哪里</h2>
-          <p>节点显示实际文件占用；箭头说明生成或引用关系。</p>
-        </div>
-        <Tag>真实文件统计</Tag>
+    <section className={styles.lifecycleCard} aria-label="数据关系与实际占用">
+      <div className={styles.lifecycleStrip}>
+        {steps.map((step, index) => (
+          <div key={step.key} className={styles.lifecycleStepWrap}>
+            <article className={styles.lifecycleStep} style={{ borderTopColor: step.color }}>
+              <div className={styles.lifecycleTop}>
+                <strong>{step.title}</strong>
+                {typeof step.bytes === "string" ? <span>{step.bytes}</span> : step.bytes}
+              </div>
+              <p>{step.detail}</p>
+              {step.action ? (
+                <a className={styles.lifecycleLink} href={step.action.href}>
+                  <span>{step.action.label}</span>
+                  {step.action.icon === "arrow" ? (
+                    <ArrowRight size={12} aria-hidden="true" />
+                  ) : (
+                    <span aria-hidden="true">↓</span>
+                  )}
+                </a>
+              ) : null}
+            </article>
+            {index < steps.length - 1 ? (
+              <ChevronRight size={15} className={styles.lifecycleChevron} aria-hidden="true" />
+            ) : null}
+          </div>
+        ))}
       </div>
-      <div className={styles.flowScroll}>
-        <svg
-          viewBox="0 0 1110 320"
-          role="img"
-          aria-label="原始数据经过解析和切片生成入库数据；标注作为独立记录关联成片，导出生成额外文件包。"
-        >
-          <defs>
-            <marker
-              id="storage-arrow"
-              markerWidth="8"
-              markerHeight="8"
-              refX="7"
-              refY="4"
-              orient="auto"
-            >
-              <path d="M0 0 L8 4 L0 8" fill="#a5aebe" />
-            </marker>
-          </defs>
-          <g
-            fill="none"
-            stroke="#a5aebe"
-            strokeWidth="1.6"
-            markerEnd="url(#storage-arrow)"
-          >
-            <path d="M226 94 H290" />
-            <path d="M500 94 H564" />
-            <path d="M774 94 H874" />
-            <path d="M669 143 V211" strokeDasharray="5 4" />
-            <path d="M774 263 H916 Q979 263 979 201 V143" />
-            <path d="M121 143 V219" strokeDasharray="5 4" />
-          </g>
-          <g className={styles.flowSmall} textAnchor="middle">
-            <text x="258" y="76">
-              解析
-            </text>
-            <text x="532" y="67">
-              裁剪
-            </text>
-            <text x="532" y="82">
-              对齐
-            </text>
-            <text x="824" y="76">
-              读取数据打包
-            </text>
-            <text x="723" y="181">
-              关联标签 / 时间段
-            </text>
-            <text x="869" y="285">
-              按导出选择合并标注
-            </text>
-          </g>
-          {node("RAW", 16, 45, "含上传与 OSS 导入")}
-          {node("PROCESSING", 290, 45, "额外生成")}
-          {node("EPISODE", 564, 45, "独立成片")}
-          {node("EXPORT", 874, 45, "额外生成")}
-          {node("ANNOTATION", 564, 214, "不复制整份视频")}
-          <g transform="translate(16,220)">
-            <rect
-              width="355"
-              height="68"
-              rx="10"
-              fill="#f4f6fa"
-              stroke="#dce2ec"
-              strokeDasharray="4 3"
-            />
-            <text x="16" y="27" className={styles.flowTitle}>
-              切片范围与数据关系
-            </text>
-            <text x="16" y="49" className={styles.flowSmall}>
-              数据库保存索引；仅划定范围不会复制视频
-            </text>
-          </g>
-        </svg>
-      </div>
-      <p className={styles.note}>
-        原始文件、成片、标注和导出分别计量。修改标注不会增加一整份成片；重新生成的成片版本、预览和导出文件会实际占空间。
-      </p>
     </section>
   );
 }
@@ -259,14 +217,14 @@ export function LocationOverview({ data }: { data: TaskUsage }) {
               <div role="cell" aria-colspan={2} className={styles.singleStorageCell}>
                 <div className={styles.pairedValue}><div className={styles.singleStorageTitle}><h4>{label}</h4><Tag>{here ? "本地保存" : "OSS 保存"}</Tag></div><strong>{size(item.bytes, here ? local?.complete : cloud?.complete)}</strong></div>
                 <div className={styles.pairedMeta}><Tag color={retention[item.retention].color}>{item.retention === "CONDITIONAL" ? <a href="/storage/lifecycle">按条件回收 · 配置</a> : retention[item.retention].text}</Tag></div>
-                <p>{item.description}</p>
+                <p>{!here ? item.description.replace(/保存在本地/g, "保存在 OSS") : item.description}</p>
               </div>
             </div>;
             return <div role="row" key={key} className={styles.storagePair}>
               {[here, there].map((entry, index) => <div role="cell" key={index} className={styles.pairedCell} aria-label={`${label} · ${index ? "OSS" : "本地"}`}>
                 <div className={styles.pairedValue}><h4>{label}</h4><strong className={!entry ? styles.mutedValue : undefined}>{size(entry?.bytes, index ? cloud?.complete : local?.complete)}</strong></div>
                 <div className={styles.pairedMeta}>{entry ? <Tag color={retention[entry.retention].color}>{entry.retention === "CONDITIONAL" ? <a href="/storage/lifecycle">按条件回收 · 配置</a> : retention[entry.retention].text}</Tag> : <span>该位置未统计到此类数据</span>}</div>
-                <p>{entry?.description ?? "有数据后会在这里显示对应容量。"}</p>
+                <p>{entry ? (index === 1 ? entry.description.replace(/保存在本地/g, "保存在 OSS") : entry.description) : "有数据后会在这里显示对应容量。"}</p>
               </div>)}
             </div>;
           })}
@@ -292,70 +250,54 @@ function DiskOverview({ data }: { data: TaskUsage }) {
   const disks = Object.entries(data.disks ?? {});
   if (!disks.length && data.disk) disks.push(["平台工作盘", data.disk]);
   return (
-    <div className={styles.topGrid}>
-      <section className={styles.diskCard} aria-label="实际磁盘用量">
-        <div className={styles.cardLabel}>
-          <HardDrive size={18} />
-          <h2>本地服务器磁盘</h2>
-          <span>文件系统实测</span>
-        </div>
-        {disks.length ? disks.map(([label, disk]) => (
-          <div key={label} className={styles.volume} aria-label={label}>
-            <h3>{label}</h3>
-            <div className={styles.diskNumbers}>
-              <strong>{storageBytes(disk.available_bytes)}</strong>
-              <span>可用 / 共 {storageBytes(disk.total_bytes)}</span>
-              <b>{percentage(disk.used_bytes, disk.total_bytes)}% 已使用</b>
-            </div>
-            <div
-              className={styles.diskBar}
-              aria-label={`已使用 ${percentage(disk.used_bytes, disk.total_bytes)}%`}
-            >
-              <span
-                style={{
-                  width: `${percentage(disk.used_bytes, disk.total_bytes)}%`,
-                }}
-              />
-              <i
-                style={{
-                  width: `${percentage(disk.reserved_bytes, disk.total_bytes)}%`,
-                }}
-              />
-            </div>
-            <div className={styles.diskLegend}>
-              <span>
-                已用 <b>{storageBytes(disk.used_bytes)}</b>
-              </span>
-              <span>
-                系统预留 <b>{storageBytes(disk.reserved_bytes)}</b>
-              </span>
-              <span>
-                可用 <b>{storageBytes(disk.available_bytes)}</b>
-              </span>
-            </div>
+    <section className={styles.diskCard} aria-label="实际磁盘用量">
+      <div className={styles.cardLabel}>
+        <HardDrive size={18} />
+        <h2>本地服务器磁盘</h2>
+        <span>文件系统实测</span>
+      </div>
+      {disks.length ? disks.map(([label, disk]) => (
+        <div key={label} className={styles.volume} aria-label={label}>
+          <h3>{label}</h3>
+          <div className={styles.diskNumbers}>
+            <strong>{storageBytes(disk.available_bytes)}</strong>
+            <span>可用 / 共 {storageBytes(disk.total_bytes)}</span>
+            <b>{percentage(disk.used_bytes, disk.total_bytes)}% 已使用</b>
           </div>
-        )) : (
-          <p>当前部署暂未提供磁盘总量与剩余空间。</p>
-        )}
-        <p className={styles.note}>
-          每个文件系统单独计量，多个目录使用同一块盘时只显示一次。
-        </p>
-      </section>
-      <section className={styles.projectCard} aria-label="当前项目文件总量">
-        <div className={styles.cardLabel}>
-          <FolderOpen size={18} />
-          <h2>当前项目文件</h2>
+          <div
+            className={styles.diskBar}
+            aria-label={`已使用 ${percentage(disk.used_bytes, disk.total_bytes)}%`}
+          >
+            <span
+              style={{
+                width: `${percentage(disk.used_bytes, disk.total_bytes)}%`,
+              }}
+            />
+            <i
+              style={{
+                width: `${percentage(disk.reserved_bytes, disk.total_bytes)}%`,
+              }}
+            />
+          </div>
+          <div className={styles.diskLegend}>
+            <span>
+              已用 <b>{storageBytes(disk.used_bytes)}</b>
+            </span>
+            <span>
+              系统预留 <b>{storageBytes(disk.reserved_bytes)}</b>
+            </span>
+            <span>
+              可用 <b>{storageBytes(disk.available_bytes)}</b>
+            </span>
+          </div>
         </div>
-        <strong>{storageBytes(data.total_bytes)}</strong>
-        <p>
-          {data.file_count.toLocaleString()} 个实际文件 ·{" "}
-          {data.tasks.filter((t) => t.task_code).length} 个任务
-        </p>
-        <span className={styles.note}>
-          按对象存储实际文件大小统计，共享文件只计一次。
-        </span>
-      </section>
-    </div>
+      )) : (
+        <p>当前部署暂未提供磁盘总量与剩余空间。</p>
+      )}
+      <p className={styles.note}>
+        每个文件系统单独计量，多个目录使用同一块盘时只显示一次。
+      </p>
+    </section>
   );
 }
 
@@ -558,19 +500,44 @@ export function TaskStorageDashboard({
       {data.warnings?.map((w) => (
         <Alert key={w} type="warning" showIcon title={w} />
       ))}
-      <div className={styles.metrics}>
-        {categories
-          .filter((c) => c.key !== "OTHER" || countFor(data, c.key) > 0)
-          .map((c) => (
-            <section key={c.key} style={{ borderTopColor: c.color }}>
-              <span>{c.label}</span>
-              <strong>{storageBytes(bytesFor(data, c.key))}</strong>
-              <small>{c.description}</small>
-            </section>
-          ))}
+      <div className={styles.heroGrid}>
+        <section className={styles.capacityHeroCard} aria-label="当前项目文件总量">
+          <div className={styles.cardLabel}>
+            <FolderOpen size={18} />
+            <h2>项目总容量与分类构成</h2>
+            <span>{data.file_count.toLocaleString()} 个文件</span>
+          </div>
+          <div className={styles.heroMetricRow}>
+            <strong className={styles.heroTotal}>{storageBytes(data.total_bytes)}</strong>
+            <span className={styles.heroSub}>
+              {data.tasks.filter((t) => t.task_code).length} 个关联任务 · 共享文件只计一次
+            </span>
+          </div>
+          <ProportionalBar
+            height={14}
+            showLegend
+            ariaLabel="项目存储分类占比"
+            segments={categories
+              .filter((c) => c.key !== "OTHER" || countFor(data, c.key) > 0)
+              .map((c) => {
+                const rawBytes = bytesFor(data, c.key);
+                return {
+                  key: c.key,
+                  label: c.label,
+                  value: Number(rawBytes),
+                  color: c.color,
+                  displayValue: storageBytes(rawBytes),
+                  percentText: `${percentage(rawBytes, data.total_bytes)}%`,
+                };
+              })}
+          />
+          <p className={styles.note}>
+            原始采集、标准成片、预览产物、标注索引与持久化导出按实际对象大小分别计量。
+          </p>
+        </section>
+        <DiskOverview data={data} />
       </div>
       <StorageFlow data={data} />
-      <DiskOverview data={data} />
       <LocationOverview data={data} />
       <section className={styles.taskCard}>
         <div className={styles.sectionHeading}>
@@ -733,7 +700,7 @@ export function PersistentExportsSection({
   };
 
   return (
-    <section className={styles.taskCard} aria-label="持久化导出文件（OSS exports/）">
+    <section id="persistent-exports-section" className={styles.taskCard} aria-label="持久化导出文件（OSS exports/）">
       <div className={styles.sectionHeading}>
         <div>
           <h2>持久化导出文件（OSS exports/）</h2>
@@ -742,7 +709,13 @@ export function PersistentExportsSection({
           </p>
         </div>
         <span>
-          {items.length} 项 · {storageBytes(totalBytes)}
+          {exportsQuery.isPending ? (
+            <span role="status">正在读取…</span>
+          ) : exportsQuery.isError ? (
+            "暂不可用"
+          ) : (
+            `${items.length} 项 · ${storageBytes(totalBytes)}`
+          )}
         </span>
       </div>
       {lastReclaimed !== null ? (
@@ -773,11 +746,13 @@ export function PersistentExportsSection({
           label="持久化导出文件"
           onRetry={() => void exportsQuery.refetch()}
         />
+      ) : exportsQuery.isPending ? (
+        <PageState state="loading" label="持久化导出文件" />
       ) : (
         <Table<PersistentExportItem>
           rowKey="object_key"
           size="middle"
-          loading={exportsQuery.isPending}
+          loading={exportsQuery.isFetching}
           dataSource={items}
           locale={{ emptyText: "当前项目暂无持久化导出文件" }}
           pagination={items.length > 10 ? { pageSize: 10, showSizeChanger: false } : false}
@@ -849,13 +824,12 @@ export function PersistentExportsSection({
 }
 
 export function TaskStoragePage() {
+  const queryClient = useQueryClient();
   const shellScope = useShellStore((s) => s.scope);
   const scope = shellScope?.projectId ? (shellScope as CapacityScope) : null;
   const capabilities = useCapabilities();
-  const usage = useTaskUsage(
-    scope,
-    capabilities.has("storage.overview.read"),
-  );
+  const canRead = !capabilities.loading && capabilities.has("storage.overview.read");
+  const usage = useTaskUsage(scope, canRead);
   return (
     <div className={styles.page} data-page-id="P12">
       <header className={styles.header}>
@@ -870,8 +844,15 @@ export function TaskStoragePage() {
           <Button
             icon={<RefreshCw size={15} />}
             loading={usage.isFetching}
-            disabled={!scope || !capabilities.has("storage.overview.read")}
-            onClick={() => void usage.refreshUsage()}
+            disabled={!scope || !canRead}
+            onClick={() => {
+              void usage.refreshUsage();
+              if (scope) {
+                void queryClient.invalidateQueries({
+                  queryKey: persistentExportsQueryKey(scope),
+                });
+              }
+            }}
           >
             刷新用量
           </Button>
@@ -883,25 +864,35 @@ export function TaskStoragePage() {
         <PageState state="forbidden" label="存储容量" />
       ) : !scope ? (
         <PageState state="empty" label="请选择项目" />
-      ) : usage.isError && !usage.data ? (
-        <PageState
-          state="error"
-          label="存储容量"
-          onRetry={() => void usage.refetch()}
-        />
-      ) : usage.data ? (
+      ) : (
         <>
-          {usage.isError && <Alert type="warning" showIcon message="刷新用量失败，当前显示上次核对结果。" />}
-          <TaskStorageDashboard data={usage.data} scope={scope} />
+          {usage.isError && !usage.data ? (
+            <PageState
+              state="error"
+              label="存储容量"
+              onRetry={() => void usage.refetch()}
+            />
+          ) : usage.data ? (
+            <>
+              {usage.isError && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="刷新用量失败，当前显示上次核对结果。"
+                />
+              )}
+              <TaskStorageDashboard data={usage.data} scope={scope} />
+            </>
+          ) : (
+            <PageState state="loading" label="存储用量" />
+          )}
           <PersistentExportsSection
             scope={scope}
             canManage={capabilities.has("storage.lifecycle.manage")}
-            enabled={capabilities.has("storage.overview.read")}
+            enabled={canRead}
             onDeleted={() => void usage.refreshUsage()}
           />
         </>
-      ) : (
-        <PageState state="loading" label="存储用量" />
       )}
     </div>
   );

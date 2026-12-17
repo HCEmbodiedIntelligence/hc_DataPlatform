@@ -75,7 +75,7 @@
   padding: 20px;
   border: 1px dashed var(--hc-color-border-subtle);
   border-radius: var(--hc-radius-sm);
-  background: linear-gradient(135deg, rgb(89 101 216 / 5%), transparent 58%);
+  background: linear-gradient(135deg, rgb(37 99 235 / 5%), transparent 58%);
   color: var(--hc-color-neutral);
   text-align: center;
 }
@@ -115,7 +115,7 @@
 .result:hover,
 .result:focus-visible {
   border-color: var(--hc-color-primary);
-  background: rgb(89 101 216 / 6%);
+  background: rgb(37 99 235 / 6%);
   outline: none;
 }
 
@@ -125,7 +125,7 @@
   height: 32px;
   place-items: center;
   border-radius: 9px;
-  background: rgb(89 101 216 / 12%);
+  background: rgb(37 99 235 / 12%);
   color: var(--hc-color-primary);
 }
 

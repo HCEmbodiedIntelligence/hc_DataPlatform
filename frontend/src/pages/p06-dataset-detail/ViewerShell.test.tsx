@@ -214,7 +214,7 @@ describe("dataset Episode shared workbench", () => {
     ).toHaveLength(1);
     expect(screen.getByLabelText("机器人姿态同步视图")).toBeInTheDocument();
     expect(
-      await screen.findByText("四路视频 · 已接入 2 / 4 路"),
+      await screen.findByText("多路视图 · 当前 2 路"),
     ).toBeInTheDocument();
     expect(state.fetchLogicalSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -233,7 +233,7 @@ describe("dataset Episode shared workbench", () => {
       target: { value: "stream_wrist" },
     });
     expect(workbench).toHaveAttribute("data-camera-count", "1");
-    expect(screen.getByText("视频视图 · 当前 1 / 2 路")).toBeInTheDocument();
+    expect(screen.getByText("单路视图 · 当前 1 / 2 路")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "数据信息" }));
     expect(await screen.findByText(revision.revision_id)).toBeInTheDocument();
     expect(state.createIssue).not.toHaveBeenCalled();

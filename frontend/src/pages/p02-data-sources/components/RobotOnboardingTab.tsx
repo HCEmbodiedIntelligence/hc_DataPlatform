@@ -153,7 +153,7 @@ export function RobotOnboardingTab() {
   const cards = [
     {
       label: "机器人总数",
-      eyebrow: "ROBOTS",
+      eyebrow: "设备概览",
       detail: "当前组织的设备",
       icon: <Bot size={28} strokeWidth={1.65} />,
       value: summary?.total_count,
@@ -161,7 +161,7 @@ export function RobotOnboardingTab() {
     },
     {
       label: "在线机器人",
-      eyebrow: "ONLINE",
+      eyebrow: "实时在线",
       detail: "5 分钟内有效通信",
       icon: <Radio size={28} strokeWidth={1.65} />,
       value: summary?.online_count,
@@ -169,7 +169,7 @@ export function RobotOnboardingTab() {
     },
     {
       label: "待完成接入",
-      eyebrow: "ONBOARDING",
+      eyebrow: "待接入",
       detail: "待配置或验证连接",
       icon: <Settings2 size={28} strokeWidth={1.65} />,
       value: summary?.pending_count,
@@ -177,7 +177,7 @@ export function RobotOnboardingTab() {
     },
     {
       label: "需处理设备",
-      eyebrow: "ISSUES",
+      eyebrow: "异常告警",
       detail: "尚未恢复的接入故障",
       icon: <TriangleAlert size={28} strokeWidth={1.65} />,
       value: summary?.attention_count,
@@ -426,8 +426,9 @@ export function RobotOnboardingTab() {
             render: (_, item) => (
               <div>
                 <strong>{item.display_name}</strong>
-                <div>{item.serial_no}</div>
-                <code>{item.robot_id}</code>
+                <div style={{ fontSize: 12, color: "#64748b", fontVariantNumeric: "tabular-nums" }}>
+                  {item.serial_no}
+                </div>
               </div>
             ),
           },

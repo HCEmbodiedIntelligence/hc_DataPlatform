@@ -188,15 +188,22 @@ it("keeps selections across filters, identifies missing labels and retains only 
     screen.queryByRole("checkbox", {
       name: `选择 任务 ${n === 2 ? 31 : 30} · Episode ${n}`,
     });
-  expect(await screen.findByText("采集方案尚未配置可用标签")).toBeVisible();
-  expect(check(3)).toBeEnabled();
+  expect(await screen.findByText(/采集方案尚未配置可用标签/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "配置采集方案" })).toHaveAttribute(
+    "href",
+    "/settings/capture-schemes",
+  );
+  expect(screen.getByRole("link", { name: "标签库" })).toHaveAttribute(
+    "href",
+    "/settings/annotation-tags",
+  );
+  expect(check(3)).toBeDisabled();
+  expect(check(3)!.closest("[title]")).toHaveAttribute("title", expect.stringContaining("采集方案尚未配置可用标签"));
   await choose("采集任务", "任务 30");
   await user.click(screen.getByRole("button", { name: "未标注" }));
   expect(check(2)).toBeNull();
   await user.click(screen.getByRole("button", { name: "选择全部匹配项" }));
   expect(check(1)).toBeChecked();
-  expect(check(3)).toBeChecked();
-  await user.click(screen.getByRole("button", { name: "移除这些项" }));
   expect(check(3)).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "重置筛选" }));
   await choose("上传批次", "批次 5");

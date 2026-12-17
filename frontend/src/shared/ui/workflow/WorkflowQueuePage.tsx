@@ -66,7 +66,7 @@ export function WorkflowQueuePage<Key extends string>({
   const hasSearch = props.search.value.trim().length > 0;
 
   return (
-    <main
+    <div
       className={`${styles.page}${props.density === "compact" ? ` ${styles.compact}` : ""}`}
     >
       <header className={styles.pageHeader}>
@@ -202,6 +202,6 @@ export function WorkflowQueuePage<Key extends string>({
           </nav>
         ) : null}
       </section>
-    </main>
+    </div>
   );
 }

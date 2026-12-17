@@ -471,7 +471,7 @@ export function Component() {
   const editorError = create.error ?? recalibrate.error;
 
   return (
-    <main className={workspace.page} data-page-id="P16">
+    <div className={workspace.page} data-page-id="P16">
       <StandardPageScaffold
         header={{
           title: "标定管理",
@@ -1183,7 +1183,7 @@ export function Component() {
           <PageState state="error" onRetry={() => void reportQuery.refetch()} />
         ) : null}
       </Drawer>
-    </main>
+    </div>
   );
 }
 

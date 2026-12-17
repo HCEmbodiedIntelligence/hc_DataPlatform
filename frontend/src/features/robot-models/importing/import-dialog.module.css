@@ -5,10 +5,7 @@
   overflow: hidden;
   border: 1px solid var(--ant-color-border-secondary, #e1e4ef);
   border-radius: 12px;
-  background:
-    linear-gradient(rgb(89 101 216 / 7%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(89 101 216 / 7%) 1px, transparent 1px),
-    radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
+  background: radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
   background-size:
     28px 28px,
     28px 28px,

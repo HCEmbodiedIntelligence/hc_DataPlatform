@@ -1273,3 +1273,11 @@ it("creates an organization tag and persists only selected names in the scheme",
   await user.click(screen.getByRole("button", { name: "保存方案" }));
   await waitFor(() => expect(state.draft.annotation_tags).toEqual(["抓取"]));
 });
+
+
+it("deduplicates MCAP and CAPTURE_BUNDLE format labels in the capture schemes table", async () => {
+  state.draft = normalizeAdapters({ ...state.draft, input_mode: "AUTO" });
+  mount(<Library />, "/settings/capture-schemes");
+  expect(await screen.findByText("LeRobot v3 / MCAP")).toBeVisible();
+  expect(screen.queryByText("LeRobot v3 / MCAP / MCAP")).not.toBeInTheDocument();
+});

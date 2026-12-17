@@ -49,11 +49,11 @@ export function UploadPrecheckPanel(props: {
               : "服务端没有创建可上传队列，请处理错误后重新检查。"}
           </p>
         </div>
-        {running ? <Spin size="small" aria-label="服务端预检进行中" /> : null}
+        {running ? <Spin size="small" aria-label="上传前检查进行中" /> : null}
       </header>
 
       {running ? (
-        <ol className={styles.realStageList} aria-label="服务端预检阶段">
+        <ol className={styles.realStageList} aria-label="上传前检查阶段">
           <li data-state={currentIndex > 0 ? "done" : "current"}>
             <FileJson2 size={18} aria-hidden="true" />
             <div>

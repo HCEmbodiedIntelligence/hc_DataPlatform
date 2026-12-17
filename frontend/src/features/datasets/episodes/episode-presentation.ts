@@ -35,7 +35,7 @@ export function episodeReviewPresentation(
       known: true,
     };
   }
-  return { label: "复核结果未知", tone: "warning", known: false };
+  return { label: "未复核", tone: "neutral", known: false };
 }
 
 export function episodeInclusionLabel(included: boolean): string {

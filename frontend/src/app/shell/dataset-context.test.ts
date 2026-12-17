@@ -10,14 +10,14 @@ describe('dataset context routing', () => {
     expect(datasetContextKind('/dashboard')).toBeNull();
     expect(datasetContextKind('/datasets')).toBe('browse');
     expect(datasetContextKind('/datasets/ds-01/versions/v1')).toBe('browse');
-    expect(datasetContextKind('/manual/issues')).toBe('cleaning-filter');
+    expect(datasetContextKind('/manual/issues')).toBeNull();
     expect(datasetContextKind('/annotations/revisions')).toBe('cleaning-filter');
     expect(datasetContextKind('/annotations/tasks/task-01')).toBeNull();
   });
 
   it('reads the current dataset from either the path or cleaning filter', () => {
     expect(selectedDatasetId('/datasets/ds%20one/versions/v1', '')).toBe('ds one');
-    expect(selectedDatasetId('/manual/issues', '?datasetId=ds-02')).toBe('ds-02');
+    expect(selectedDatasetId('/annotations/revisions', '?datasetId=ds-02')).toBe('ds-02');
   });
 
   it('opens a selected dataset from dataset pages', () => {
@@ -39,7 +39,7 @@ describe('dataset context routing', () => {
 
   it('clears the dataset filter without leaving the cleaning page', () => {
     expect(
-      datasetSelectionLocation('/manual/issues', '?datasetId=ds-01&status=OPEN', undefined),
-    ).toEqual({ pathname: '/manual/issues', search: '?status=OPEN' });
+      datasetSelectionLocation('/annotations/revisions', '?datasetId=ds-01&status=OPEN', undefined),
+    ).toEqual({ pathname: '/annotations/revisions', search: '?status=OPEN' });
   });
 });

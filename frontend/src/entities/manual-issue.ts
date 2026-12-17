@@ -116,6 +116,11 @@ export interface ManualIssue {
     readonly code: string;
     readonly message: string;
   }[];
+  readonly taskName?: string | null;
+  readonly robotName?: string | null;
+  readonly recordingName?: string | null;
+  readonly sourceFileName?: string | null;
+  readonly durationSec?: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -146,6 +151,11 @@ export interface ManualIssueListItem {
   } | null;
   readonly relatedDraftCount: string;
   readonly resolutionVersion: ManualIssue["resolutionVersion"];
+  readonly taskName?: string | null;
+  readonly robotName?: string | null;
+  readonly recordingName?: string | null;
+  readonly sourceFileName?: string | null;
+  readonly durationSec?: number | null;
   readonly allowedActions: readonly ManualIssueAllowedAction[];
   readonly updatedAt: string;
 }

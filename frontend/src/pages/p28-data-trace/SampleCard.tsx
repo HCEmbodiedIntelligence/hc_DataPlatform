@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Card, Select, Space, Tag } from "antd";
+import { Alert, Button, Card, Select, Space, Tag } from "antd";
+import { ArrowRight } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import type { Scope } from "../../shared/scope/model";
-import { decodedFileName } from "../../shared/lib/resource-labels";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
+import { decodedFileName, readableSourceTitle } from "../../shared/lib/resource-labels";
 import { loadEpisodeOverview } from "../../features/datasets/episodes/episode-detail";
 import { loadEpisodeAnnotationTracks } from "../../features/datasets/episodes/episode-annotations";
 import { isDatasetId } from "../../entities/dataset";
@@ -83,88 +85,140 @@ export function SampleCard({
     <Card
       size="small"
       title={title}
-      extra={playback && <Link to={playback}>打开同步回放</Link>}
+      extra={
+        playback && (
+          <Link className={styles.playbackCta} to={playback}>
+            打开同步回放 <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        )
+      }
     >
-      {data && (
-        <div className={styles.identifier}>
-          {id?.episode_id} · v{data.version}
-        </div>
-      )}
       {overview.isFetching && !info && <p role="status">正在读取样本…</p>}
       {overview.error && (
         <Alert
+          className={styles.notice}
           type="error"
+          showIcon
           title="样本详情读取失败"
-          description={overview.error.message}
+          description={`${overview.error.message}。仍可查看下方基础标识信息或点击重试重新加载。`}
+          action={
+            <Button
+              size="small"
+              loading={overview.isFetching}
+              onClick={() => void overview.refetch()}
+            >
+              重试
+            </Button>
+          }
         />
       )}
+      {overview.error && !info && data && (
+        <dl className={`${styles.facts} ${styles.degradedFacts}`}>
+          <dt>数据集</dt>
+          <dd>{id?.dataset_id}</dd>
+          <dt>时长</dt>
+          <dd>{formatMediaDuration({ frameCount: data.frame_count })}</dd>
+          <dt>数据版本 ID</dt>
+          <dd>{data.data_version_id}</dd>
+        </dl>
+      )}
       {info && (
-        <>
-          <strong>{decodedFileName(info.display_name)}</strong>
-          <p>
-            {info.recording_date} · {info.duration_seconds.toFixed(2)} 秒 ·{" "}
-            {info.data.frame_count} 帧 · {info.camera_stream_count} 路视频
-          </p>
-          <dl className={styles.facts}>
-            <dt>采集指令</dt>
-            <dd>
-              {info.task.instructions.filter(Boolean).join("；") || "未记录"}
-            </dd>
-            <dt>自动质检</dt>
-            <dd>
-              {
+        <div className={styles.sampleBody}>
+          <div className={styles.sampleHeadline}>
+            <strong>
+              {readableSourceTitle(info.display_name) ?? decodedFileName(info.display_name)}
+            </strong>
+            {data && (
+              <details className={styles.sampleIdDisclosure}>
+                <summary>样本标识 · v{data.version}</summary>
+                <code>{id?.episode_id}</code>
+              </details>
+            )}
+          </div>
+          <div className={styles.sampleSummaryGrid}>
+            <div className={styles.summaryCell}>
+              <span className={styles.summaryLabel}>任务与指令</span>
+              <strong className={styles.summaryValue}>
+                {info.task.instructions.filter(Boolean).join("；") || "未记录"}
+              </strong>
+            </div>
+            <div className={styles.summaryCell}>
+              <span className={styles.summaryLabel}>质检结论</span>
+              <div className={styles.summaryValue}>
                 {
-                  PASS: "通过",
-                  RISK: "风险",
-                  REJECT: "拒绝",
-                  UNKNOWN: "暂无报告",
-                }[info.quality.status]
-              }
-            </dd>
-            <dt>标注 Tag</dt>
-            <dd>
-              {canReadTags &&
-                ann &&
-                (ann.task_options.length > 1 ||
-                  ann.availability === "SELECTION_REQUIRED") && (
-                  <Select
-                    aria-label={title + "标注任务"}
-                    placeholder="选择标注任务"
-                    value={ann.task_id ?? undefined}
-                    onChange={setTask}
-                    options={ann.task_options.map((t) => ({
-                      value: t.task_id,
-                      label: t.task_id,
-                    }))}
+                  {
+                    PASS: <Tag color="success">通过</Tag>,
+                    RISK: <Tag color="warning">风险</Tag>,
+                    REJECT: <Tag color="error">拒绝</Tag>,
+                    UNKNOWN: <Tag>暂无报告</Tag>,
+                  }[info.quality.status]
+                }
+              </div>
+            </div>
+            <div className={styles.summaryCell}>
+              <span className={styles.summaryLabel}>时长与视频路数</span>
+              <strong className={styles.summaryValue}>
+                {formatMediaDuration({ durationSeconds: info.duration_seconds })} · {info.camera_stream_count} 路视频
+              </strong>
+              <small className={styles.summarySub}>{info.recording_date}</small>
+            </div>
+            <div className={styles.summaryCell}>
+              <span className={styles.summaryLabel}>人工标签</span>
+              <div className={styles.summaryValue}>
+                {canReadTags &&
+                  ann &&
+                  (ann.task_options.length > 1 ||
+                    ann.availability === "SELECTION_REQUIRED") && (
+                    <Select
+                      aria-label={title + "标注任务"}
+                      size="small"
+                      placeholder="选择标注任务"
+                      value={ann.task_id ?? undefined}
+                      onChange={setTask}
+                      options={ann.task_options.map((t) => ({
+                        value: t.task_id,
+                        label: t.task_id,
+                      }))}
+                    />
+                  )}
+                {!canReadTags || ann?.availability === "FORBIDDEN" ? (
+                  "无标注读取权限"
+                ) : ann?.availability === "SELECTION_REQUIRED" ? (
+                  "请选择标注任务"
+                ) : !ann?.current_revision ? (
+                  "无已保存标注"
+                ) : tags.isError ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="Tag 读取失败"
+                    description={tags.error.message}
+                    action={
+                      <Button
+                        size="small"
+                        loading={tags.isFetching}
+                        onClick={() => void tags.refetch()}
+                      >
+                        重试
+                      </Button>
+                    }
                   />
+                ) : tags.isPending ? (
+                  "正在读取 Tag…"
+                ) : labels.length ? (
+                  <Space size={4} wrap>
+                    {labels.map((label) => (
+                      <Tag key={label}>{label}</Tag>
+                    ))}
+                  </Space>
+                ) : (
+                  "此修订没有 Tag"
                 )}
-              {!canReadTags || ann?.availability === "FORBIDDEN" ? (
-                "无标注读取权限"
-              ) : ann?.availability === "SELECTION_REQUIRED" ? (
-                "请选择标注任务"
-              ) : !ann?.current_revision ? (
-                "无已保存标注"
-              ) : tags.isError ? (
-                <Alert
-                  type="warning"
-                  title="Tag 读取失败"
-                  description={tags.error.message}
-                />
-              ) : tags.isPending ? (
-                "正在读取 Tag…"
-              ) : labels.length ? (
-                <Space wrap>
-                  {labels.map((label) => (
-                    <Tag key={label}>{label}</Tag>
-                  ))}
-                </Space>
-              ) : (
-                "此修订没有 Tag"
-              )}
-            </dd>
-          </dl>
-          {!playback && <p>此版本暂无可用的同步回放入口。</p>}
-        </>
+              </div>
+            </div>
+          </div>
+          {!playback && <p className={styles.summarySub}>此版本暂无可用的同步回放入口。</p>}
+        </div>
       )}
     </Card>
   );

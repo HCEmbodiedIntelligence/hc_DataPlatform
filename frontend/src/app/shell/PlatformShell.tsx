@@ -341,7 +341,7 @@ function NavigationMenu({
                     color={
                       uploadNeedsAttention
                         ? "var(--hc-color-warning, #d97706)"
-                        : "var(--hc-color-primary, #5965d8)"
+                        : "var(--hc-color-primary, #2563EB)"
                     }
                   />
                 ) : null}
@@ -456,7 +456,7 @@ function ScopeSelectors({
   const projectOptions = [
     ...projectCandidates.map((option) => ({
       value: projectOptionKey(option),
-      label: `${option.organizationName} / ${option.projectName ?? option.projectId}`,
+      label: `${option.projectName ?? option.projectId}${option.organizationName ? ` · ${option.organizationName}` : ""}`,
     })),
     { value: joinProjectOption, label: "加入项目" },
   ];
@@ -561,6 +561,7 @@ function ScopeSelectors({
       <label
         className={`${styles.scopeField} ${styles.regionField}`}
         data-scope-slot="storage"
+        title="当前项目绑定的对象存储位置"
       >
         <HardDrive
           aria-hidden="true"
@@ -579,8 +580,8 @@ function ScopeSelectors({
             scope?.projectId === undefined
               ? "请先选择项目"
               : storageLocation?.configured === false
-                ? "暂无可用存储地址"
-                : "请选择存储地址"
+                ? "未配置存储位置"
+                : "存储位置"
           }
           showSearch
           value={
@@ -594,6 +595,17 @@ function ScopeSelectors({
         />
       </label>
     </div>
+  );
+}
+
+function isStudioWorkbenchRoute(pathname: string): boolean {
+  return (
+    /^\/datasets\/[^/]+\/(?:(?:versions|data-versions)\/[^/]+\/)?episodes\//.test(
+      pathname,
+    ) ||
+    /^\/datasets\/[^/]+\/data-versions\//.test(pathname) ||
+    /^\/annotations(\/|$)/.test(pathname) ||
+    /^\/recordings\/[^/]+\/slice(\/|$)/.test(pathname)
   );
 }
 
@@ -628,6 +640,10 @@ export function PlatformShell({
   const [navigationCollapsed, setNavigationCollapsed] = useState(
     readNavigationCollapsedPreference,
   );
+  const [studioNavOverride, setStudioNavOverride] = useState<{
+    pathname: string;
+    collapsed: boolean;
+  } | null>(null);
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const previousPathnameRef = useRef(location.pathname);
@@ -650,9 +666,15 @@ export function PlatformShell({
     : (objectStoreLocation.data ?? null);
   const unreadNotifications = useUnreadNotificationCount();
 
+  const inStudioRoute = isStudioWorkbenchRoute(location.pathname);
+  const studioCollapsed = inStudioRoute
+    ? (studioNavOverride?.pathname === location.pathname
+        ? studioNavOverride.collapsed
+        : true)
+    : null;
   const shellNavigationCollapsed =
     viewportMode !== "mobile" &&
-    (navigationCollapsed ?? viewportMode === "compact");
+    (studioCollapsed ?? navigationCollapsed ?? viewportMode === "compact");
   const grantedCapabilities = useMemo(() => {
     const expanded = new Set(
       expandGrantedCapabilities([
@@ -882,7 +904,7 @@ export function PlatformShell({
             type="text"
             onClick={() => setGlobalSearchOpen(true)}
           >
-            <span>搜索机器人</span>
+            <span>全局搜索</span>
           </Button>
         ) : null}
 
@@ -1002,8 +1024,12 @@ export function PlatformShell({
               title={shellNavigationCollapsed ? "展开导航" : "折叠导航"}
               onClick={() => {
                 const next = !shellNavigationCollapsed;
-                setNavigationCollapsed(next);
-                persistNavigationCollapsedPreference(next);
+                if (inStudioRoute) {
+                  setStudioNavOverride({ pathname: location.pathname, collapsed: next });
+                } else {
+                  setNavigationCollapsed(next);
+                  persistNavigationCollapsedPreference(next);
+                }
               }}
             />
           </Sider>

@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import { Select } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useDatasetsQuery } from '../../features/datasets/api/hooks';
+import { useResourceLabel } from '../../shared/lib/resource-labels';
 import { useCapabilities } from '../../shared/auth/use-capabilities';
 import { useShellStore } from '../../shared/scope/shell-store';
 import {
@@ -42,6 +43,10 @@ export default function DatasetContextSelector({ className }: DatasetContextSele
   // should not fetch another 100 records on every first visit to the page.
   const datasets = useDatasetsQuery(filters, canRead && opened);
   const currentDatasetId = selectedDatasetId(location.pathname, location.search);
+  const currentDatasetLabel = useResourceLabel({
+    kind: 'dataset',
+    id: canRead && currentDatasetId ? currentDatasetId : '',
+  });
   const options = useMemo(() => {
     const values: Array<{ label: string; value: string }> =
       datasets.data?.items.map((dataset) => ({
@@ -49,10 +54,13 @@ export default function DatasetContextSelector({ className }: DatasetContextSele
         value: dataset.datasetId,
       })) ?? [];
     if (currentDatasetId && !values.some((option) => option.value === currentDatasetId)) {
-      values.unshift({ label: currentDatasetId, value: currentDatasetId });
+      values.unshift({
+        label: currentDatasetLabel.data?.label ?? currentDatasetId,
+        value: currentDatasetId,
+      });
     }
     return values;
-  }, [currentDatasetId, datasets.data?.items]);
+  }, [currentDatasetId, currentDatasetLabel.data?.label, datasets.data?.items]);
 
   if (context === null) return null;
 

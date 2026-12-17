@@ -1,4 +1,5 @@
 import { isDomainError } from "../../../shared/api/domain-error";
+import { friendlyErrorMessage } from "../../../shared/lib/error-copy";
 import type { UploadManifest } from "./formal-client";
 
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -823,7 +824,7 @@ export function uploadProblemCopy(error: unknown): UploadProblemCopy {
       title:
         error.code === "MANIFEST_EMPTY"
           ? "未发现可用数据清单"
-          : "数据清单预检失败",
+          : "数据格式检查未通过",
       detail: error.message,
       requestId: null,
       retryable: false,
@@ -834,7 +835,7 @@ export function uploadProblemCopy(error: unknown): UploadProblemCopy {
   if (!isDomainError(error)) {
     return {
       title: "上传操作未完成",
-      detail: "未收到可安全解释的服务端结果，请刷新事实后重试。",
+      detail: "未能收到结果反馈，请刷新记录后重试。",
       requestId: null,
       retryable: false,
       status: null,
@@ -843,7 +844,7 @@ export function uploadProblemCopy(error: unknown): UploadProblemCopy {
   }
   if (error.problemCode === "SOURCE_RECORDING_DUPLICATE") {
     return {
-      title: "发现重复源 episode",
+      title: "发现重复采集文件",
       detail: error.message,
       requestId: error.requestId,
       retryable: false,
@@ -867,8 +868,8 @@ export function uploadProblemCopy(error: unknown): UploadProblemCopy {
       detail: "该数据包标识、内容或来源已存在冲突，请核对数据清单和上传记录。",
     },
     422: {
-      title: "数据清单预检失败",
-      detail: "数据清单内容不满足正式上传约定，请根据错误码修正后重试。",
+      title: "数据格式检查未通过",
+      detail: "文件内容与格式要求不符，请检查文件后重新选择。",
     },
     429: {
       title: "请求频率受限",
@@ -880,7 +881,7 @@ export function uploadProblemCopy(error: unknown): UploadProblemCopy {
     title:
       fallback?.title ??
       (error.httpStatus === 413 ? "数据包超过限制" : "上传操作未完成"),
-    detail: error.message || fallback?.detail || "服务端拒绝了本次操作。",
+    detail: friendlyErrorMessage(error, fallback?.detail ?? "操作未能完成，请刷新后重试"),
     requestId: error.requestId,
     retryable: error.retryable,
     status: error.httpStatus,

@@ -143,7 +143,7 @@ function Workspace({
     <div className={styles.page}>
       <PageHeader
         title="远程遥操作"
-        description="在 PICO 原应用中选中这台 Windows 工位，再连接机器人。"
+        description="在 PICO 头显端遥操作应用中选中当前 Windows 工位完成配对，再连接机器人。"
       />
       {actor && org && (
         <WorkstationCard

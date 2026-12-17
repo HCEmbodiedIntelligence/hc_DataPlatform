@@ -143,7 +143,7 @@ export function ObjectStoreConfigurationPanel({organizationId, embedded = false}
     >
       <div className={styles.sectionHeading}>
         <div>
-          {!embedded && <span className={styles.eyebrow}>RUNTIME DEPENDENCY</span>}
+          {!embedded && <span className={styles.eyebrow}>运行依赖</span>}
           <h2 id="object-store-title">数据存储</h2>
         </div>
         <Button aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>

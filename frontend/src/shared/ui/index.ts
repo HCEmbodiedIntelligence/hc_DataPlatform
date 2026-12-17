@@ -37,7 +37,7 @@ export type {
   StatusTagProps,
   StatusTone,
 } from './state';
-export { CursorPager, DataTable } from './data';
+export { CursorPager, DataTable, ProportionalBar } from './data';
 export type {
   CursorPageInfo,
   CursorPagerProps,
@@ -45,6 +45,7 @@ export type {
   DataTableProps,
   DataTableSelection,
   DataTableState,
+  ProportionalBarSegment,
 } from './data';
 export * from './forms';
 export * from './actions';

@@ -13,6 +13,13 @@ import styles from "../styles.module.css";
 const outcomeFilterValues = ["SUCCEEDED", "DENIED", "FAILED", "PARTIAL"] as const;
 const riskFilterValues = ["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const;
 
+function toLocalDateTimeInput(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 16);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function AuditFilterPanel({
   search,
   availableEventNames,
@@ -45,7 +52,7 @@ export function AuditFilterPanel({
         <span>开始（含）</span>
         <Input
           type="datetime-local"
-          value={search.from.slice(0, 16)}
+          value={toLocalDateTimeInput(search.from)}
           onChange={(event) => {
             const value = new Date(event.target.value);
             if (Number.isFinite(value.getTime()))
@@ -57,7 +64,7 @@ export function AuditFilterPanel({
         <span>结束（不含）</span>
         <Input
           type="datetime-local"
-          value={search.to.slice(0, 16)}
+          value={toLocalDateTimeInput(search.to)}
           onChange={(event) => {
             const value = new Date(event.target.value);
             if (Number.isFinite(value.getTime()))

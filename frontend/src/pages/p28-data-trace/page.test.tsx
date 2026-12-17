@@ -195,3 +195,45 @@ it("searches a filename fragment and looks up the selected export", async () => 
     expect(findOrigins).toHaveBeenCalledWith(scope, name, expect.anything()),
   );
 });
+
+
+it("widens the trace search input and provides degraded info and retry when batches are empty and overview fails", async () => {
+  const { data, view, scope } = episodeDetailFixture();
+  useShellStore.setState({ scope });
+  const sample = {
+    ...data,
+    identity: {
+      ...data.identity,
+      dataset_id: "dataset_trace",
+      episode_id: "episode_degraded",
+    },
+  };
+  vi.mocked(findOrigins).mockResolvedValue([
+    {
+      data: sample,
+      identifier: "teleop_very_long_filename_20261217.mcap",
+      viewer_version_id: "version_trace",
+      batches: [],
+    },
+  ]);
+  vi.mocked(loadEpisodeOverview)
+    .mockRejectedValueOnce(new Error("HTTP 500"))
+    .mockResolvedValueOnce({ ...view, data: sample });
+  render(
+    <MemoryRouter initialEntries={["/data-trace?id=teleop_very_long_filename_20261217.mcap"]}>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <Component />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("combobox").closest(".ant-select")?.className).toContain("searchInput");
+  expect(await screen.findByText("该版本暂无可追溯的上传批次记录")).toBeInTheDocument();
+  expect(await screen.findByText("样本详情读取失败")).toBeInTheDocument();
+  expect(screen.getByText("dataset_trace")).toBeInTheDocument();
+  expect(screen.getByText(sample.data_version_id)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /重\s*试/ }));
+  await vi.waitFor(() => expect(loadEpisodeOverview).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/0 路视频/)).toBeInTheDocument();
+});

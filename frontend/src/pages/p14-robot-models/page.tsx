@@ -244,7 +244,7 @@ export function Component() {
   ) : null;
 
   return (
-    <main className={workspace.page} data-page-id="P14">
+    <div className={workspace.page} data-page-id="P14">
       <StandardPageScaffold
         header={{
           title: "机器人模型资产",
@@ -715,7 +715,7 @@ export function Component() {
         </Drawer>
       )}
       <RobotModelImportDialog controller={importer} />
-    </main>
+    </div>
   );
 }
 

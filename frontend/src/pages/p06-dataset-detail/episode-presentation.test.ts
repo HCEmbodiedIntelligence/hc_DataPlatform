@@ -4,8 +4,8 @@ import { episodeInclusionLabel, episodeReviewPresentation, episodeSuccessPresent
 describe('Episode presentation', () => {
   it('does not present an unknown review result as zero findings', () => {
     expect(episodeReviewPresentation('UNKNOWN', null)).toEqual({
-      label: '复核结果未知',
-      tone: 'warning',
+      label: '未复核',
+      tone: 'neutral',
       known: false,
     });
   });

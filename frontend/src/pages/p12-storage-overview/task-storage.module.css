@@ -169,7 +169,7 @@
 }
 .flowCard {
   background: linear-gradient(180deg, #fff, #fbfcfe);
-  padding-bottom: 15px;
+  padding-bottom: 8px;
 }
 .flowScroll {
   overflow-x: auto;
@@ -177,6 +177,7 @@
 .flowScroll svg {
   display: block;
   width: 100%;
+  max-height: 235px;
   min-width: 820px;
 }
 .flowTitle {
@@ -221,7 +222,7 @@
 .annotation strong {
   font-weight: 500;
   font-size: 12px;
-  color: #6a4a8d;
+  color: #0e7490;
 }
 .details {
   display: grid;
@@ -367,4 +368,162 @@
   margin: 12px 0 0;
   font-size: 14px;
   font-weight: 600;
+}
+
+
+/* Wave A-3 Storage Hero & 4-Step Lifecycle Strip */
+.heroGrid {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 7fr) minmax(300px, 5fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.capacityHeroCard {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 20px 22px;
+  background: linear-gradient(135deg, #f8fafc 0%, #ffffff 55%);
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+
+.heroMetricRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.heroTotal {
+  font-size: 2rem;
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.heroSub {
+  color: #64748b;
+  font-size: 0.8125rem;
+}
+
+.lifecycleCard {
+  min-width: 0;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+
+.lifecycleStrip {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lifecycleStepWrap {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.lifecycleStep {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 78px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-top: 2px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.lifecycleTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lifecycleTop strong {
+  color: #0f172a;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+
+.lifecycleTop span {
+  color: #1e293b;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.lifecycleStep p {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+
+.lifecycleLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: fit-content;
+  color: #2563eb;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.lifecycleLink:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.lifecycleChevron {
+  flex: 0 0 auto;
+  color: #94a3b8;
+}
+
+@media (max-width: 1080px) {
+  .heroGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lifecycleStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lifecycleChevron {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .lifecycleStrip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.lifecycleSplitMetrics {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  color: #1e293b;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.lifecycleSplitMetrics b {
+  font-weight: 700;
 }

@@ -175,8 +175,8 @@ function VersionFilters({
           }
         >
           <option value="">全部</option>
-          <option value="raw">原始基线 · RAW</option>
-          <option value="cleaned">清洗视图 · CLEANED</option>
+          <option value="raw">原始数据</option>
+          <option value="cleaned">已清洗</option>
         </select>
       </label>
       <label className={styles.filterField}>
@@ -188,9 +188,9 @@ function VersionFilters({
           }
         >
           <option value="">全部</option>
-          <option value="reviewing">待复核 · REVIEWING</option>
-          <option value="returned">已退回 · RETURNED</option>
-          <option value="ready">可使用 · READY</option>
+          <option value="reviewing">待复核</option>
+          <option value="returned">已退回</option>
+          <option value="ready">可导出/已就绪</option>
         </select>
       </label>
       <label className={styles.filterField}>
@@ -338,7 +338,7 @@ function EpisodeFilters({
             setDraft((value) => ({ ...value, sort: event.target.value }))
           }
         >
-          <option value="ordinal-asc">Ordinal</option>
+          <option value="ordinal-asc">采集序号</option>
           <option value="started-desc">最近开始</option>
           <option value="started-asc">最早开始</option>
         </select>
@@ -570,45 +570,45 @@ export function DatasetDetailPage() {
 
   if (!valid)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState
           state="not-found"
           title="Dataset ID 格式无效"
           description="必须使用稳定、不可变的 Dataset ID。"
         />
-      </main>
+      </div>
     );
   if (collectionTaskParamInvalid)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState
           state="not-found"
           title="采集任务参数无效"
           description="collectionTaskId 必须是稳定、不可变的采集任务 ID。"
         />
-      </main>
+      </div>
     );
   if (!capabilities.loading && (capabilities.failed || !capabilities.has("dataset.read")))
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState state="forbidden" />
-      </main>
+      </div>
     );
   if (capabilities.loading || bootstrap.isPending)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState state="loading" label="数据集详情" />
-      </main>
+      </div>
     );
   if (bootstrap.isError)
     return (
-      <main className={styles.page} data-page-id="P06">
+      <div className={styles.page} data-page-id="P06">
         <PageState
           state={pageStateForError(bootstrap.error)}
           requestId={requestId(bootstrap.error)}
           onRetry={() => void bootstrap.refetch()}
         />
-      </main>
+      </div>
     );
 
   const data = bootstrap.data;
@@ -646,6 +646,18 @@ export function DatasetDetailPage() {
               </div>
               <StatusTag
                 status={data.dataset.availability}
+                label={
+                  (
+                    {
+                      ACTIVE: "启用中",
+                      FROZEN: "已冻结",
+                      ARCHIVED: "已归档",
+                      DELETING: "删除中",
+                      FAILED: "异常",
+                      UNKNOWN: "未知",
+                    } as Record<string, string>
+                  )[data.dataset.availability] ?? data.dataset.availability
+                }
                 tone={
                   data.dataset.availability === "ACTIVE" ? "success" : "warning"
                 }
@@ -942,6 +954,17 @@ export function DatasetDetailPage() {
           <Typography.Title level={2}>容量事实</Typography.Title>
           <StatusTag
             status={capacity.data.state}
+            label={
+              (
+                {
+                  SETTLED: "已核定",
+                  PARTIAL: "部分指标暂缺",
+                  CALCULATING: "计算中",
+                  FAILED: "统计失败",
+                  UNKNOWN: "未知",
+                } as Record<string, string>
+              )[capacity.data.state] ?? capacity.data.state
+            }
             tone={capacity.data.state === "SETTLED" ? "success" : "warning"}
             known
           />
@@ -994,7 +1017,7 @@ export function DatasetDetailPage() {
       capacity.isFetching);
 
   return (
-    <main className={styles.page} data-page-id="P06">
+    <div className={styles.page} data-page-id="P06">
       <DetailPageScaffold
         resourceId={datasetId}
         header={{
@@ -1242,7 +1265,7 @@ export function DatasetDetailPage() {
           />
         ) : null}
       </Modal>
-    </main>
+    </div>
   );
 }
 

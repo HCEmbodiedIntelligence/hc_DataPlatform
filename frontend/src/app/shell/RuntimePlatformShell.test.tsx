@@ -285,7 +285,7 @@ describe("RuntimePlatformShell", () => {
     expect(
       screen.queryByText(/stale-private-project/u),
     ).not.toBeInTheDocument();
-    expect(await screen.findByText("杭叉集团 / 双臂采集一期")).toBeVisible();
+    expect(await screen.findByText("双臂采集一期 · 杭叉集团")).toBeVisible();
     await waitFor(() => expect(useShellStore.getState().scope).toEqual(scope));
     expect(
       screen.queryByText(/stale-private-project/u),

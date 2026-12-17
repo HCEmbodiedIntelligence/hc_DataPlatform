@@ -4,7 +4,7 @@
   min-height: calc(100vh - 68px);
   padding: 0;
   margin: 0 auto;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   background: transparent;
 }
 
@@ -53,7 +53,7 @@
 }
 
 .sourceMetric + .sourceMetric {
-  border-left: 1px solid #e7e9f2;
+  border-left: 1px solid #EDF2F7;
 }
 
 .sourceMetric::before {
@@ -63,7 +63,7 @@
   left: 0;
   width: 2px;
   border-radius: 2px;
-  background: rgb(89 101 216 / 0%);
+  background: rgb(37 99 235 / 0%);
   content: "";
 }
 
@@ -71,10 +71,10 @@
   display: grid;
   width: 44px;
   height: 44px;
-  color: #5965d8;
-  border: 1px solid rgb(89 101 216 / 14%);
+  color: #2563EB;
+  border: 1px solid rgb(37 99 235 / 14%);
   border-radius: 14px;
-  background: rgb(89 101 216 / 9%);
+  background: rgb(37 99 235 / 9%);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 82%);
   place-items: center;
 }
@@ -105,7 +105,7 @@
 
 .sourceMetricEyebrow {
   overflow: hidden;
-  color: #5965d8;
+  color: #2563EB;
   font-size: 9px;
   font-weight: 760;
   letter-spacing: 0.13em;
@@ -130,7 +130,7 @@
 
 .sourceMetricCopy strong {
   overflow: hidden;
-  color: #171a2a;
+  color: #0F172A;
   font-size: 25px;
   font-variant-numeric: tabular-nums;
   font-weight: 740;
@@ -210,18 +210,18 @@
 }
 
 .page :global(.hc-data-table .ant-table-tbody > tr:first-child > td) {
-  border-top: 1px solid #8b96ff;
-  border-bottom-color: #8b96ff;
-  background: #f1f2ff;
+  border-top: 1px solid #2563EB;
+  border-bottom-color: #2563EB;
+  background: #EFF6FF;
 }
 
 .page
   :global(.hc-data-table .ant-table-tbody > tr:first-child > td:first-child) {
-  border-left: 2px solid #5965d8;
+  border-left: 2px solid #2563EB;
 }
 
 .page :global(.hc-data-table .ant-table-tbody > tr:hover > td) {
-  background: #f2f3ff;
+  background: #F8FAFC;
 }
 
 .contentStack,
@@ -323,7 +323,7 @@
   :global(.ant-drawer:has([class*="inspector"]) .ant-drawer-header) {
     min-height: 48px;
     padding: 13px 16px;
-    border-bottom-color: #e7e9f2;
+    border-bottom-color: #EDF2F7;
   }
 
   :global(.ant-drawer:has([class*="inspector"]) .ant-drawer-body) {
@@ -403,11 +403,11 @@
 
   .sourceMetric:nth-child(3) {
     border-left: 0;
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
   }
 
   .sourceMetric:nth-child(4) {
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
   }
 
   .formGrid {
@@ -439,7 +439,7 @@
   border: 1px solid #dfe3ef;
   border-radius: var(--hc-radius-xl, 20px);
   background:
-    radial-gradient(circle at 92% -25%, rgb(89 101 216 / 13%), transparent 40%),
+    radial-gradient(circle at 92% -25%, rgb(37 99 235 / 13%), transparent 40%),
     linear-gradient(150deg, #fff 0%, #fafbff 100%);
   box-shadow: var(--hc-shadow-md);
 }
@@ -458,7 +458,7 @@
 }
 
 .robotIdentityKicker {
-  color: #5965d8;
+  color: #2563EB;
   font-size: 9px;
   font-weight: 780;
   letter-spacing: 0.14em;
@@ -503,14 +503,14 @@
 }
 
 .identityChainStep + .identityChainStep {
-  border-left: 1px solid #e7e9f2;
+  border-left: 1px solid #EDF2F7;
 }
 
 .identityChainIcon {
   display: grid;
   width: 32px;
   height: 32px;
-  color: #5965d8;
+  color: #2563EB;
   border-radius: 10px;
   background: #f0f1ff;
   place-items: center;
@@ -574,7 +574,7 @@
   display: grid;
   align-content: start;
   overflow: auto;
-  border-right: 1px solid #e7e9f2;
+  border-right: 1px solid #EDF2F7;
   background: #f8f9fd;
 }
 
@@ -587,7 +587,7 @@
   padding: 12px 13px;
   color: inherit;
   border: 0;
-  border-bottom: 1px solid #e7e9f2;
+  border-bottom: 1px solid #EDF2F7;
   background: transparent;
   font: inherit;
   text-align: left;
@@ -595,26 +595,26 @@
 }
 
 .robotIdentityList > button:hover {
-  background: #f1f2ff;
+  background: #EFF6FF;
 }
 
 .robotIdentityList > button:focus-visible {
   z-index: 1;
-  outline: 2px solid #5965d8;
+  outline: 2px solid #2563EB;
   outline-offset: -2px;
 }
 
 .robotIdentityList > .robotIdentitySelected {
   background: #edefff;
-  box-shadow: inset 3px 0 #5965d8;
+  box-shadow: inset 3px 0 #2563EB;
 }
 
 .robotAvatar {
   display: grid;
   width: 36px;
   height: 36px;
-  color: #5965d8;
-  border: 1px solid rgb(89 101 216 / 16%);
+  color: #2563EB;
+  border: 1px solid rgb(37 99 235 / 16%);
   border-radius: 12px;
   background: #fff;
   place-items: center;
@@ -702,7 +702,7 @@
 }
 
 .robotFactGrid > div + div {
-  border-left: 1px solid #e7e9f2;
+  border-left: 1px solid #EDF2F7;
 }
 
 .robotFactGrid span,
@@ -789,7 +789,7 @@
   gap: 8px;
   min-width: 0;
   padding: 7px 0;
-  border-top: 1px solid #e7e9f2;
+  border-top: 1px solid #EDF2F7;
 }
 
 .credentialHistory > div > span,
@@ -864,12 +864,12 @@
   }
 
   .identityChainStep:nth-child(3) {
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
     border-left: 0;
   }
 
   .identityChainStep:nth-child(4) {
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
   }
 
   .robotIdentityWorkspace {
@@ -882,12 +882,12 @@
   }
 
   .robotFactGrid > div:nth-child(3) {
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
     border-left: 0;
   }
 
   .robotFactGrid > div:nth-child(4) {
-    border-top: 1px solid #e7e9f2;
+    border-top: 1px solid #EDF2F7;
   }
 
   .robotDetailColumns {
@@ -897,4 +897,67 @@
 
 .externalMetrics {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+
+/* Wave B-3 Compact Data Sources */
+.page :global([data-layout="standard-page"]) {
+  gap: 14px;
+}
+
+.sourceMetricStrip {
+  min-height: 68px;
+}
+
+.sourceMetric {
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.sourceMetricIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.sourceMetricEyebrow {
+  display: none;
+}
+
+.sourceMetricCopy strong {
+  font-size: 1.25rem;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.sourceMetricDetail {
+  margin-top: 0;
+  font-size: 11px;
+}
+
+.page :global([class*="toolbarRegion"]) > :global([class*="filterToolbar"]) {
+  padding: 8px 12px;
+}
+
+.page :global([data-filter-toolbar="collapsible"]) .filterField :global(.ant-input-affix-wrapper),
+.page :global([data-filter-toolbar="collapsible"]) .filterField :global(.ant-select-single) {
+  height: 36px;
+  min-height: 36px;
+}
+
+.externalZeroBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  color: #475569;
+  font-size: 13px;
+  background: #f8fafc;
+}
+
+.externalZeroBar strong {
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
 }

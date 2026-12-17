@@ -3,7 +3,7 @@
   min-height: calc(100vh - 68px);
   padding: 0;
   margin: 0 auto;
-  color: var(--hc-color-text, #171a2a);
+  color: var(--hc-color-text, #0F172A);
   background: transparent;
 }
 
@@ -54,7 +54,7 @@
   font-size: 11px;
   font-weight: 600;
   background: #f9f9fd !important;
-  border-bottom-color: #d9ddea !important;
+  border-bottom-color: #E2E8F0 !important;
 }
 
 .page :global(.ant-table-tbody > tr > td) {
@@ -64,7 +64,7 @@
 }
 
 .page :global(.ant-table-tbody > tr:hover > td) {
-  background: #f2f3ff !important;
+  background: #F8FAFC !important;
 }
 
 .page :global(.ant-table-placeholder > td) {
@@ -87,8 +87,8 @@
 }
 
 .page :global(.detail-tabs [aria-selected="true"]) {
-  color: #4c57c6;
-  box-shadow: inset 0 -2px #5965d8;
+  color: #1D4ED8;
+  box-shadow: inset 0 -2px #2563EB;
 }
 
 .toolbarField {
@@ -129,7 +129,7 @@
   flex: 0 0 auto;
   width: 30px;
   height: 30px;
-  color: #5965d8;
+  color: #2563EB;
   place-items: center;
 }
 
@@ -149,7 +149,7 @@
 
 .summaryCopy strong {
   overflow: hidden;
-  color: #171a2a;
+  color: #0F172A;
   font-size: 18px;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -248,7 +248,7 @@
   display: flex;
   min-height: 47px;
   padding: 8px 12px;
-  border-top: 1px solid #e7e9f2;
+  border-top: 1px solid #EDF2F7;
   align-items: center;
   justify-content: flex-end;
 }
@@ -265,7 +265,7 @@
   height: auto !important;
   min-height: 0 !important;
   padding: 0 !important;
-  color: #4c57c6 !important;
+  color: #1D4ED8 !important;
   font-size: 12px;
   font-weight: 600;
   text-align: left;
@@ -273,7 +273,7 @@
 
 .recordButton:hover,
 .recordButton:focus-visible {
-  color: #3f48ad !important;
+  color: #1E40AF !important;
   text-decoration: underline;
 }
 
@@ -390,10 +390,7 @@
   overflow: hidden;
   border: 1px solid #e1e4ef;
   border-radius: 10px;
-  background:
-    linear-gradient(rgb(89 101 216 / 7%) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(89 101 216 / 7%) 1px, transparent 1px),
-    radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
+  background: radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
   background-size:
     28px 28px,
     28px 28px,
@@ -540,9 +537,9 @@
 }
 
 .treeSelected {
-  color: #4c57c6 !important;
-  background: #eef0ff !important;
-  box-shadow: inset 2px 0 #5965d8;
+  color: #1D4ED8 !important;
+  background: #EFF6FF !important;
+  box-shadow: inset 2px 0 #2563EB;
 }
 
 .categoryRail {
@@ -566,8 +563,8 @@
 }
 
 .categoryActive {
-  color: #4c57c6 !important;
-  background: #eef0ff !important;
+  color: #1D4ED8 !important;
+  background: #EFF6FF !important;
 }
 
 .definitionTable {
@@ -593,7 +590,7 @@
   max-height: 245px;
   padding: 10px;
   overflow: auto;
-  border: 1px solid #d9ddea;
+  border: 1px solid #E2E8F0;
   border-radius: 10px;
   color: #34384f;
   background: #f8f9fd;

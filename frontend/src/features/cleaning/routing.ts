@@ -12,6 +12,7 @@ export const MANUAL_ISSUE_SORTS = [
 export type ManualIssueSort = (typeof MANUAL_ISSUE_SORTS)[number];
 
 export type ManualIssuesRouteParams = {
+  readonly view?: "all";
   readonly timeRange?: TimeRange;
   readonly taskGroup?: string;
   readonly problemType?: string;
@@ -250,6 +251,7 @@ function buildManualIssueSearch(
     params.set("problemType", input.problemType);
   if (input.groupPage && input.groupPage > 1)
     params.set("page", String(input.groupPage));
+  if (input.view === "all") params.set("view", "all");
   if (input.discarded) params.set("discarded", "1");
   appendAll(
     params,
@@ -339,6 +341,7 @@ export const manualIssuesQueryCodec = {
         1,
         Math.min(1000000, Math.floor(Number(params.get("page"))) || 1),
       ),
+      view: enumValue(params.get("view"), ["all"] as const),
       discarded: params.get("discarded") === "1",
       status: enumList(params, "status", [
         "OPEN",
@@ -382,6 +385,7 @@ export const manualIssuesQueryCodec = {
     changes: Partial<ManualIssuesRouteParams>,
   ): ManualIssuesSearch {
     const paginationDimensions = [
+      "view",
       "timeRange",
       "taskGroup",
       "problemType",

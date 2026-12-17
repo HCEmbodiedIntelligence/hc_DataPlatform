@@ -122,3 +122,12 @@ it("decodes actual filenames once and keeps opaque IDs out of visible fallbacks"
     ),
   ).toBe("数据集");
 });
+
+
+it("formats readable source folder titles and compact task tags", async () => {
+  const { formatReadableDataTitle, formatTaskTag, readableSourceTitle } = await import("./resource-labels");
+  expect(readableSourceTitle("teleop_20261216_145021/raw.mcap")).toBe("teleop_20261216_145021");
+  expect(readableSourceTitle("raw.mcap")).toBeNull();
+  expect(formatTaskTag("0000 0033")).toBe("#33");
+  expect(formatReadableDataTitle({ taskName: "抓取测试", rawPath: "teleop_20261216_145021/raw.mcap", ordinal: 0 })).toBe("抓取测试 · teleop_20261216_145021 · 第 1 条");
+});

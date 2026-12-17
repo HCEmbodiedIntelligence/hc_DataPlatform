@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createPlaybackClock } from "./PlaybackClock";
-import { SynchronizedEpisodeWorkbench } from "./SynchronizedEpisodeWorkbench";
+import { SynchronizedEpisodeWorkbench, formatCameraDisplayName, selectCameraStreams } from "./SynchronizedEpisodeWorkbench";
 import { DataVisualizationWorkbench } from "./DataVisualizationWorkbench";
 import type { StreamDescriptor, ViewerWindowPayload } from "./types";
 import type { DataVisualizationWorkbenchAdapter } from "./workbench-contract";
@@ -180,4 +180,39 @@ it("removes selected values when a fixed snapshot no longer exposes any numeric 
   expect(screen.queryByText("动作指令变化")).not.toBeInTheDocument();
   ui.unmount();
   clock.dispose();
+});
+
+
+it("filters depth cameras by default, falls back to depth-only, and orders 6 cameras for 3x2 hex layout", () => {
+  const range = { startNs: origin, endNs: end };
+  const makeCam = (id: string, modality: "rgb" | "depth", path: string): StreamDescriptor => ({
+    id,
+    modality,
+    displayName: path,
+    canonicalPath: path,
+    schema: { id, version: "1" },
+    ...range,
+    availability: "ready",
+  });
+  const cams = [
+    makeCam("c1", "rgb", "/camera/head/image"),
+    makeCam("d1", "depth", "/camera/head_depth/image"),
+    makeCam("c2", "rgb", "/camera/left_wrist/image"),
+    makeCam("d2", "depth", "/camera/left_wrist_depth/image"),
+    makeCam("c3", "rgb", "/camera/right_wrist/image"),
+    makeCam("d3", "depth", "/camera/right_wrist_depth/image"),
+  ];
+  expect(formatCameraDisplayName(cams[0]!)).toBe("头部画面");
+  expect(formatCameraDisplayName(cams[1]!)).toBe("头部深度");
+  expect(formatCameraDisplayName(cams[2]!)).toBe("左手腕");
+  expect(formatCameraDisplayName(cams[3]!)).toBe("左手腕深度");
+
+  const defaultSelected = selectCameraStreams(cams, "__all__", range);
+  expect(defaultSelected.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+
+  const withDepth = selectCameraStreams(cams, "__all__", range, { showDepth: true });
+  expect(withDepth.map((c) => c.id)).toEqual(["c1", "c2", "c3", "d1", "d2", "d3"]);
+
+  const depthOnly = selectCameraStreams([cams[1]!], "__all__", range, { showDepth: false });
+  expect(depthOnly.map((c) => c.id)).toEqual(["d1"]);
 });

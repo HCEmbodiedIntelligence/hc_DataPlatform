@@ -64,11 +64,11 @@ export function RuntimeLogsPanel({
     <section className={styles.logsPanel} aria-labelledby="logs-title">
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>CENTRAL LOG SEARCH</span>
+          <span className={styles.eyebrow}>集中日志查询</span>
           <h2 id="logs-title">结构化运行日志</h2>
         </div>
         <span className={styles.safeQueryNote}>
-          <FileSearch aria-hidden="true" size={15} /> 固定过滤器 · 不接受 LogQL
+          <FileSearch aria-hidden="true" size={15} /> 固定筛选条件 · 仅支持预设字段
         </span>
       </div>
 

@@ -116,7 +116,63 @@ export function decodedFileName(value: string): string {
 }
 
 export function taskNumber(value: string | null | undefined): string {
-  return value && /^\d+$/u.test(value) ? value.replace(/^0+(?=\d)/u, "") : "—";
+  const compact = value?.replace(/\s+/gu, "");
+  return compact && /^\d+$/u.test(compact) ? compact.replace(/^0+(?=\d)/u, "") : "—";
+}
+
+const GENERIC_CAPTURE_FILE_NAME = /^(?:raw|robot|recording|source|data)(?:\.[a-z0-9]+)?$/iu;
+const HASH_OR_UUID = /(?:^[0-9a-f]{20,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$)/iu;
+
+export function formatTaskTag(value: string | null | undefined): string {
+  const num = taskNumber(value);
+  if (num !== "—") return `#${num}`;
+  return value?.trim() || "—";
+}
+
+export function readableSourceTitle(rawPath: string | null | undefined): string | null {
+  if (!rawPath) return null;
+  const cleaned = decodedFileName(rawPath.split(/[?#]/u)[0] ?? rawPath);
+  const fullNormalized = (() => {
+    try {
+      return decodeURIComponent(rawPath.split(/[?#]/u)[0] ?? rawPath).replaceAll("\\", "/");
+    } catch {
+      return rawPath.split(/[?#]/u)[0]!.replaceAll("\\", "/");
+    }
+  })();
+  const parts = fullNormalized.split("/").filter(Boolean);
+  const leaf = parts.at(-1) ?? cleaned;
+  let candidate = leaf;
+  if (GENERIC_CAPTURE_FILE_NAME.test(leaf)) {
+    const parent = parts.length >= 2 ? parts.at(-2)! : null;
+    if (!parent || HASH_OR_UUID.test(parent)) return null;
+    candidate = parent;
+  }
+  candidate = candidate.replace(/\.(?:mcap|bag|zip|parquet)$/iu, "").trim();
+  if (!candidate || HASH_OR_UUID.test(candidate)) return null;
+  return candidate;
+}
+
+export function formatReadableDataTitle(opts: {
+  readonly taskName?: string | null;
+  readonly sourceDisplayName?: string | null;
+  readonly rawPath?: string | null;
+  readonly episodeLabel?: string | null;
+  readonly ordinal?: number | null;
+  readonly fallback?: string;
+}): string {
+  const taskPrefix = opts.taskName?.trim() || null;
+  const source =
+    readableSourceTitle(opts.sourceDisplayName) ??
+    readableSourceTitle(opts.rawPath);
+  const ep =
+    opts.ordinal !== null && opts.ordinal !== undefined && Number.isInteger(opts.ordinal)
+      ? `第 ${opts.ordinal + 1} 条`
+      : opts.episodeLabel && !HASH_OR_UUID.test(opts.episodeLabel)
+        ? readableSourceTitle(opts.episodeLabel) ?? opts.episodeLabel
+        : null;
+  const parts = [taskPrefix, source, ep].filter((item): item is string => Boolean(item));
+  const unique = [...new Set(parts)];
+  return unique.length > 0 ? unique.join(" · ") : (opts.fallback ?? "采集数据");
 }
 
 export function readableFallback(

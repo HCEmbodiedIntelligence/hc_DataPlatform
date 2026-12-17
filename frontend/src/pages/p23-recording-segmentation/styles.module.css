@@ -1068,9 +1068,51 @@
     transition: none;
   }
 }
+.recordingTable {
+  min-width: 960px;
+}
+
+.actionCell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.actionCol {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--hc-color-surface);
+  box-shadow: -6px 0 12px -8px rgb(15 23 42 / 14%);
+}
+
+thead th.actionCol {
+  z-index: 2;
+  background: var(--hc-color-surface-muted);
+}
+
+.recordingRow:hover > td.actionCol {
+  background: color-mix(
+    in srgb,
+    var(--hc-color-surface-tint) 40%,
+    var(--hc-color-surface)
+  );
+}
+
 .recordingPrimary {
   display: block;
-  max-width: 220px;
+  max-width: 185px;
+  overflow: hidden;
+  color: var(--hc-color-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recordingFileName {
+  display: block;
+  max-width: min(360px, 28vw);
   overflow: hidden;
   color: var(--hc-color-text);
   font-weight: 650;

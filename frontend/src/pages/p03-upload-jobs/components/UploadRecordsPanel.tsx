@@ -3,6 +3,7 @@ import type { ColumnsType } from "antd/es/table";
 import { RefreshCw, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { routes } from "../../../features/ingest/routing";
+import { readableSourceTitle } from "../../../shared/lib/resource-labels";
 import type { FormalUploadSession, UploadStatus } from "../../../features/ingest/upload/formal-client";
 import { formatBytes, type UploadProblemCopy } from "../../../features/ingest/upload/upload-contract";
 import styles from "../../../features/ingest/upload/upload.module.css";
@@ -12,7 +13,7 @@ const statusLabels: Readonly<Record<UploadStatus, string>> = {
   UPLOADING: "上传中",
   PAUSED: "传输暂停",
   MULTIPART_COMPLETED: "分片已完成",
-  RAW_COMMITTED: "Raw 已提交",
+  RAW_COMMITTED: "已入库",
   FAILED: "失败",
   CANCELLED: "已取消",
 };
@@ -42,8 +43,12 @@ export function UploadRecordsPanel(props: {
       width: 250,
       render: (_, item) => (
         <div className={styles.recordIdentity}>
-          <strong>{item.data_package_id}</strong>
-          <code>{item.session_id ?? "—"}</code>
+          <strong title={item.data_package_id}>
+            {readableSourceTitle(item.data_package_id) ?? item.data_package_id}
+          </strong>
+          {item.session_id ? (
+            <small title={item.session_id}>会话 {item.session_id.slice(0, 8)}…</small>
+          ) : null}
         </div>
       ),
     },
@@ -120,7 +125,7 @@ export function UploadRecordsPanel(props: {
       <header>
         <div>
           <h2 id="upload-records-heading">上传记录</h2>
-          <p>展示当前项目与区域的服务端持久化事实，共 {props.total} 条。</p>
+          <p>网页端直传记录，共 {props.total} 条（OSS 后台批量导入请在上方导入记录查看）。</p>
         </div>
         <Button
           icon={<RefreshCw size={14} />}

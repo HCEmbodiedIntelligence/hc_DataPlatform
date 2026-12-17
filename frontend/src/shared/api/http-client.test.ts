@@ -902,7 +902,7 @@ describe("HTTP response handling", () => {
     await expect(scopedRequest()).rejects.toMatchObject({
       code: "UNAUTHENTICATED",
       problemCode: "AUTHENTICATION_REQUIRED",
-      message: "Unauthorized",
+      message: "登录状态已失效，请重新登录",
       httpStatus: 401,
     });
     expect(useShellStore.getState().sessionToken).toBeNull();

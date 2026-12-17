@@ -389,7 +389,7 @@ describe("PlatformShell", () => {
     ]);
 
     await user.click(screen.getByRole("combobox", { name: "当前项目" }));
-    await user.click(await screen.findByText("组织乙 / 双臂采集一期"));
+    await user.click(await screen.findByText("双臂采集一期 · 组织乙"));
 
     await waitFor(() =>
       expect(useShellStore.getState().scope).toEqual({
@@ -451,7 +451,7 @@ describe("PlatformShell", () => {
       },
     ]);
     await user.click(screen.getByRole("combobox", { name: "当前项目" }));
-    await user.click(await screen.findByText("新组织 / 本地新项目"));
+    await user.click(await screen.findByText("本地新项目 · 新组织"));
     await waitFor(() =>
       expect(useShellStore.getState().scope).toEqual({
         organizationId: "org-new",
@@ -600,5 +600,32 @@ describe("PlatformShell", () => {
       "/ingest/uploads/new",
     );
     await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+  });
+
+  it("auto-collapses navigation on dataset episode viewer and data-version studio routes even when expanded preference is stored", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("hc-platform-navigation-collapsed", "false");
+    renderShell(
+      undefined,
+      defaultScopeOptions,
+      "/datasets/ds-1/versions/v-1/episodes/ep-1/view",
+    );
+
+    const sider = document.querySelector("[data-navigation-collapsed]");
+    expect(sider).toHaveAttribute("data-navigation-collapsed", "true");
+
+    const toggle = screen.getByRole("button", { name: /展开导航/ });
+    await user.click(toggle);
+    expect(sider).not.toHaveAttribute("data-navigation-collapsed");
+
+    cleanup();
+    renderShell(
+      undefined,
+      defaultScopeOptions,
+      "/datasets/ds-1/data-versions/dv-1",
+    );
+    expect(
+      document.querySelector("[data-navigation-collapsed]"),
+    ).toHaveAttribute("data-navigation-collapsed", "true");
   });
 });

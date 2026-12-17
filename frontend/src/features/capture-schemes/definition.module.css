@@ -99,11 +99,11 @@
 }
 .sourceHelp:hover,
 .sourceHelp:focus-visible {
-  color: var(--hc-color-primary, #4c57c6);
+  color: var(--hc-color-primary, #1D4ED8);
   background: #f0f2fa;
 }
 .sourceHelp:focus-visible {
-  outline: 2px solid var(--hc-color-primary, #4c57c6);
+  outline: 2px solid var(--hc-color-primary, #1D4ED8);
   outline-offset: 2px;
 }
 .sourceStatus {
@@ -220,4 +220,16 @@
     grid-template-columns: 24px minmax(70px, 1fr) 58px 84px;
     gap: 4px;
   }
+}
+
+.fieldListInput {
+  width: 100%;
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 12lh;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
 }

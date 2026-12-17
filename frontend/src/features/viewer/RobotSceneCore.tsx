@@ -1,3 +1,4 @@
+import { RotateCcw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { PlaybackClock } from './PlaybackClock';
@@ -41,6 +42,7 @@ export interface RobotSceneRuntime {
   readonly canvas: HTMLCanvasElement;
   applyTime(ns: string): void;
   restoreContext(): Promise<boolean>;
+  resetView?: () => void;
   dispose(): void;
 }
 
@@ -193,6 +195,17 @@ export function RobotSceneCore(p: RobotSceneCoreProps): JSX.Element {
   return (
     <section className="robot-scene-core" data-status={status} aria-label="机器人 3D 场景">
       <div ref={hostRef} className="robot-scene-viewport" />
+      {status === 'ready' && readyRuntime?.resetView ? (
+        <button
+          type="button"
+          className="robot-scene-reset"
+          aria-label="重置视角"
+          onClick={() => readyRuntime.resetView?.()}
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+          <span>重置视角</span>
+        </button>
+      ) : null}
       {status !== 'ready' ? <div role={status === 'incompatible' ? 'alert' : 'status'}>
         <span>{reason || '正在加载 3D 场景…'}</span>
         {status === 'unavailable' || status === 'context-lost' || (status === 'loading' && slow)

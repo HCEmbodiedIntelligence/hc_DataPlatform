@@ -1,5 +1,5 @@
 import { Alert, Button, Checkbox } from "antd";
-import { RefreshCw, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -37,10 +37,7 @@ import {
 import { AuditEventTable } from "./components/AuditEventTable";
 import { AuditFilterPanel } from "./components/AuditFilterPanel";
 import { AuditGovernancePanel } from "./components/AuditGovernancePanel";
-import {
-  AuditInspectorContent,
-  AuditInspectorDrawer,
-} from "./components/AuditInspectorDrawer";
+import { AuditInspectorDrawer } from "./components/AuditInspectorDrawer";
 import { AuditSummaryStrip } from "./components/AuditSummaryStrip";
 import { auditQueryCodec } from "./query-codec";
 import styles from "./styles.module.css";
@@ -136,27 +133,6 @@ function renderRegion(
   );
 }
 
-const desktopInspectorQuery = "(min-width: 1200px)";
-
-function useDesktopInspector(): boolean {
-  const [desktop, setDesktop] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      window.matchMedia?.(desktopInspectorQuery).matches === true,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return undefined;
-    const media = window.matchMedia(desktopInspectorQuery);
-    const update = () => setDesktop(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
-
-  return desktop;
-}
-
 export function AuditPage() {
   const shellScope = useShellStore((state) => state.scope);
   const scopeKey = useShellStore((state) => state.scopeKey);
@@ -168,7 +144,6 @@ export function AuditPage() {
       }
     : null;
   const capabilities = useCapabilities();
-  const desktopInspector = useDesktopInspector();
   const queryClient = useQueryClient();
   const inspectorTriggerId = useRef<string | null>(null);
   const [hideReadViews, setHideReadViews] = useState(true);
@@ -459,32 +434,14 @@ export function AuditPage() {
         ? "ready"
         : "error";
   const inspectorOpen = Boolean(search.eventId);
-  const inspectorContent = (
-    <AuditInspectorContent
-      state={detailState}
-      event={detail.data}
-      visibility={visibility}
-      requestId={requestId(detail.error)}
-      onRetry={detail.isError ? () => void detail.refetch() : undefined}
-    />
-  );
-
   return (
-    <main className={styles.page} data-page-id="P19">
-      <div
-        className={
-          desktopInspector && inspectorOpen ? styles.desktopSplit : undefined
-        }
-      >
+    <div className={styles.page} data-page-id="P19">
+      <div>
         <StandardPageScaffold
           header={{
             title: "审计日志",
             breadcrumbs: [
-              {
-                key: "settings",
-                label: "系统管理",
-                to: "/settings/robot-models",
-              },
+              { key: "security", label: "安全与审计" },
               { key: "audit", label: "审计日志" },
             ],
             metadata: bootstrap.data ? (
@@ -558,41 +515,18 @@ export function AuditPage() {
           }
         />
 
-        {desktopInspector && inspectorOpen ? (
-          <section
-            className={styles.desktopInspector}
-            role="complementary"
-            aria-labelledby="audit-desktop-inspector-title"
-          >
-            <header className={styles.inspectorHeader}>
-              <div>
-                <span className={styles.inspectorEyebrow}>选中事件</span>
-                <h2 id="audit-desktop-inspector-title">事件详情</h2>
-              </div>
-              <Button
-                type="text"
-                aria-label="关闭事件详情"
-                icon={<X aria-hidden="true" size={17} />}
-                onClick={closeInspector}
-              />
-            </header>
-            <div className={styles.inspectorBody}>{inspectorContent}</div>
-          </section>
-        ) : null}
       </div>
 
-      {!desktopInspector ? (
-        <AuditInspectorDrawer
-          open={inspectorOpen}
-          state={detailState}
-          event={detail.data}
-          visibility={visibility}
-          requestId={requestId(detail.error)}
-          onRetry={detail.isError ? () => void detail.refetch() : undefined}
-          onClose={closeInspector}
-        />
-      ) : null}
-    </main>
+      <AuditInspectorDrawer
+        open={inspectorOpen}
+        state={detailState}
+        event={detail.data}
+        visibility={visibility}
+        requestId={requestId(detail.error)}
+        onRetry={detail.isError ? () => void detail.refetch() : undefined}
+        onClose={closeInspector}
+      />
+    </div>
   );
 }
 

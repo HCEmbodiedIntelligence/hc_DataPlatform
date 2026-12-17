@@ -220,7 +220,7 @@ export function AnnotationRevisionPage(): JSX.Element {
     );
 
   return (
-    <main className="p08-page p08-revision-page">
+    <div className="p08-page p08-revision-page">
       <header className="p08-page-header p08-page-header--plain">
         <div>
           <h1>Episode 版本与草稿修订</h1>
@@ -331,6 +331,6 @@ export function AnnotationRevisionPage(): JSX.Element {
           </button>
         </div>
       ) : null}
-    </main>
+    </div>
   );
 }

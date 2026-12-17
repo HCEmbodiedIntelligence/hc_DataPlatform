@@ -104,6 +104,19 @@ export default function GlobalRobotSearchDialog({
     return () => globalThis.clearTimeout(timer);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
   const submit = () => {
     const next = input.trim();
     if (!next || !canSearch) return;
@@ -144,6 +157,7 @@ export default function GlobalRobotSearchDialog({
       className={styles.modal}
       destroyOnHidden
       footer={null}
+      keyboard
       maskTransitionName=""
       open={open}
       title="全局搜索"

@@ -182,3 +182,28 @@ it("read-only users can filter but cannot cancel uploads", async () => {
   expect(screen.queryByRole("button", { name: "取消上传" })).toBeNull();
   expect(screen.queryByRole("button", { name: /取消本页/ })).toBeNull();
 });
+
+
+it("hides 未通过 count when both failed_episode_count and failed_count are 0, and shows it when non-zero", async () => {
+  setup();
+  await screen.findByText("first.mcap");
+  expect(screen.queryByText(/条成片\s*\//)).toBeNull();
+
+  mocked.mockResolvedValueOnce({
+    items: [],
+    total: 0,
+    counts: {
+      upload_count: 3,
+      received_count: 3,
+      awaiting_slice_count: 0,
+      processing_count: 0,
+      failed_count: 1,
+      blocked_count: 0,
+      episode_count: 3,
+      ready_episode_count: 2,
+      failed_episode_count: 1,
+    },
+  } as never);
+  fireEvent.click(screen.getByRole("button", { name: /^刷\s*新$/ }));
+  expect(await screen.findByText(/条成片\s*\//)).toBeTruthy();
+});

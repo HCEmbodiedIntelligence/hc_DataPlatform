@@ -1,4 +1,5 @@
 import { isDomainError } from "../../shared/api/domain-error";
+import { friendlyErrorMessage } from "../../shared/lib/error-copy";
 import type { Difference, SchemeDocument } from "./contracts";
 export const captureProblemLabels: Record<string, string> = {
   CAPTURE_MAPPING_NOT_FOUND: "设备映射版本不存在",
@@ -33,12 +34,12 @@ export function captureError(error: unknown): string {
     return [
       captureProblemLabels[error.problemCode ?? ""] ??
         captureProblemLabels[error.code],
-      error.message,
-      ...error.fieldErrors.map((e) => `${e.path}：${e.message}`),
+      friendlyErrorMessage(error),
+      ...error.fieldErrors.map((e) => `${e.path}：${friendlyErrorMessage(e)}`),
     ]
       .filter(Boolean)
       .join("；");
-  return error instanceof Error ? error.message : "操作未完成，请重试";
+  return friendlyErrorMessage(error, "操作未完成，请重试");
 }
 export function dataSummary(doc: SchemeDocument) {
   const parts = Object.values(doc.output.features);

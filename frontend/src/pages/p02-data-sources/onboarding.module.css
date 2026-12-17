@@ -22,12 +22,12 @@
   cursor: pointer;
 }
 .metricAction:focus-visible {
-  outline: 2px solid var(--hc-color-primary, #5965d8);
+  outline: 2px solid var(--hc-color-primary, #2563EB);
   outline-offset: -3px;
 }
 .metricAction:hover::before,
 .metricAction[aria-pressed="true"]::before {
-  background: var(--hc-color-primary, #5965d8);
+  background: var(--hc-color-primary, #2563EB);
 }
 .metricLabel {
   color: #6e7287;

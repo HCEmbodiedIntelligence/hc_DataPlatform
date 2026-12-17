@@ -1,7 +1,7 @@
-import { Button } from "antd";
-import { RefreshCw } from "lucide-react";
+import { Button, Select } from "antd";
+import { ArrowRight, Plus, RefreshCw, Scissors, Tags, TriangleAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   useDashboardAnalytics,
   useDashboardTaskStatus,
@@ -14,8 +14,11 @@ import {
 import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
+import { formatMediaDuration } from "../../shared/lib/metric-presentation";
+import { dataAnnotationRoutes, dataUploadRoutes } from "../../shared/routing/navigation-routes";
 import {
   PageState,
+  ProportionalBar,
   StandardPageScaffold,
   type PageStateKind,
 } from "../../shared/ui";
@@ -251,8 +254,96 @@ export function DashboardPage() {
   const taskStatusState = unscopedAccount ? "ready" : queryState(taskStatus);
   const analyticsState = unscopedAccount ? "ready" : queryState(analytics);
 
+  const countFormatter = new Intl.NumberFormat("zh-CN");
+  const percentFormatter = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+  const ALL_TASKS_VALUE = "__all_tasks__";
+  const selectedTask = taskStatusData?.selected ?? null;
+  const activeQc = selectedTask?.qc ?? taskStatusData?.pipeline.qc;
+  const activeStages = selectedTask?.stages ?? taskStatusData?.pipeline.stages ?? [];
+  const packageTotal = selectedTask
+    ? selectedTask.task.receivedCount
+    : (taskStatusData?.pipeline.packageCount ?? 0);
+  const taskTotal = selectedTask ? 1 : (taskStatusData?.pipeline.taskCount ?? 0);
+  const analyticsData = analytics.data?.analytics;
+  const ingestedEpisodes = (analyticsData?.buckets ?? []).reduce((sum, bucket) => sum + bucket.episodes, 0);
+  const ingestedSeconds = (analyticsData?.buckets ?? []).reduce((sum, bucket) => sum + bucket.seconds, 0);
+  const outcomes = analyticsData?.outcomes;
+  const passCount = outcomes !== undefined ? (outcomes.PASS ?? 0) : (activeQc?.passed ?? 0);
+  const riskCount = outcomes !== undefined ? (outcomes.RISK ?? 0) : (activeQc?.risk ?? 0);
+  const rejectCount = outcomes !== undefined ? (outcomes.REJECT ?? 0) : (activeQc?.rejected ?? 0);
+  const qcEvaluated = passCount + riskCount + rejectCount;
+  const annotationStage = activeStages.find((stage) => stage.stage === "ANNOTATION");
+  const pendingAnnotationCount = annotationStage
+    ? annotationStage.waiting + annotationStage.running
+    : 0;
+  const qcSegments = qcEvaluated > 0
+    ? [
+        { key: "pass", label: "通过", value: passCount, color: "#10B981" },
+        { key: "risk", label: "风险", value: riskCount, color: "#F59E0B" },
+        { key: "reject", label: "拒绝", value: rejectCount, color: "#EF4444" },
+      ]
+    : [{ key: "empty", label: "暂无", value: 1, color: "#E2E8F0" }];
+
   const readyContent = (
     <div className={styles.contentStack}>
+      <section className={styles.kpiGrid} aria-label="关键运行指标">
+        <article className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>采集数据包</span>
+          </div>
+          <strong className={styles.kpiValue}>{countFormatter.format(packageTotal)}</strong>
+          <div className={styles.kpiMeta}>
+            <span className={styles.kpiSub}>
+              {selectedTask
+                ? `当前任务 ${selectedTask.task.taskCode}${selectedTask.task.target?.packageCount ? ` · 目标 ${countFormatter.format(selectedTask.task.target.packageCount)} 个` : ""}`
+                : `${countFormatter.format(taskTotal)} 个采集任务汇总`}
+            </span>
+          </div>
+        </article>
+        <article className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>入库总时长</span>
+          </div>
+          <strong className={styles.kpiValue}>
+            {ingestedSeconds > 0 ? formatMediaDuration({ durationSec: ingestedSeconds }) : "0 秒"}
+          </strong>
+          <div className={styles.kpiMeta}>
+            <span className={styles.kpiSub}>
+              本时段已入库 {countFormatter.format(ingestedEpisodes)} 条 Episode
+            </span>
+          </div>
+        </article>
+        <article className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>质检通过率</span>
+          </div>
+          <strong className={styles.kpiValue}>
+            {qcEvaluated > 0 ? percentFormatter.format(passCount / qcEvaluated) : "暂无"}
+          </strong>
+          <div className={styles.kpiMeta}>
+            <ProportionalBar height={4} ariaLabel="质检通过率分布" segments={qcSegments} />
+            <span className={styles.kpiSub}>
+              {qcEvaluated > 0
+                ? `${countFormatter.format(passCount)} 通过 · ${countFormatter.format(riskCount + rejectCount)} 风险/拒绝`
+                : "本时段暂无质检判定结果"}
+            </span>
+          </div>
+        </article>
+        <article className={styles.kpiCard}>
+          <div className={styles.kpiTop}>
+            <span className={styles.kpiLabel}>待标注积压</span>
+            <Link className={styles.kpiLink} to={dataAnnotationRoutes.annotate}>
+              去标注 <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+          <strong className={styles.kpiValue}>{countFormatter.format(pendingAnnotationCount)} 条</strong>
+          <div className={styles.kpiMeta}>
+            <span className={styles.kpiSub}>
+              当前等待或进行中标注条目
+            </span>
+          </div>
+        </article>
+      </section>
       {renderRegion(
         taskStatusState,
         "信号轨道",
@@ -262,6 +353,7 @@ export function DashboardPage() {
             key={`${scopeKey}:${taskStatusData.selectedTaskId ?? "all"}`}
             scope={scope ?? undefined}
             taskStatus={taskStatusData}
+            hideTaskSelector={taskStatusData.tasks.length > 0}
             onTaskChange={(taskId) =>
               setSearchParams(
                 dashboardQueryCodec.build({
@@ -281,6 +373,44 @@ export function DashboardPage() {
         <AnalyticsPanel data={analytics.data?.analytics} window={window} />,
         () => void analytics.refetch(),
       )}
+      <nav className={styles.quickActionsGrid} aria-label="快捷业务入口">
+        <Link className={styles.quickActionCard} to="/recordings">
+          <span className={styles.quickActionLeft}>
+            <span className={styles.quickActionIcon} aria-hidden="true">
+              <Scissors size={18} />
+            </span>
+            <span className={styles.quickActionText}>
+              <strong>录制切片</strong>
+              <span>进入连续录制工作台核对片段与切分边界</span>
+            </span>
+          </span>
+          <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
+        </Link>
+        <Link className={styles.quickActionCard} to={dataAnnotationRoutes.annotate}>
+          <span className={styles.quickActionLeft}>
+            <span className={styles.quickActionIcon} aria-hidden="true">
+              <Tags size={18} />
+            </span>
+            <span className={styles.quickActionText}>
+              <strong>人工标注</strong>
+              <span>进入多路同步工作台完成 Tag 与审核提交</span>
+            </span>
+          </span>
+          <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
+        </Link>
+        <Link className={styles.quickActionCard} to="/manual/issues">
+          <span className={styles.quickActionLeft}>
+            <span className={styles.quickActionIcon} aria-hidden="true">
+              <TriangleAlert size={18} />
+            </span>
+            <span className={styles.quickActionText}>
+              <strong>问题数据</strong>
+              <span>集中处理质检风险、失败与隔离数据</span>
+            </span>
+          </span>
+          <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
+        </Link>
+      </nav>
     </div>
   );
 
@@ -300,6 +430,43 @@ export function DashboardPage() {
           breadcrumbs: [{ key: "dashboard", label: "工作台" }],
           actions: (
             <>
+              <span className={styles.statusPill} data-syncing={refreshing ? "true" : undefined}>
+                <i className={styles.statusDot} aria-hidden="true" />
+                <span>{refreshing ? "同步中" : "正常"}</span>
+                <span aria-hidden="true">·</span>
+                <time
+                  className={styles.asOfInline}
+                  dateTime={asOf}
+                  title={fullDateTime(asOf)}
+                >
+                  {formatAsOf(asOf)}
+                </time>
+              </span>
+              {taskStatusData && taskStatusData.tasks.length > 0 ? (
+                <Select
+                  className={styles.headerTaskSelect}
+                  aria-label="筛选采集任务"
+                  value={taskStatusData.selectedTaskId ?? ALL_TASKS_VALUE}
+                  options={[
+                    {
+                      value: ALL_TASKS_VALUE,
+                      label: `全部任务（${countFormatter.format(taskStatusData.tasks.length)}）`,
+                    },
+                    ...taskStatusData.tasks.map((task) => ({
+                      value: task.taskId,
+                      label: `${task.taskCode} · ${task.name}`,
+                    })),
+                  ]}
+                  onChange={(value) =>
+                    setSearchParams(
+                      dashboardQueryCodec.build({
+                        ...search,
+                        taskId: value === ALL_TASKS_VALUE ? undefined : value,
+                      }),
+                    )
+                  }
+                />
+              ) : null}
               <TimeRangeFilter
                 label="工作台统计时间段"
                 required
@@ -319,13 +486,6 @@ export function DashboardPage() {
               {browserFixtureEnabled ? (
                 <span className={styles.fixtureBadge}>测试数据</span>
               ) : null}
-              <time
-                className={styles.asOf}
-                dateTime={asOf}
-                title={fullDateTime(asOf)}
-              >
-                {formatAsOf(asOf)}
-              </time>
               <Button
                 icon={<RefreshCw aria-hidden="true" size={16} />}
                 aria-label="刷新工作台"
@@ -347,6 +507,10 @@ export function DashboardPage() {
               >
                 刷新
               </Button>
+              <Link className={styles.uploadCta} to={dataUploadRoutes.newUpload}>
+                <Plus size={15} aria-hidden="true" />
+                <span>上传数据</span>
+              </Link>
             </>
           ),
         }}

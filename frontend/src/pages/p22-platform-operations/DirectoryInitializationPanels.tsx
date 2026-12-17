@@ -26,9 +26,17 @@ const emptyOrganizationDraft: OrganizationDraft = {
   organizationName: "",
 };
 
+function isSyntheticTestEntry(id: string, name: string): boolean {
+  return (
+    /^(?:annotation-it-org-|b-roundtrip-|bundle-)/iu.test(id) ||
+    /\bb\s*synthetic\b/iu.test(name)
+  );
+}
+
 export function OrganizationInitializationPanel() {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
+  const [showTestOrgs, setShowTestOrgs] = useState(false);
   const [draft, setDraft] = useState<OrganizationDraft>(emptyOrganizationDraft);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -95,7 +103,7 @@ export function OrganizationInitializationPanel() {
     >
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>ORGANIZATION DIRECTORY</span>
+          <span className={styles.eyebrow}>组织目录</span>
           <h2 id="organization-init-title">组织目录</h2>
         </div>
         <Button
@@ -128,18 +136,53 @@ export function OrganizationInitializationPanel() {
           type="warning"
         />
       ) : (
-        <div className={styles.projectDirectory} aria-live="polite">
-          <span>{organizations.data.count} 个组织</span>
-          <ul>
-            {organizations.data.items.map((organization) => (
-              <li key={organization.organization_id}>
-                <strong>{organization.organization_name}</strong>
-                <span>组织</span>
-                <code>{organization.organization_id}</code>
-              </li>
-            ))}
-          </ul>
-        </div>
+        (() => {
+          const allOrgs = organizations.data.items;
+          const hiddenTestCount = allOrgs.filter((org) =>
+            isSyntheticTestEntry(org.organization_id, org.organization_name),
+          ).length;
+          const visibleOrgs = showTestOrgs
+            ? allOrgs
+            : allOrgs.filter(
+                (org) => !isSyntheticTestEntry(org.organization_id, org.organization_name),
+              );
+          return (
+            <div className={styles.projectDirectory} aria-live="polite">
+              <div className={styles.directoryToolbar}>
+                <span>
+                  {visibleOrgs.length} 个组织
+                  {hiddenTestCount > 0 && !showTestOrgs
+                    ? `（已隐藏 ${hiddenTestCount} 条测试数据）`
+                    : ""}
+                </span>
+                {hiddenTestCount > 0 ? (
+                  <label className={styles.testDataToggle}>
+                    <input
+                      type="checkbox"
+                      checked={showTestOrgs}
+                      onChange={(event) => setShowTestOrgs(event.target.checked)}
+                    />
+                    <span>显示测试数据</span>
+                  </label>
+                ) : null}
+              </div>
+              <div className={styles.directoryHeader} aria-hidden="true">
+                <span>名称</span>
+                <span>类型</span>
+                <span>标识</span>
+              </div>
+              <ul>
+                {visibleOrgs.map((organization) => (
+                  <li key={organization.organization_id}>
+                    <strong>{organization.organization_name}</strong>
+                    <span>组织</span>
+                    <code>{organization.organization_id}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()
       )}
 
       {expanded ? (
@@ -216,6 +259,7 @@ const emptyProjectDraft: ProjectDraft = {
 export function ProjectInitializationPanel() {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
+  const [showTestProjects, setShowTestProjects] = useState(false);
   const [draft, setDraft] = useState<ProjectDraft>(emptyProjectDraft);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -319,7 +363,7 @@ export function ProjectInitializationPanel() {
     >
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>TENANT BOOTSTRAP</span>
+          <span className={styles.eyebrow}>项目初始化</span>
           <h2 id="project-init-title">项目目录</h2>
         </div>
         <Button
@@ -365,20 +409,59 @@ export function ProjectInitializationPanel() {
           type="warning"
         />
       ) : (
-        <div className={styles.projectDirectory} aria-live="polite">
-          <span>{projects.data.count} 个项目</span>
-          <ul>
-            {projects.data.items.map((project) => (
-              <li key={`${project.organization_id}/${project.project_id}`}>
-                <strong>{project.project_name}</strong>
-                <span>{project.organization_name}</span>
-                <code>
-                  {project.organization_id} / {project.project_id}
-                </code>
-              </li>
-            ))}
-          </ul>
-        </div>
+        (() => {
+          const allProjects = projects.data.items;
+          const hiddenTestCount = allProjects.filter(
+            (proj) =>
+              isSyntheticTestEntry(proj.project_id, proj.project_name) ||
+              isSyntheticTestEntry(proj.organization_id, proj.organization_name),
+          ).length;
+          const visibleProjects = showTestProjects
+            ? allProjects
+            : allProjects.filter(
+                (proj) =>
+                  !isSyntheticTestEntry(proj.project_id, proj.project_name) &&
+                  !isSyntheticTestEntry(proj.organization_id, proj.organization_name),
+              );
+          return (
+            <div className={styles.projectDirectory} aria-live="polite">
+              <div className={styles.directoryToolbar}>
+                <span>
+                  {visibleProjects.length} 个项目
+                  {hiddenTestCount > 0 && !showTestProjects
+                    ? `（已隐藏 ${hiddenTestCount} 条测试数据）`
+                    : ""}
+                </span>
+                {hiddenTestCount > 0 ? (
+                  <label className={styles.testDataToggle}>
+                    <input
+                      type="checkbox"
+                      checked={showTestProjects}
+                      onChange={(event) => setShowTestProjects(event.target.checked)}
+                    />
+                    <span>显示测试数据</span>
+                  </label>
+                ) : null}
+              </div>
+              <div className={styles.directoryHeader} aria-hidden="true">
+                <span>名称</span>
+                <span>所属组织</span>
+                <span>标识</span>
+              </div>
+              <ul>
+                {visibleProjects.map((project) => (
+                  <li key={`${project.organization_id}/${project.project_id}`}>
+                    <strong>{project.project_name}</strong>
+                    <span>{project.organization_name}</span>
+                    <code>
+                      {project.organization_id} / {project.project_id}
+                    </code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()
       )}
 
       {expanded ? (

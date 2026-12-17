@@ -36,7 +36,7 @@ import {
   CreateDatasetDialog,
   type CreateDatasetDraft,
 } from "./components/CreateDatasetDialog";
-import { DatasetFilterPanel } from "./components/DatasetFilterPanel";
+import { DatasetInlineToolbar } from "./components/DatasetInlineToolbar";
 import { DatasetTable } from "./components/DatasetTable";
 import { SelectedDatasetSummary } from "./components/SelectedDatasetSummary";
 import { EpisodeTable } from "../../features/datasets/components/DatasetTables";
@@ -821,7 +821,7 @@ export function DatasetsPage() {
   );
 
   return (
-    <main className={styles.page} data-page-id="P05">
+    <div className={styles.page} data-page-id="P05">
       <StandardPageScaffold
         header={{
           title: collectionTaskId ? "采集任务数据" : "数据集",
@@ -865,44 +865,38 @@ export function DatasetsPage() {
           ),
         }}
         summary={undefined}
-        filters={
-          collectionTaskId ? undefined : (
-            <DatasetFilterPanel
-              search={search}
-              facets={facets.data}
-              disabled={
-                capabilities.loading ||
-                capabilities.failed ||
-                (!canRead && !unscopedAccount)
-              }
-              busy={query.isPending || summary.isPending}
-              onApply={change}
-              onReset={() =>
-                void navigate(
-                  routes.datasets.build({
-                    sort: search.sort,
-                    limit: search.limit,
-                  }),
-                  { replace: true },
-                )
-              }
-            />
-          )
-        }
+        filters={undefined}
         state={
           <div className={styles.contentStack}>
             {!collectionTaskId ? (
-              <div className={styles.resultsHeading}>
-                <Typography.Title level={2}>数据集列表</Typography.Title>
-                <span className={styles.datasetCount} aria-live="polite">
-                  {unscopedAccount
+              <DatasetInlineToolbar
+                search={search}
+                facets={facets.data}
+                countLabel={
+                  unscopedAccount
                     ? "共 0 个数据集"
                     : datasetCountLabel(
                         summary.data?.datasetCount,
                         summaryState,
-                      )}
-                </span>
-              </div>
+                      )
+                }
+                disabled={
+                  capabilities.loading ||
+                  capabilities.failed ||
+                  (!canRead && !unscopedAccount)
+                }
+                busy={query.isPending || summary.isPending}
+                onApply={change}
+                onReset={() =>
+                  void navigate(
+                    routes.datasets.build({
+                      sort: search.sort,
+                      limit: search.limit,
+                    }),
+                    { replace: true },
+                  )
+                }
+              />
             ) : null}
             {!collectionTaskId && pageCapabilities.isError ? (
               <Alert
@@ -984,7 +978,7 @@ export function DatasetsPage() {
         onSubmit={submitCreate}
         onCancel={closeCreate}
       />
-    </main>
+    </div>
   );
 }
 

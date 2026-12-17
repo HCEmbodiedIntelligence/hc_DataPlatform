@@ -53,7 +53,7 @@ export function ReleaseHistoryPanel({
     >
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>AUDITED RELEASE TRAIN</span>
+          <span className={styles.eyebrow}>版本发布序列</span>
           <h2 id="release-history-title">升级历史与人工批准</h2>
         </div>
         <span className={styles.countBadge}>{history.count} 条发布记录</span>
@@ -137,7 +137,7 @@ export function ReleaseGateRail({
     <section className={styles.gatePanel} aria-labelledby="upgrade-gate-title">
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>RELEASE GATE</span>
+          <span className={styles.eyebrow}>发布门禁</span>
           <h2 id="upgrade-gate-title">升级准入链</h2>
         </div>
         <StatusTag
@@ -153,8 +153,8 @@ export function ReleaseGateRail({
       </div>
       <p style={{ margin: "0 0 14px", color: "#525d73", fontSize: 13 }}>
         {preflight.status === "READY"
-          ? "面向 K8s/Helm 集群自动化滚动升级的前置检查已全部通过。"
-          : "此门禁仅控制 K8s/Helm 集群自动化滚动升级；在单机或 PAI-DSW 运行模式下部分检查未就绪，不影响日常数据接入、标注、导出及平台业务运行。"}
+          ? "面向 集群自动化滚动升级的前置检查已全部通过。"
+          : "此门禁仅控制 集群自动化滚动升级；在单机或 PAI-DSW 运行模式下部分检查未就绪，不影响日常数据接入、标注、导出及平台业务运行。"}
       </p>
       <ol className={styles.gateRail}>
         {preflight.checks.map((check, index) => (
@@ -198,7 +198,7 @@ export function ReleaseIdentityPanel({
         <Fingerprint size={27} />
       </div>
       <div className={styles.releaseIdentity}>
-        <span className={styles.eyebrow}>CURRENT RELEASE</span>
+        <span className={styles.eyebrow}>当前版本</span>
         <h2 id="release-title">{release.release_id}</h2>
         <p>
           平台 {release.semantic_version} · Chart {release.chart_version} · Git{" "}
@@ -234,7 +234,7 @@ export function NodesPanel({
     <section className={styles.dataPanel} aria-labelledby="nodes-title">
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>RUNTIME FLEET</span>
+          <span className={styles.eyebrow}>运行节点</span>
           <h2 id="nodes-title">节点收敛</h2>
         </div>
         <span className={styles.countBadge}>{nodes.length} 个进程</span>
@@ -309,7 +309,7 @@ export function BackupsPanel({
     <section className={styles.dataPanel} aria-labelledby="backups-title">
       <div className={styles.sectionHeading}>
         <div>
-          <span className={styles.eyebrow}>RECOVERY ANCHORS</span>
+          <span className={styles.eyebrow}>备份与恢复</span>
           <h2 id="backups-title">备份目录与验证</h2>
         </div>
         <span className={styles.countBadge}>最近 {backups.length} 份</span>

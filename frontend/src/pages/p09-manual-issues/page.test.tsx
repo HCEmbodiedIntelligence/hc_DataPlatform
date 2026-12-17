@@ -283,7 +283,7 @@ describe("问题数据 Raw 入口", () => {
     expect(
       await screen.findByRole("button", { name: /全部问题.*1/ }),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: /待分诊.*1/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /待处理问题.*1/ })).toBeVisible();
     expect(
       screen.getByRole("button", {
         name: /未关联采集任务.*1 类问题.*1 条记录/,
@@ -294,7 +294,7 @@ describe("问题数据 Raw 入口", () => {
   it("filters reprocessing packages and opens their evidence without retry actions", async () => {
     renderProblem({ progress: "IN_PROGRESS" }, true);
     const completed = await screen.findByRole("button", { name: /处理中.*1/ });
-    expect(screen.getByRole("button", { name: /待分诊.*0/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /待处理问题.*0/ })).toBeVisible();
     fireEvent.click(completed);
     fireEvent.click(
       await screen.findByRole("button", { name: /未关联采集任务/ }),
@@ -567,7 +567,7 @@ describe("问题数据 Raw 入口", () => {
   it("keeps an unavailable source disabled instead of opening the wrong episode", async () => {
     renderProblem({ source_episode_index: null });
     expect(
-      await screen.findByRole("button", { name: "Raw 入口不可用" }),
+      await screen.findByRole("button", { name: "暂无原始文件" }),
     ).toBeDisabled();
     expect(previewMock).not.toHaveBeenCalled();
   });
@@ -678,5 +678,20 @@ describe("问题数据 Raw 入口", () => {
     expect(
       within(dialog).queryByText("已排队，等待重新处理"),
     ).not.toBeInTheDocument();
+  });
+
+  it("defaults to 待处理问题 view and switches to 全部问题 on click", async () => {
+    fixtureRows = [
+      wireProblem,
+      { ...wireProblem, id: "qc_" + "d".repeat(32), data_package_id: "pkg-discarded", progress: "DISCARDED" },
+    ];
+    renderProblem({}, true);
+    const untriagedBtn = await screen.findByRole("button", { name: /待处理问题.*1/ });
+    expect(untriagedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByRole("region", { name: "待处理问题明细" })).toBeVisible();
+
+    const allBtn = screen.getByRole("button", { name: /全部问题.*2/ });
+    fireEvent.click(allBtn);
+    expect(allBtn).toHaveAttribute("aria-pressed", "true");
   });
 });

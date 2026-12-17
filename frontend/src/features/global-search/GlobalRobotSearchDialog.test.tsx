@@ -548,4 +548,19 @@ describe("global robot search", () => {
     ).toBeDisabled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("closes when pressing Escape while open", async () => {
+    const user = userEvent.setup();
+    const close = vi.fn();
+    render(
+      <ProviderHarness>
+        <MemoryRouter>
+          <GlobalRobotSearchDialog open onClose={close} />
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+
+    await user.keyboard("{Escape}");
+    expect(close).toHaveBeenCalled();
+  });
 });

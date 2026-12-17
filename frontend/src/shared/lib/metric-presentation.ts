@@ -103,3 +103,25 @@ export function secondsInputToNanoseconds(value: string): string | null {
   const [whole = '0', fraction = ''] = normalized.split('.');
   return (BigInt(whole) * NS_PER_SECOND + BigInt(fraction.padEnd(9, '0'))).toString();
 }
+
+
+export function formatMediaDuration(input: {
+  readonly durationSeconds?: number | null;
+  readonly durationSec?: number | null;
+  readonly durationMs?: number | null;
+  readonly frameCount?: number | null;
+  readonly fps?: number | null;
+}): string {
+  const seconds =
+    typeof input.durationSeconds === 'number' && Number.isFinite(input.durationSeconds) && input.durationSeconds >= 0
+      ? input.durationSeconds
+      : typeof input.durationSec === 'number' && Number.isFinite(input.durationSec) && input.durationSec >= 0
+        ? input.durationSec
+        : typeof input.durationMs === 'number' && Number.isFinite(input.durationMs) && input.durationMs >= 0
+          ? input.durationMs / 1000
+          : typeof input.frameCount === 'number' && Number.isFinite(input.frameCount) && input.frameCount >= 0
+            ? input.frameCount / (input.fps && input.fps > 0 ? input.fps : 30)
+            : null;
+  if (seconds === null) return '未知';
+  return formatEffectiveDuration(BigInt(Math.round(seconds * 1_000_000_000)));
+}

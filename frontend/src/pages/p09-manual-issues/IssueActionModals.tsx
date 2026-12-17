@@ -118,7 +118,7 @@ export function IssueActionModals({
               label={
                 dialog.issue.status.kind === "known" &&
                 dialog.issue.status.value === "IN_PROGRESS"
-                  ? "退回待分诊的原因"
+                  ? "退回待处理的原因"
                   : "分诊说明"
               }
               required
@@ -127,7 +127,7 @@ export function IssueActionModals({
                 aria-label={
                   dialog.issue.status.kind === "known" &&
                   dialog.issue.status.value === "IN_PROGRESS"
-                    ? "退回待分诊的原因"
+                    ? "退回待处理的原因"
                     : "分诊说明"
                 }
                 rows={4}

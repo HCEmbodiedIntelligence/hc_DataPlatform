@@ -158,7 +158,7 @@ describe("P18 page-owned decision feedback", () => {
     expect(
       screen.queryByRole("tab", { name: /权限申请/u }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/自助注册账户.*不进入项目审批队列/u)).toBeVisible();
+    expect(screen.getByText(/自助注册账户.*不会进入项目审批队列/u)).toBeVisible();
     expect(requestMock).toHaveBeenCalledWith(
       expect.objectContaining({
         method: "GET",

@@ -349,4 +349,12 @@ describe("P19 AuditPage readability overhaul", () => {
     expect(screen.getByText("查看工作台统计")).toBeVisible();
     expect(screen.getByText(/已按选定事件显示/)).toBeVisible();
   });
+
+  it("renders 安全与审计 breadcrumb, localized 合规冻结, and opens drawer instead of inline split", () => {
+    renderAuditPage();
+    expect(screen.getByText("安全与审计")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "系统管理" })).not.toBeInTheDocument();
+    expect(screen.getByText("合规冻结")).toBeVisible();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  });
 });

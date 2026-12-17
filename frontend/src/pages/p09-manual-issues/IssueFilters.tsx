@@ -1,15 +1,10 @@
-import { Input, Select } from "antd";
-import {
-  CheckCircle2,
-  CircleDotDashed,
-  ListChecks,
-  Wrench,
-} from "lucide-react";
+import { Button, Input, Popover, Select } from "antd";
+import { RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ManualIssueSeverity } from "../../entities/manual-issue";
 import type { AutoQualityProblem } from "../../features/cleaning/api";
 import { manualIssuesQueryCodec } from "../../features/cleaning/routing";
-import { FilterToolbar, PageState } from "../../shared/ui";
+import { PageState } from "../../shared/ui";
 import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
 import {
   SEVERITY_LABELS,
@@ -42,7 +37,8 @@ function IssueSearchField({
     <Input
       allowClear
       value={draft}
-      placeholder="原始文件名 / 问题类型 / 说明"
+      aria-label="搜索"
+      placeholder="搜索原始文件名 / 问题类型 / 说明"
       onChange={(event) => {
         const next = event.target.value;
         setDraft(next);
@@ -103,83 +99,64 @@ export function IssueSummaryNav({
   const views = [
     {
       key: "untriaged" as const,
-      label: "待分诊",
-      description: "等待确认与分派",
+      label: "待处理问题",
       count: countWithAutomatic(
         summaryCounts?.open,
         countPackages(summaryAutoProblems, "OPEN"),
       ),
-      icon: CircleDotDashed,
     },
     {
       key: "working" as const,
       label: "处理中",
-      description: "清洗或补充证据",
       count: countWithAutomatic(
         summaryCounts?.inProgress,
         countPackages(summaryAutoProblems, "IN_PROGRESS"),
       ),
-      icon: Wrench,
     },
     {
       key: "resolved" as const,
       label: "已完成",
-      description: "问题已处理完成",
       count: countWithAutomatic(
         summaryCounts?.resolved,
         countPackages(summaryAutoProblems, "RESOLVED"),
       ),
-      icon: CheckCircle2,
     },
     {
       key: "discarded" as const,
       label: "已丢弃",
-      description: "保留原始数据",
       count: countWithAutomatic(
         discardedManual,
         countPackages(summaryAutoProblems, "DISCARDED"),
       ),
-      icon: ListChecks,
     },
     {
       key: "all" as const,
       label: "全部问题",
-      description: "完整问题记录",
       count: countWithAutomatic(
         summaryCounts?.total,
         countPackages(summaryAutoProblems),
       ),
-      icon: ListChecks,
     },
   ];
 
   return (
-    <div className={styles.summaryStack}>
-      <nav className={styles.workViews} aria-label="问题工作视图">
-        {views.map((view) => {
-          const Icon = view.icon;
-          return (
-            <button
-              key={view.key}
-              type="button"
-              className={styles.workView}
-              data-active={currentView === view.key || undefined}
-              aria-pressed={currentView === view.key}
-              onClick={() => onSelectView(view.key)}
-            >
-              <span className={styles.workViewIcon}>
-                <Icon aria-hidden="true" size={18} />
-              </span>
-              <span className={styles.workViewCopy}>
-                <strong>{view.label}</strong>
-                <small>{view.description}</small>
-              </span>
-              {view.count !== undefined ? <b>{view.count}</b> : null}
-            </button>
-          );
-        })}
-      </nav>
-    </div>
+    <nav className={styles.statusTabs} aria-label="问题工作视图">
+      {views.map((view) => (
+        <button
+          key={view.key}
+          type="button"
+          className={styles.statusTab}
+          data-active={currentView === view.key || undefined}
+          aria-pressed={currentView === view.key}
+          onClick={() => onSelectView(view.key)}
+        >
+          <span>{view.label}</span>
+          {view.count !== undefined ? (
+            <b className={styles.statusTabCount}>{view.count}</b>
+          ) : null}
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -198,30 +175,29 @@ export function IssueFiltersBar({
   onUpdate: UpdateFn;
   onCommitSearch: (value: string) => void;
 }>) {
-  return (
-    <FilterToolbar
-      label="问题数据筛选"
-      onReset={filtered ? onReset : undefined}
-      disabled={false}
-    >
-      <div className={styles.filterField}>
-        更新时间
+  const secondaryCount =
+    (search.timeRange ? 1 : 0) +
+    (search.sort !== "updatedAtDesc" ? 1 : 0) +
+    (search.status?.length === 1 ? 1 : 0);
+
+  const moreContent = (
+    <div className={styles.moreFiltersPopover}>
+      <div className={styles.moreFilterRow}>
+        <span>更新时间</span>
         <TimeRangeFilter
           label="问题更新时间"
           range={search.timeRange}
           onChange={(timeRange) => onUpdate({ timeRange, issueId: undefined })}
         />
       </div>
-      <label className={styles.filterField}>
-        搜索
-        <IssueSearchField value={search.q ?? ""} onCommit={onCommitSearch} />
-      </label>
-      <label className={styles.filterField}>
-        进度
+      <label className={styles.moreFilterRow}>
+        <span>进度</span>
         <Select
+          aria-label="进度"
           value={search.status?.length === 1 ? search.status[0] : ""}
           onChange={(value) =>
             onUpdate({
+              view: value ? undefined : "all",
               discarded: false,
               status: value
                 ? [value as "OPEN" | "IN_PROGRESS" | "RESOLVED"]
@@ -230,79 +206,16 @@ export function IssueFiltersBar({
           }
           options={[
             { value: "", label: "全部进度" },
-            { value: "OPEN", label: "待分诊" },
+            { value: "OPEN", label: "待处理问题" },
             { value: "IN_PROGRESS", label: "处理中" },
             { value: "RESOLVED", label: "已完成" },
           ]}
         />
       </label>
-      <label className={styles.filterField}>
-        严重程度
+      <label className={styles.moreFilterRow}>
+        <span>排序</span>
         <Select
-          value={search.severity?.length === 1 ? search.severity[0] : ""}
-          onChange={(value) =>
-            onUpdate({
-              severity: value ? [value as ManualIssueSeverity] : undefined,
-            })
-          }
-          options={[
-            { value: "", label: "全部级别" },
-            ...(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((value) => ({
-              value,
-              label: SEVERITY_LABELS[value],
-            })),
-          ]}
-        />
-      </label>
-      <label className={styles.filterField}>
-        发现来源
-        <Select
-          value={
-            search.discoverySource?.length === 1
-              ? search.discoverySource[0]
-              : ""
-          }
-          onChange={(value) =>
-            onUpdate({
-              discoverySource: value
-                ? [
-                    value as
-                      | "AUTO_QC"
-                      | "DATA_VIEWER"
-                      | "ANNOTATOR"
-                      | "REVIEWER",
-                  ]
-                : undefined,
-            })
-          }
-          options={[
-            { value: "", label: "全部来源" },
-            { value: "AUTO_QC", label: "自动质检" },
-            { value: "DATA_VIEWER", label: "数据查看" },
-            { value: "ANNOTATOR", label: "标注员上报" },
-            { value: "REVIEWER", label: "审核员上报" },
-          ]}
-        />
-      </label>
-      <label className={styles.filterField}>
-        处理人
-        <Select
-          showSearch
-          optionFilterProp="label"
-          value={search.assigneeId ?? ""}
-          onChange={(value) => onUpdate({ assigneeId: value || undefined })}
-          options={[
-            { value: "", label: "全部人员" },
-            ...assignees.map((assignee) => ({
-              value: assignee.id,
-              label: assignee.display_name,
-            })),
-          ]}
-        />
-      </label>
-      <label className={styles.filterField}>
-        排序
-        <Select
+          aria-label="排序"
           value={search.sort}
           onChange={(value) => onUpdate({ sort: value })}
           options={[
@@ -313,17 +226,89 @@ export function IssueFiltersBar({
           ]}
         />
       </label>
-      <label className={styles.filterField}>
-        每页数量
-        <Select
-          value={search.limit}
-          onChange={(value) => onUpdate({ limit: value })}
-          options={([20, 50, 100] as const).map((value) => ({
+    </div>
+  );
+
+  return (
+    <section className={styles.singleRowToolbar} aria-label="问题数据筛选">
+      <div className={styles.searchGrow}>
+        <IssueSearchField value={search.q ?? ""} onCommit={onCommitSearch} />
+      </div>
+      <Select
+        aria-label="严重程度"
+        className={styles.compactSelect}
+        value={search.severity?.length === 1 ? search.severity[0] : ""}
+        onChange={(value) =>
+          onUpdate({
+            severity: value ? [value as ManualIssueSeverity] : undefined,
+          })
+        }
+        options={[
+          { value: "", label: "严重程度：全部" },
+          ...(["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const).map((value) => ({
             value,
-            label: `${value} 条`,
-          }))}
-        />
-      </label>
-    </FilterToolbar>
+            label: SEVERITY_LABELS[value],
+          })),
+        ]}
+      />
+      <Select
+        aria-label="发现来源"
+        className={styles.compactSelect}
+        value={
+          search.discoverySource?.length === 1
+            ? search.discoverySource[0]
+            : ""
+        }
+        onChange={(value) =>
+          onUpdate({
+            discoverySource: value
+              ? [
+                  value as
+                    | "AUTO_QC"
+                    | "DATA_VIEWER"
+                    | "ANNOTATOR"
+                    | "REVIEWER",
+                ]
+              : undefined,
+          })
+        }
+        options={[
+          { value: "", label: "来源：全部" },
+          { value: "AUTO_QC", label: "自动质检" },
+          { value: "DATA_VIEWER", label: "数据查看" },
+          { value: "ANNOTATOR", label: "标注员上报" },
+          { value: "REVIEWER", label: "审核员上报" },
+        ]}
+      />
+      <Select
+        aria-label="处理人"
+        className={styles.compactSelect}
+        showSearch
+        optionFilterProp="label"
+        value={search.assigneeId ?? ""}
+        onChange={(value) => onUpdate({ assigneeId: value || undefined })}
+        options={[
+          { value: "", label: "处理人：全部" },
+          ...assignees.map((assignee) => ({
+            value: assignee.id,
+            label: assignee.display_name,
+          })),
+        ]}
+      />
+      <Popover content={moreContent} trigger="click" placement="bottomRight">
+        <Button icon={<SlidersHorizontal size={14} aria-hidden="true" />}>
+          {secondaryCount > 0 ? `更多筛选 (${secondaryCount})` : "更多筛选"}
+        </Button>
+      </Popover>
+      {filtered ? (
+        <Button
+          type="text"
+          icon={<RotateCcw size={14} aria-hidden="true" />}
+          onClick={onReset}
+        >
+          重置
+        </Button>
+      ) : null}
+    </section>
   );
 }

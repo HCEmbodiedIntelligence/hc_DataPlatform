@@ -331,23 +331,23 @@ describe("Dashboard production client path", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={["/dashboard"]}><DashboardPage /></MemoryRouter></QueryClientProvider>);
-    const bar = await screen.findByLabelText(/2 条 · 360 帧 · 12 秒/);
+    const bar = await screen.findByLabelText(/2 条 · 12 秒/);
     fireEvent.mouseEnter(bar);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("2 条 · 360 帧 · 12 秒");
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("2 条 · 12 秒");
     expect(screen.getByText("有问题的数据包 2 个")).toBeVisible();
     fireEvent.mouseDown(screen.getByRole("combobox", {name:"筛选采集任务"}));
     fireEvent.click(await screen.findByText("00000042 · 双臂装配采集", { selector: ".ant-select-item-option-content" }));
-    const zeroBuckets = await screen.findAllByLabelText(/0 条 · 0 帧 · 0 秒/);
+    const zeroBuckets = await screen.findAllByLabelText(/0 条 · 0 秒/);
     expect(zeroBuckets).toHaveLength(24);
     fireEvent.mouseLeave(bar);
     fireEvent.focus(zeroBuckets[0]!);
-    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("0 条 · 0 帧 · 0 秒"));
+    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("0 条 · 0 秒"));
     expect(screen.getByText("有问题的数据包 0 个")).toBeVisible();
-    expect(screen.getByRole("img", { name: "质检问题分类占比图，0 类问题" })).toBeVisible();
+    expect(screen.getByRole("status", { name: "质检问题分类占比，0 类问题" })).toBeVisible();
     expect(screen.getByText("录制报告 0 份 · Episode 报告 0 份")).toBeVisible();
     fireEvent.mouseDown(screen.getByRole("combobox", {name:"筛选采集任务"}));
     fireEvent.click(await screen.findByText("全部任务（2）", { selector: ".ant-select-item-option-content" }));
-    expect(await screen.findByLabelText(/2 条 · 360 帧 · 12 秒/)).toBeVisible();
+    expect(await screen.findByLabelText(/2 条 · 12 秒/)).toBeVisible();
   });
 
   it("requests a new analytics interval from the time picker", async () => {

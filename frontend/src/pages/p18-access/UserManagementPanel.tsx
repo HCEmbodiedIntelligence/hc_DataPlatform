@@ -408,8 +408,7 @@ export function UserManagementPanel({
   return (
     <section className={styles.userManagement} aria-label="平台用户管理">
       <p className={styles.userManagementNote}>
-        自助注册账户会直接成为 ACTIVE
-        的空权限主体，不进入项目审批队列；项目访问需另行申请。
+        自助注册账户默认启用且暂无项目访问权限，不会进入项目审批队列；如需访问项目请另行申请。
       </p>
       <div
         className={styles.securityRail}

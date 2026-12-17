@@ -553,3 +553,49 @@
 .page :global([data-layout="detail-page"]) {
   gap: 12px;
 }
+
+
+/* Wave A-2 Studio Single Top Bar Controls */
+.viewerToolbar {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  gap: 8px;
+}
+
+.versionCopyPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #334155;
+  font: 500 12px/1 Cascadia Mono, SFMono-Regular, Consolas, monospace;
+  cursor: pointer;
+}
+
+.versionCopyPill:hover,
+.versionCopyPill:focus-visible {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.viewerToolbar {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.viewerToolbar :global(.ant-btn) {
+  white-space: nowrap;
+}
+
+@media (min-width: 1024px) {
+  .viewerToolbar {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+}

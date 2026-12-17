@@ -153,7 +153,15 @@ export function UploadMethodPanel(props: {
         ) : null}
 
         {error && <p role="alert">{error}</p>}
-        <div className={styles.filePickerAction}>
+        <div className={styles.methodSegmentedBar} role="group" aria-label="上传方式选择">
+          <label
+            htmlFor="browser-upload-folder"
+            className={styles.methodPillPrimary}
+            aria-disabled={disabled}
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+            <span>采集文件夹</span>
+          </label>
           <input
             id="browser-upload-package"
             name="browser-upload-package"
@@ -169,8 +177,8 @@ export function UploadMethodPanel(props: {
             className={styles.secondaryPicker}
             aria-disabled={disabled}
           >
-            <FileJson2 size={15} aria-hidden="true" />
-            选择 ZIP 压缩包或原始文件
+            <FileJson2 size={14} aria-hidden="true" />
+            ZIP / 原始文件
           </label>
           {props.additionalAction}
         </div>

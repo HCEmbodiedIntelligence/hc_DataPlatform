@@ -270,12 +270,14 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
         />
       </div>
       <aside className={styles.sidebar} aria-label="预标注设置">
-        <div className={styles.sectionHead}>
-          <h2>
-            <BookOpenText size={20} aria-hidden="true" />
-            预标注设置
-          </h2>
-        </div>
+        <section className={styles.stepCard} aria-labelledby="p30-step1-heading">
+          <div className={styles.stepHeader}>
+            <span className={styles.stepBadge} aria-hidden="true">1</span>
+            <h2 id="p30-step1-heading">
+              <BookOpenText size={18} aria-hidden="true" />
+              选择预标注规范
+            </h2>
+          </div>
         <Form layout="vertical" disabled={run.isPending}>
           <Form.Item label="标注方式" htmlFor="model-method">
             <Select<InferenceMethod>
@@ -323,12 +325,16 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
           </Space>
         </Form>
         {guides.error && <Alert type="error" title={guides.error.message} />}
-        <section className={styles.summary}>
-          <div className={styles.sectionHead}>
-            <h2>
-              <ListChecks size={20} aria-hidden="true" />
-              本次预标注
-            </h2>
+        </section>
+        <section className={`${styles.summary} ${styles.stepCard}`} aria-labelledby="p30-step2-heading">
+          <div className={styles.stepHeaderRow}>
+            <div className={styles.stepHeader}>
+              <span className={styles.stepBadge} aria-hidden="true">2</span>
+              <h2 id="p30-step2-heading">
+                <ListChecks size={18} aria-hidden="true" />
+                确认待处理数量并开始执行
+              </h2>
+            </div>
             {!!selected.length && (
               <Button
                 type="link"
@@ -381,7 +387,12 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
               type="warning"
               showIcon
               title={`所选 Episode 中有 ${missingTags.length} 项缺少可用标签`}
-              description="可在对应采集方案中配置标签，或移除这些项后继续。"
+              description={
+                <>
+                  可在对应<Link to="/settings/capture-schemes">采集方案</Link>或
+                  <Link to="/settings/annotation-tags">标签库</Link>中配置可用标签，或移除这些项后继续。
+                </>
+              }
               action={
                 <Button
                   size="small"
@@ -410,6 +421,7 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
             block
             type="primary"
             size="large"
+            className={styles.runCta}
             icon={<Play size={16} />}
             loading={run.isPending}
             disabled={

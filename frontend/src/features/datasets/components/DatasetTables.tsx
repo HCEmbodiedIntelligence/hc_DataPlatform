@@ -26,6 +26,23 @@ function versionTone(status: DatasetVersion["status"]) {
   if (status === "REVIEWING") return "info" as const;
   return "warning" as const;
 }
+function versionStatusLabel(status: DatasetVersion["status"]): string {
+  const labels: Record<string, string> = {
+    READY: "已就绪",
+    RETURNED: "已退回",
+    REVIEWING: "复核中",
+    DRAFT: "草稿",
+    CLEANED: "已清洗",
+    RAW: "原始基线",
+    UNKNOWN: "状态未知",
+  };
+  return labels[status] ?? status;
+}
+function versionKindLabel(kind: DatasetVersion["kind"]): string {
+  if (kind === "RAW") return "原始数据";
+  if (kind === "CLEANED") return "清洗版本";
+  return kind;
+}
 
 export function VersionTable({
   items,
@@ -45,13 +62,13 @@ export function VersionTable({
           </span>
         ),
       },
-      { id: "kind", header: "类型", cell: ({ row }) => row.original.kind },
+      { id: "kind", header: "类型", cell: ({ row }) => versionKindLabel(row.original.kind) },
       {
         id: "status",
         header: "状态",
         cell: ({ row }) => (
           <StatusTag
-            status={row.original.status}
+            status={versionStatusLabel(row.original.status)}
             tone={versionTone(row.original.status)}
             known={row.original.status !== "UNKNOWN"}
           />
@@ -243,7 +260,7 @@ export function SourceTable({
       },
       {
         id: "upload",
-        header: "Upload",
+        header: "上传批次",
         cell: ({ row }) => (
           <details>
             <summary>技术信息</summary>

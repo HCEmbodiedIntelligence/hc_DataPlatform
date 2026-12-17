@@ -32,6 +32,9 @@ import {
 import {
   SynchronizedEpisodeWorkbench,
   CameraViewToolbar,
+  formatCameraDisplayName,
+  isDepthStream,
+  selectCameraStreams,
   usePlaybackClock,
   WorkbenchCollectionPanel,
 } from "../../features/viewer";
@@ -196,7 +199,8 @@ export function AnnotationWorkbenchView(
     before: readonly RuntimeAnnotationTag[];
     after: readonly RuntimeAnnotationTag[];
   } | null>(null);
-  const [cameraView, setCameraView] = useState("__quad__");
+  const [cameraView, setCameraView] = useState("__all__");
+  const [showDepth, setShowDepth] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
   const [reviewIssueIds, setReviewIssueIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -486,20 +490,23 @@ export function AnnotationWorkbenchView(
       current.includes(message) ? current : [...current, message],
     );
   }, []);
-  const cameraStreams = useMemo(() => {
+  const allCameraStreams = useMemo(() => {
     const adapterMode: AnnotationWorkbenchMode =
       workspaceMode === "tag-review" ? "tag-review" : "annotation";
     return buildRuntimeCameraStreams({
       bundle: props.bundle,
       scope: props.scope,
       mode: adapterMode,
-      ...(cameraView !== "__quad__" && cameraView !== "__all__"
-        ? { selectedCameraId: cameraView }
-        : {}),
-      ...(cameraView === "__quad__" ? { cameraLimit: 4 } : {}),
-      ...(cameraView === "__quad__" ? { cameraSlotCount: 4 } : {}),
     });
-  }, [cameraView, props.bundle, props.scope, workspaceMode]);
+  }, [props.bundle, props.scope, workspaceMode]);
+  const hasDepthCameras = useMemo(
+    () => allCameraStreams.some(isDepthStream),
+    [allCameraStreams],
+  );
+  const cameraStreams = useMemo(
+    () => selectCameraStreams(allCameraStreams, cameraView, clock, { showDepth }),
+    [allCameraStreams, cameraView, clock, showDepth],
+  );
   const displayNameReferences = useMemo(() => {
     const datasetIds = new Set<string>();
     const refs: { kind: "annotation_task" | "dataset"; id: string }[] = [];
@@ -577,11 +584,7 @@ export function AnnotationWorkbenchView(
       mode: adapterMode,
       clock,
       tags: props.tags,
-      ...(cameraView !== "__quad__" && cameraView !== "__all__"
-        ? { selectedCameraId: cameraView }
-        : {}),
-      ...(cameraView === "__quad__" ? { cameraLimit: 4 } : {}),
-      ...(cameraView === "__quad__" ? { cameraSlotCount: 4 } : {}),
+
       readOnly: workspaceMode !== "annotation" || !permissions.canEdit,
       ...(props.onSelectTask && pending === null
         ? { onSelectTask: requestTask }
@@ -636,7 +639,6 @@ export function AnnotationWorkbenchView(
     requestTask,
     props.scope,
     props.tags,
-    cameraView,
     workspaceMode,
     timelineSelection,
     selectedTagId,
@@ -907,12 +909,15 @@ export function AnnotationWorkbenchView(
   const mediaHeader = (): ReactNode => (
     <CameraViewToolbar
       view={cameraView}
-      cameras={cameras.map((camera) => ({
-        id: camera.camera_id,
-        label: camera.displayName,
+      cameras={allCameraStreams.map((stream) => ({
+        id: stream.id,
+        label: formatCameraDisplayName(stream),
       }))}
       visibleStreams={cameraStreams}
       onViewChange={setCameraView}
+      hasDepthCameras={hasDepthCameras}
+      showDepth={showDepth}
+      onShowDepthChange={setShowDepth}
     >
       {props.onReportDataIssue ? (
         <Tooltip

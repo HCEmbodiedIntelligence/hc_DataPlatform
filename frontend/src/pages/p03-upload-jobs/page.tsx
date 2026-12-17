@@ -1,3 +1,4 @@
+import { ArrowRight, CheckCircle2, FolderTree } from "lucide-react";
 import { OssBatchRecords } from "./components/OssBatchRecords";
 import { OssImportPanel } from "./components/OssImportPanel";
 import { SuccessfulVolume } from "../../features/robot-ingest/SuccessfulVolume";
@@ -443,27 +444,27 @@ export default function UploadJobsPage() {
 
   if (!scope && !unscopedAccount) {
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <PageState
           state="feature-unavailable"
           label="数据上传"
           description="请先选择项目和区域。"
         />
-      </main>
+      </div>
     );
   }
   if (capabilities.loading) {
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <PageState state="loading" label="数据上传" layout="workbench" />
-      </main>
+      </div>
     );
   }
   if (!canRead && !unscopedAccount) {
     return (
-      <main className={styles.page}>
+      <div className={styles.page}>
         <PageState state="forbidden" label="数据上传" />
-      </main>
+      </div>
     );
   }
 
@@ -495,7 +496,7 @@ export default function UploadJobsPage() {
     ) : null;
 
   return (
-    <main className={styles.page} data-upload-flow={flow.phase}>
+    <div className={styles.page} data-upload-flow={flow.phase}>
       <PageHeader
         title="数据上传"
         breadcrumbs={[
@@ -549,101 +550,157 @@ export default function UploadJobsPage() {
               type="warning"
               showIcon
               title="当前账号缺少上传权限"
-              description="你仍可选择文件夹并查看本地识别结果，但“确认上传”会保持禁用，不会创建任务或执行服务端预检。"
+              description="你仍可选择文件夹并查看本地识别结果，但“确认上传”会保持禁用，不会创建任务或执行上传前检查。"
             />
           ) : null}
 
-          {selectionVisible ? (
-            <div className={styles.serialWorkspace}>
-              <UploadMethodPanel
-                disabled={flow.phase === "folder_selected"}
-                scopeRequired={unscopedAccount}
-                localChecking={flow.phase === "folder_selected"}
-                onFilesChange={inspectFiles}
-                onScopeRequired={() => setScopeRequiredOpen(true)}
-                additionalAction={
-                  scope && (
-                    <OssImportPanel
-                      key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}`}
+          <div className={styles.uploadSplit}>
+            <div className={styles.uploadMainCol}>
+              {selectionVisible ? (
+                <div className={styles.serialWorkspace}>
+                  <UploadMethodPanel
+                    disabled={flow.phase === "folder_selected"}
+                    scopeRequired={unscopedAccount}
+                    localChecking={flow.phase === "folder_selected"}
+                    onFilesChange={inspectFiles}
+                    onScopeRequired={() => setScopeRequiredOpen(true)}
+                    additionalAction={
+                      scope && (
+                        <OssImportPanel
+                          key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}`}
+                          scope={scope}
+                          disabled={!capabilities.has("upload.manage") || !online || flow.phase !== "idle"}
+                          onImported={() => navigate(dataUploadRoutes.records)}
+                        />
+                      )
+                    }
+                  />
+                  <div className={styles.idleQueueHint} aria-live="polite">
+                    <strong>上传队列为空</strong>
+                    <span>确认上传并通过上传前检查后，将自动进入分片传输队列。</span>
+                  </div>
+                  {flow.phase === "confirming" && scope ? (
+                    <UploadConfirmationDialog
+                      open
+                      selection={flow.selection}
                       scope={scope}
-                      disabled={!capabilities.has("upload.manage") || !online || flow.phase !== "idle"}
-                      onImported={() => navigate(dataUploadRoutes.records)}
+                      canManage={canManage}
+                      online={online}
+                      onCancel={() => confirmResetSelection(flow.preparedItemIds)}
+                      onConfirm={(binding) =>
+                        void performServerPrecheck(
+                          flow.selection,
+                          flow.preparedItemIds,
+                          binding,
+                        )
+                      }
                     />
-                  )
-                }
-              />
-              <div className={styles.idleQueueHint} aria-live="polite">
-                <strong>上传队列为空</strong>
-                <span>确认上传并通过服务端预检后，队列才会开始处理。</span>
-              </div>
-              {flow.phase === "confirming" && scope ? (
-                <UploadConfirmationDialog
-                  open
-                  selection={flow.selection}
-                  scope={scope}
-                  canManage={canManage}
-                  online={online}
-                  onCancel={() => confirmResetSelection(flow.preparedItemIds)}
-                  onConfirm={(binding) =>
-                    void performServerPrecheck(
-                      flow.selection,
-                      flow.preparedItemIds,
-                      binding,
-                    )
-                  }
-                />
+                  ) : null}
+                </div>
+              ) : null}
+
+              {precheckVisible ? (
+                <div className={styles.serialWorkspace}>
+                  <UploadPrecheckPanel
+                    state={flow}
+                    onRetry={() =>
+                      void performServerPrecheck(
+                        flow.selection,
+                        failedPrecheckItemIds,
+                      )
+                    }
+                    onModify={() =>
+                      setFlow({
+                        phase: "confirming",
+                        selection: flow.selection,
+                        preparedItemIds: failedPrecheckItemIds,
+                      })
+                    }
+                    onBack={() => confirmResetSelection(failedPrecheckItemIds)}
+                  />
+                </div>
+              ) : null}
+
+              {queueVisible && !precheckVisible && !selectionVisible ? (
+                <div className={styles.serialWorkspace}>
+                  <UploadQueuePanel
+                    scope={scope}
+                    items={queueItems}
+                    recovering={recovering}
+                    recoveryProblem={recoveryProblem}
+                    folderBatch={folderBatch}
+                    canManage={canManage}
+                    onPause={(id) => void pauseUpload(id)}
+                    onResume={(id) => void resumeUpload(id)}
+                    onRetry={(id) => void retryFailedParts(id)}
+                    onCancel={(id) => void cancelUpload(id)}
+                    onReattach={(id, file) => void reattachAndResume(id, file)}
+                    onClearSettled={clearSettled}
+                    onContinueUpload={() => {
+                      clearSettled();
+                      resetSelection();
+                    }}
+                    onViewRecords={() => void navigate(dataUploadRoutes.records)}
+                    onRecover={() => {
+                      if (scope) void recoverQueue(scope);
+                    }}
+                  />
+                </div>
               ) : null}
             </div>
-          ) : null}
 
-          {precheckVisible ? (
-            <div className={styles.serialWorkspace}>
-              <UploadPrecheckPanel
-                state={flow}
-                onRetry={() =>
-                  void performServerPrecheck(
-                    flow.selection,
-                    failedPrecheckItemIds,
-                  )
-                }
-                onModify={() =>
-                  setFlow({
-                    phase: "confirming",
-                    selection: flow.selection,
-                    preparedItemIds: failedPrecheckItemIds,
-                  })
-                }
-                onBack={() => confirmResetSelection(failedPrecheckItemIds)}
-              />
-            </div>
-          ) : null}
-
-          {queueVisible && !precheckVisible && !selectionVisible ? (
-            <div className={styles.serialWorkspace}>
-              <UploadQueuePanel
-                scope={scope}
-                items={queueItems}
-                recovering={recovering}
-                recoveryProblem={recoveryProblem}
-                folderBatch={folderBatch}
-                canManage={canManage}
-                onPause={(id) => void pauseUpload(id)}
-                onResume={(id) => void resumeUpload(id)}
-                onRetry={(id) => void retryFailedParts(id)}
-                onCancel={(id) => void cancelUpload(id)}
-                onReattach={(id, file) => void reattachAndResume(id, file)}
-                onClearSettled={clearSettled}
-                onContinueUpload={() => {
-                  clearSettled();
-                  resetSelection();
-                }}
-                onViewRecords={() => void navigate(dataUploadRoutes.records)}
-                onRecover={() => {
-                  if (scope) void recoverQueue(scope);
-                }}
-              />
-            </div>
-          ) : null}
+            <aside className={styles.uploadGuideCard} aria-label="目录规范与近期上传">
+              <div className={styles.guideHeader}>
+                <div className={styles.guideTitleGroup}>
+                  <FolderTree size={16} aria-hidden="true" />
+                  <h3>目录规范与近期上传</h3>
+                </div>
+                <Link className={styles.guideRecordsLink} to={dataUploadRoutes.records}>
+                  查看全部上传记录 <ArrowRight size={13} aria-hidden="true" />
+                </Link>
+              </div>
+              <ul className={styles.guideChecklist}>
+                <li>
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <div>
+                    <strong>ZIP 上限 &lt;= 2 GiB</strong>
+                    <span>单包解压后超过 2 GiB 时，请直接选择采集文件夹保留原始目录上传。</span>
+                  </div>
+                </li>
+                <li>
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <div>
+                    <strong>支持标准采集结构</strong>
+                    <span>支持 MCAP（`.mcap`）、LeRobot v3（`meta/` + `data/` + `videos/`）及 ROS bag。</span>
+                  </div>
+                </li>
+                <li>
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <div>
+                    <strong>先本地预检再传输</strong>
+                    <span>选定目录或文件后先在本地核验清单与机器人映射，确认后才创建上传任务。</span>
+                  </div>
+                </li>
+              </ul>
+              <div className={styles.guideRecentSection}>
+                <span className={styles.guideSubHeading}>本次上传速览（最近 3 批）</span>
+                {queueItems.length > 0 ? (
+                  <ul className={styles.guideRecentList}>
+                    {queueItems.slice(0, 3).map((item) => (
+                      <li key={item.id}>
+                        <strong title={item.fileName}>{item.fileName}</strong>
+                        <span>{item.transferStatus}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={styles.guideRecentEmpty}>
+                    提交文件或从 OSS 导入后，近期处理批次与状态会同步汇总在上传记录中。
+                  </p>
+                )}
+              </div>
+            </aside>
+          </div>
         </section>
       ) : (
         <section
@@ -748,17 +805,18 @@ export default function UploadJobsPage() {
               }}
             />
           )}
+          {!capturesFocused && capturesPanel}
+          {scope && canRead && !capturesFocused ? (
+            <LeRobotProcessingRecords
+              key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}`}
+              scope={scope}
+              canManage={canManage}
+            />
+          ) : null}
         </section>
       )}
 
-      {!capturesFocused && capturesPanel}
-      {scope && canRead && !capturesFocused ? (
-        <LeRobotProcessingRecords
-          key={`${scope.organizationId}/${scope.projectId}/${scope.regionCode}`}
-          scope={scope}
-          canManage={canManage}
-        />
-      ) : null}
+
       <Modal
         cancelText="暂不上传"
         okText="前往账户设置"
@@ -771,6 +829,6 @@ export default function UploadJobsPage() {
           当前账号尚未关联组织、项目和区域，平台无法确定数据应写入哪个存储位置，因此暂时不能创建上传任务。
         </p>
       </Modal>
-    </main>
+    </div>
   );
 }
