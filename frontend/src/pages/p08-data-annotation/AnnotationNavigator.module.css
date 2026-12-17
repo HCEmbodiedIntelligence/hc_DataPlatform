@@ -4,6 +4,8 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   padding: 8px;
   border: 1px solid var(--hc-color-border);
   border-radius: var(--hc-radius-md);
@@ -73,15 +75,21 @@
   display: grid;
   grid-auto-rows: max-content;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   max-height: calc(100dvh - 350px);
   min-height: 100px;
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 .item {
   position: relative;
   display: grid;
+  width: 100%;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   gap: 5px;
   padding: 8px;
   border: 1px solid var(--hc-color-border);
@@ -146,4 +154,38 @@
     max-height: 180px;
     min-height: 0;
   }
+}
+
+.metaBar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.metaBar :global(.ant-checkbox-wrapper) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.itemTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.itemMeta {
+  min-width: 0;
+  overflow: hidden;
+  color: #64748b;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

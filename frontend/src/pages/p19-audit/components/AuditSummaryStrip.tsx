@@ -33,7 +33,6 @@ export function AuditSummaryStrip({
           value={value?.toLocaleString('zh-CN')}
           state={state}
           asOf={bootstrap ? <time dateTime={bootstrap.asOf} title={bootstrap.asOf}>{formatAuditTime(bootstrap.asOf)}</time> : undefined}
-          basis={bootstrap?.catalogVersion}
         />
       ))}
     </section>

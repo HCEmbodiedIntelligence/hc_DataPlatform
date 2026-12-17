@@ -55,17 +55,17 @@ const policy: LifecyclePolicy = {
 };
 
 describe("P13 storage lifecycle contracts", () => {
-  it("documents pure OSS, parts/, restored.mcap, QC_FAILED, and retired episode cleanup", () => {
-    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("restored.mcap");
-    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("QC_FAILED");
-    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("qc_retired_versions");
-    expect(cachePolicies.CLEAN_EXPORT_ARCHIVES.detail).toContain("parts/");
-    expect(cachePolicies.CLEAN_EPISODE_PREVIEWS.detail).toContain("纯 OSS");
+  it("documents cloud storage, processing cache, qc failure cleanup, and retired episode cleanup", () => {
+    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("解析视频");
+    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("质检未通过");
+    expect(cachePolicies.CLEAN_PROCESSING_CACHE.detail).toContain("已丢弃成片");
+    expect(cachePolicies.CLEAN_EXPORT_ARCHIVES.detail).toContain("导出分片缓存");
+    expect(cachePolicies.CLEAN_EPISODE_PREVIEWS.detail).toContain("云端对象存储");
   });
 
   it("keeps all protected objects visible and enforces read-only table permissions", () => {
     render(<LifecycleProtectionSummary />);
-    expect(screen.getByText("Raw")).toBeVisible();
+    expect(screen.getByText("原始采集数据")).toBeVisible();
     expect(screen.getByText("数据清单")).toBeVisible();
     expect(screen.getByText("已发布数据清单")).toBeVisible();
 
@@ -173,7 +173,7 @@ describe("P13 storage lifecycle contracts", () => {
       onRun: vi.fn(),
     };
     render(<CacheCleanupSection {...readOnlyProps} />);
-    expect(screen.getByText(/5\.00 MB/)).toBeVisible();
+    expect(screen.getByText(/5\.00 MiB/)).toBeVisible();
     expect(screen.getByText("质检失败缓存")).toBeVisible();
     expect(screen.getByText("已退役片段")).toBeVisible();
     expect(screen.getByRole("button", { name: /立即清理/ })).toBeDisabled();

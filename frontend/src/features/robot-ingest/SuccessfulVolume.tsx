@@ -28,7 +28,7 @@ export function SuccessfulVolume({
               : "加载中"}
         </strong>
         <span>
-          {volume.data?.day ?? "当日"} · Asia/Shanghai · 当前项目 / Region
+          {volume.data?.day ?? "当日"} · 当前项目 / 区域
           {robotId ? " / 此机器人" : ""} ·
           按成功提交时间统计原始文件字节，上传重试去重
         </span>

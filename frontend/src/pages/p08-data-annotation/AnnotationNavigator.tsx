@@ -153,10 +153,20 @@ export function AnnotationNavigator({
         />
       </div>
       <div id={contentId} hidden={collapsed} className={styles.content}>
-        <span className={styles.count}>
-          {scoped.length} 条 · {pendingLabel} {scoped.filter(isPending).length}{" "}
-          条
-        </span>
+        <div className={styles.metaBar}>
+          <span className={styles.count}>
+            {scoped.length} 条 · {pendingLabel} {scoped.filter(isPending).length}{" "}
+            条
+          </span>
+          <Checkbox
+            checked={sameDataset}
+            onChange={(event) =>
+              onChange({ ...preferences, sameDataset: event.target.checked })
+            }
+          >
+            仅当前数据集
+          </Checkbox>
+        </div>
         <Input
           size="small"
           allowClear
@@ -167,14 +177,6 @@ export function AnnotationNavigator({
             onChange({ ...preferences, search: event.target.value })
           }
         />
-        <Checkbox
-          checked={sameDataset}
-          onChange={(event) =>
-            onChange({ ...preferences, sameDataset: event.target.checked })
-          }
-        >
-          仅当前数据集
-        </Checkbox>
         <Segmented<AnnotationNavigatorPreferences["stage"]>
           size="small"
           block
@@ -221,8 +223,25 @@ export function AnnotationNavigator({
           下一条{pendingLabel}
         </Button>
         <div className={styles.items}>
-          {visible.map((item) => {
+          {visible.map((item, visibleIdx) => {
             const label = labels.get(item.task_id);
+            const steps = item.base_step_count ?? 0;
+            const durationText =
+              steps > 0 ? `${(steps / 30).toFixed(1)}s` : undefined;
+            const updatedTime = item.updated_at
+              ? new Date(item.updated_at).toLocaleTimeString("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                })
+              : undefined;
+            const metaLine = [
+              `第 ${visibleIdx + 1} 条`,
+              durationText,
+              updatedTime,
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
               <button
                 key={item.task_id}
@@ -240,24 +259,29 @@ export function AnnotationNavigator({
                 onPointerLeave={cancelHover}
                 onFocus={() => onPrefetch?.(item.task_id)}
               >
-                <Tag
-                  color={
-                    item.status === "APPROVED"
-                      ? "success"
-                      : item.status === "REJECTED"
-                        ? "error"
-                        : item.status === "SUBMITTED" ||
-                            item.status === "NEEDS_REVISION"
-                          ? "warning"
-                          : "blue"
-                  }
-                >
-                  {annotationTaskStatusLabel(item.status)}
-                </Tag>
+                <div className={styles.itemTop}>
+                  <Tag
+                    color={
+                      item.status === "APPROVED"
+                        ? "success"
+                        : item.status === "REJECTED"
+                          ? "error"
+                          : item.status === "SUBMITTED" ||
+                              item.status === "NEEDS_REVISION"
+                            ? "warning"
+                            : "blue"
+                    }
+                  >
+                    {annotationTaskStatusLabel(item.status)}
+                  </Tag>
+                  <span className={styles.itemMeta}>{metaLine}</span>
+                </div>
                 <strong title={label?.label}>
                   {label?.label ?? "Episode"}
                 </strong>
-                <small title={label?.description}>{label?.description}</small>
+                <small title={label?.description}>
+                  {label?.description ?? `ID ${item.task_id.slice(0, 8)}`}
+                </small>
                 {item.task_id === loadingTaskId && <span className={styles.loading} role="status">加载中</span>}
               </button>
             );

@@ -5,7 +5,7 @@
 .layout {
   display: grid;
   gap: 16px;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 440px);
   align-items: start;
 }
 .robots {
@@ -53,4 +53,28 @@
   max-height: 60vh;
   background: #12151b;
   margin-bottom: 12px;
+}
+
+.statusValue {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: #94A3B8;
+}
+
+.statusDot[data-tone="active"] {
+  background: #10B981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.statusDot[data-tone="pending"] {
+  background: #F59E0B;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16);
 }

@@ -33,6 +33,7 @@ export interface AccessApprovalViewProps {
   readonly organizationManagement?: ReactNode;
   readonly projectManagement?: ReactNode;
   readonly principalId: string | null;
+  readonly requesterNames?: ReadonlyMap<string, string>;
   readonly decisionPending: boolean;
   readonly decisionError: unknown;
   readonly decisionRequestId?: string;
@@ -87,12 +88,17 @@ function tabLabel(label: string, count?: number) {
   );
 }
 
-function matchesSearch(row: AccessRequestRow, search: AccessSearch): boolean {
+function matchesSearch(
+  row: AccessRequestRow,
+  search: AccessSearch,
+  requesterNames?: ReadonlyMap<string, string>,
+): boolean {
   if (search.status !== "ALL" && row.status !== search.status) return false;
   const query = search.q?.trim().toLocaleLowerCase("zh-CN");
   if (!query) return true;
   return [
     row.requesterId,
+    requesterNames?.get(row.requesterId) ?? "",
     row.reason ?? "",
     row.decisionReason ?? "",
     ...row.capabilityKeys,
@@ -114,6 +120,7 @@ export function AccessApprovalView({
   onRefresh,
   onSearchChange,
   principalId,
+  requesterNames,
   search,
   userManagement,
   organizationManagement,
@@ -136,7 +143,7 @@ export function AccessApprovalView({
   const filteredRows = useMemo(
     () =>
       [...active.rows]
-        .filter((row) => matchesSearch(row, search))
+        .filter((row) => matchesSearch(row, search, requesterNames))
         .sort((left, right) => {
           const direction = search.order === "recent" ? -1 : 1;
           return (
@@ -144,7 +151,7 @@ export function AccessApprovalView({
             (Date.parse(left.createdAt) - Date.parse(right.createdAt))
           );
         }),
-    [active.rows, search.order, search.q, search.status],
+    [active.rows, requesterNames, search.order, search.q, search.status],
   );
   const pageCount = Math.max(
     1,
@@ -263,7 +270,7 @@ export function AccessApprovalView({
             autoComplete="off"
             spellCheck={false}
             prefix={<Search aria-hidden="true" size={16} />}
-            placeholder="搜索申请人、说明或 capability…"
+            placeholder="搜索申请人、说明或权限标识…"
             value={search.q ?? ""}
             allowClear
             onChange={(event) =>

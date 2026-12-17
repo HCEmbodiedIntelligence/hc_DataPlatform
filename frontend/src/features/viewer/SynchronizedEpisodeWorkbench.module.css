@@ -603,13 +603,15 @@
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"] .cameraToolbar {
-    min-height: 46px;
+    min-height: 42px;
     flex: 0 0 auto;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 8px;
+    padding: 6px 10px;
     border-color: #1e293b;
-    color: #cbd5e1;
+    color: #e2e8f0;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -632,8 +634,9 @@
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"] .cameraToolbarTools {
-    flex-wrap: wrap;
-    gap: 5px;
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+    gap: 6px;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -716,9 +719,8 @@
 
   .workbenchFrame[data-workspace-layout="synchronized"]
     :global(.viewer-media-grid .viewer-panel > header) {
-    min-height: 28px;
-    padding: 4px 8px;
-    background: var(--desk-ink);
+    min-height: 26px;
+    padding: 3px 8px;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -986,6 +988,18 @@
 .workbenchFrame :global([data-camera-toolbar="true"]) select {
   border-color: #334155;
   background: #1e293b;
+  color: #e2e8f0;
+  color-scheme: dark;
+}
+
+.workbenchFrame :global([data-camera-toolbar="true"]) select:hover {
+  background: #334155;
+  border-color: #475569;
+  color: #ffffff;
+}
+
+.workbenchFrame :global([data-camera-toolbar="true"]) select option {
+  background: #0f172a;
   color: #f8fafc;
 }
 

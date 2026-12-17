@@ -6,6 +6,7 @@ import { expandGrantedCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { PageState } from "../../shared/ui";
 import { AccessApprovalView } from "./AccessApprovalView";
+import { useManagedAccounts } from "./user-api";
 import { UserManagementContainer } from "./UserManagementContainer";
 import {
   useAccessDecision,
@@ -63,6 +64,22 @@ export function Component() {
   const capabilityQuery = useCapabilityRequests(
     canReadProjectRequests && effectiveSearch.tab === "capability-requests",
   );
+  const accountsLookup = useManagedAccounts(
+    { page: 1, pageSize: 100 },
+    canReadPlatformAccounts &&
+      (effectiveSearch.tab === "membership-requests" ||
+        effectiveSearch.tab === "capability-requests"),
+  );
+  const requesterNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const acc of accountsLookup.data?.items ?? []) {
+      const label = acc.display_name
+        ? `${acc.display_name} (${acc.username})`
+        : acc.username;
+      map.set(acc.principal_id, label);
+    }
+    return map;
+  }, [accountsLookup.data?.items]);
   const decision = useAccessDecision();
 
   const membershipRows = useMemo(
@@ -161,6 +178,7 @@ export function Component() {
       canManage={canManage || (deliveryApprover && effectiveSearch.tab === "capability-requests")}
       canReadPlatformAccounts={canReadPlatformAccounts}
       canReadProjectRequests={canReadProjectRequests}
+      requesterNames={requesterNames}
       userManagement={
         <UserManagementContainer
           search={effectiveSearch}

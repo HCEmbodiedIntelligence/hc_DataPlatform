@@ -508,6 +508,12 @@ function StreamPanelInner({
     stream.semanticRole === "camera-slot-placeholder";
   const mediaUnauthorized =
     (panel.kind === "video" || panel.kind === "depth") && !stream.mediaSource;
+  const showStatePill =
+    !isVideo ||
+    cameraSlotPlaceholder ||
+    buffering ||
+    panel.kind === "depth" ||
+    panel.state !== "ready";
   return (
     <article
       ref={hostRef}
@@ -516,6 +522,16 @@ function StreamPanelInner({
       data-panel-state={panel.state}
       data-resource-error={error ? true : undefined}
       data-panel-visible={visible || undefined}
+      data-zoomable={isVideo && onToggleExpand ? "true" : undefined}
+      data-expanded={isVideo && expanded ? "true" : undefined}
+      title={
+        isVideo && onToggleExpand
+          ? expanded
+            ? "双击还原多路视图"
+            : "双击放大此路画面"
+          : undefined
+      }
+      onDoubleClick={isVideo && onToggleExpand ? onToggleExpand : undefined}
       aria-labelledby={`${panel.panelId}-title`}
     >
       <header>
@@ -532,22 +548,25 @@ function StreamPanelInner({
           </h3>
         </div>
         <div className="viewer-panel-header-actions">
-          <span>
-            {cameraSlotPlaceholder
-              ? "未接入"
-              : buffering
-                ? "视频缓冲中…"
-                : panel.kind === "depth" && panel.state === "ready"
-                  ? "深度"
-                  : panelStateLabel(panel.state)}
-          </span>
+          {showStatePill ? (
+            <span>
+              {cameraSlotPlaceholder
+                ? "未接入"
+                : buffering
+                  ? "视频缓冲中…"
+                  : panel.kind === "depth" && panel.state === "ready"
+                    ? "深度"
+                    : panelStateLabel(panel.state)}
+            </span>
+          ) : null}
           {isVideo && onToggleExpand ? (
             <button
               type="button"
               className="viewer-panel-expand"
               aria-label={expanded ? "还原多路视图" : "放大此路视频"}
               aria-pressed={expanded}
-              title={expanded ? "还原多路视图" : "放大此路视频"}
+              title={expanded ? "双击或点击还原多路视图" : "双击画面或点击放大此路视频"}
+              onDoubleClick={(event) => event.stopPropagation()}
               onClick={onToggleExpand}
             >
               {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}

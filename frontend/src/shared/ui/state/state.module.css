@@ -336,9 +336,7 @@
   overflow: hidden;
   border-color: rgb(206 211 229 / 88%);
   border-radius: var(--hc-radius-xl, 20px);
-  background:
-    radial-gradient(circle at 100% 0%, rgb(164 209 255 / 16%), transparent 34%),
-    linear-gradient(145deg, #fff, #f8f9fd);
+  background: var(--hc-color-surface, #fff);
   box-shadow: var(--hc-shadow-md);
 }
 
@@ -363,19 +361,7 @@
 }
 
 .metricCard :global(.ant-card)::before {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: 0;
-  left: 0;
-  height: 4px;
-  background: linear-gradient(
-    90deg,
-    var(--metric-accent) 0%,
-    #7593ef 62%,
-    #b596f7 100%
-  );
-  content: "";
+  display: none;
 }
 
 .metricCard :global(.ant-card-body) {

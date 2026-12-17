@@ -574,7 +574,7 @@ describe("P20 collection tasks", () => {
     expect(
       screen.getByRole("columnheader", { name: "任务信息" }),
     ).toBeVisible();
-    expect(screen.getByText("当前窗口 0 条")).toBeVisible();
+    expect(screen.getByText("共 0 条")).toBeVisible();
     expect(screen.queryByText("无权访问")).toBeNull();
     expect(gateway.list).not.toHaveBeenCalled();
   });
@@ -621,7 +621,7 @@ describe("P20 collection tasks", () => {
 
     await screen.findByText("目标进行中");
     expect(screen.getByTitle("原始任务码：00000001")).toHaveTextContent(
-      "0000 0001",
+      "#1",
     );
     expect(screen.getByText("8 包 / 20 包")).toBeVisible();
     expect(screen.getByText("已入库时长 10 分钟")).toBeVisible();
@@ -696,7 +696,7 @@ describe("P20 collection tasks", () => {
     await screen.findByText(task.name);
     await user.type(
       screen.getByRole("textbox", {
-        name: "当前窗口搜索任务名称或编号",
+        name: "搜索任务名称或编号",
       }),
       "透明",
     );
@@ -707,7 +707,7 @@ describe("P20 collection tasks", () => {
     });
 
     await user.type(
-      screen.getByRole("textbox", { name: "当前窗口筛选采集描述" }),
+      screen.getByRole("textbox", { name: "筛选采集描述" }),
       "抓取",
     );
     await waitFor(() =>
@@ -1186,7 +1186,7 @@ describe("P20 collection tasks", () => {
     await screen.findByText(task.name);
     await user.type(
       screen.getByRole("textbox", {
-        name: "当前窗口搜索任务名称或编号",
+        name: "搜索任务名称或编号",
       }),
       "透明",
     );
@@ -1199,7 +1199,7 @@ describe("P20 collection tasks", () => {
     );
 
     await user.type(
-      screen.getByRole("textbox", { name: "当前窗口筛选采集描述" }),
+      screen.getByRole("textbox", { name: "筛选采集描述" }),
       "抓取",
     );
     await waitFor(() =>

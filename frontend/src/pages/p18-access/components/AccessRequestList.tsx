@@ -17,10 +17,12 @@ export interface AccessRequestListProps {
   readonly summaryLabel: "申请说明" | "权限摘要";
   readonly onSelect: (row: AccessRequestRow, trigger: HTMLElement) => void;
   readonly selectedTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly requesterNames?: ReadonlyMap<string, string>;
 }
 
 export function AccessRequestList({
   onSelect,
+  requesterNames,
   rows,
   selectedId,
   selectedTriggerRef,
@@ -47,7 +49,7 @@ export function AccessRequestList({
               <tr key={row.requestId} data-selected={selected || undefined}>
                 <td className={styles.requestApplicantCell} data-label="申请人">
                   <span title={row.requesterId}>
-                    {shortIdentity(row.requesterId)}
+                    {requesterNames?.get(row.requesterId) ?? shortIdentity(row.requesterId)}
                   </span>
                 </td>
                 <td

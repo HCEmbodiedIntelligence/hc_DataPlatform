@@ -1,15 +1,7 @@
 import { Select } from "antd";
 import {
-  Camera,
   ChevronRight,
   CircleAlert,
-  CloudDownload,
-  Database,
-  Send,
-  ShieldCheck,
-  Tags,
-  UserRoundCheck,
-  type LucideIcon,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
@@ -59,25 +51,17 @@ const stageTargetRoutes: Record<TaskStageCode, string> = {
 const stagePresentation: Readonly<
   Record<
     TaskStageCode,
-    Readonly<{ label: string; eyebrow: string; Icon: LucideIcon }>
+    Readonly<{ label: string; eyebrow: string; group: "ingest" | "quality" | "backlog" }>
   >
 > = {
-  TASK_EXECUTION: { label: "采集", eyebrow: "已登记", Icon: Camera },
-  PACKAGE_UPLOAD: { label: "登记上传", eyebrow: "已上传", Icon: CloudDownload },
-  RAW_RECEIPT: { label: "Raw 接收", eyebrow: "已接收", Icon: CloudDownload },
-  AUTOMATIC_VALIDATION: {
-    label: "自动校验",
-    eyebrow: "质检通过",
-    Icon: ShieldCheck,
-  },
-  STANDARDIZATION: {
-    label: "标准化入库",
-    eyebrow: "已入库",
-    Icon: Database,
-  },
-  ANNOTATION: { label: "数据标注", eyebrow: "已提交", Icon: Tags },
-  REVIEW: { label: "人工审核", eyebrow: "审核通过", Icon: UserRoundCheck },
-  PUBLICATION: { label: "发布", eyebrow: "已发布", Icon: Send },
+  TASK_EXECUTION: { label: "采集", eyebrow: "已登记", group: "ingest" },
+  PACKAGE_UPLOAD: { label: "登记上传", eyebrow: "已上传", group: "ingest" },
+  RAW_RECEIPT: { label: "云端接收", eyebrow: "已接收", group: "ingest" },
+  AUTOMATIC_VALIDATION: { label: "自动校验", eyebrow: "质检通过", group: "quality" },
+  STANDARDIZATION: { label: "标准化入库", eyebrow: "已入库", group: "quality" },
+  ANNOTATION: { label: "数据标注", eyebrow: "已提交", group: "backlog" },
+  REVIEW: { label: "人工审核", eyebrow: "审核通过", group: "backlog" },
+  PUBLICATION: { label: "发布", eyebrow: "已发布", group: "quality" },
 };
 
 const lifecycleLabels = {
@@ -167,7 +151,7 @@ export function AssetCapacityBoard({
       <header className={styles.header}>
         <div className={styles.heading}>
           <div className={styles.titleLine}>
-            <h2 id="signal-pipeline-title">信号轨道</h2>
+            <h2 id="signal-pipeline-title">数据生产链路</h2>
             <StatusTag
               status={taskStatus.section.status}
               label={sectionLabel(taskStatus.section.status)}
@@ -175,10 +159,11 @@ export function AssetCapacityBoard({
               tone={sectionTone(taskStatus.section.status)}
             />
           </div>
-          <p>按数据包统计；等待只包含已进入该阶段的数据。</p>
+          <p>等待只包含已进入该阶段的数据。</p>
         </div>
 
         <div className={styles.taskContext}>
+          <span className={styles.unitHint}>单位：数据包</span>
           {totalCancelled > 0 || (pipeline.qc.discarded ?? 0) > 0 ? (
             <div className={styles.headerPills}>
               {totalCancelled > 0 ? (
@@ -257,9 +242,29 @@ export function AssetCapacityBoard({
 
       <div className={styles.railScroll}>
       <ol className={styles.rail} aria-label="采集到发布的固定八阶段">
-        {stageOrder.map((stageCode) => {
+        {(() => {
+          const captureCount = stagesByCode.get("TASK_EXECUTION")?.succeeded ?? 0;
+          const denominator = captureCount > 0
+            ? captureCount
+            : Math.max(0, ...stageOrder.map((code) => stagesByCode.get(code)?.succeeded ?? 0));
+          return stageOrder.map((stageCode, index) => {
           const stage = stagesByCode.get(stageCode);
-          const { label, eyebrow, Icon } = stagePresentation[stageCode];
+          const { label, eyebrow, group } = stagePresentation[stageCode];
+          const count = stage?.succeeded ?? 0;
+          const activePending = (stage?.waiting ?? 0) + (stage?.running ?? 0);
+          const ratioPct = denominator > 0 ? Math.min(100, Math.max(0, (count / denominator) * 100)) : 0;
+          const conversionText =
+            denominator > 0
+              ? `${ratioPct >= 10 || ratioPct === 0 ? ratioPct.toFixed(ratioPct % 1 === 0 ? 0 : 1) : ratioPct.toFixed(1)}%`
+              : "—";
+          const semanticTone =
+            count === 0 && activePending === 0 && (stage?.blocked ?? 0) === 0 && (stage?.failed ?? 0) === 0
+              ? "empty"
+              : group === "backlog"
+                ? activePending > 0
+                  ? "backlog"
+                  : "quality"
+                : group;
           const meta = stage
             ? stageMeta(
                 stage,
@@ -280,21 +285,37 @@ export function AssetCapacityBoard({
               key={stageCode}
               className={styles.stage}
               data-stage={stageCode}
+              data-semantic={semanticTone}
               data-current={
                 selected?.currentStage === stageCode ? "true" : undefined
               }
             >
+              {index < stageOrder.length - 1 ? (
+                <ChevronRight
+                  size={13}
+                  aria-hidden="true"
+                  className={styles.stageChevron}
+                />
+              ) : null}
               <Link className={styles.stageNav} to={stageTargetRoutes[stageCode]}>
                 <div className={styles.stageHeadRow}>
                   <span className={styles.stageLabel}>{label}</span>
-                  <span className={styles.stageIcon} aria-hidden="true">
-                    <Icon size={15} strokeWidth={1.9} />
+                  <span className={styles.stageRatio} title="占初始采集转化率">
+                    {conversionText}
                   </span>
                 </div>
                 <div className={styles.stageCountValue}>
-                  {countFormatter.format(stage?.succeeded ?? 0)} 个数据包
+                  {countFormatter.format(count)}
                 </div>
-                <strong className={styles.stageEyebrow}>{eyebrow}</strong>
+                <div className={styles.stageBarTrack} aria-hidden="true">
+                  <div
+                    className={styles.stageBarFill}
+                    style={{ width: count > 0 ? `${Math.max(ratioPct, 4)}%` : "0%" }}
+                  />
+                </div>
+                <div className={styles.stageStatusRow}>
+                  <strong className={styles.stageEyebrow}>{eyebrow}</strong>
+                </div>
               </Link>
               {stageCode === "PACKAGE_UPLOAD" &&
               stage &&
@@ -380,7 +401,8 @@ export function AssetCapacityBoard({
               </div>
             </li>
           );
-        })}
+        });
+        })()}
       </ol>
       </div>
 
@@ -404,13 +426,13 @@ export function AssetCapacityBoard({
       {taskStatus.tasks.length === 0 ? (
         <div className={styles.chooseNotice} role="status">
           <strong>当前范围没有采集任务</strong>
-          <span>创建并关联任务后，信号轨道将自动显示全部任务的真实流转。</span>
+          <span>创建并关联任务后，数据生产链路将自动显示全部任务的真实流转。</span>
         </div>
       ) : null}
 
       <DashboardSectionNotice
         section={taskStatus.section}
-        label="信号轨道"
+        label="数据生产链路"
         compact
       />
     </section>

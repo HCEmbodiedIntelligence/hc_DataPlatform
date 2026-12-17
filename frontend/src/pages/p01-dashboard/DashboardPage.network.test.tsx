@@ -301,7 +301,7 @@ describe("Dashboard production client path", () => {
     expect(
       await screen.findByRole("heading", { name: "质检结果占比" }),
     ).toBeVisible();
-    expect(screen.getByRole("heading", { name: "入库 Episode 趋势" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "数据入库趋势" })).toBeVisible();
     expect(await screen.findByText("连续无效采集行超过拒绝阈值")).toBeVisible();
     expect(screen.getByText("有效采集行比例过低")).toBeVisible();
     expect(screen.getByText("传感器时间不同步")).toBeVisible();
@@ -409,7 +409,7 @@ describe("Dashboard production client path", () => {
     expect(
       await screen.findByRole("heading", { name: "质检结果占比" }),
     ).toBeVisible();
-    expect(screen.getByRole("heading", { name: "入库 Episode 趋势" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "数据入库趋势" })).toBeVisible();
     expect(screen.queryByText("无权访问")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(
@@ -446,8 +446,8 @@ describe("Dashboard production client path", () => {
     );
 
     expect(screen.getByRole("heading", { name: "工作台" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "信号轨道" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "入库 Episode 趋势" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "数据生产链路" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "数据入库趋势" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "质检结果占比" })).toBeVisible();
     expect(screen.getByText("当前范围没有采集任务")).toBeVisible();
     expect(screen.queryByText("能力尚未开放")).toBeNull();

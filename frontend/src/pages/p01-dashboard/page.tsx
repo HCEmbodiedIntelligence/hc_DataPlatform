@@ -309,7 +309,7 @@ export function DashboardPage() {
           </strong>
           <div className={styles.kpiMeta}>
             <span className={styles.kpiSub}>
-              本时段已入库 {countFormatter.format(ingestedEpisodes)} 条 Episode
+              本时段已入库 {countFormatter.format(ingestedEpisodes)} 条
             </span>
           </div>
         </article>
@@ -346,7 +346,7 @@ export function DashboardPage() {
       </section>
       {renderRegion(
         taskStatusState,
-        "信号轨道",
+        "数据生产链路",
         taskStatus.error,
         taskStatusData ? (
           <AssetCapacityBoard

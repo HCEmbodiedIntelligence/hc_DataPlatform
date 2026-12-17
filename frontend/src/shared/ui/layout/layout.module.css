@@ -1,14 +1,16 @@
 .pageHeader {
   display: flex;
+  flex-wrap: wrap;
   min-height: 48px;
   align-items: center;
   justify-content: space-between;
-  gap: var(--hc-space-4, 16px);
+  gap: var(--hc-space-2, 8px) var(--hc-space-4, 16px);
   min-width: 0;
   padding: 0;
 }
 
 .pageHeaderCopy {
+  flex: 1 0 auto;
   min-width: 0;
 }
 
@@ -19,7 +21,7 @@
   font-weight: 680;
   line-height: 1.22;
   letter-spacing: -0.026em;
-  text-wrap: balance;
+  white-space: nowrap;
 }
 
 .pageDescription {
@@ -56,8 +58,9 @@
 }
 
 .pageActions {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   justify-content: flex-end;
+  margin-left: auto;
 }
 
 .breadcrumbs {

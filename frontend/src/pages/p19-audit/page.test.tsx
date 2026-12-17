@@ -288,7 +288,7 @@ describe("P19 AuditPage readability overhaul", () => {
     vi.clearAllMocks();
   });
 
-  it("renders Chinese event labels, hides read-view noise by default, truncates requestId, and avoids unknown-enum warnings", async () => {
+  it("renders Chinese event labels immediately on load, can filter read-view noise, truncates requestId, and avoids unknown-enum warnings", async () => {
     const user = userEvent.setup();
     renderAuditPage();
 
@@ -297,8 +297,9 @@ describe("P19 AuditPage readability overhaul", () => {
     expect(screen.queryByText(/审计 Facet 未登记事件/)).not.toBeInTheDocument();
     expect(screen.queryByText(/未登记事件/)).not.toBeInTheDocument();
 
-    // Business mutation is visible with localized Chinese labels and 8-char requestId
+    // Both business mutation and read-view events are visible immediately by default
     expect(screen.getByText("创建标注任务")).toBeVisible();
+    expect(screen.getByText("查看工作台统计")).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "操作人" })).toBeVisible();
     expect(screen.getByRole("columnheader", { name: "操作对象" })).toBeVisible();
     const truncatedReq = screen.getByText("abcdef12");
@@ -307,23 +308,17 @@ describe("P19 AuditPage readability overhaul", () => {
       "title",
       "abcdef12-3456-7890-abcd-ef1234567890",
     );
-
-    // 1970-01-01 default retention policy timestamp is humanized
-    expect(screen.getByText("默认留存策略（尚未自定义修改）")).toBeVisible();
-
-    // High-frequency read-view event is hidden while Checkbox is checked
-    expect(screen.queryByText("查看工作台统计")).not.toBeInTheDocument();
-    expect(screen.getByText(/已隐藏 1 条高频浏览记录/)).toBeVisible();
-
-    // Unchecking the filter toggle reveals dashboard.query
-    await user.click(
-      screen.getByRole("checkbox", { name: /仅看关键业务操作/ }),
-    );
-    expect(screen.getByText("查看工作台统计")).toBeVisible();
     expect(screen.getByText("99887766")).toHaveAttribute(
       "title",
       "99887766-5544-3322-1100-aabbccddeeff",
     );
+
+    // Checking the filter toggle hides read-view noise
+    await user.click(
+      screen.getByRole("checkbox", { name: /仅看关键业务操作/ }),
+    );
+    expect(screen.queryByText("查看工作台统计")).not.toBeInTheDocument();
+    expect(screen.getByText(/已隐藏 1 条高频浏览记录/)).toBeVisible();
   });
 
   it("still shows matching read-view events when explicitly filtered by eventName", () => {
@@ -350,11 +345,15 @@ describe("P19 AuditPage readability overhaul", () => {
     expect(screen.getByText(/已按选定事件显示/)).toBeVisible();
   });
 
-  it("renders 安全与审计 breadcrumb, localized 合规冻结, and opens drawer instead of inline split", () => {
+  it("renders 安全与审计 breadcrumb, moves governance to secondary tab with localized 合规冻结, and opens drawer instead of inline split", async () => {
+    const user = userEvent.setup();
     renderAuditPage();
     expect(screen.getByText("安全与审计")).toBeVisible();
     expect(screen.queryByRole("link", { name: "系统管理" })).not.toBeInTheDocument();
-    expect(screen.getByText("合规冻结")).toBeVisible();
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "治理与导出" }));
+    expect(screen.getByText("合规冻结")).toBeVisible();
+    expect(screen.getByText("默认留存策略（尚未自定义修改）")).toBeVisible();
   });
 });

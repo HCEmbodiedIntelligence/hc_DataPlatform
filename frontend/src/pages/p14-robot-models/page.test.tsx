@@ -351,7 +351,7 @@ describe("Robot model asset page", () => {
     expect(screen.queryByText("在线")).not.toBeInTheDocument();
     expect(screen.queryByText("离线")).not.toBeInTheDocument();
     expect(screen.queryByText("连接状态")).not.toBeInTheDocument();
-    expect(screen.getByText("PostgreSQL")).toBeInTheDocument();
+    expect(screen.getByText("URDF / 网格")).toBeInTheDocument();
   });
 
   it("keeps local preview object URLs alive through the StrictMode lifecycle probe", async () => {

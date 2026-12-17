@@ -323,9 +323,12 @@ export async function createThreeRobotSceneRuntime(
   // Demand rendering keeps an idle/hidden viewer from consuming a permanent
   // animation frame. OrbitControls emits `change` while the user interacts.
   controls.enableDamping = false;
-  scene.add(new AmbientLight(0xffffff, 1.2));
-  const keyLight = new DirectionalLight(0xffffff, 2.2);
+  scene.add(new AmbientLight(0xffffff, 0.78));
+  const keyLight = new DirectionalLight(0xffffff, 1.75);
   keyLight.position.set(3, 5, 4);
+  const fillLight = new DirectionalLight(0xcbd5e1, 0.85);
+  fillLight.position.set(-3, -4, 2);
+  scene.add(fillLight);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2_048, 2_048);
   keyLight.shadow.bias = -0.0001;

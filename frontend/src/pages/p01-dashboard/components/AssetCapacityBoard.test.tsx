@@ -162,8 +162,8 @@ describe("AssetCapacityBoard", () => {
     expect(screen.getByLabelText("全部任务汇总")).toHaveTextContent(
       "2 个任务 · 14 个数据包",
     );
-    expect(screen.getAllByText("14 个数据包")).toHaveLength(3);
-    expect(screen.getByText("10 个数据包")).toBeVisible();
+    expect(screen.getAllByText("14")).toHaveLength(3);
+    expect(screen.getByText("10")).toBeVisible();
     expect(screen.queryByText(/请选择一个采集任务/)).not.toBeInTheDocument();
     expect(screen.queryByText(/当前任务 ·/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "质检问题 3" })).toBeVisible();
@@ -214,7 +214,8 @@ describe("AssetCapacityBoard", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole("heading", { name: "信号轨道" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "数据生产链路" })).toBeVisible();
+    expect(screen.getByText("单位：数据包")).toBeVisible();
     expect(screen.getByText("当前任务 · 00000042")).toBeVisible();
     expect(screen.getByText("双臂装配采集")).toBeVisible();
     expect(screen.getByLabelText("状态：ACTIVE / 进行中")).toBeVisible();
@@ -225,15 +226,15 @@ describe("AssetCapacityBoard", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(8);
     expect(screen.getByText("采集")).toBeVisible();
     expect(screen.getByText("登记上传")).toBeVisible();
-    expect(screen.getByText("Raw 接收")).toBeVisible();
+    expect(screen.getByText("云端接收")).toBeVisible();
     expect(screen.getByText("质检通过")).toBeVisible();
     expect(screen.getByText("已入库")).toBeVisible();
     expect(screen.getByText("数据标注")).toBeVisible();
     expect(screen.getByText("人工审核")).toBeVisible();
-    expect(screen.getAllByText("12 个数据包")).toHaveLength(3);
-    expect(screen.getByText("8 个数据包")).toBeVisible();
-    expect(screen.getByText("3 个数据包")).toBeVisible();
-    expect(screen.getAllByText("1 个数据包")).toHaveLength(3);
+    expect(screen.getAllByText("12")).toHaveLength(3);
+    expect(screen.getByText("8")).toBeVisible();
+    expect(within(screen.getByText("标准化入库").closest("li")!).getByText("3")).toBeVisible();
+    expect(screen.getAllByText("1")).toHaveLength(3);
     expect(screen.getByText("当前 · 待质检 1")).toBeVisible();
     expect(screen.getByText("等待 1 · 运行 2")).toBeVisible();
     expect(screen.getByRole("button", { name: "处理失败 2" })).toBeVisible();
@@ -318,14 +319,14 @@ describe("AssetCapacityBoard", () => {
     );
     const review = within(screen.getByText("人工审核").closest("li")!);
     expect(review.getByText("审核通过")).toBeVisible();
-    expect(review.getByText("1 个数据包")).toBeVisible();
+    expect(review.getByText("1")).toBeVisible();
     expect(review.queryByText(/等待/)).not.toBeInTheDocument();
     const publication = within(
       screen.getByText("发布", { exact: true }).closest("li")!,
     );
     expect(publication.getByText("等待 1")).toBeVisible();
     expect(
-      screen.getByText("按数据包统计；等待只包含已进入该阶段的数据。"),
+      screen.getByText("等待只包含已进入该阶段的数据。"),
     ).toBeVisible();
   });
 
@@ -340,7 +341,7 @@ describe("AssetCapacityBoard", () => {
     );
 
     expect(screen.getAllByRole("listitem")).toHaveLength(8);
-    expect(screen.getAllByText("0 个数据包")).toHaveLength(8);
+    expect(screen.getAllByText("0")).toHaveLength(8);
     expect(screen.getByLabelText("状态：暂无数据")).toHaveAttribute(
       "data-status",
       "EMPTY",

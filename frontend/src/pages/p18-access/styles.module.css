@@ -54,6 +54,10 @@
   margin: 0;
 }
 
+.tabAndFilters :global(.ant-tabs-nav::before) {
+  border-bottom: 1px solid var(--hc-color-border, #E2E8F0) !important;
+}
+
 .tabAndFilters :global(.ant-tabs-tab) {
   min-height: 44px;
   padding-block: var(--hc-space-2);
@@ -78,7 +82,7 @@
 
 .filters {
   display: grid;
-  grid-template-columns: minmax(240px, 1fr) 148px 148px auto;
+  grid-template-columns: minmax(240px, 380px) 148px 148px max-content;
   min-width: 0;
   gap: var(--hc-space-2);
   align-items: center;
@@ -109,7 +113,10 @@
 }
 
 .refreshButton {
+  width: auto;
   min-width: 84px;
+  flex: 0 0 auto;
+  justify-self: start;
 }
 
 .decisionStatus {

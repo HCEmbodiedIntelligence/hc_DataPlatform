@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   configureRuntime,
@@ -148,7 +149,7 @@ it("submits the chosen combination through the platform and reads back the train
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={client}>
-      <Component />
+      <MemoryRouter><Component /></MemoryRouter>
     </QueryClientProvider>,
   );
   expect(await screen.findByText(/尚未接入训练服务/)).toBeVisible();
@@ -270,7 +271,7 @@ it("discovers four execution kinds, validates inputs, submits a simulation and d
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={client}>
-      <Component />
+      <MemoryRouter><Component /></MemoryRouter>
     </QueryClientProvider>,
   );
   for (const name of ["常规训练", "离线强化", "在线强化"]) {
@@ -311,7 +312,7 @@ it("shows feedback when rechecking unconfigured training availability", async ()
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={client}>
-      <Component />
+      <MemoryRouter><Component /></MemoryRouter>
     </QueryClientProvider>,
   );
 

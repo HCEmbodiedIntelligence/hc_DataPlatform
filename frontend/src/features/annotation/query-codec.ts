@@ -44,6 +44,7 @@ export interface AnnotationTaskSearch {
   readonly zoomStartNs?: string;
   readonly zoomEndNs?: string;
   readonly returnTo?: string;
+  readonly source?: "recordings";
 }
 
 const queueValues = new Set<AnnotationQueue>(["assigned_to_me", "claimable"]);
@@ -114,6 +115,7 @@ function safeReturnTo(value: string | null): string | undefined {
       parsed.pathname === "/annotations/tag-review" ||
       parsed.pathname === "/annotations/revisions" ||
       parsed.pathname === "/manual/issues" ||
+      parsed.pathname === "/recordings" ||
       /^\/datasets\/[^/]+\/versions\/[^/]+\/episodes\/[^/]+\/view$/.test(
         parsed.pathname,
       );
@@ -255,6 +257,9 @@ export const annotationTaskQueryCodec = {
       ...(safeReturnTo(params.get("returnTo"))
         ? { returnTo: safeReturnTo(params.get("returnTo"))! }
         : {}),
+      ...(params.get("source") === "recordings"
+        ? { source: "recordings" as const }
+        : {}),
     };
   },
   build(search: AnnotationTaskSearch): string {
@@ -275,6 +280,7 @@ export const annotationTaskQueryCodec = {
     }
     if (search.returnTo && safeReturnTo(search.returnTo))
       params.set("returnTo", search.returnTo);
+    if (search.source === "recordings") params.set("source", "recordings");
     return params.toString();
   },
 };

@@ -1410,19 +1410,42 @@ button.viewer-timeline__segment[aria-current="time"] {
   background: #0f172a;
 }
 
+.viewer-panel[data-zoomable="true"],
+.viewer-panel[data-zoomable="true"] > video,
+.viewer-panel[data-zoomable="true"] > canvas {
+  cursor: zoom-in;
+}
+
+.viewer-panel[data-zoomable="true"][data-expanded="true"],
+.viewer-panel[data-zoomable="true"][data-expanded="true"] > video,
+.viewer-panel[data-zoomable="true"][data-expanded="true"] > canvas {
+  cursor: zoom-out;
+}
+
 .viewer-panel:is([data-panel-kind="video"], [data-panel-kind="depth"]) > header {
   position: absolute;
   top: 8px;
   left: 8px;
   right: 8px;
   z-index: 2;
-  min-height: 28px;
+  min-height: 26px;
   padding: 3px 8px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 6px;
   background: rgba(15, 23, 42, 0.72);
   backdrop-filter: blur(8px);
   border-bottom-color: rgba(148, 163, 184, 0.22);
+  transition: opacity 140ms ease;
+}
+
+.viewer-panel:is([data-panel-kind="video"], [data-panel-kind="depth"])[data-panel-state="ready"]:not([data-resource-error="true"]):not(:hover):not(:focus-within) > header {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viewer-panel:is([data-panel-kind="video"], [data-panel-kind="depth"]):is(:hover, :focus-within) > header {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .viewer-panel-title-group,
@@ -1479,4 +1502,20 @@ button.viewer-timeline__segment[aria-current="time"] {
 .viewer-panel-expand:hover {
   background: rgba(37, 99, 235, 0.75);
   border-color: rgba(147, 197, 253, 0.55);
+}
+
+/* Light header contrast fix for empty/robot pose panel */
+.viewer-robot-panel > header {
+  background: #f8fafc;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+}
+.viewer-robot-panel > header span {
+  background: #e2e8f0;
+  color: #334155;
+  font-weight: 550;
+}
+.viewer-robot-panel[data-panel-state="unavailable"] {
+  border-color: #e2e8f0;
+  background: #ffffff;
 }

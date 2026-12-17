@@ -214,8 +214,11 @@ function Library({ org }: { org: string }) {
           {
             title: "名称",
             dataIndex: "draft",
+            width: 260,
             render: (_, item) => (
-              <Link to={route(item.scheme_id)}>{item.draft.name}</Link>
+              <Link to={route(item.scheme_id)} style={{ fontWeight: 500 }}>
+                {item.draft.name}
+              </Link>
             ),
           },
           {
@@ -246,8 +249,17 @@ function Library({ org }: { org: string }) {
           { title: "任务数", dataIndex: "task_count" },
           {
             title: "状态",
+            width: 110,
             render: (_, item) => (
-              <Tag>
+              <Tag
+                color={
+                  item.archived
+                    ? "default"
+                    : item.latest_version
+                      ? "success"
+                      : "warning"
+                }
+              >
                 {item.archived
                   ? "已归档"
                   : item.latest_version
@@ -346,6 +358,11 @@ function Library({ org }: { org: string }) {
                 ]
               : []),
           ],
+          metadata: current ? (
+            <Tag color={current.archived ? "default" : "blue"}>
+              {current.archived ? "已归档" : `方案修订 ${current.revision}`}
+            </Tag>
+          ) : undefined,
           actions: (
             <Space wrap>
               {(create || schemeId) && (
@@ -397,15 +414,7 @@ function Library({ org }: { org: string }) {
                 listBody
               ) : (
                 <>
-                  <Space>
-                    {current && (
-                      <Tag>
-                        {current.archived
-                          ? "已归档"
-                          : `方案修订 ${current.revision}`}
-                      </Tag>
-                    )}
-                  </Space>
+                  
                   {detail.isFetching && <p>正在读取方案…</p>}
                   {isEditor &&
                   manage &&

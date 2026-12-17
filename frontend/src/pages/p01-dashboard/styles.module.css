@@ -9,6 +9,15 @@
   gap: 12px;
 }
 
+.page :global([data-layout="standard-page"] > header) {
+  flex-wrap: wrap;
+}
+
+.page :global([data-layout="standard-page"] > header h1) {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .page :global([aria-label="工作台主内容"]) {
   padding: 0;
   border: 0;

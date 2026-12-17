@@ -218,6 +218,10 @@ export function RecordingListPage({
     <>
       <WorkflowQueuePage
         title="录制切片"
+        breadcrumbs={[
+          { key: "ingest", label: "采集与接收" },
+          { key: "recordings", label: "录制切片" },
+        ]}
         density="compact"
         headerActions={
           <button

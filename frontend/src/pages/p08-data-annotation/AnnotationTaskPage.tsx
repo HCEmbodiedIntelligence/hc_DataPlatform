@@ -73,79 +73,23 @@ function workbenchErrorKind(
 
 function WorkbenchState(props: {
   readonly kind: Parameters<typeof AnnotationPageState>[0]["kind"];
+  readonly title?: string;
   readonly detail?: string;
   readonly problemCode?: string;
   readonly requestId?: string;
   readonly retryable?: boolean;
   readonly onRetry?: () => void;
 }): JSX.Element {
-  const clock = useMemo(
-    () => createPlaybackClock({ startNs: "0", endNs: "1000000000" }),
-    [],
-  );
-  useEffect(() => () => clock.dispose(), [clock]);
   return (
     <div className={styles.page}>
-      <div className={styles.workbenchFrame}>
-        <DataVisualizationWorkbench
-          adapter={{
-            mode: "annotation",
-            id: `p08-state-${props.kind}`,
-            title: "数据标注 / Tag 审核",
-            readOnly: true,
-            clock,
-            cameraStreams: [],
-            cameraEmptyMessage: props.kind === "first-loading" ? "" : "数据加载失败，请重试。",
-            robotSceneUnavailableReason: props.kind === "first-loading" ? "" : "数据加载失败，请重试。",
-            collectionItems: [],
-            findings: [],
-            timelineTracks: [],
-            actions: [],
-            ...(props.kind === "first-loading" ? {} : { banner: {
-              label: "加载失败",
-              title: "标注数据暂时不可用",
-              description: props.detail ?? "请稍后重试或返回任务队列。",
-              tone: "warning",
-            } }),
-          }}
-          slots={{
-            inspector: () => props.kind === "first-loading" ? null : (
-              <section className={styles.inspectorPanel}>
-                <header className={styles.inspectorHeader}>
-                  <span>
-                    <AlertTriangle aria-hidden="true" size={15} />
-                  </span>
-                  <div>
-                    <h2>Tag 工具状态</h2>
-                    <small>正式 runtime API</small>
-                  </div>
-                  <em>只读</em>
-                </header>
-                <AnnotationPageState
-                  kind={props.kind}
-                  detail={props.detail}
-                  problemCode={props.problemCode}
-                  requestId={props.requestId}
-                  retryable={props.retryable}
-                  onRetry={props.onRetry}
-                />
-              </section>
-            ),
-            actionDock: () => props.kind === "first-loading" ? null : (
-              <section className={styles.actionDock}>
-                {props.onRetry ? (
-                  <button type="button" onClick={props.onRetry}>
-                    <RefreshCw aria-hidden="true" size={15} />
-                    重试真实请求
-                  </button>
-                ) : null}
-                <p>
-                  <LockKeyhole aria-hidden="true" size={13} />
-                  错误、无权限或加载中不会启用写操作。
-                </p>
-              </section>
-            ),
-          }}
+      <div className={styles.cleanStateShell}>
+        <AnnotationPageState
+          kind={props.kind}
+          detail={props.detail}
+          problemCode={props.problemCode}
+          requestId={props.requestId}
+          retryable={props.retryable}
+          onRetry={props.onRetry}
         />
       </div>
     </div>
@@ -292,6 +236,13 @@ function RuntimeAnnotationTaskPage({
 }): JSX.Element {
   const { taskId } = useParams<{ taskId: string }>();
   const location = useLocation();
+  const isSliceContext = useMemo(() => {
+    const sp = new URLSearchParams(location.search);
+    return (
+      sp.get("source") === "recordings" ||
+      (sp.get("returnTo") ?? "").startsWith("/recordings")
+    );
+  }, [location.search]);
   const { returnTo } = annotationTaskQueryCodec.parse(location.search);
   const queueContext = useMemo(() => {
     if (!returnTo) return undefined;
@@ -676,18 +627,26 @@ function RuntimeAnnotationTaskPage({
     const needsAnnotation = selectedTask?.status === "DRAFT" || selectedTask?.status === "NEEDS_REVISION";
     const needsReview = selectedTask?.status === "SUBMITTED";
     if (selectedTaskId === bundle.task.task_id && !(needsReview && mode !== "tag-review")) return;
+    const navSearch = {
+      ...(returnTo ? { returnTo } : {}),
+      ...(isSliceContext ? { source: "recordings" as const } : {}),
+    };
     const target =
       needsReview || (mode === "tag-review" && !needsAnnotation)
-        ? annotationRoutes.tagReviewTask.build({ taskId: selectedTaskId }, { returnTo })
-        : annotationRoutes.task.build({ taskId: selectedTaskId }, { returnTo });
+        ? annotationRoutes.tagReviewTask.build({ taskId: selectedTaskId }, navSearch)
+        : annotationRoutes.task.build({ taskId: selectedTaskId }, navSearch);
     void navigate(target);
   };
   const switchMode = (nextMode: AnnotationWorkbenchMode) => {
     if (nextMode === mode) return;
+    const navSearch = {
+      ...(returnTo ? { returnTo } : {}),
+      ...(isSliceContext ? { source: "recordings" as const } : {}),
+    };
     void navigate(
       nextMode === "tag-review"
-        ? annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo })
-        : annotationRoutes.task.build({ taskId: bundle.task.task_id }, { returnTo }),
+        ? annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, navSearch)
+        : annotationRoutes.task.build({ taskId: bundle.task.task_id }, navSearch),
     );
   };
   const openRevisions = () => {
@@ -771,6 +730,7 @@ function RuntimeAnnotationTaskPage({
       scope={scope}
       tags={tags}
       episodeOutcome={episodeOutcome}
+      {...(isSliceContext ? { titleOverride: "录制切片" } : {})}
       onEpisodeOutcomeChange={(next) => {
         if (!permissions.canEdit) return;
         setEpisodeOutcome(next);

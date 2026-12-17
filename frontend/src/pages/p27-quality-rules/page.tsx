@@ -1,5 +1,5 @@
-import { Alert, Button, Input, Select, Space, Table, Tag } from "antd";
-import { RefreshCw } from "lucide-react";
+import { Alert, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useQualityRules } from "../../features/capture-schemes/api";
 import { captureError } from "../../features/capture-schemes/presentation";
@@ -34,6 +34,34 @@ function duplicateLimits(values: Values) {
   const reject = values.maximum_duplicate_timestamps_reject;
   return `同一通道重复超过 ${risk} 次时提示。` +
     (typeof reject === "number" ? `超过 ${reject} 次时拒绝，优先按拒绝判定。` : "未设拒绝次数，仅凭重复次数不会拒绝。");
+}
+
+function ThresholdToggle({
+  values,
+  label,
+}: {
+  values: Values;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <Button
+        type="link"
+        size="small"
+        style={{ paddingInline: 0, height: "auto" }}
+        icon={open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "收起阈值" : label}
+      </Button>
+      {open ? (
+        <div style={{ marginTop: 6 }}>
+          <Thresholds values={values} />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function Thresholds({ values }: { values: Values }) {
@@ -195,25 +223,35 @@ function Library({ org }: { org: string }) {
         }}
         locale={{ emptyText: list.error ? "规则读取失败" : "没有匹配的规则" }}
         columns={[
-          { title: "规则名称", dataIndex: "name" },
+          {
+            title: "规则名称",
+            dataIndex: "name",
+            render: (name: string, row: Row) => (
+              <Space orientation="vertical" size={2}>
+                <Tooltip title={`检查代码：${row.code}`}>
+                  <span style={{ fontWeight: 500 }}>{name}</span>
+                </Tooltip>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {row.code}
+                </Typography.Text>
+              </Space>
+            ),
+          },
           {
             title: "来源",
             dataIndex: "category",
+            width: 140,
             render: (value) => <Tag>{value}</Tag>,
           },
-          { title: "检查代码", dataIndex: "code" },
           {
             title: "规则参数",
+            width: 240,
             render: (_, row) =>
               row.parameters && Object.keys(row.parameters).length ? (
-                <details>
-                  <summary>
-                    {row.category === categories[0]
-                      ? "查看阈值"
-                      : "查看默认阈值"}
-                  </summary>
-                  <Thresholds values={row.parameters} />
-                </details>
+                <ThresholdToggle
+                  values={row.parameters}
+                  label={row.category === categories[0] ? "查看阈值" : "查看默认阈值"}
+                />
               ) : row.code === "QC_JOINT_OUT_OF_RANGE" ? (
                 "按方案关节配置"
               ) : (
@@ -222,6 +260,24 @@ function Library({ org }: { org: string }) {
           },
         ]}
         expandable={{
+          columnWidth: 48,
+          expandIcon: ({ expanded, onExpand, record }) =>
+            record.description ? (
+              <Button
+                type="text"
+                size="small"
+                aria-label={expanded ? `收起 ${record.name} 说明` : `展开 ${record.name} 说明`}
+                aria-expanded={expanded}
+                icon={
+                  expanded ? (
+                    <ChevronDown aria-hidden="true" size={15} />
+                  ) : (
+                    <ChevronRight aria-hidden="true" size={15} />
+                  )
+                }
+                onClick={(e) => onExpand(record, e)}
+              />
+            ) : null,
           rowExpandable: (row) => !!row.description,
           expandedRowRender: (row) => (
             <div>

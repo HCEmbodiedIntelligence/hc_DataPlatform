@@ -4,17 +4,14 @@
 
 .overview {
   display: flex;
-  gap: 24px;
-  align-items: stretch;
+  gap: 18px;
+  align-items: center;
   justify-content: space-between;
-  padding: 20px 22px;
+  padding: 14px 18px;
   overflow: hidden;
-  border: 1px solid var(--hc-color-border-subtle, #e5e8f2);
-  border-radius: var(--hc-radius-xl, 16px);
-  background:
-    radial-gradient(circle at 0 0, rgb(37 99 235 / 10%), transparent 42%),
-    var(--hc-color-surface, #fff);
-  box-shadow: 0 8px 24px rgb(25 32 72 / 5%);
+  border: 1px solid var(--hc-color-border, #E2E8F0);
+  border-radius: var(--hc-radius-md, 12px);
+  background: var(--hc-color-surface, #fff);
 }
 
 .overviewIntro {
@@ -165,7 +162,7 @@
   justify-content: space-between;
 }
 
-.tableTitle > div {
+.tableTitleCopy {
   display: grid;
   gap: 3px;
 }
@@ -446,4 +443,12 @@
   .tableRow {
     transition: none;
   }
+}
+
+.tableHeaderFilters {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
 }

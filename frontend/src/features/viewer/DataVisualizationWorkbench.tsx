@@ -58,8 +58,7 @@ function CollectionRailComponent({
     >
       <header className={styles.sectionHeader}>
         <div>
-          <span className={styles.eyebrow}>RAW PACKAGE</span>
-          <h2 id={`${adapter.id}-collection-title`}>采集条目</h2>
+                    <h2 id={`${adapter.id}-collection-title`}>采集条目</h2>
         </div>
         <span className={styles.count}>{adapter.collectionItems.length}</span>
       </header>
@@ -294,8 +293,7 @@ export function DataVisualizationWorkbench({
         <div className={styles.studioTopBar} data-studio-top-bar="true">
           <header className={styles.workbenchHeader}>
             <div className={styles.titleBlock}>
-              <span className={styles.eyebrow}>UNIFIED DATA VIEWER</span>
-              <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
+                            <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
               {adapter.description ? <p>{adapter.description}</p> : null}
             </div>
             <span className={styles.readOnlyBadge}>
@@ -314,8 +312,7 @@ export function DataVisualizationWorkbench({
         <>
           <header className={styles.workbenchHeader}>
             <div className={styles.titleBlock}>
-              <span className={styles.eyebrow}>UNIFIED DATA VIEWER</span>
-              <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
+                            <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
               {adapter.description ? <p>{adapter.description}</p> : null}
             </div>
             <span className={styles.readOnlyBadge}>
@@ -398,12 +395,12 @@ export function DataVisualizationWorkbench({
       <section className={styles.timeline} aria-label="共享视频时间轴区域">
         <div className={styles.timelineDockHeader}>
           <ViewerPlaybackControls clock={adapter.clock} />
-          {slots?.timelineTools ? (
-            <div className={styles.timelineTools}>
-              {slots.timelineTools(slotContext)}
-            </div>
-          ) : null}
         </div>
+        {slots?.timelineTools ? (
+          <div className={styles.timelineTools}>
+            {slots.timelineTools(slotContext)}
+          </div>
+        ) : null}
         <SharedSignalTimeline
           clock={adapter.clock}
           disabled={

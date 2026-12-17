@@ -143,7 +143,11 @@ function Workspace({
     <div className={styles.page}>
       <PageHeader
         title="远程遥操作"
-        description="在 PICO 头显端遥操作应用中选中当前 Windows 工位完成配对，再连接机器人。"
+        breadcrumbs={[
+          { key: "ingest", label: "采集与接收" },
+          { key: "teleop", label: "远程遥操作" },
+        ]}
+        description="在 PICO 头显端遥操作应用中选中当前工位完成配对，再连接机器人。"
       />
       {actor && org && (
         <WorkstationCard
@@ -251,14 +255,27 @@ function Workspace({
             <dt>观看方式</dt>
             <dd>PICO 工位转接</dd>
             <dt>输入设备</dt>
-            <dd>Windows 客户端</dd>
+            <dd>本地遥操作客户端</dd>
             <dt>目标机器人</dt>
-            <dd>{robot?.name || "尚未选择"}</dd>
+            <dd>
+              <span className={styles.statusValue}>
+                <span className={styles.statusDot} data-tone={robot ? "active" : "idle"} aria-hidden="true" />
+                {robot?.name || "尚未选择"}
+              </span>
+            </dd>
             <dt>网络连接</dt>
-            <dd>{phase}</dd>
+            <dd>
+              <span className={styles.statusValue}>
+                <span className={styles.statusDot} data-tone={phase === "未连接" ? "idle" : device.control ? "active" : "pending"} aria-hidden="true" />
+                {phase}
+              </span>
+            </dd>
             <dt>机器人视频</dt>
             <dd>
-              {device.video ? "正在接收画面" : robot ? "等待视频帧" : "未连接"}
+              <span className={styles.statusValue}>
+                <span className={styles.statusDot} data-tone={device.video ? "active" : robot ? "pending" : "idle"} aria-hidden="true" />
+                {device.video ? "正在接收画面" : robot ? "等待视频帧" : "未连接"}
+              </span>
             </dd>
             {robot && videoInfo && (
               <>
@@ -270,7 +287,10 @@ function Workspace({
             )}
             <dt>控制通道</dt>
             <dd>
-              {device.control ? "已打开" : robot ? "等待通道打开" : "未连接"}
+              <span className={styles.statusValue}>
+                <span className={styles.statusDot} data-tone={device.control ? "active" : robot ? "pending" : "idle"} aria-hidden="true" />
+                {device.control ? "已打开" : robot ? "等待通道打开" : "未连接"}
+              </span>
             </dd>
           </dl>
           {robot && (

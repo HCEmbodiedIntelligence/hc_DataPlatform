@@ -2112,3 +2112,104 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ossBatchList {
+  display: grid;
+  border: 1px solid var(--hc-color-border-subtle, #E2E8F0);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--hc-color-surface, #fff);
+}
+
+.ossBatchRow {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.8fr) auto auto auto;
+  align-items: center;
+  gap: 12px 16px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hc-color-border-subtle, #EEF2F6);
+}
+
+.ossBatchRow:last-child {
+  border-bottom: 0;
+}
+
+.ossBatchRow:hover {
+  background: var(--hc-color-surface-muted, #F8FAFC);
+}
+
+.ossBatchPrimary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ossBatchPrimary strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hc-color-text, #0F172A);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.ossBatchNum {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ossBatchErrorHint {
+  overflow: hidden;
+  max-width: 240px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #B91C1C;
+  font-size: 0.75rem;
+}
+
+.ossBatchStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.ossBatchCount {
+  color: var(--hc-color-text-muted, #475569);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ossBatchMiniProgress {
+  width: 96px;
+  margin: 0 !important;
+}
+
+.ossBatchTime {
+  color: var(--hc-color-text-muted, #64748B);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ossBatchActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 112px;
+}
+
+@media (max-width: 900px) {
+  .ossBatchRow {
+    grid-template-columns: 1fr auto;
+    padding: 10px 12px;
+  }
+}

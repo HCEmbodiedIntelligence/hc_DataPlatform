@@ -731,14 +731,14 @@ export function CollectionTaskPage({
               className={`${styles.filterField} ${styles.searchField}`}
               htmlFor="collection-task-search"
             >
-              <span>当前窗口搜索</span>
+              <span>搜索任务</span>
               <Input
                 id="collection-task-search"
-                aria-label="当前窗口搜索任务名称或编号"
+                aria-label="搜索任务名称或编号"
                 autoComplete="off"
                 maxLength={200}
                 name="collection-task-search"
-                placeholder="当前窗口搜索任务名称或编号"
+                placeholder="搜索任务名称或编号"
                 prefix={<Search aria-hidden="true" size={16} />}
                 value={queryDraft}
                 onChange={(event) => setQueryDraft(event.currentTarget.value)}
@@ -769,11 +769,11 @@ export function CollectionTaskPage({
               <span>采集描述</span>
               <Input
                 id="collection-task-notes"
-                aria-label="当前窗口筛选采集描述"
+                aria-label="筛选采集描述"
                 autoComplete="off"
                 maxLength={100}
                 name="collection-task-notes"
-                placeholder="当前窗口筛选采集描述"
+                placeholder="筛选采集描述"
                 value={notesDraft}
                 onChange={(event) => setNotesDraft(event.currentTarget.value)}
               />
@@ -781,7 +781,7 @@ export function CollectionTaskPage({
           </div>
           <div className={styles.toolbarStatus}>
             <output className={styles.windowCount} aria-live="polite">
-              {search.taskId ? "已定位任务" : "当前窗口"} {visibleTasks.length}{" "}
+              {search.taskId ? "已定位任务" : "共"} {visibleTasks.length}{" "}
               条
             </output>
             {filtered ? (

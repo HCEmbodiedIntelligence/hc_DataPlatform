@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Descriptions,
+  Dropdown,
   Flex,
   Input,
   Modal,
@@ -18,6 +19,7 @@ import {
   Cable,
   Eye,
   Link2,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -149,7 +151,7 @@ export function Component() {
             ? [
                 [
                   model.currentPublishedVersionId,
-                  `${model.displayName} · ${model.manufacturer}/${model.modelCode}`,
+                  `${model.displayName}${[model.manufacturer, model.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").length ? ` · ${[model.manufacturer, model.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").join("/")}` : ""}`,
                 ] as const,
               ]
             : [],
@@ -322,7 +324,7 @@ export function Component() {
       ? [
           {
             value: model.currentPublishedVersionId,
-            label: `${model.displayName} · ${model.manufacturer}/${model.modelCode}`,
+            label: `${model.displayName}${[model.manufacturer, model.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").length ? ` · ${[model.manufacturer, model.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").join("/")}` : ""}`,
           },
         ]
       : [],
@@ -338,11 +340,42 @@ export function Component() {
       rowClassName={styles.tableRow}
       title={() => (
         <div className={styles.tableTitle}>
-          <div>
+          <div className={styles.tableTitleCopy}>
             <strong>实例目录</strong>
-            <span>管理真实机器人身份、模型绑定和生命周期</span>
+            <span>{items.length} 个实例 · 管理真实机器人身份、模型绑定和生命周期</span>
           </div>
-          <span className={styles.tableCount}>{items.length} 个实例</span>
+          <div className={styles.tableHeaderFilters}>
+            <Input.Search
+              allowClear
+              aria-label="搜索机器人实例"
+              placeholder="搜索名称或序列号"
+              style={{ width: 240 }}
+              value={queryDraft}
+              onChange={(event) => setQueryDraft(event.target.value)}
+              onSearch={(value) => {
+                setQueryDraft(value);
+                setQuery(value.trim());
+              }}
+            />
+            <Select
+              aria-label="生命周期筛选"
+              style={{ width: 148 }}
+              value={lifecycle}
+              onChange={setLifecycle}
+              options={[
+                { label: "全部生命周期", value: "" },
+                ...(
+                  [
+                    "DRAFT",
+                    "ACTIVE",
+                    "MAINTENANCE",
+                    "DISABLED",
+                    "RETIRED",
+                  ] as const
+                ).map((value) => ({ label: lifecycleLabels[value], value })),
+              ]}
+            />
+          </div>
         </div>
       )}
       columns={[
@@ -359,11 +392,11 @@ export function Component() {
                 <Button
                   type="link"
                   className={styles.instanceName}
+                  title={`实例 ID：${robot.id}`}
                   onClick={() => openDetail(robot.id)}
                 >
                   {robot.displayName}
                 </Button>
-                <span className={styles.instanceId}>{robot.id}</span>
               </div>
             </div>
           ),
@@ -425,58 +458,77 @@ export function Component() {
         {
           title: "操作",
           key: "actions",
-          width: 330,
+          width: 196,
           fixed: "right",
-          render: (_value, robot) => (
-            <Flex className={styles.rowActions} gap={2} wrap={false}>
-              <Button
-                type="text"
-                size="small"
-                icon={<Eye size={15} aria-hidden="true" />}
-                onClick={() => openDetail(robot.id)}
-              >
-                查看
-              </Button>
-              <Button
-                type="link"
-                size="small"
-                onClick={() => openDetail(robot.id, "processing")}
-              >
-                采集配置
-              </Button>
-              {canManage ? (
+          render: (_value, robot) => {
+            const moreItems = [
+              ...(canManage
+                ? [
+                    {
+                      key: "rename",
+                      label: "编辑名称",
+                      icon: <Pencil size={14} aria-hidden="true" />,
+                      onClick: () => openRename(robot),
+                    },
+                  ]
+                : []),
+              ...(canManage && canBindModel
+                ? [
+                    {
+                      key: "bind",
+                      label: "绑定模型",
+                      icon: <Link2 size={14} aria-hidden="true" />,
+                      onClick: () => openBinding(robot.id),
+                    },
+                  ]
+                : []),
+              ...(canManage
+                ? [
+                    { type: "divider" as const },
+                    {
+                      key: "delete",
+                      label: "删除实例",
+                      icon: <Trash2 size={14} aria-hidden="true" />,
+                      danger: true,
+                      onClick: () => openDelete(robot.id),
+                    },
+                  ]
+                : []),
+            ];
+            return (
+              <Flex className={styles.rowActions} gap={4} align="center" wrap={false}>
                 <Button
                   type="text"
                   size="small"
-                  icon={<Pencil size={15} aria-hidden="true" />}
-                  onClick={() => openRename(robot)}
+                  icon={<Eye size={14} aria-hidden="true" />}
+                  onClick={() => openDetail(robot.id)}
                 >
-                  编辑
+                  查看
                 </Button>
-              ) : null}
-              {canManage && canBindModel ? (
                 <Button
-                  type="text"
+                  type="link"
                   size="small"
-                  icon={<Link2 size={15} aria-hidden="true" />}
-                  onClick={() => openBinding(robot.id)}
+                  onClick={() => openDetail(robot.id, "processing")}
                 >
-                  模型
+                  采集配置
                 </Button>
-              ) : null}
-              {canManage ? (
-                <Button
-                  danger
-                  type="text"
-                  size="small"
-                  icon={<Trash2 size={15} aria-hidden="true" />}
-                  onClick={() => openDelete(robot.id)}
-                >
-                  删除
-                </Button>
-              ) : null}
-            </Flex>
-          ),
+                {moreItems.length > 0 ? (
+                  <Dropdown
+                    trigger={["click"]}
+                    placement="bottomRight"
+                    menu={{ items: moreItems }}
+                  >
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label={`更多操作：${robot.displayName}`}
+                      icon={<MoreHorizontal size={16} aria-hidden="true" />}
+                    />
+                  </Dropdown>
+                ) : null}
+              </Flex>
+            );
+          },
         },
       ]}
     />
@@ -565,42 +617,7 @@ export function Component() {
             </div>
           </div>
         }
-        filters={
-          <div className={styles.filters}>
-            <div className={styles.filterLabel}>
-              <strong>查找实例</strong>
-              <span>按名称、序列号或状态筛选</span>
-            </div>
-            <Input.Search
-              allowClear
-              aria-label="搜索机器人实例"
-              placeholder="搜索名称或序列号"
-              value={queryDraft}
-              onChange={(event) => setQueryDraft(event.target.value)}
-              onSearch={(value) => {
-                setQueryDraft(value);
-                setQuery(value.trim());
-              }}
-            />
-            <Select
-              aria-label="生命周期筛选"
-              value={lifecycle}
-              onChange={setLifecycle}
-              options={[
-                { label: "全部生命周期", value: "" },
-                ...(
-                  [
-                    "DRAFT",
-                    "ACTIVE",
-                    "MAINTENANCE",
-                    "DISABLED",
-                    "RETIRED",
-                  ] as const
-                ).map((value) => ({ label: lifecycleLabels[value], value })),
-              ]}
-            />
-          </div>
-        }
+        
         state={
           robots.isPending ? (
             <PageState state="loading" label="机器人实例" />

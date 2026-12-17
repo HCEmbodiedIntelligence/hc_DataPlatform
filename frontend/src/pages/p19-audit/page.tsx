@@ -1,4 +1,4 @@
-import { Alert, Button, Checkbox } from "antd";
+import { Alert, Button, Checkbox, Tabs } from "antd";
 import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import {
   useCallback,
@@ -146,7 +146,7 @@ export function AuditPage() {
   const capabilities = useCapabilities();
   const queryClient = useQueryClient();
   const inspectorTriggerId = useRef<string | null>(null);
-  const [hideReadViews, setHideReadViews] = useState(true);
+  const [hideReadViews, setHideReadViews] = useState(false);
   const [params, setParams] = useSearchParams();
   const parsedSearch = useMemo(() => auditQueryCodec.parse(params), [params]);
   const previousScopeKey = useRef(scopeKey);
@@ -369,8 +369,7 @@ export function AuditPage() {
         <span>
           已校验 {integrity.data.checkedEventCount.toLocaleString("zh-CN")}{" "}
           条事件、
-          {integrity.data.checkedChainCount.toLocaleString("zh-CN")} 条链 · 版本{" "}
-          <code>{integrity.data.version}</code>
+          {integrity.data.checkedChainCount.toLocaleString("zh-CN")} 条链
           {integrity.data.verifiedThrough ? (
             <>
               {" "}
@@ -388,41 +387,56 @@ export function AuditPage() {
     </section>
   ) : null;
 
+  const [activeTab, setActiveTab] = useState<"logs" | "governance">("logs");
   const readyContent = (
-    <div className={styles.contentStack}>
-      {scope ? (
-        <AuditGovernancePanel
-          key={scopeKey}
-          scope={scope}
-          occurredFrom={search.from}
-          occurredTo={search.to}
-          canManage={visibility.exportControls}
-        />
-      ) : null}
-      {integrityPanel}
-      {listContent}
-      {events.data ? (
-        <section
-          className={styles.auditWindowFacts}
-          aria-label="当前审计窗口事实"
-        >
-          <div>
-            <span>返回事件</span>
-            <strong>{events.data.items.length}</strong>
-          </div>
-          <div>
-            <span>脱敏策略</span>
-            <strong>{events.data.redactionPolicyVersion}</strong>
-          </div>
-          <div>
-            <span>省略字段类别</span>
-            <strong>
-              {events.data.omittedFieldClasses.join("、") || "无"}
-            </strong>
-          </div>
-        </section>
-      ) : null}
-    </div>
+    <Tabs
+      activeKey={activeTab}
+      onChange={(key) => setActiveTab(key as "logs" | "governance")}
+      items={[
+        {
+          key: "logs",
+          label: "审计事件",
+          children: (
+            <div className={styles.contentStack}>
+              {integrityPanel}
+              {listContent}
+              {events.data ? (
+                <section
+                  className={styles.auditWindowFacts}
+                  aria-label="当前审计窗口事实"
+                >
+                  <div>
+                    <span>当前窗口事件</span>
+                    <strong>{events.data.items.length} 条</strong>
+                  </div>
+                  <div>
+                    <span>隐私保护</span>
+                    <strong>已自动脱敏敏感字段</strong>
+                  </div>
+                </section>
+              ) : null}
+            </div>
+          ),
+        },
+        ...(scope
+          ? [
+              {
+                key: "governance",
+                label: "治理与导出",
+                children: (
+                  <AuditGovernancePanel
+                    key={scopeKey}
+                    scope={scope}
+                    occurredFrom={search.from}
+                    occurredTo={search.to}
+                    canManage={visibility.exportControls}
+                  />
+                ),
+              },
+            ]
+          : []),
+      ]}
+    />
   );
   const blockingState: PageStateKind =
     pageState === "ready" ? "error" : pageState;
@@ -444,12 +458,7 @@ export function AuditPage() {
               { key: "security", label: "安全与审计" },
               { key: "audit", label: "审计日志" },
             ],
-            metadata: bootstrap.data ? (
-              <span>
-                目录版本：<code>{bootstrap.data.catalogVersion}</code> ·
-                策略版本：<code>{bootstrap.data.policyVersion}</code>
-              </span>
-            ) : undefined,
+            metadata: undefined,
             actions: (
               <Button
                 icon={<RefreshCw aria-hidden="true" size={16} />}

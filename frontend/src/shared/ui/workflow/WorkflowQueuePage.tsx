@@ -1,7 +1,8 @@
 import type { CSSProperties, JSX, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowRight, Check, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { Link } from "react-router-dom";
+import { PageHeader, type PageBreadcrumbItem } from "../layout/PageHeader";
 import styles from "./WorkflowQueuePage.module.css";
 
 export interface WorkflowQueueStage<Key extends string> {
@@ -27,6 +28,7 @@ export interface WorkflowQueueSearch {
 
 export interface WorkflowQueuePageProps<Key extends string> {
   readonly title: string;
+  readonly breadcrumbs?: readonly PageBreadcrumbItem[];
   readonly density?: "default" | "compact";
   readonly headerActions?: ReactNode;
   readonly stages: readonly WorkflowQueueStage<Key>[];
@@ -69,15 +71,15 @@ export function WorkflowQueuePage<Key extends string>({
     <div
       className={`${styles.page}${props.density === "compact" ? ` ${styles.compact}` : ""}`}
     >
-      <header className={styles.pageHeader}>
-        <h1>{props.title}</h1>
-        {props.headerActions ? (
-          <div className={styles.headerActions}>{props.headerActions}</div>
-        ) : null}
-      </header>
+      <PageHeader
+        title={props.title}
+        breadcrumbs={props.breadcrumbs}
+        actions={props.headerActions}
+        compact={props.density === "compact"}
+      />
 
       <nav
-        className={styles.stageGrid}
+        className={styles.stageTabs}
         aria-label={props.stageNavigationLabel}
         style={
           {
@@ -92,29 +94,14 @@ export function WorkflowQueuePage<Key extends string>({
             <Link
               aria-current={selected ? "page" : undefined}
               aria-label={`${stage.label}，${stage.description}，${stage.count} 项${selected ? "，当前队列" : ""}`}
-              className={styles.stageCard}
+              className={styles.stageTab}
               key={stage.key}
               title={stage.description}
               to={stage.href}
             >
-              <span className={styles.stageIcon}>
-                <Icon aria-hidden="true" size={20} strokeWidth={1.8} />
-              </span>
-              <span className={styles.stageCopy}>
-                <strong>{stage.label}</strong>
-                <span>{stage.description}</span>
-              </span>
-              <strong className={styles.stageCount}>{stage.count}</strong>
-              <span className={styles.stageState} aria-hidden="true">
-                {selected ? (
-                  <>
-                    <Check size={13} strokeWidth={2.2} />
-                    当前队列
-                  </>
-                ) : (
-                  <ArrowRight size={15} />
-                )}
-              </span>
+              <Icon aria-hidden="true" size={15} strokeWidth={1.9} />
+              <strong>{stage.label}</strong>
+              <span className={styles.stageCountPill}>{stage.count}</span>
             </Link>
           );
         })}

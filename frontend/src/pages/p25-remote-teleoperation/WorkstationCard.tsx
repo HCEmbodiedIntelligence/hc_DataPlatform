@@ -57,7 +57,7 @@ export function WorkstationCard({
             retry = window.setTimeout(connect, 2000);
           setError(
             cause instanceof TypeError
-              ? "未能连接客户端。请启动 EXE，并允许此站点访问本机网络。"
+              ? "未能连接客户端。请启动本机遥操作客户端，并允许此站点访问本地连接。"
               : String(cause.message ?? cause),
           );
         }
@@ -82,7 +82,7 @@ export function WorkstationCard({
           "　握把 " +
           frame.inputs[side].grip.toFixed(2);
   return (
-    <Card title="本机 Windows 设备">
+    <Card title="本机遥操作设备">
       {sample ? (
         <dl className={styles.details}>
           <dt>工作站</dt>
@@ -105,7 +105,7 @@ export function WorkstationCard({
         <Flex gap={8} wrap>
           <Input.Password
             aria-label="本机配对码"
-            placeholder="从 EXE 复制配对码"
+            placeholder="从客户端复制配对码"
             value={code}
             autoComplete="off"
             maxLength={32}

@@ -837,19 +837,30 @@ a.p08-row-action:visited {
 .p08-queue-filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 .p08-queue-filters select,
 .p08-range-field {
   max-width: 100%;
+  height: 36px;
   min-height: 36px;
-  padding: 0 8px;
-  border: 1px solid var(--hc-color-border-subtle);
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
   border-radius: 6px;
-  background: var(--hc-color-surface, white);
-  color: inherit;
+  background: var(--hc-color-surface, #ffffff);
+  color: #1e293b;
   font: inherit;
+  font-size: 13px;
+}
+.p08-queue-filters :global(.ant-select-selector) {
+  min-height: 36px !important;
+  border-color: #cbd5e1 !important;
+  border-radius: 6px !important;
+}
+.p08-queue-filters :global(.ant-select-selection-placeholder) {
+  color: #475569 !important;
 }
 
 .p08-upload-filter {

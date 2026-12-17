@@ -254,6 +254,12 @@ export function ViewerMediaSurface({
         data-camera-count={composition.panels.length}
         data-camera-layout={effectiveExpandedPanelId ? "single" : cameraLayout}
         tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && effectiveExpandedPanelId) {
+            event.preventDefault();
+            setExpandedPanelId(null);
+          }
+        }}
       >
         {composition.panels.map((panel) => {
           const streamId = panel.streamIds[0];

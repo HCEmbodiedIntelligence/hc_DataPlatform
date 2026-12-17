@@ -89,7 +89,10 @@ function taskStatusCopy(status: CollectionTask["status"]): string {
 }
 
 function formatTaskCode(taskCode: string): string {
-  return taskCode.replace(/^(\d{4})(\d{4})$/u, "$1 $2");
+  const compact = taskCode.replace(/\s+/gu, "");
+  return /^\d+$/u.test(compact)
+    ? `#${compact.replace(/^0+(?=\d)/u, "")}`
+    : taskCode;
 }
 
 function formatDuration(seconds: number): string {

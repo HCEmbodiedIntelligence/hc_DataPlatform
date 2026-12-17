@@ -158,7 +158,11 @@ export function EpisodeTable({
         cell: ({ row }) => (
           <span className={styles.tableCellStack}>
             <strong title={row.original.task ?? undefined}>
-              <ResourceLabel kind="collection_task" id={row.original.task} />
+              {row.original.task && /^\d+$/u.test(row.original.task.trim()) ? (
+                `任务 #${row.original.task.trim().replace(/^0+(?=\d)/u, "")}`
+              ) : (
+                <ResourceLabel kind="collection_task" id={row.original.task} />
+              )}
             </strong>
             <code title={row.original.robotId ?? undefined}>
               <ResourceLabel kind="robot" id={row.original.robotId} />
@@ -166,16 +170,7 @@ export function EpisodeTable({
           </span>
         ),
       },
-      {
-        id: "storageRegion",
-        header: "存储区域",
-        size: 100,
-        cell: ({ row }) => (
-          <code title={row.original.storageRegionCode ?? undefined}>
-            {row.original.storageRegionCode ?? "—"}
-          </code>
-        ),
-      },
+      
       {
         id: "quality",
         header: "处理 / 复核",

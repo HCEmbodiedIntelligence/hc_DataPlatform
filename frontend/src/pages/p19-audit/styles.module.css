@@ -250,17 +250,39 @@
   margin-top: 4px;
 }
 
-.filterForm {
+.filterPanel {
   display: grid;
-  grid-template-columns: repeat(2, minmax(170px, 1.35fr)) repeat(
-      7,
-      minmax(105px, 1fr)
-    );
-  gap: 8px;
-  padding: 10px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--hc-color-border, #d7e2df);
-  border-radius: var(--hc-radius-sm, 4px);
+  border-radius: var(--hc-radius-sm, 6px);
   background: var(--hc-color-surface, #fff);
+}
+
+.filterPrimaryRow {
+  display: grid;
+  grid-template-columns: minmax(175px, 1.2fr) minmax(175px, 1.2fr) minmax(180px, 1.4fr) minmax(120px, 0.8fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.filterAdvancedRow {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hc-color-border-subtle, #eef2f6);
+}
+
+.advancedToggle {
+  align-self: end;
+}
+
+@media (max-width: 1100px) {
+  .filterPrimaryRow,
+  .filterAdvancedRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .filterField {

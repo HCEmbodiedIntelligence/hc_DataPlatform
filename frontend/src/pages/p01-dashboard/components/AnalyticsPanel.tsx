@@ -112,15 +112,15 @@ export function AnalyticsPanel({ data, window }: { data?: DashboardAnalytics; wi
       <section className={styles.card}>
         <div className={styles.header}>
           <div>
-            <h2>入库 Episode 趋势</h2>
-            <p>已入库 Episode · 按采集开始时间{hourly ? "每小时" : "每 24 小时"}汇总</p>
+            <h2>数据入库趋势</h2>
+            <p>按采集开始时间{hourly ? "每小时" : "每 24 小时"}汇总</p>
           </div>
           <div className={styles.inlineStats}>
             <div className={styles.statChip}><span>入库条数</span><strong>{number.format(episodes)} 条</strong></div>
             <div className={styles.statChip}><span>总时长</span><strong>{seconds > 0 ? formatMediaDuration({ durationSec: seconds }) : "0 秒"}</strong></div>
           </div>
         </div>
-        <div className={styles.plot} role="group" aria-label="入库 Episode 条数趋势">
+        <div className={styles.plot} role="group" aria-label="数据入库趋势">
           <div className={styles.axis}>
             {Array.from({ length: intervals + 1 }, (_, i) => <span key={i}>{number.format(maximum - i * step)} 条</span>)}
           </div>

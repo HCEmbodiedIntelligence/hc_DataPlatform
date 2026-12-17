@@ -160,6 +160,7 @@ function VersionFilters({
       <label className={styles.filterField}>
         搜索
         <input
+          placeholder="搜索 Episode 或文件名"
           value={draft.q}
           onChange={(event) =>
             setDraft((value) => ({ ...value, q: event.target.value }))
@@ -291,6 +292,7 @@ function EpisodeFilters({
       <label className={styles.filterField}>
         搜索
         <input
+          placeholder="搜索来源文件名"
           value={draft.q}
           onChange={(event) =>
             setDraft((value) => ({ ...value, q: event.target.value }))
@@ -300,6 +302,7 @@ function EpisodeFilters({
       <label className={styles.filterField}>
         任务
         <input
+          placeholder="输入任务编号或 ID"
           readOnly={Boolean(search.collectionTaskId)}
           title={
             search.collectionTaskId ? "此任务范围由入口 URL 锁定" : undefined
@@ -686,29 +689,39 @@ export function DatasetDetailPage() {
               />
               <MetricCard
                 label="必需物理容量"
-                value={formatStorageSize(
-                  displayedCapacity.requiredPhysicalBytes,
-                )}
-                state={
+                value={
                   displayedCapacity.requiredPhysicalBytes === null
-                    ? capacityLoading
-                      ? "loading"
-                      : "unknown"
+                    ? "--"
+                    : formatStorageSize(displayedCapacity.requiredPhysicalBytes)
+                }
+                state={
+                  displayedCapacity.requiredPhysicalBytes === null && capacityLoading
+                    ? "loading"
                     : "ready"
                 }
-                basis="当前版本引用文件"
+                basis={
+                  displayedCapacity.requiredPhysicalBytes === null
+                    ? "后台统计中"
+                    : "当前版本引用文件"
+                }
               />
               <MetricCard
                 label="实际存储"
-                value={formatStorageSize(displayedCapacity.actualOssBytes)}
-                state={
+                value={
                   displayedCapacity.actualOssBytes === null
-                    ? capacityLoading
-                      ? "loading"
-                      : "unknown"
+                    ? "--"
+                    : formatStorageSize(displayedCapacity.actualOssBytes)
+                }
+                state={
+                  displayedCapacity.actualOssBytes === null && capacityLoading
+                    ? "loading"
                     : "ready"
                 }
-                basis="当前版本引用文件去重统计"
+                basis={
+                  displayedCapacity.actualOssBytes === null
+                    ? "后台统计中"
+                    : "当前版本引用文件去重统计"
+                }
               />
               <MetricCard
                 label="待复核"
@@ -748,8 +761,13 @@ export function DatasetDetailPage() {
           >
             {data.currentReadyVersion ? (
               <Typography.Paragraph>
-                <code>{data.currentReadyVersion.versionId}</code> · 数据清单{" "}
-                {data.currentReadyVersion.manifestSha256.slice(0, 12)}…
+                <code title={data.currentReadyVersion.versionId}>
+                  {data.currentReadyVersion.displayVersion || `${data.currentReadyVersion.versionId.slice(0, 12)}…`}
+                </code>{" "}
+                · 数据清单{" "}
+                <code title={data.currentReadyVersion.manifestSha256}>
+                  {data.currentReadyVersion.manifestSha256.slice(0, 12)}…
+                </code>
               </Typography.Paragraph>
             ) : (
               <PageState
@@ -822,11 +840,7 @@ export function DatasetDetailPage() {
     if (search.tab === "episodes")
       return (
         <section className={styles.section}>
-          <div className={styles.sectionHeader}>
-            <div>
-              <Typography.Title level={2}>Episodes</Typography.Title>
-            </div>
-          </div>
+          
           {!hasChosenVersion ? (
             <PageState
               state="empty"
@@ -1030,7 +1044,7 @@ export function DatasetDetailPage() {
           ) : undefined,
           compact: true,
           breadcrumbs: [
-            { key: "assets", label: "数据资产", to: routes.datasets.build() },
+            { key: "production", label: "数据生产", to: routes.datasets.build() },
             { key: "datasets", label: "数据集", to: routes.datasets.build() },
             { key: datasetId, label: data.dataset.name },
           ],

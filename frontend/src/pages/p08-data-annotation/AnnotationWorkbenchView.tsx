@@ -130,6 +130,7 @@ export interface AnnotationWorkbenchPermissions {
 
 export interface AnnotationWorkbenchViewProps {
   readonly queueContext?: AnnotationQueueSearch;
+  readonly titleOverride?: string;
   readonly episodeOutcome?: "success" | "fail";
   readonly onEpisodeOutcomeChange?: (value: "success" | "fail") => void;
   readonly bundle: RuntimeAnnotationBundle;
@@ -659,6 +660,7 @@ export function AnnotationWorkbenchView(
   const visualAdapter = useMemo(
     () => ({
       ...adapter,
+      ...(props.titleOverride ? { title: props.titleOverride } : {}),
       ...(props.robotScene
         ? { robotScene: { ...props.robotScene, clock } }
         : {
@@ -674,6 +676,7 @@ export function AnnotationWorkbenchView(
       jointName,
       props.robotScene,
       props.robotSceneUnavailableReason,
+      props.titleOverride,
     ],
   );
   const invoke = useCallback(async (
@@ -953,37 +956,12 @@ export function AnnotationWorkbenchView(
           value={props.episodeOutcome ?? "success"}
           disabled={workspaceMode !== "annotation" || !permissions.canEdit || pending !== null || props.switchingTask || !props.onEpisodeOutcomeChange}
           options={[
-            { value: "success", label: "成功（success）" },
-            { value: "fail", label: "失败（fail）" },
+            { value: "success", label: "成功" },
+            { value: "fail", label: "失败" },
           ]}
           onChange={props.onEpisodeOutcomeChange}
         />
       </div>
-      <button
-        aria-expanded={dataInfoOpen}
-        aria-haspopup="dialog"
-        aria-label="数据信息"
-        className={styles.dataInfoTrigger}
-        ref={dataInfoTriggerRef}
-        type="button"
-        onClick={() => setDataInfoOpen((open) => !open)}
-      >
-        <Database aria-hidden="true" size={13} />
-        数据信息
-        <em aria-hidden="true">{adapter.collectionItems.length}</em>
-      </button>
-      {props.revisionFilesPanel ? (
-        <button
-          type="button"
-          ref={revisionFilesTriggerRef}
-          className={styles.dataInfoTrigger}
-          aria-expanded={revisionFilesOpen}
-          aria-haspopup="dialog"
-          onClick={() => setRevisionFilesOpen(true)}
-        >
-          标注文件与派生
-        </button>
-      ) : null}
     </CameraViewToolbar>
   );
 
@@ -1209,6 +1187,34 @@ export function AnnotationWorkbenchView(
               onOpenSubmit={() => void runPreSubmitCheck()}
               onRequestMode={requestWorkspaceMode}
               onRestoreTargetChange={setRestoreTargetRevision}
+              utilityActions={
+                <>
+                  <button
+                    aria-expanded={dataInfoOpen}
+                    aria-haspopup="dialog"
+                    aria-label="数据信息"
+                    className={styles.dataInfoTrigger}
+                    ref={dataInfoTriggerRef}
+                    type="button"
+                    onClick={() => setDataInfoOpen((open) => !open)}
+                  >
+                    <Database aria-hidden="true" size={13} />
+                    查看数据信息
+                  </button>
+                  {props.revisionFilesPanel ? (
+                    <button
+                      type="button"
+                      ref={revisionFilesTriggerRef}
+                      className={styles.dataInfoTrigger}
+                      aria-expanded={revisionFilesOpen}
+                      aria-haspopup="dialog"
+                      onClick={() => setRevisionFilesOpen(true)}
+                    >
+                      标注文件与派生
+                    </button>
+                  ) : null}
+                </>
+              }
             />
           ),
           ...(workspaceMode === "revisions"

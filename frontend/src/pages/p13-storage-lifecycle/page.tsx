@@ -57,14 +57,14 @@ type LifecyclePolicyCommand = components["schemas"]["CreateLifecyclePolicy"];
 type ObjectRole = components["schemas"]["ObjectRole"];
 
 const categoryLabels = {
-  RAW: "Raw",
+  RAW: "原始采集数据",
   ANNOTATION_COMPLETE: "标注完成",
   PENDING_ANNOTATION: "待标注",
   ISSUE_DATA: "问题数据",
 } as const;
 
 const roleLabels: Record<ObjectRole, string> = {
-  RAW: "Raw",
+  RAW: "原始采集数据",
   MANIFEST: "数据清单",
   PUBLISHED_MANIFEST: "已发布数据清单",
   REBUILDABLE_DERIVATIVE: "可重建衍生物",
@@ -228,7 +228,7 @@ interface PolicyFormValues extends LifecyclePolicyCommand {}
 
 export function LifecycleProtectionSummary() {
   const protectedObjects = [
-    { key: "raw", label: "Raw", detail: "源数据不可物理清理" },
+    { key: "raw", label: "原始采集数据", detail: "源数据不可物理清理" },
     { key: "manifest", label: "数据清单", detail: "采集事实永久保留" },
     { key: "published", label: "已发布数据清单", detail: "发布血缘永久保留" },
   ] as const;
@@ -300,12 +300,11 @@ export function LifecyclePolicyTable({
     () => [
       {
         id: "name",
-        header: "策略名称 / ID",
-        size: 126,
+        header: "策略名称",
+        size: 160,
         cell: ({ row }) => (
           <span className={styles.cellStack}>
-            <strong>{row.original.name}</strong>
-            <code>{row.original.policy_id}</code>
+            <strong title={`策略标识：${row.original.policy_id}`}>{row.original.name}</strong>
           </span>
         ),
       },
@@ -428,11 +427,11 @@ function friendlyAuditActor(actorId: string): string {
 function AuditIdentity({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
   return (
     <span className={styles.cellStack}>
-      <code>{event.policy_id}</code>
-      <small>执行方：{friendlyAuditActor(event.actor_id)}</small>
+      <span>执行方：{friendlyAuditActor(event.actor_id)}</span>
       <details>
-        <summary>请求信息</summary>
-        <small>{event.request_id}</small>
+        <summary>策略与请求标识</summary>
+        <small>策略：{event.policy_id}</small>
+        <small>请求：{event.request_id}</small>
       </details>
     </span>
   );
@@ -604,7 +603,6 @@ export function LifecycleFilterBar({
         disabled={disabled}
         onChange={(role) => onChange({ role })}
       />
-      <span className={styles.localFilterNote}>当前窗口筛选</span>
       <Button
         size="small"
         icon={<RefreshCw aria-hidden="true" size={15} />}
@@ -623,9 +621,9 @@ export function LifecycleFilterBar({
 
 function formatCleanupBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
 export interface CacheCleanupSectionProps {
@@ -1031,7 +1029,7 @@ export function LifecyclePane() {
         </div>
       </header>
       <Alert type="info" showIcon title="可回收数据按用途独立配置"
-        description="编辑对应策略可修改保留天数，暂停后停止该策略的自动回收。预览、导出包及导出分片（parts/）从最近使用计时；解析缓存（含 restored.mcap、QC_FAILED 过期残留与已丢弃成片物理回收）从入库完成或丢弃后计时。策略作用于当前启动版本和项目，同时覆盖本地缓存与纯 OSS 模式。" />
+        description="编辑对应策略可修改保留天数，暂停后停止该策略的自动回收。预览、导出包及导出分片缓存从最近使用计时；解析中间缓存与失败任务过期残留从入库完成或丢弃后计时。策略作用于当前启动版本和项目，同时覆盖本地缓存与云端对象存储模式。" />
 
       <div className={styles.lifecycleBody}>
         <LifecycleProtectionSummary />
@@ -1073,7 +1071,7 @@ export function LifecyclePane() {
         >
           <div className={styles.sectionHeading}>
             <h3 id="policy-list-title">策略列表</h3>
-            <span>{policies.data?.items.length ?? 0} 条 · 当前窗口</span>
+            <span>共 {policies.data?.items.length ?? 0} 条策略</span>
           </div>
           {policyState === "ready" ? (
             <LifecyclePolicyTable

@@ -41,14 +41,14 @@
 .emptyWorkspace p {
   max-width: 520px;
   margin: 8px 0 22px;
-  color: var(--ant-color-text-secondary, #656a7d);
+  color: #CBD5E1;
   font-size: 13px;
   line-height: 1.7;
 }
 
 .assetWorkspace {
   display: grid;
-  grid-template-columns: 304px minmax(0, 1fr);
+  grid-template-columns: 320px minmax(0, 1fr);
   min-width: 0;
   min-height: 580px;
   overflow: hidden;
@@ -76,9 +76,31 @@
 }
 
 .listHeader {
-  min-height: 72px;
+  display: grid;
+  gap: 10px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--ant-color-border-secondary, #e1e4ef);
+}
+
+.listHeaderTop {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.listCountBadge {
+  display: grid;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  color: #1D4ED8;
+  border-radius: 999px;
+  background: #EFF6FF;
+  font-size: 12px;
+  font-weight: 700;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .listHeader h2,
@@ -108,7 +130,7 @@
   min-width: 30px;
   height: 30px;
   padding: 0 8px;
-  color: #4f59c7;
+  color: #1D4ED8;
   border-radius: 9px;
   background: #EFF6FF;
   font-size: 12px;
@@ -276,11 +298,7 @@
   overflow: hidden;
   border: 1px solid var(--ant-color-border-secondary, #e1e4ef);
   border-radius: 12px;
-  background: radial-gradient(circle at 50% 35%, #fff 0%, #f7f8fc 64%, #eff1fb 100%);
-  background-size:
-    28px 28px,
-    28px 28px,
-    auto;
+  background: #0F172A;
 }
 
 .previewCard .previewStage {
@@ -300,7 +318,7 @@
 
 .emptyPreview strong {
   margin-top: 12px;
-  color: var(--ant-color-text, #25293b);
+  color: #F8FAFC;
   font-size: 15px;
 }
 
@@ -406,4 +424,25 @@
   .assetWorkspace * {
     scroll-behavior: auto !important;
   }
+}
+
+.techDetails {
+  padding: 6px 14px 10px;
+  border-top: 1px solid var(--ant-color-border-secondary, #e1e4ef);
+}
+
+.techDetails summary {
+  cursor: pointer;
+  color: var(--ant-color-text-secondary, #64748B);
+  font-size: 12px;
+  font-weight: 550;
+  user-select: none;
+}
+
+.shortChip {
+  font-size: 11px;
+  color: #334155;
+  background: #F1F5F9;
+  padding: 2px 6px;
+  border-radius: 4px;
 }

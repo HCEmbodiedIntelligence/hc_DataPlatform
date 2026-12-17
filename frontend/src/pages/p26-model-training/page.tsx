@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import {
   Alert,
   Button,
@@ -76,28 +77,33 @@ function TrainingEntry(props: { scope: Scope | null; children: ReactNode }) {
   if (!availability.data.configured)
     return (
       <Empty description="尚未接入训练服务。接入后可选择数据集并查看训练任务。">
-        <Button
-          loading={availability.isFetching}
-          onClick={() => {
-            void availability.refetch().then((result) => {
-              if (result.error || result.data?.configured) {
-                setRecheckHint(null);
-                return;
-              }
-              const now = new Intl.DateTimeFormat("zh-CN", {
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hour12: false,
-              }).format(new Date());
-              setRecheckHint(
-                `已于 ${now} 完成检查：当前环境仍未接入训练服务，请联系平台管理员在服务端配置训练服务地址。`,
-              );
-            });
-          }}
-        >
-          重新检查
-        </Button>
+        <div style={{ display: "inline-flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+          <Button
+            loading={availability.isFetching}
+            onClick={() => {
+              void availability.refetch().then((result) => {
+                if (result.error || result.data?.configured) {
+                  setRecheckHint(null);
+                  return;
+                }
+                const now = new Intl.DateTimeFormat("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                  hour12: false,
+                }).format(new Date());
+                setRecheckHint(
+                  `已于 ${now} 完成检查：当前环境仍未接入训练服务，请联系平台管理员在服务端配置训练服务地址。`,
+                );
+              });
+            }}
+          >
+            重新检查
+          </Button>
+          <Link to="/settings/platform-operations">
+            <Button type="primary">前往平台运维配置</Button>
+          </Link>
+        </div>
         {recheckHint ? (
           <p role="status" style={{ marginTop: 12, color: "var(--hc-color-text-muted)" }}>
             {recheckHint}
@@ -501,7 +507,15 @@ export function Component() {
   const capabilities = useCapabilities();
   return (
     <div className={layout.page}>
-      <StandardPageScaffold header={{ title: "模型训练与仿真" }}>
+      <StandardPageScaffold
+        header={{
+          title: "模型训练",
+          breadcrumbs: [
+            { key: "production", label: "数据生产" },
+            { key: "training", label: "模型训练" },
+          ],
+        }}
+      >
         {scope && !capabilities.has("training.read") ? (
           <Alert
             type="info"

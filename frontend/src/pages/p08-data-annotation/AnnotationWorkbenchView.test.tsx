@@ -2039,17 +2039,17 @@ describe("P08 submit precheck timing", () => {
 it("edits the whole Episode result independently of Tag tools", async () => {
   const onChange = vi.fn();
   renderWorkbench({ cameraCount: 2, onEpisodeOutcomeChange: onChange });
-  expect(screen.getByText("成功（success）")).toBeInTheDocument();
+  expect(screen.getByText("成功")).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Episode 结果" })).toHaveAttribute("readonly");
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Episode 结果" }));
-  fireEvent.click(await screen.findByText("失败（fail）"));
+  fireEvent.click(await screen.findByText("失败"));
   expect(onChange).toHaveBeenCalledWith("fail", expect.anything());
 });
 
 it.each(["annotation", "tag-review"] as const)("keeps the Episode result read only in %s without edit permission", mode => {
   renderWorkbench({ cameraCount: 2, mode, editable: false, episodeOutcome: "fail", onEpisodeOutcomeChange: vi.fn() });
   expect(screen.getByRole("combobox", { name: "Episode 结果" })).toBeDisabled();
-  expect(screen.getByText("失败（fail）")).toBeInTheDocument();
+  expect(screen.getByText("失败")).toBeInTheDocument();
 });
 
 

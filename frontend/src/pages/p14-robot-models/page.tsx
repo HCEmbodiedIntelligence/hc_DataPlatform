@@ -2,7 +2,7 @@ import { Alert, Button, Drawer, Input, Modal, Spin } from "antd";
 import {
   Box,
   CheckCircle2,
-  CircleDot,
+  Layers,
   File as FileIcon,
   RefreshCw,
   Search,
@@ -28,7 +28,7 @@ import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities"
 import { useShellStore } from "../../shared/scope/shell-store";
 import {
   CursorPager,
-  FilterToolbar,
+  
   PageState,
   StandardPageScaffold,
   StatusTag,
@@ -178,7 +178,7 @@ export function Component() {
       return {
         manifest: { modelId, modelVersion: versionId, requiredJoints },
         ...viewerAssets,
-        background: "#f5f7fc",
+        background: "#0F172A",
       };
     });
   }, [
@@ -247,14 +247,13 @@ export function Component() {
     <div className={workspace.page} data-page-id="P14">
       <StandardPageScaffold
         header={{
-          title: "机器人模型资产",
+          title: "机器人模型",
           breadcrumbs: [
             {
-              key: "settings",
-              label: "系统管理",
-              to: "/settings/robot-models",
+              key: "governance",
+              label: "治理与资产",
             },
-            { key: "models", label: "模型资产" },
+            { key: "models", label: "机器人模型" },
           ],
           actions: (
             <div style={{ display: "flex", gap: 8 }}>
@@ -307,59 +306,13 @@ export function Component() {
               value={publishedCount ? "可用" : "—"}
             />
             <SummaryItem
-              icon={<CircleDot aria-hidden="true" size={20} />}
-              label="模型存储"
-              value="PostgreSQL"
+              icon={<Layers aria-hidden="true" size={20} />}
+              label="支持格式"
+              value="URDF / 网格"
             />
           </div>
         }
-        filters={
-          <FilterToolbar
-            onApply={() =>
-              setParams(
-                robotModelsQueryCodec.build(
-                  {
-                    ...search,
-                    q: query || undefined,
-                    after: undefined,
-                    before: undefined,
-                  },
-                  search,
-                ),
-              )
-            }
-            onReset={() => {
-              setQuery("");
-              setParams(
-                robotModelsQueryCodec.build(
-                  {
-                    ...search,
-                    q: undefined,
-                    after: undefined,
-                    before: undefined,
-                  },
-                  search,
-                ),
-              );
-            }}
-          >
-            <label className={workspace.toolbarField}>
-              <span>模型名称</span>
-              <Input.Search
-                className={workspace.toolbarSearch}
-                value={query}
-                placeholder="搜索模型名称、厂商或型号"
-                enterButton={
-                  <Button
-                    aria-label="搜索模型"
-                    icon={<Search aria-hidden="true" size={15} />}
-                  />
-                }
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </label>
-          </FilterToolbar>
-        }
+        
         state={pageState}
       >
         <div className={styles.contentStack}>
@@ -402,11 +355,45 @@ export function Component() {
             <div className={styles.assetWorkspace}>
               <aside className={styles.assetList} aria-label="模型列表">
                 <header className={styles.listHeader}>
-                  <div>
-                    <h2>模型</h2>
-                    <p>选择模型查看信息与发布版本</p>
+                  <div className={styles.listHeaderTop}>
+                    <div>
+                      <h2>模型列表</h2>
+                      <p>选择模型查看信息与发布版本</p>
+                    </div>
+                    <span className={styles.listCountBadge}>{modelItems.length}</span>
                   </div>
-                  <span>{modelItems.length}</span>
+                  <Input.Search
+                    allowClear
+                    aria-label="搜索模型"
+                    value={query}
+                    placeholder="搜索模型名称、厂商或型号"
+                    enterButton={
+                      <Button
+                        aria-label="搜索模型"
+                        icon={<Search aria-hidden="true" size={14} />}
+                      />
+                    }
+                    onChange={(event) => {
+                      const nextVal = event.target.value;
+                      setQuery(nextVal);
+                      if (!nextVal) {
+                        setParams(
+                          robotModelsQueryCodec.build(
+                            { ...search, q: undefined, after: undefined, before: undefined },
+                            search,
+                          ),
+                        );
+                      }
+                    }}
+                    onSearch={(value) =>
+                      setParams(
+                        robotModelsQueryCodec.build(
+                          { ...search, q: value.trim() || undefined, after: undefined, before: undefined },
+                          search,
+                        ),
+                      )
+                    }
+                  />
                 </header>
                 <div className={styles.robotList} role="list">
                   {modelItems.map((model) => (
@@ -427,7 +414,7 @@ export function Component() {
                       <span className={styles.robotCardCopy}>
                         <strong>{model.displayName}</strong>
                         <span>
-                          {model.manufacturer} / {model.modelCode}
+                          {[model.manufacturer, model.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").join(" / ") || model.modelCode}
                         </span>
                       </span>
                       <StatusTag
@@ -477,10 +464,10 @@ export function Component() {
               >
                 <header className={styles.detailHeader}>
                   <div>
-                    <span className={styles.detailEyebrow}>机器人模型资产</span>
+                    <span className={styles.detailEyebrow}>机器人模型</span>
                     <h2>{selectedModel?.displayName}</h2>
                     <p>
-                      {selectedModel?.manufacturer} / {selectedModel?.modelCode}
+                      {[selectedModel?.manufacturer, selectedModel?.modelCode].filter((v) => v && v !== "未指定" && v !== "unknown").join(" / ") || selectedModel?.modelCode}
                     </p>
                   </div>
                   <StatusTag
@@ -544,27 +531,17 @@ export function Component() {
                   <aside className={styles.modelPanel} aria-label="模型信息">
                     <div className={styles.modelPanelHeader}>
                       <h3>模型信息</h3>
-                      <span>PostgreSQL 持久化</span>
+                      <span>{currentVersion.data?.versionLabel ?? "当前版本"}</span>
                     </div>
                     <dl className={styles.modelFacts}>
                       <div className={styles.modelFact}>
-                        <dt>模型 ID</dt>
-                        <dd title={selectedModel?.id}>
-                          {selectedModel?.id ?? "—"}
-                        </dd>
+                        <dt>型号标识</dt>
+                        <dd>{selectedModel?.modelCode ?? "—"}</dd>
                       </div>
                       <div className={styles.modelFact}>
-                        <dt>URDF</dt>
+                        <dt>主描述文件</dt>
                         <dd title={currentUrdf?.relative_path}>
-                          {currentUrdf?.relative_path ?? "读取中"}
-                        </dd>
-                      </div>
-                      <div className={styles.modelFact}>
-                        <dt>描述配置</dt>
-                        <dd>
-                          {currentAssets.data?.find(
-                            (asset) => asset.role === "CONFIG",
-                          )?.relative_path ?? "读取中"}
+                          {currentUrdf?.relative_path?.split("/").at(-1) ?? "读取中"}
                         </dd>
                       </div>
                       <div className={styles.modelFact}>
@@ -572,6 +549,31 @@ export function Component() {
                         <dd>{currentMappings.data?.length ?? 0} 项</dd>
                       </div>
                     </dl>
+                    <details className={styles.techDetails}>
+                      <summary>技术标识与路径</summary>
+                      <dl className={styles.modelFacts}>
+                        <div className={styles.modelFact}>
+                          <dt>模型 ID</dt>
+                          <dd title={selectedModel?.id}>
+                            <code className={styles.shortChip}>{selectedModel?.id ?? "—"}</code>
+                          </dd>
+                        </div>
+                        <div className={styles.modelFact}>
+                          <dt>URDF 路径</dt>
+                          <dd title={currentUrdf?.relative_path}>
+                            {currentUrdf?.relative_path ?? "读取中"}
+                          </dd>
+                        </div>
+                        <div className={styles.modelFact}>
+                          <dt>描述配置</dt>
+                          <dd>
+                            {currentAssets.data?.find(
+                              (asset) => asset.role === "CONFIG",
+                            )?.relative_path ?? "暂无"}
+                          </dd>
+                        </div>
+                      </dl>
+                    </details>
                     <div className={styles.modelActions}>
                       <Button
                         block

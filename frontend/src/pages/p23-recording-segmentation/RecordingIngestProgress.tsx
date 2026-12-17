@@ -53,7 +53,7 @@ export function RecordingSliceTarget(props: Props) {
     return <PageState state="loading" layout="workbench" label="切片工作台" />;
   }
   if (!result.isError && episode?.status === "READY" && episode.annotation_task_id) {
-    return <Navigate replace to={annotationRoutes.task.build({ taskId: episode.annotation_task_id })} />;
+    return <Navigate replace to={annotationRoutes.task.build({ taskId: episode.annotation_task_id }, { source: "recordings", returnTo: "/recordings" })} />;
   }
   return <Navigate replace to={progressLocation(props.recording)} />;
 }
@@ -94,7 +94,7 @@ export function RecordingIngestProgress({ canManage, ...props }: Props & { canMa
         findings={qc.quality_report.findings} verdict={qc.status} />}
       {(failedQuality || episode?.status === "FAILED" || episode?.status === "QC_FAILED" ||
         (ready && !episode.annotation_task_id)) && <Link to="/collection-tasks">检查采集任务配置</Link>}
-      {ready && episode.annotation_task_id && <Link to={annotationRoutes.task.build({ taskId: episode.annotation_task_id })}>进入切片与标注</Link>}
+      {ready && episode.annotation_task_id && <Link to={annotationRoutes.task.build({ taskId: episode.annotation_task_id }, { source: "recordings", returnTo: "/recordings" })}>进入切片与标注</Link>}
       {ready && episode.dataset_id && <Link to={`/datasets/${encodeURIComponent(episode.dataset_id)}`}>查看已入库数据</Link>}
     </Space>
   );

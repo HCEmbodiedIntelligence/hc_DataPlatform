@@ -9,6 +9,7 @@ import {
   type AlertProps,
 } from "antd";
 import { useState } from "react";
+import styles from "./definition.module.css";
 import { Link, useNavigate } from "react-router-dom";
 import { useScopedRobotModels } from "../robot-models/api/hooks";
 import { isDomainError } from "../../shared/api/domain-error";
@@ -407,23 +408,34 @@ export function SchemeEditor({
             </Button>
           </>
         )}
-        <Space style={{ marginTop: 24 }}>
-          <Button
-            disabled={step === 0 || action.isPending}
-            onClick={() => goToStep(step - 1)}
-          >
-            上一步
-          </Button>
-          {step < 3 && (
+        <div className={styles.stickyEditorBar}>
+          <Space>
             <Button
-              type="primary"
-              disabled={action.isPending}
-              onClick={() => goToStep(step + 1)}
+              disabled={step === 0 || action.isPending}
+              onClick={() => goToStep(step - 1)}
             >
-              {step === 2 ? "下一步：确认与保存" : "下一步"}
+              上一步
             </Button>
-          )}
-        </Space>
+            {step < 3 && (
+              <Button
+                loading={action.isPending && action.variables === "save"}
+                disabled={!dirty || conflict || action.isPending}
+                onClick={() => action.mutate("save")}
+              >
+                保存
+              </Button>
+            )}
+            {step < 3 && (
+              <Button
+                type="primary"
+                disabled={action.isPending}
+                onClick={() => goToStep(step + 1)}
+              >
+                {step === 2 ? "下一步：确认与保存" : "下一步"}
+              </Button>
+            )}
+          </Space>
+        </div>
       </div>
     </Form>
   );

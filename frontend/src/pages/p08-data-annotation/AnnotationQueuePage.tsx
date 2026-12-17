@@ -649,7 +649,11 @@ function RuntimeAnnotationQueuePage({
 
   return (
     <WorkflowQueuePage
-      title="数据标注"
+      title={mode === "tag-review" ? "Tag 审核" : "数据标注"}
+      breadcrumbs={[
+        { key: "production", label: "数据生产" },
+        { key: "annotate", label: mode === "tag-review" ? "Tag 审核" : "数据标注" },
+      ]}
       density="compact"
       headerActions={
         <>

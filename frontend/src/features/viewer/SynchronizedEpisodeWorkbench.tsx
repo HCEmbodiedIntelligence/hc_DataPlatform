@@ -251,7 +251,7 @@ export function CameraViewToolbar({
               ? `多路视图 · 当前 ${connectedCount} 路`
               : `单路视图 · 当前 ${connectedCount} / ${cameras.length} 路`}
         </span>
-        <small>保持原始画面比例；视频、机器人姿态和信号共用时间轴。</small>
+        <small>保持原始画面比例；双击画面可放大，视频、机器人姿态和信号共用时间轴。</small>
       </div>
       <div className={styles.cameraToolbarTools}>
         {hasDepthCameras && onShowDepthChange ? (

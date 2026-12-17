@@ -116,6 +116,7 @@ function WorkspaceToolbarInner(props: {
   readonly onOpenReview: (decision: RuntimeReviewDecision) => void;
   readonly onRestoreTargetChange: (revision: number | null) => void;
   readonly onOpenRestore: (revision: number) => void;
+  readonly utilityActions?: ReactNode;
 }): JSX.Element {
   const [lockedMessage, setLockedMessage] = useState<string | null>(null);
   useEffect(() => setLockedMessage(null), [props.taskStatus, props.mode]);
@@ -354,6 +355,7 @@ function WorkspaceToolbarInner(props: {
             {status.label}
           </span>
           <div className={styles.workspaceActions}>
+            {props.utilityActions}
             {props.pending === "create" ? (
               <span role="status">
                 <LoaderCircle aria-hidden="true" className={styles.loadingIcon} size={15} />
