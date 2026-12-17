@@ -24,7 +24,7 @@ WITH scope AS NOT MATERIALIZED (
     JOIN scope USING (organization_id, project_id, region_code)
     WHERE p.annotation_task_id IN (SELECT task_id FROM matched_tasks)
 ), file_runs AS MATERIALIZED (
-    SELECT m.recording_id, m.source_path, m.error, row_number() OVER (
+    SELECT m.recording_id, m.source_path, m.raw_source_id, m.error, row_number() OVER (
         PARTITION BY m.raw_source_id, m.source_path
         ORDER BY (m.error IS NOT DISTINCT FROM 'MCAP_REPROCESS_CANCELLED'),
                  m.created_at DESC, m.processing_id
@@ -83,7 +83,16 @@ LEFT JOIN collection_tasks.collection_tasks et
    = ({alias}.organization_id, {alias}.project_id, e.task)
 LEFT JOIN collection_tasks.collection_tasks dt
   ON (dt.organization_id, dt.project_id, dt.collection_task_id)
-   = ({alias}.organization_id, {alias}.project_id, d.collection_task_id)"""
+   = ({alias}.organization_id, {alias}.project_id, d.collection_task_id)
+LEFT JOIN LATERAL (
+    SELECT rev.revision_document->>'duration_ns' AS rev_duration_ns
+    FROM dataset_registry.dataset_version_episode_revisions rev
+    WHERE (rev.organization_id, rev.project_id, rev.region_code, rev.dataset_id, rev.version_id, rev.episode_id)
+        = ({alias}.organization_id, {alias}.project_id, {alias}.region_code, {alias}.dataset_id,
+           latest.version_id, {episode_expr})
+    ORDER BY rev.revision_id DESC
+    LIMIT 1
+) rev ON true"""
 
 _RECORDING_SOURCE_CTES = """
 , task_recordings AS MATERIALIZED (
@@ -93,7 +102,7 @@ _RECORDING_SOURCE_CTES = """
     {processing_filter}
     ORDER BY p.annotation_task_id, p.updated_at DESC, p.episode_id DESC
 ), recording_sources AS MATERIALIZED (
-    SELECT DISTINCT ON (recording_id) recording_id, source_path
+    SELECT DISTINCT ON (recording_id) recording_id, source_path, raw_source_id
     FROM file_runs
     WHERE recording_id IS NOT NULL
       AND recording_id IN (
@@ -109,9 +118,11 @@ LEFT JOIN task_recordings tr
   ON tr.annotation_task_id = {alias}.task_id
 LEFT JOIN recording_sources rs
   ON rs.recording_id = tr.recording_id
+LEFT JOIN ingest.raw_sources rsrc
+  ON (rsrc.organization_id, rsrc.project_id, rsrc.region_code, rsrc.raw_source_id)
+   = ({alias}.organization_id, {alias}.project_id, {alias}.region_code, rs.raw_source_id)
 LEFT JOIN ingest.continuous_recordings cr
-  ON rs.source_path IS NULL
- AND (cr.organization_id, cr.project_id, cr.region_code, cr.recording_id)
+  ON (cr.organization_id, cr.project_id, cr.region_code, cr.recording_id)
    = ({alias}.organization_id, {alias}.project_id, {alias}.region_code, tr.recording_id)
 LEFT JOIN LATERAL (
     SELECT ua.asset_path
@@ -142,8 +153,13 @@ QUEUE_TASKS = (
     + """
 SELECT {columns}, e.ordinal AS queue_ordinal,
        COALESCE(et.task_code, dt.task_code) AS queue_task_code,
+       COALESCE(et.name, dt.name) AS queue_task_name,
        COALESCE(et.collection_task_id, dt.collection_task_id) AS collection_task_id,
-       COALESCE(rs.source_path, ua.asset_path) AS queue_source_path
+       COALESCE(rs.source_path, ua.asset_path) AS queue_source_path,
+       rsrc.storage_prefix AS queue_storage_prefix,
+       COALESCE(cr.duration_ns, NULLIF(rev.rev_duration_ns, '')::bigint) AS queue_duration_ns,
+       cr.capture_started_at AS queue_capture_started_at,
+       cr.capture_ended_at AS queue_capture_ended_at
 FROM visible_tasks vt
 JOIN annotation.annotation_tasks a
   ON a.task_id = vt.task_id"""
@@ -188,7 +204,9 @@ def build_queue_page_ctes(
            m.task_id, m.updated_at,
            e.ordinal AS queue_ordinal,
            COALESCE(et.task_code, dt.task_code) AS queue_task_code,
-           COALESCE(et.collection_task_id, dt.collection_task_id) AS collection_task_id
+           COALESCE(et.name, dt.name) AS queue_task_name,
+           COALESCE(et.collection_task_id, dt.collection_task_id) AS collection_task_id,
+           NULLIF(rev.rev_duration_ns, '')::bigint AS rev_duration_ns
     FROM visible_tasks m
     {collection_joins}
     WHERE COALESCE(et.collection_task_id, dt.collection_task_id) = %s
@@ -201,8 +219,13 @@ def build_queue_page_ctes(
     SELECT {columns},
            sp.queue_ordinal,
            sp.queue_task_code,
+           sp.queue_task_name,
            sp.collection_task_id,
-           COALESCE(rs.source_path, ua.asset_path) AS queue_source_path
+           COALESCE(rs.source_path, ua.asset_path) AS queue_source_path,
+           rsrc.storage_prefix AS queue_storage_prefix,
+           COALESCE(cr.duration_ns, sp.rev_duration_ns) AS queue_duration_ns,
+           cr.capture_started_at AS queue_capture_started_at,
+           cr.capture_ended_at AS queue_capture_ended_at
     FROM slim_page sp
     JOIN annotation.annotation_tasks a
       ON a.task_id = sp.task_id
@@ -230,8 +253,13 @@ def build_queue_page_ctes(
     SELECT {columns},
            e.ordinal AS queue_ordinal,
            COALESCE(et.task_code, dt.task_code) AS queue_task_code,
+           COALESCE(et.name, dt.name) AS queue_task_name,
            COALESCE(et.collection_task_id, dt.collection_task_id) AS collection_task_id,
-           COALESCE(rs.source_path, ua.asset_path) AS queue_source_path
+           COALESCE(rs.source_path, ua.asset_path) AS queue_source_path,
+           rsrc.storage_prefix AS queue_storage_prefix,
+           COALESCE(cr.duration_ns, NULLIF(rev.rev_duration_ns, '')::bigint) AS queue_duration_ns,
+           cr.capture_started_at AS queue_capture_started_at,
+           cr.capture_ended_at AS queue_capture_ended_at
     FROM slim_page sp
     JOIN annotation.annotation_tasks a
       ON a.task_id = sp.task_id

@@ -536,6 +536,10 @@ class AnnotationTask(AnnotationDataBinding):
     display_label: str | None = Field(default=None, exclude_if=lambda value: value is None)
     collection_task_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     collection_task_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    collection_task_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_file_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_display_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_sec: float | None = Field(default=None, exclude_if=lambda value: value is None)
     uploaded_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     upload_batches: tuple[ModelEpisodeUpload, ...] | None = Field(
         default=None, exclude_if=lambda value: value is None

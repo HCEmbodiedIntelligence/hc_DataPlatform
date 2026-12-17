@@ -134,6 +134,11 @@ class ManualIssueRecord(_ManualCleaningModel):
     resolution_note: str | None = Field(default=None, min_length=1, max_length=4096)
     resolved_at: datetime | None = None
     resolved_by: ManualIssuePrincipal | None = None
+    task_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    robot_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    recording_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_file_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_sec: float | None = Field(default=None, exclude_if=lambda value: value is None)
     allowed_actions: tuple[ManualIssueAction, ...] = ()
     blocked_reasons: tuple[ManualIssueBlockedReason, ...] = ()
     created_at: datetime
@@ -184,6 +189,11 @@ class ManualIssueListItem(_ManualCleaningModel):
     resolution_note: str | None = Field(default=None, min_length=1, max_length=4096)
     resolved_at: datetime | None = None
     resolved_by: ManualIssuePrincipal | None = None
+    task_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    robot_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    recording_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    source_file_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    duration_sec: float | None = Field(default=None, exclude_if=lambda value: value is None)
     allowed_actions: tuple[ManualIssueAction, ...] = ()
     updated_at: datetime
 

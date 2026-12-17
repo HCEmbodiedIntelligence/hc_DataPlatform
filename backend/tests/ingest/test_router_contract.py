@@ -639,7 +639,7 @@ def test_router_rejects_numeric_crc64_wire_values_before_precision_can_be_lost()
     )
     assert preflight.status_code == 422
     assert preflight.json()["code"] == "MANIFEST_INVALID"
-    assert "decimal string" in preflight.json()["detail"]
+    assert "十进制" in preflight.json()["detail"]
 
     create = client.post(
         "/api/v1/projects/p1/regions/cn-hz/upload-sessions",

@@ -64,7 +64,7 @@ def test_read_only_environment_rejects_commands_but_keeps_queries_available() ->
     assert live.status_code == 200
     assert blocked.status_code == 503
     assert blocked.json()["code"] == "PLATFORM_MAINTENANCE"
-    assert blocked.json()["detail"] == "The environment is read-only for maintenance."
+    assert blocked.json()["detail"] == "系统正在维护中，当前为只读模式，请待维护结束后再操作。"
     assert blocked.headers["Retry-After"] == "10"
     assert blocked.headers["Cache-Control"] == "no-store"
     assert maintenance_control.status_code == 405

@@ -9,7 +9,7 @@ from .delivery_repository import scope_key
 from .delivery_router import delivery_service
 from .dependencies import PackageServices
 from .models import DataVersionRef, FrozenModel
-from .upload_candidates import ADMITTED_UPLOADS, ExportUploadBatch
+from .upload_candidates import ExportUploadBatch
 
 router = APIRouter(tags=["episode_data"])
 BASE = "/projects/{project_id}/regions/{region_code}/data-trace"
@@ -38,8 +38,37 @@ class TracePage(FrozenModel):
     upload_count: int
 
 
+_TRACE_ADMITTED = """
+WITH admitted AS (
+    SELECT p.data_ref, coalesce(src.upload_id, r.upload_session_id::text,
+           r.recording_upload_id::text) AS upload_id
+    FROM ingest.recording_episode_processing p
+    JOIN ingest.continuous_recordings r USING (organization_id,project_id,region_code,recording_id)
+    LEFT JOIN ingest.mcap_processing_files m USING (organization_id,project_id,region_code,recording_id)
+    LEFT JOIN ingest.raw_sources src ON (src.organization_id,src.project_id,src.region_code,src.raw_source_id)
+        = (m.organization_id,m.project_id,m.region_code,m.raw_source_id)
+    WHERE (p.organization_id,p.project_id,p.region_code)=(%(org)s,%(project)s,%(region)s)
+      AND p.status='READY' AND p.data_ref IS NOT NULL
+    UNION ALL
+    SELECT coalesce(e.data_ref, w.result#>'{derived,data}') AS data_ref, src.upload_id
+    FROM ingest.raw_source_episodes e
+    JOIN ingest.raw_sources src USING (organization_id,project_id,region_code,raw_source_id)
+    LEFT JOIN ingest.raw_ingest_jobs j USING (organization_id,project_id,region_code,raw_source_id)
+    LEFT JOIN workflow.jobs w ON e.data_ref IS NULL AND w.organization_id=j.organization_id
+        AND w.project_id=j.project_id AND w.workflow_id=j.workflow_id AND w.status='SUCCEEDED'
+        AND w.resource_id=e.episode_id
+    JOIN episode_store.versions v ON (v.organization_id,v.project_id,v.region_code,v.data_version_id)
+        =(e.organization_id,e.project_id,e.region_code,
+          coalesce(e.data_ref,w.result#>'{derived,data}')->>'data_version_id')
+    WHERE (e.organization_id,e.project_id,e.region_code)=(%(org)s,%(project)s,%(region)s)
+      AND src.raw_status='COMMITTED' AND (e.status='READY' OR
+          (e.status<>'DISCARDED' AND e.data_ref IS NULL AND w.result#>'{derived,data}'=v.receipt_document->'data'))
+)
+"""
+
+
 _RECEIPTS = (
-    ADMITTED_UPLOADS
+    _TRACE_ADMITTED
     + """
 , receipts AS (
     SELECT DISTINCT a.upload_id, v.data_version_id, a.data_ref AS data,
@@ -61,11 +90,44 @@ _RECEIPTS = (
 )
 
 
+_ORIGIN_UPLOADS = (
+    _RECEIPTS
+    + """
+, origin_uploads AS (
+    SELECT data_version_id, upload_id FROM receipts
+    UNION
+    SELECT v.data_version_id,
+           coalesce(src.upload_id, r.upload_session_id::text, r.recording_upload_id::text) AS upload_id
+    FROM episode_store.versions v
+    JOIN ingest.continuous_recordings r
+      ON (r.organization_id, r.project_id, r.region_code, r.recording_id)
+       = (v.organization_id, v.project_id, v.region_code,
+          split_part(v.receipt_document#>>'{data,identity,rollout_id}', ':', 1))
+    LEFT JOIN ingest.mcap_processing_files m
+      ON (m.organization_id, m.project_id, m.region_code, m.recording_id)
+       = (r.organization_id, r.project_id, r.region_code, r.recording_id)
+    LEFT JOIN ingest.raw_sources src
+      ON (src.organization_id, src.project_id, src.region_code, src.raw_source_id)
+       = (m.organization_id, m.project_id, m.region_code, m.raw_source_id)
+    WHERE (v.organization_id, v.project_id, v.region_code) = (%(org)s, %(project)s, %(region)s)
+      AND v.status = 'COMMITTED'
+      AND strpos(coalesce(v.receipt_document#>>'{data,identity,rollout_id}', ''), ':') > 0
+      AND v.input_document->>'robot_id' = r.robot_id
+      AND NOT EXISTS (SELECT FROM episode_store.qc_retired_versions retired
+          WHERE (retired.organization_id, retired.project_id, retired.region_code,
+                 retired.data_version_id)
+               = (v.organization_id, v.project_id, v.region_code, v.data_version_id))
+      AND NOT EXISTS (SELECT FROM receipts exact WHERE exact.data_version_id = v.data_version_id)
+)
+"""
+)
+
+
 def origins(repository, scope, identifier):
     args = dict(org=scope[0], project=scope[1], region=scope[2], identifier=identifier)
     with repository.transaction() as cursor:
         cursor.execute(
-            _RECEIPTS
+            _ORIGIN_UPLOADS
             + """
             , seeds AS (
                 SELECT v.data_version_id AS identifier, v.receipt_document->'data' AS data,
@@ -73,7 +135,7 @@ def origins(repository, scope, identifier):
                 FROM episode_store.versions v
                 LEFT JOIN episode_store.collection_publications pub
                     USING (organization_id,project_id,region_code,dataset_id,data_version_id)
-                LEFT JOIN receipts r ON r.data_version_id=v.data_version_id
+                LEFT JOIN origin_uploads r ON r.data_version_id=v.data_version_id
                 WHERE (v.organization_id,v.project_id,v.region_code)=(%(org)s,
                     %(project)s,%(region)s)
                   AND NOT EXISTS (SELECT FROM episode_store.qc_retired_versions retired
@@ -187,18 +249,26 @@ def trace_service(packages, auth, project_id, region_code, response):
     return delivery_service(packages, auth, project_id, region_code)
 
 
-
 def suggestions(repository, scope, query, limit=20):
     if not query.strip():
         return []
     args = dict(org=scope[0], project=scope[1], region=scope[2], query=query.strip(), limit=limit)
     with repository.transaction() as cursor:
         cursor.execute(
-            """WITH versions AS (
-                SELECT v.data_version_id, v.episode_id, v.input_document#>>'{identity,rollout_id}' AS rollout
+            _ORIGIN_UPLOADS
+            + """
+            , traceable_uploads AS (
+                SELECT DISTINCT m.upload_id
+                FROM ingest.upload_batch_members m
+                JOIN ingest.upload_batches b USING (organization_id,project_id,region_code,batch_key)
+                WHERE (m.organization_id,m.project_id,m.region_code)=(%(org)s,%(project)s,%(region)s)
+            ), versions AS (
+                SELECT DISTINCT v.data_version_id, v.episode_id, v.input_document#>>'{identity,rollout_id}' AS rollout
                 FROM episode_store.versions v
-                WHERE (organization_id,project_id,region_code)=(%(org)s,%(project)s,%(region)s)
-                  AND status='COMMITTED' AND NOT EXISTS (
+                JOIN origin_uploads o ON o.data_version_id=v.data_version_id
+                JOIN traceable_uploads tu ON tu.upload_id=o.upload_id
+                WHERE (v.organization_id,v.project_id,v.region_code)=(%(org)s,%(project)s,%(region)s)
+                  AND v.status='COMMITTED' AND NOT EXISTS (
                     SELECT FROM episode_store.qc_retired_versions r WHERE
                     (r.organization_id,r.project_id,r.region_code,r.data_version_id)=
                     (v.organization_id,v.project_id,v.region_code,v.data_version_id))
@@ -209,11 +279,11 @@ def suggestions(repository, scope, query, limit=20):
                 UNION ALL
                 SELECT unnest(ARRAY[episode_id,data_version_id,rollout]),1 FROM versions
                 UNION ALL
-                SELECT upload_id,1 FROM ingest.upload_batch_members
-                WHERE (organization_id,project_id,region_code)=(%(org)s,%(project)s,%(region)s)
+                SELECT upload_id,1 FROM traceable_uploads
                 UNION ALL
-                SELECT raw_source_id,1 FROM ingest.raw_sources
-                WHERE (organization_id,project_id,region_code)=(%(org)s,%(project)s,%(region)s)
+                SELECT s.raw_source_id,1 FROM ingest.raw_sources s
+                JOIN traceable_uploads tu USING (upload_id)
+                WHERE (s.organization_id,s.project_id,s.region_code)=(%(org)s,%(project)s,%(region)s)
             )
             SELECT value FROM candidates WHERE strpos(lower(value),lower(%(query)s))>0
             GROUP BY value ORDER BY lower(value)=lower(%(query)s) DESC,min(priority),

@@ -14,11 +14,16 @@ logger = logging.getLogger(__name__)
 # Descriptive policies, never deletion authorizations.
 PURPOSES = {
     "raw": ("原始采集数据", "KEEP", "原始 MCAP、上传清单；用于追溯和重新处理，长期保留。"),
+    "external-raw": (
+        "外部导入原始数据（平台目录外）",
+        "KEEP",
+        "通过 OSS 路径登记引用的原始采集文件，位于平台前缀目录之外；已计入项目总览的原始采集数据。",
+    ),
     "episodes": ("正式入库数据", "KEEP", "成片视频、传感器数据、元数据及保留版本；长期保留。"),
     "collections": ("数据集版本清单", "KEEP", "记录数据集版本与数据引用，长期保留。"),
     "derived-mcap": (
         "解析中间缓存", "CONDITIONAL",
-        "选段 MCAP 与解析视频保存在本地；入库完成并通过重建核验后，按生命周期配置回收。",
+        "选段 MCAP 与解析视频；入库完成并通过重建核验后，按生命周期配置回收。",
     ),
     "derived-evidence": (
         "解析必要标记与凭据", "KEEP",
@@ -156,7 +161,9 @@ def scan_local(root, *, minio=False, cache=False, seen=None):
     return totals
 
 
-def storage_locations(*, objects, provider, object_scope, local_roots, database_bytes):
+def storage_locations(
+    *, objects, provider, object_scope, local_roots, database_bytes, external_oss_raw_bytes: int = 0
+):
     local_rows = []
     seen = set()
     for name, path in local_roots.items():
@@ -232,7 +239,19 @@ def storage_locations(*, objects, provider, object_scope, local_roots, database_
         totals = defaultdict(int)
         for obj in objects or ():
             totals[purpose(obj.object_key)] += obj.physical_bytes
+        has_external_raw = objects is not None and external_oss_raw_bytes > 0
+        if has_external_raw:
+            totals["external-raw"] += external_oss_raw_bytes
         cloud_rows = tuple(row(key, totals[key]) for key in PURPOSES if key in totals)
+        oss_note = (
+            "统计当前配置目录内的现存对象（含测试副本及 OSS 缓存溢出文件）与项目引用的平台目录外 OSS 原始采集数据；"
+            "不代表整个 Bucket。按对象大小计量，不含历史版本和未完成的分片。"
+            "OSS 不占用本地磁盘，无本地磁盘式的剩余容量。"
+            if has_external_raw
+            else "仅统计当前配置目录内的现存对象，包含测试副本；不代表整个 Bucket。"
+            "按对象大小计量，不含历史版本和未完成的分片。"
+            "OSS 不占用本地磁盘，无本地磁盘式的剩余容量。"
+        )
         locations.append(
             StorageLocationUsage(
                 location="OSS",
@@ -241,9 +260,7 @@ def storage_locations(*, objects, provider, object_scope, local_roots, database_
                 total_bytes=str(sum(totals.values())),
                 complete=objects is not None,
                 categories=cloud_rows,
-                note="仅统计当前配置目录内的现存对象，包含测试副本；不代表整个 Bucket。"
-                "按对象大小计量，不含历史版本和未完成的分片。"
-                "OSS 不占用本地磁盘，无本地磁盘式的剩余容量。",
+                note=oss_note,
             )
         )
     return tuple(locations)

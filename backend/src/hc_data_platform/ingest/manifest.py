@@ -113,8 +113,7 @@ def require_decimal_crc64_wire_values(raw: object) -> None:
 def _require_crc64_string(container: Mapping[object, object], location: str) -> None:
     if "crc64" in container and not isinstance(container["crc64"], str):
         raise _invalid_manifest(
-            f"{location} must be an unsigned decimal string; JSON numbers cannot safely "
-            "represent the full CRC64 range."
+            f"{location} 须为无符号十进制数字字符串，请核对上传清单后重试。"
         )
 
 

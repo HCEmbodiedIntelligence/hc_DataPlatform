@@ -768,11 +768,11 @@ def query_platform_runtime_logs(
         raise problem(
             status=status,
             code=exc.code,
-            title="Platform runtime-log query failed",
+            title="运行日志查询失败",
             detail=(
-                "The requested runtime-log window is invalid."
+                "运行日志查询时间范围或参数无效，请调整筛选条件后重试。"
                 if status == 422
-                else "Central runtime-log search could not return a safe result."
+                else "集中运行日志服务暂不可用或未配置，请稍后重试或联系管理员检查日志服务。"
             ),
             retryable=exc.retryable,
         ) from exc

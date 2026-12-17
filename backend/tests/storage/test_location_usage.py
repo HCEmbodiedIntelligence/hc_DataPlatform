@@ -189,3 +189,33 @@ def test_restored_mcap_is_conditional_derived_mcap_and_deliveries_include_parts(
     assert by_cat["derived-mcap"].retention == "CONDITIONAL"
     assert by_cat["derived-evidence"].bytes == "128"
     assert by_cat["derived-evidence"].retention == "KEEP"
+    assert "保存在本地" not in PURPOSES["derived-mcap"][2]
+
+
+def test_external_oss_raw_bytes_included_when_objects_available():
+    _, cloud = storage_locations(
+        objects=[SimpleNamespace(object_key="raw/inside.mcap", physical_bytes=100)],
+        provider="oss",
+        object_scope="oss://bucket/prefix/",
+        local_roots={},
+        database_bytes=None,
+        external_oss_raw_bytes=500,
+    )
+    assert cloud.total_bytes == "600"
+    by_cat = {c.category: c for c in cloud.categories}
+    assert by_cat["raw"].bytes == "100"
+    assert by_cat["external-raw"].bytes == "500"
+    assert by_cat["external-raw"].retention == "KEEP"
+    assert "平台目录外 OSS 原始采集数据" in cloud.note
+
+    _, unavailable = storage_locations(
+        objects=None,
+        provider="oss",
+        object_scope="oss://bucket/prefix/",
+        local_roots={},
+        database_bytes=None,
+        external_oss_raw_bytes=500,
+    )
+    assert not unavailable.complete
+    assert unavailable.categories == ()
+    assert unavailable.total_bytes == "0"

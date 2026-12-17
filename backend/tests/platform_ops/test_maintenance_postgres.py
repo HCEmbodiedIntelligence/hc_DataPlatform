@@ -575,7 +575,7 @@ def test_authenticated_maintenance_http_controls_remain_available_after_read_onl
         assert foreign_get.status_code == 404
         assert foreign_acquire.status_code == 404
         assert foreign_get.json()["detail"] == (
-            "The maintenance operation was not found in this environment."
+            "未在当前环境中找到该维护操作记录，请刷新列表后确认。"
         )
         assert foreign_acquire.json()["detail"] == foreign_get.json()["detail"]
         assert "foreign" not in foreign_get.json()["detail"].lower()
@@ -588,7 +588,7 @@ def test_authenticated_maintenance_http_controls_remain_available_after_read_onl
         assert admin_denied.status_code == 403
         assert admin_denied.json()["code"] == "PLATFORM_CAPABILITY_REQUIRED"
         assert admin_denied.json()["detail"] == (
-            "The verified identity is not authorized for this platform operation."
+            "当前账号缺少执行该平台运维操作的权限，请联系管理员授权。"
         )
         assert "platform.maintenance.operate" not in admin_denied.text
 
@@ -679,7 +679,7 @@ def test_authenticated_maintenance_http_controls_remain_available_after_read_onl
         assert stale.status_code == 409
         assert stale.json()["code"] == "PLATFORM_MAINTENANCE_FENCING_TOKEN_STALE"
         assert stale.json()["detail"] == (
-            "The maintenance command does not match the current operation state."
+            "当前维护操作与最新状态不一致，请刷新维护控制台后再试。"
         )
         assert str(OWNER_A) not in stale.text
         assert "fencing_token" not in stale.json()

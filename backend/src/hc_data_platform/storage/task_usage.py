@@ -291,6 +291,13 @@ class TaskStorageUsageReader:
                 selected[ext.object_key] = (prev_entry, prev_obj, prev_owner, task_ids)
         if bucket_objects is None and bucket_fn:
             bucket_objects = bucket_fn()
+        bucket_keys = {obj.object_key for obj in (bucket_objects or ())}
+        external_oss_raw_bytes = sum(
+            obj.physical_bytes
+            for key, (entry, obj, _, _) in selected.items()
+            if key not in bucket_keys
+            and (key.startswith("oss://") or entry.identity.startswith("oss-raw:"))
+        )
         grouped, related = defaultdict(list), defaultdict(list)
         for key, (entry, obj, owner, task_ids) in selected.items():
             group = (
@@ -403,6 +410,7 @@ class TaskStorageUsageReader:
                 object_scope=object_scope,
                 local_roots=self.local_usage_roots,
                 database_bytes=getattr(labels, "database_bytes", None),
+                external_oss_raw_bytes=external_oss_raw_bytes,
             )
             + (self.extra_location_provider() if self.extra_location_provider else ()),
             warnings=tuple(

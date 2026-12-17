@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import unquote
@@ -56,6 +56,54 @@ def decoded_source_name(path: str | None) -> str | None:
         ):
             return f"{parent}/{leaf}"[:255]
     return leaf[:255] or None
+
+
+def duration_seconds_from_ns(
+    duration_ns: int | str | None,
+    *,
+    started_at: datetime | None = None,
+    ended_at: datetime | None = None,
+) -> float | None:
+    """Convert nanosecond or timestamp duration to rounded seconds."""
+    if duration_ns is not None:
+        try:
+            ns = int(duration_ns)
+        except (TypeError, ValueError):
+            ns = 0
+        if ns > 0:
+            return round(ns / 1_000_000_000, 2)
+    if started_at is not None and ended_at is not None:
+        seconds = (ended_at - started_at).total_seconds()
+        if seconds > 0:
+            return round(seconds, 2)
+    return None
+
+
+def readable_source_display_name(
+    source_path: str | None,
+    *,
+    storage_prefix: str | None = None,
+    capture_started_at: datetime | None = None,
+) -> str | None:
+    """Return a human-readable source name, avoiding bare 'raw.mcap'."""
+    decoded = decoded_source_name(source_path)
+    if decoded:
+        if "/" in decoded:
+            parent, leaf = decoded.rsplit("/", 1)
+            if PurePosixPath(leaf).stem.lower() in _GENERIC_NAMES and parent:
+                return parent[:255]
+        if PurePosixPath(decoded).stem.lower() not in _GENERIC_NAMES:
+            return decoded
+    if storage_prefix:
+        prefix_name = decoded_filename(storage_prefix)
+        if prefix_name and prefix_name.lower().endswith(
+            (".zip", ".tar", ".tar.gz", ".tgz", ".mcap")
+        ):
+            return prefix_name[:255]
+    if capture_started_at is not None:
+        stamp = capture_started_at.astimezone(_DISPLAY_TIMEZONE)
+        return f"录制 {stamp:%Y-%m-%d %H:%M:%S}"
+    return decoded
 
 
 def recording_filename(

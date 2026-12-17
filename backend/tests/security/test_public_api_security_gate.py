@@ -209,7 +209,7 @@ def test_unexpected_exception_response_and_log_do_not_echo_sensitive_values(
     assert response.status_code == 500
     assert response.headers["content-type"].startswith("application/problem+json")
     assert response.json()["code"] == "INTERNAL_SERVER_ERROR"
-    assert response.json()["detail"] == "The server could not complete the request."
+    assert response.json()["detail"] == "服务暂时无法完成当前请求，请稍后重试；如持续出现请联系管理员。"
     for value in SENSITIVE_SENTINELS:
         assert value not in response.text
         assert value not in caplog.text

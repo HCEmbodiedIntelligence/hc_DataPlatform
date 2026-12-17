@@ -20,6 +20,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
 import hc_data_platform
+from hc_data_platform.core.error_messages import (
+    SAFE_5XX_PRODUCT_CODES,
+    SAFE_MAINTENANCE_DETAIL,
+    SAFE_MAINTENANCE_TITLE,
+    SAFE_NOT_READY_DETAIL,
+    SAFE_NOT_READY_TITLE,
+    SAFE_SERVER_ERROR_DETAIL,
+    SAFE_SERVER_ERROR_TITLE,
+    SAFE_VALIDATION_DETAIL,
+    SAFE_VALIDATION_TITLE,
+    localize_problem,
+    safe_http_status_detail,
+    safe_http_status_title,
+)
 from hc_data_platform.backup.catalog import (
     BackupCatalogRepository,
     InMemoryBackupCatalogRepository,
@@ -339,16 +353,16 @@ def _server_problem(
 ) -> ProblemDetails:
     try:
         normalized_status = status if status >= 500 else 500
-        title = HTTPStatus(normalized_status).phrase
+        HTTPStatus(normalized_status)
     except ValueError:
         normalized_status = 500
-        title = HTTPStatus.INTERNAL_SERVER_ERROR.phrase
     code = "INTERNAL_SERVER_ERROR" if normalized_status == 500 else f"HTTP_{normalized_status}"
+    title = SAFE_NOT_READY_TITLE if normalized_status == 503 else SAFE_SERVER_ERROR_TITLE
     return ProblemDetails(
         type=f"https://hc-data-platform.invalid/problems/http-{normalized_status}",
         title=title,
         status=normalized_status,
-        detail="The server could not complete the request.",
+        detail=SAFE_SERVER_ERROR_DETAIL,
         instance=instance,
         code=code,
         request_id=request_id,
@@ -365,10 +379,19 @@ def _safe_problem(problem: ProblemDetails) -> ProblemDetails:
         return problem.model_copy(
             update={
                 "type": "https://hc-data-platform.invalid/problems/platform-maintenance",
-                "title": "Platform maintenance",
-                "detail": "The environment is read-only for maintenance.",
+                "title": SAFE_MAINTENANCE_TITLE,
+                "detail": SAFE_MAINTENANCE_DETAIL,
                 "retryable": True,
                 "retry_after_seconds": 10,
+                "details": {},
+            }
+        )
+    if problem.status in {502, 503} and problem.code in SAFE_5XX_PRODUCT_CODES:
+        safe_title, safe_detail = SAFE_5XX_PRODUCT_CODES[problem.code]
+        return problem.model_copy(
+            update={
+                "title": safe_title,
+                "detail": safe_detail,
                 "details": {},
             }
         )
@@ -379,14 +402,14 @@ def _safe_problem(problem: ProblemDetails) -> ProblemDetails:
             status=problem.status,
             retry_after_seconds=problem.retry_after_seconds,
         )
-    return problem.model_copy(
+    sanitized = problem.model_copy(
         update={
             "title": _safe_business_text(
-                problem.title, fallback=_http_status_title(problem.status)
+                problem.title, fallback=safe_http_status_title(problem.status)
             ),
             "detail": _safe_business_text(
                 problem.detail,
-                fallback="The request could not be completed.",
+                fallback="请求未成功完成，请核对操作内容后重试。",
             ),
             "code": (
                 problem.code if _SAFE_ERROR_CODE.fullmatch(problem.code) else "REQUEST_FAILED"
@@ -394,6 +417,7 @@ def _safe_problem(problem: ProblemDetails) -> ProblemDetails:
             "details": _safe_details_value(problem.details),
         }
     )
+    return localize_problem(sanitized)
 
 
 def _log_security_failure(
@@ -454,9 +478,9 @@ def _maintenance_problem_response(*, request_id: str) -> JSONResponse:
     return _problem_response(
         ProblemDetails(
             type="https://hc-data-platform.invalid/problems/platform-maintenance",
-            title="Platform maintenance",
+            title=SAFE_MAINTENANCE_TITLE,
             status=503,
-            detail="The environment is read-only for maintenance.",
+            detail=SAFE_MAINTENANCE_DETAIL,
             code="PLATFORM_MAINTENANCE",
             request_id=request_id,
             retryable=True,
@@ -1321,7 +1345,7 @@ def create_app(
         exc: RequestValidationError,
     ) -> JSONResponse:
         context = _request_context_from_state(request)
-        detail = "The request does not satisfy the API contract."
+        detail = SAFE_VALIDATION_DETAIL
         if getattr(request.scope.get("route"), "operation_id", None) == "saveCaptureSchemeDraft":
             from hc_data_platform.capture_schemes.save_errors import save_validation_hint
 
@@ -1332,7 +1356,7 @@ def create_app(
         return _problem_response(
             ProblemDetails(
                 type="https://hc-data-platform.invalid/problems/request-validation",
-                title="Request validation failed",
+                title=SAFE_VALIDATION_TITLE,
                 status=422,
                 detail=detail,
                 instance=_safe_route_locator(request),
@@ -1361,11 +1385,12 @@ def create_app(
                 error_code="INTERNAL_SERVER_ERROR",
                 exception_type="HTTPException",
             )
-        detail = _http_status_title(status)
+        title = safe_http_status_title(status)
+        detail = safe_http_status_detail(status)
         response = _problem_response(
             ProblemDetails(
                 type=f"https://hc-data-platform.invalid/problems/http-{status}",
-                title=_http_status_title(status),
+                title=title,
                 status=status,
                 detail=detail,
                 instance=_safe_route_locator(request),
@@ -1446,9 +1471,9 @@ def create_app(
             return _problem_response(
                 ProblemDetails(
                     type="https://hc-data-platform.invalid/problems/service-not-ready",
-                    title="Service Unavailable",
+                    title=SAFE_NOT_READY_TITLE,
                     status=503,
-                    detail="The server could not complete the request.",
+                    detail=SAFE_NOT_READY_DETAIL,
                     instance=_safe_route_locator(request),
                     code="SERVICE_NOT_READY",
                     request_id=context.request_id,

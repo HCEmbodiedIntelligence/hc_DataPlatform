@@ -105,7 +105,8 @@ WITH bounds AS (
         SELECT c FROM jsonb_array_elements_text(r.codes) c
         WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.findings) f WHERE f->>'code'=c)
     ) issue
-    WHERE issue.code <> '' AND issue.code <> 'QUALITY_REJECT'
+    WHERE r.status IN ('RISK', 'REJECT')
+      AND issue.code <> '' AND issue.code <> 'QUALITY_REJECT'
 )
 SELECT 'outcome' AS kind,status AS key,count(*) AS n FROM packages GROUP BY status
 UNION ALL

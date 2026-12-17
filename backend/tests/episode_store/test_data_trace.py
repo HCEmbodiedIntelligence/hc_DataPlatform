@@ -205,3 +205,63 @@ def test_trace_exact_members_repeated_submission_and_missing_episode(services, p
         other = (*scope[:2], "another-region")
         assert not origins(repo, other, ref.data_version_id)
         assert members(repo, other, first, 0, 25).total == 0
+
+
+def test_traceback_suggestions_and_origins_align_on_traceable_uploads():
+    from contextlib import nullcontext
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+
+    cursor = Mock()
+    cursor.fetchall.return_value = [("teleop_20261113_132739.mcap",)]
+    repo = SimpleNamespace(transaction=lambda: nullcontext(cursor))
+    scope = ("01", "01", "global")
+
+    found = suggestions(repo, scope, "20261113")
+    assert found == ["teleop_20261113_132739.mcap"]
+    sql, args = cursor.execute.call_args[0]
+    assert args == {"org": "01", "project": "01", "region": "global", "query": "20261113", "limit": 20}
+    assert "origin_uploads" in sql
+    assert "traceable_uploads" in sql
+    assert "JOIN origin_uploads o ON o.data_version_id=v.data_version_id" in sql
+    assert "JOIN traceable_uploads tu ON tu.upload_id=o.upload_id" in sql
+    assert "JOIN traceable_uploads tu USING (upload_id)" in sql
+
+    cursor.reset_mock()
+    now = datetime(2026, 11, 13, 8, 28, 32, tzinfo=timezone.utc)
+    ref_dict = {
+        "version": 1,
+        "identity": {
+            "organization_id": "01",
+            "project_id": "01",
+            "region_code": "global",
+            "dataset_id": "dataset_task_old",
+            "episode_id": "episode_f12ad854920ae9aa3616a15132d45cfa",
+            "rollout_id": "mcap-608f8443:episode_full_recording",
+        },
+        "data_version_id": "dv_old",
+        "content_hash": "a" * 64,
+        "schema_snapshot_id": "s",
+        "package_prefix": "episodes/test",
+        "frame_count": 307,
+        "storage_format": "lerobot_v3",
+    }
+    cursor.fetchall.return_value = [
+        ("dv_old", ref_dict, "version_cv_1", 882, "oss", now),
+    ]
+    res = origins(repo, scope, "teleop_20261113_132739.mcap")
+    assert len(res) == 1
+    assert res[0].identifier == "dv_old"
+    assert [b.batch_number for b in res[0].batches] == [882]
+    origin_sql = cursor.execute.call_args[0][0]
+    assert "origin_uploads" in origin_sql
+    assert "LEFT JOIN origin_uploads r ON r.data_version_id=v.data_version_id" in origin_sql
+    assert "ingest.continuous_recordings" in origin_sql
+
+    cursor.reset_mock()
+    cursor.fetchall.return_value = [(1, 1, "u1", ref_dict, "version_cv_1", ["raw1"], "desc", "note")]
+    page = members(repo, scope, 882, 0, 25)
+    assert page.total == 1
+    member_sql = cursor.execute.call_args[0][0]
+    assert "origin_uploads" not in member_sql
+    assert "LEFT JOIN receipts r USING (upload_id)" in member_sql

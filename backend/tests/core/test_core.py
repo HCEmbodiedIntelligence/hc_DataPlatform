@@ -442,7 +442,7 @@ def test_readiness_probe_failure_returns_safe_problem_without_dependency_states(
     body = response.json()
     assert response.headers["content-type"].startswith("application/problem+json")
     assert body["code"] == "HTTP_503"
-    assert body["detail"] == "The server could not complete the request."
+    assert body["detail"] == "服务暂时无法完成当前请求，请稍后重试；如持续出现请联系管理员。"
     assert "dependencies" not in body
     assert sentinel not in response.text
 
@@ -768,14 +768,14 @@ def test_framework_and_unexpected_errors_use_problem_details(
     assert missing.json()["code"] == "HTTP_404"
     assert missing.json()["request_id"] == missing_request_id
     assert denied.status_code == 403
-    assert denied.json()["detail"] == "Forbidden"
+    assert denied.json()["detail"] == "您没有执行该操作或访问当前资源的权限，请联系管理员授权。"
     assert "X-Denied" not in denied.headers
     assert failed.status_code == 500
     assert failed.json()["code"] == "INTERNAL_SERVER_ERROR"
     assert failed.json()["request_id"] == failed_request_id
     assert "sensitive" not in failed.text
     assert http_failed.status_code == 500
-    assert http_failed.json()["detail"] == "The server could not complete the request."
+    assert http_failed.json()["detail"] == "服务暂时无法完成当前请求，请稍后重试；如持续出现请联系管理员。"
     assert "sensitive" not in http_failed.text.lower()
     assert "X-Sensitive-Internal" not in http_failed.headers
     assert dependency_failed.status_code == 503
@@ -789,7 +789,7 @@ def test_framework_and_unexpected_errors_use_problem_details(
     assert direct_failed.json()["code"] == "INTERNAL_SERVER_ERROR"
     assert forged_unavailable.status_code == 501
     assert forged_unavailable.json()["code"] == "HTTP_501"
-    assert forged_unavailable.json()["detail"] == "The server could not complete the request."
+    assert forged_unavailable.json()["detail"] == "服务暂时无法完成当前请求，请稍后重试；如持续出现请联系管理员。"
     assert "direct-501-secret" not in forged_unavailable.text
     assert "direct-501-header" not in forged_unavailable.text
     assert "X-Internal-DSN" not in forged_unavailable.headers

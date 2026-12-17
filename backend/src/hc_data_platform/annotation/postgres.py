@@ -13,7 +13,11 @@ from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
-from hc_data_platform.continuous_recordings.presentation import decoded_source_name
+from hc_data_platform.continuous_recordings.presentation import (
+    decoded_source_name,
+    duration_seconds_from_ns,
+    readable_source_display_name,
+)
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.models import DataVersionRef
 
@@ -1261,21 +1265,40 @@ class PostgresAnnotationRepository:
 
     @staticmethod
     def _task_from_row(row: Mapping[str, object]) -> AnnotationTask:
+        raw_source = cast(str | None, row.get("queue_source_path"))
+        source_file_name = decoded_source_name(raw_source)
+        started_at = cast(datetime | None, row.get("queue_capture_started_at"))
+        ended_at = cast(datetime | None, row.get("queue_capture_ended_at"))
+        source_display_name = readable_source_display_name(
+            raw_source,
+            storage_prefix=cast(str | None, row.get("queue_storage_prefix")),
+            capture_started_at=started_at,
+        )
+        duration_sec = duration_seconds_from_ns(
+            cast(int | str | None, row.get("queue_duration_ns")),
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        label_source = source_display_name or source_file_name
         return AnnotationTask(
             current_tag_labels=tuple(cast(Sequence[str], row.get("current_tag_labels") or ())),
             collection_task_id=cast(str | None, row.get("collection_task_id")),
             collection_task_code=cast(str | None, row.get("queue_task_code")),
+            collection_task_name=cast(str | None, row.get("queue_task_name")),
+            source_file_name=source_file_name,
+            source_display_name=source_display_name,
+            duration_sec=duration_sec,
             uploaded_at=cast(datetime | None, row.get("uploaded_at")),
             upload_batches=_as_json(row.get("upload_batches")),
             display_label=(
-                lambda source_name: annotation_task_label(
+                annotation_task_label(
                     None if row.get("queue_ordinal") is None else _as_int(row["queue_ordinal"]),
                     cast(str | None, row.get("queue_task_code")),
-                    source_name,
+                    label_source,
                 )
-                if row.get("queue_ordinal") is not None or source_name is not None
+                if row.get("queue_ordinal") is not None or label_source is not None
                 else None
-            )(decoded_source_name(cast(str | None, row.get("queue_source_path")))),
+            ),
             task_id=str(row["task_id"]),
             project_id=str(row["project_id"]),
             region_code=(None if row["region_code"] is None else str(row["region_code"])),

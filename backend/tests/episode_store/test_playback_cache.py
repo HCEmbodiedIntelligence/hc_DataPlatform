@@ -243,3 +243,22 @@ def test_missing_reused_rgb_preview_never_rebuilds(playback, tmp_path):
             source_details=(info, camera, receipt.file, receipt.source_hash),
         )
     previews._materialize.assert_not_called()
+
+
+def test_migration_0023_allows_rebuilt_derived_ready_preview_receipt_only():
+    from pathlib import Path
+
+    backend_root = Path(__file__).resolve().parents[2]
+    migration = backend_root / "migrations/episode_store/0023_media_preview_rebuild_receipt.sql"
+    manifest = backend_root / "migrations/manifest.txt"
+    assert migration.is_file()
+    manifest_lines = [
+        line.strip() for line in manifest.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    assert "episode_store/0023_media_preview_rebuild_receipt.sql" in manifest_lines
+    sql = migration.read_text(encoding="utf-8")
+    assert "CREATE OR REPLACE FUNCTION episode_store.immutable_ready_preview()" in sql
+    assert "collection_tasks.purge_permitted" in sql
+    assert "NEW.receipt - 'object_key' - 'file'" in sql
+    assert "OLD.receipt->>'source_reused'" in sql
+    assert "RAISE EXCEPTION 'ready Episode preview is immutable'" in sql

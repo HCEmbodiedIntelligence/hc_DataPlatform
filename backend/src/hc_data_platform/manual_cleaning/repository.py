@@ -10,6 +10,11 @@ from threading import RLock
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
+from hc_data_platform.continuous_recordings.presentation import (
+    decoded_source_name,
+    duration_seconds_from_ns,
+    readable_source_display_name,
+)
 from hc_data_platform.dataset_registry.models import DatasetPageEpisodeRevision
 
 from .models import (
@@ -383,6 +388,33 @@ def _document(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _enriched_issue(row: Mapping[str, Any]) -> ManualIssueRecord:
+    source_path = row.get("source_path")
+    source_file_name = decoded_source_name(source_path)
+    started_at = row.get("capture_started_at")
+    ended_at = row.get("capture_ended_at")
+    recording_name = readable_source_display_name(
+        source_path,
+        storage_prefix=row.get("storage_prefix"),
+        capture_started_at=started_at,
+    )
+    duration_sec = duration_seconds_from_ns(
+        row.get("rec_duration_ns") or row.get("rev_duration_ns"),
+        started_at=started_at,
+        ended_at=ended_at,
+    )
+    return _issue(row["issue_document"]).model_copy(
+        update={
+            "collection_task_id": row.get("source_task_id"),
+            "task_name": row.get("source_task_name"),
+            "robot_name": row.get("robot_name"),
+            "recording_name": recording_name,
+            "source_file_name": source_file_name,
+            "duration_sec": duration_sec,
+        }
+    )
+
+
 def _issue(value: object) -> ManualIssueRecord:
     return ManualIssueRecord.model_validate(_decode_json(value))
 
@@ -419,41 +451,98 @@ class PostgresManualIssueRepository:
             cursor.execute(
                 """
                 WITH scoped AS (
-                    SELECT i.*, COALESCE(t.collection_task_id, d.collection_task_id) AS source_task_id
+                    SELECT i.*,
+                           COALESCE(t.collection_task_id, d.collection_task_id) AS source_task_id,
+                           COALESCE(t.name, dt.name, d.name) AS source_task_name,
+                           rev.revision_document->>'duration_ns' AS rev_duration_ns
                     FROM manual_cleaning.manual_issues i
                     LEFT JOIN dataset_registry.dataset_version_episodes e
                       ON (e.organization_id,e.project_id,e.region_code,e.dataset_id,e.version_id,e.episode_id)
                        = (i.organization_id,i.project_id,i.region_code,i.dataset_id,i.origin_dataset_version_id,i.episode_id)
+                    LEFT JOIN dataset_registry.dataset_version_episode_revisions rev
+                      ON (rev.organization_id,rev.project_id,rev.region_code,rev.dataset_id,rev.version_id,rev.episode_id,rev.revision_id)
+                       = (i.organization_id,i.project_id,i.region_code,i.dataset_id,i.origin_dataset_version_id,i.episode_id,i.episode_revision_id)
                     LEFT JOIN collection_tasks.collection_tasks t
                       ON (t.organization_id,t.project_id,t.collection_task_id)
                        = (i.organization_id,i.project_id,e.task)
                     LEFT JOIN dataset_registry.datasets d
                       ON (d.organization_id,d.project_id,d.region_code,d.dataset_id)
                        = (i.organization_id,i.project_id,i.region_code,i.dataset_id)
+                    LEFT JOIN collection_tasks.collection_tasks dt
+                      ON (dt.organization_id,dt.project_id,dt.collection_task_id)
+                       = (i.organization_id,i.project_id,d.collection_task_id)
                     WHERE i.organization_id = %s AND i.project_id = %s AND i.region_code = %s
+                ), filtered AS (
+                    SELECT * FROM scoped
+                     WHERE (%s::text IS NULL OR COALESCE(source_task_id, '') = %s)
+                       AND (
+                            %s::text IS NULL
+                            OR manual_issue_id ILIKE '%%' || %s || '%%'
+                            OR episode_id ILIKE '%%' || %s || '%%'
+                            OR note ILIKE '%%' || %s || '%%'
+                       )
+                       AND (%s::text IS NULL OR dataset_id = %s)
+                       AND (%s::text IS NULL OR origin_dataset_version_id = %s)
+                       AND (%s::text IS NULL OR episode_id = %s)
+                       AND (cardinality(%s::text[]) = 0 OR status = ANY(%s::text[]))
+                       AND (cardinality(%s::text[]) = 0 OR issue_type = ANY(%s::text[]))
+                       AND (cardinality(%s::text[]) = 0 OR severity = ANY(%s::text[]))
+                       AND (
+                            cardinality(%s::text[]) = 0
+                            OR COALESCE(issue_document ->> 'discovery_source', 'DATA_VIEWER')
+                               = ANY(%s::text[])
+                       )
+                       AND (%s::text IS NULL OR assignee_id = %s)
+                       AND (%s::timestamptz IS NULL OR updated_at >= %s)
+                       AND (%s::timestamptz IS NULL OR updated_at < %s)
                 )
-                SELECT issue_document, source_task_id FROM scoped
-                 WHERE (%s::text IS NULL OR COALESCE(source_task_id, '') = %s)
-                   AND (
-                        %s::text IS NULL
-                        OR manual_issue_id ILIKE '%%' || %s || '%%'
-                        OR episode_id ILIKE '%%' || %s || '%%'
-                        OR note ILIKE '%%' || %s || '%%'
-                   )
-                   AND (%s::text IS NULL OR dataset_id = %s)
-                   AND (%s::text IS NULL OR origin_dataset_version_id = %s)
-                   AND (%s::text IS NULL OR episode_id = %s)
-                   AND (cardinality(%s::text[]) = 0 OR status = ANY(%s::text[]))
-                   AND (cardinality(%s::text[]) = 0 OR issue_type = ANY(%s::text[]))
-                   AND (cardinality(%s::text[]) = 0 OR severity = ANY(%s::text[]))
-                   AND (
-                        cardinality(%s::text[]) = 0
-                        OR COALESCE(issue_document ->> 'discovery_source', 'DATA_VIEWER')
-                           = ANY(%s::text[])
-                   )
-                   AND (%s::text IS NULL OR assignee_id = %s)
-                   AND (%s::timestamptz IS NULL OR updated_at >= %s)
-                   AND (%s::timestamptz IS NULL OR updated_at < %s)
+                SELECT s.issue_document,
+                       s.source_task_id,
+                       s.source_task_name,
+                       s.rev_duration_ns,
+                       robot.display_name AS robot_name,
+                       COALESCE(m.source_path, ua.asset_path) AS source_path,
+                       src.storage_prefix,
+                       r.duration_ns AS rec_duration_ns,
+                       r.capture_started_at,
+                       r.capture_ended_at
+                FROM filtered s
+                LEFT JOIN LATERAL (
+                    SELECT p.recording_id
+                    FROM ingest.recording_episode_processing p
+                    WHERE (p.organization_id, p.project_id, p.region_code)
+                        = (s.organization_id, s.project_id, s.region_code)
+                      AND (p.annotation_task_id = s.issue_document->>'annotation_task_id'
+                           OR p.data_ref->'identity'->>'episode_id' = s.episode_id)
+                    ORDER BY p.updated_at DESC
+                    LIMIT 1
+                ) p ON true
+                LEFT JOIN ingest.continuous_recordings r
+                  ON (r.organization_id, r.project_id, r.region_code, r.recording_id)
+                   = (s.organization_id, s.project_id, s.region_code, p.recording_id)
+                LEFT JOIN robotics.robot_assets robot
+                  ON (robot.organization_id, robot.robot_id) = (r.organization_id, r.robot_id)
+                LEFT JOIN LATERAL (
+                    SELECT m.source_path, m.raw_source_id
+                    FROM ingest.mcap_processing_files m
+                    WHERE (m.organization_id, m.project_id, m.region_code, m.recording_id)
+                        = (r.organization_id, r.project_id, r.region_code, r.recording_id)
+                    ORDER BY m.created_at DESC, m.processing_id DESC
+                    LIMIT 1
+                ) m ON true
+                LEFT JOIN ingest.raw_sources src
+                  ON (src.organization_id, src.project_id, src.region_code, src.raw_source_id)
+                   = (r.organization_id, r.project_id, r.region_code, m.raw_source_id)
+                LEFT JOIN LATERAL (
+                    SELECT a.asset_path
+                    FROM ingest.recording_upload_assets a
+                    WHERE m.source_path IS NULL
+                      AND (a.organization_id, a.project_id, a.region_code, a.upload_id)
+                        = (r.organization_id, r.project_id, r.region_code, r.recording_upload_id)
+                      AND right(lower(a.asset_path), 5) = '.mcap'
+                    ORDER BY (a.asset_path LIKE 'source/original/%%') DESC, a.asset_path
+                    LIMIT 1
+                ) ua ON true
                 """,
                 (
                     *_scope_key(scope),
@@ -483,7 +572,7 @@ class PostgresManualIssueRepository:
                 ),
             )
             return tuple(
-                _issue(row["issue_document"]).model_copy(update={"collection_task_id": row["source_task_id"]})
+                _enriched_issue(row)
                 for row in (_row(cursor, raw) for raw in cursor.fetchall())
             )
         finally:
@@ -496,15 +585,75 @@ class PostgresManualIssueRepository:
         try:
             cursor.execute(
                 """
-                SELECT issue_document
-                  FROM manual_cleaning.manual_issues
-                 WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                   AND manual_issue_id = %s
+                SELECT i.issue_document,
+                       COALESCE(t.collection_task_id, d.collection_task_id) AS source_task_id,
+                       COALESCE(t.name, dt.name, d.name) AS source_task_name,
+                       rev.revision_document->>'duration_ns' AS rev_duration_ns,
+                       robot.display_name AS robot_name,
+                       COALESCE(m.source_path, ua.asset_path) AS source_path,
+                       src.storage_prefix,
+                       r.duration_ns AS rec_duration_ns,
+                       r.capture_started_at,
+                       r.capture_ended_at
+                  FROM manual_cleaning.manual_issues i
+                  LEFT JOIN dataset_registry.dataset_version_episodes e
+                    ON (e.organization_id,e.project_id,e.region_code,e.dataset_id,e.version_id,e.episode_id)
+                     = (i.organization_id,i.project_id,i.region_code,i.dataset_id,i.origin_dataset_version_id,i.episode_id)
+                  LEFT JOIN dataset_registry.dataset_version_episode_revisions rev
+                    ON (rev.organization_id,rev.project_id,rev.region_code,rev.dataset_id,rev.version_id,rev.episode_id,rev.revision_id)
+                     = (i.organization_id,i.project_id,i.region_code,i.dataset_id,i.origin_dataset_version_id,i.episode_id,i.episode_revision_id)
+                  LEFT JOIN collection_tasks.collection_tasks t
+                    ON (t.organization_id,t.project_id,t.collection_task_id)
+                     = (i.organization_id,i.project_id,e.task)
+                  LEFT JOIN dataset_registry.datasets d
+                    ON (d.organization_id,d.project_id,d.region_code,d.dataset_id)
+                     = (i.organization_id,i.project_id,i.region_code,i.dataset_id)
+                  LEFT JOIN collection_tasks.collection_tasks dt
+                    ON (dt.organization_id,dt.project_id,dt.collection_task_id)
+                     = (i.organization_id,i.project_id,d.collection_task_id)
+                  LEFT JOIN LATERAL (
+                      SELECT p.recording_id
+                      FROM ingest.recording_episode_processing p
+                      WHERE (p.organization_id, p.project_id, p.region_code)
+                          = (i.organization_id, i.project_id, i.region_code)
+                        AND (p.annotation_task_id = i.issue_document->>'annotation_task_id'
+                             OR p.data_ref->'identity'->>'episode_id' = i.episode_id)
+                      ORDER BY p.updated_at DESC
+                      LIMIT 1
+                  ) p ON true
+                  LEFT JOIN ingest.continuous_recordings r
+                    ON (r.organization_id, r.project_id, r.region_code, r.recording_id)
+                     = (i.organization_id, i.project_id, i.region_code, p.recording_id)
+                  LEFT JOIN robotics.robot_assets robot
+                    ON (robot.organization_id, robot.robot_id) = (r.organization_id, r.robot_id)
+                  LEFT JOIN LATERAL (
+                      SELECT m.source_path, m.raw_source_id
+                      FROM ingest.mcap_processing_files m
+                      WHERE (m.organization_id, m.project_id, m.region_code, m.recording_id)
+                          = (r.organization_id, r.project_id, r.region_code, r.recording_id)
+                      ORDER BY m.created_at DESC, m.processing_id DESC
+                      LIMIT 1
+                  ) m ON true
+                  LEFT JOIN ingest.raw_sources src
+                    ON (src.organization_id, src.project_id, src.region_code, src.raw_source_id)
+                     = (r.organization_id, r.project_id, r.region_code, m.raw_source_id)
+                  LEFT JOIN LATERAL (
+                      SELECT a.asset_path
+                      FROM ingest.recording_upload_assets a
+                      WHERE m.source_path IS NULL
+                        AND (a.organization_id, a.project_id, a.region_code, a.upload_id)
+                          = (r.organization_id, r.project_id, r.region_code, r.recording_upload_id)
+                        AND right(lower(a.asset_path), 5) = '.mcap'
+                      ORDER BY (a.asset_path LIKE 'source/original/%%') DESC, a.asset_path
+                      LIMIT 1
+                  ) ua ON true
+                 WHERE i.organization_id = %s AND i.project_id = %s AND i.region_code = %s
+                   AND i.manual_issue_id = %s
                 """,
                 (*_scope_key(scope), issue_id),
             )
             raw = cursor.fetchone()
-            return None if raw is None else _issue(_row(cursor, raw)["issue_document"])
+            return None if raw is None else _enriched_issue(_row(cursor, raw))
         finally:
             cursor.close()
             connection.close()

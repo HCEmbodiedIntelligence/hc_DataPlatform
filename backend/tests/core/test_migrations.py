@@ -278,6 +278,8 @@ EXPECTED_MANIFEST = (
     "platform/014_p08_p09_p23_hot_table_optimization.sql",
     "platform/015_remaining_table_and_query_optimization.sql",
     "ingest/043_mcap_processing_discard.sql",
+    "collection_tasks/0011_governance_and_acceptance.sql",
+    "episode_store/0023_media_preview_rebuild_receipt.sql",
 )
 
 

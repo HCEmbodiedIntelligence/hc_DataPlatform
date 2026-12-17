@@ -876,7 +876,7 @@ class ManualIssueService:
             reasons.append(
                 ManualIssueBlockedReason(
                     code="MANUAL_ISSUE_TERMINAL",
-                    message="This ManualIssue is resolved and its lifecycle is terminal.",
+                    message="该问题已处理完成并归档，无需再次操作。",
                 )
             )
         else:
@@ -920,6 +920,11 @@ class ManualIssueService:
             resolution_note=visible.resolution_note,
             resolved_at=visible.resolved_at,
             resolved_by=visible.resolved_by,
+            task_name=visible.task_name,
+            robot_name=visible.robot_name,
+            recording_name=visible.recording_name,
+            source_file_name=visible.source_file_name,
+            duration_sec=visible.duration_sec,
             allowed_actions=visible.allowed_actions,
             updated_at=visible.updated_at,
         )
