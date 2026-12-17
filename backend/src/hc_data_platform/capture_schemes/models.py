@@ -328,8 +328,6 @@ class CaptureDraftDefinition(Strict):
                             for g in (op.missing_position_axes or (), op.nan_position_axes):
                                 if set(g) - action_set:
                                     raise ValueError("action repair axes must be unique named action joints")
-                        if op.kind == "zero_joints" and set(op.axes) - (set(state_names) | action_set):
-                            raise ValueError("zero_joints axes must reference declared state or action joints")
                     if rules.has_joint_edits:
                         if not state_names or not action_names:
                             raise ValueError("joint edits require explicitly named state/action layouts")

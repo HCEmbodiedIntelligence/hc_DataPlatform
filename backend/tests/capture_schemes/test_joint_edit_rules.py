@@ -743,3 +743,30 @@ def test_effective_adapter_applies_scheme_postprocessing_rules_to_all_formats_ev
     assert mcap_eff["configuration"]["postprocessing_rules"] == expected_rules
     assert bundle_eff["configuration"]["postprocessing_rules"] == expected_rules
     assert lerobot_eff["postprocessing_rules"] == expected_rules
+
+
+def test_unifying_zero_joints_with_extra_ros_axes_allows_lerobot_adapter():
+    from hc_data_platform.capture_schemes.models import CaptureDraftDefinition, SchemeDraft
+
+    doc, expected_rules = _explicit_multi_adapter_scheme_doc()
+    rules_with_extra_zero = {
+        "version": 2,
+        "rules": [
+            {"kind": "zero_joints", "enabled": True, "axes": ["head_1", "head_2"]},
+            *expected_rules["rules"],
+        ],
+    }
+    for adapter in doc["adapters"]:
+        if adapter["source_format"] == "MCAP":
+            adapter["configuration"]["postprocessing_rules"] = rules_with_extra_zero
+        elif adapter["source_format"] == "CAPTURE_BUNDLE":
+            adapter["configuration"]["postprocessing_rules"] = rules_with_extra_zero
+
+    draft_def = CaptureDraftDefinition.model_validate({**doc, "name": "extra zero joints"})
+    scheme_draft = SchemeDraft.model_validate({**doc, "name": "extra zero joints", "expected_revision": 0})
+    for validated in (draft_def, scheme_draft):
+        dumped = validated.model_dump(mode="json")
+        by_fmt = {a["source_format"]: a for a in dumped["adapters"]}
+        assert by_fmt["MCAP"]["configuration"]["postprocessing_rules"] == rules_with_extra_zero
+        assert by_fmt["CAPTURE_BUNDLE"]["configuration"]["postprocessing_rules"] == rules_with_extra_zero
+        assert by_fmt["LEROBOT_V3"]["postprocessing_rules"] == rules_with_extra_zero
