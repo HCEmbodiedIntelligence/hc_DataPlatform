@@ -630,6 +630,58 @@ class PostgresManualIssueRepository:
                 (scope.organization_id, task_id, scope.project_id, scope.region_code, stream_ref),
             )
             rows = cursor.fetchall()
+            if not rows:
+                cursor.execute(
+                    """
+                    SELECT revision.dataset_id, revision.version_id, revision.episode_id,
+                           revision.revision_id, schema.schema_snapshot_id,
+                           stream->>'episode_stream_id' AS stream_id,
+                           stream->>'channel_path' AS stream_channel_path,
+                           stream->>'t_start_ns' AS stream_start_ns,
+                           stream->>'t_end_ns' AS stream_end_ns
+                      FROM annotation.annotation_tasks AS task
+                      JOIN episode_store.collection_heads AS head
+                        ON head.organization_id = task.organization_id
+                       AND head.project_id = task.project_id
+                       AND head.region_code = task.region_code
+                       AND head.dataset_id = task.dataset_id
+                      JOIN episode_store.collections AS collection
+                        ON collection.organization_id = head.organization_id
+                       AND collection.project_id = head.project_id
+                       AND collection.region_code = head.region_code
+                       AND collection.dataset_id = head.dataset_id
+                       AND collection.collection_version_id = head.collection_version_id
+                       AND collection.document->'episodes' @> jsonb_build_array(task.data_ref)
+                      JOIN dataset_registry.dataset_version_episode_revisions AS revision
+                        ON revision.organization_id = task.organization_id
+                       AND revision.project_id = task.project_id
+                       AND revision.region_code = task.region_code
+                       AND revision.dataset_id = task.dataset_id
+                       AND revision.version_id = 'version_' || collection.collection_version_id
+                       AND revision.episode_id = task.data_ref#>>'{identity,episode_id}'
+                      JOIN dataset_registry.dataset_version_schema_details AS schema
+                        ON schema.organization_id = revision.organization_id
+                       AND schema.project_id = revision.project_id
+                       AND schema.region_code = revision.region_code
+                       AND schema.dataset_id = revision.dataset_id
+                       AND schema.version_id = revision.version_id
+                      CROSS JOIN LATERAL jsonb_array_elements(
+                          revision.revision_document->'streams'
+                      ) AS stream
+                     WHERE task.organization_id = %s AND task.task_id = %s
+                       AND task.project_id = %s AND task.region_code = %s
+                       AND task.data_ref IS NOT NULL
+                       AND stream#>'{package_binding,data}' = task.data_ref
+                       AND stream#>>'{package_binding,rollout_id}' = task.rollout_id
+                       AND %s IN (stream->>'episode_stream_id', stream->>'channel_path',
+                                  stream#>>'{package_binding,modality_key}',
+                                  stream#>>'{aligned_media_binding,camera_id}',
+                                  stream#>>'{data_binding,modality_key}')
+                     LIMIT 2
+                    """,
+                    (scope.organization_id, task_id, scope.project_id, scope.region_code, stream_ref),
+                )
+                rows = cursor.fetchall()
             if len(rows) != 1:
                 return None
             return ManualIssueSourceFacts.model_validate({"scope": scope, **_row(cursor, rows[0])})
