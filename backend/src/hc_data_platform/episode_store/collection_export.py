@@ -10,7 +10,7 @@ import json
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import copy_context
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.depth_evidence import file_hash
@@ -41,6 +42,37 @@ ANNOTATION_FEATURES = {
     "subtask_index": {"dtype": "int64", "shape": [1], "names": None},
     "hc.annotation.excluded": {"dtype": "bool", "shape": [1], "names": None},
 }
+DIAGNOSTIC_FEATURES = frozenset({
+    "observation.recording_time",
+    "observation.source_age",
+    "observation.source_available",
+    "observation.source_time",
+    "observation.source_valid",
+})
+
+
+def _cast_float64_type(arrow_type):
+    if pa.types.is_float64(arrow_type):
+        return pa.float32()
+    if pa.types.is_fixed_size_list(arrow_type) and pa.types.is_float64(arrow_type.value_type):
+        return pa.list_(pa.float32(), arrow_type.list_size)
+    if pa.types.is_list(arrow_type) and pa.types.is_float64(arrow_type.value_type):
+        return pa.list_(pa.float32())
+    if pa.types.is_large_list(arrow_type) and pa.types.is_float64(arrow_type.value_type):
+        return pa.large_list(pa.float32())
+    return arrow_type
+
+
+def _cast_table_float64_to_float32(table, target_schema):
+    columns = []
+    changed = False
+    for field in target_schema:
+        col = table[field.name]
+        if col.type != field.type:
+            col = pc.cast(col, field.type, safe=False)
+            changed = True
+        columns.append(col)
+    return pa.table(columns, schema=target_schema) if changed else table
 
 
 class CollectionIncompatible(ValueError):
@@ -125,7 +157,15 @@ def prepared(selection, parent_directory, checkpoint, *, compact_invalid=False):
         yield LocalDerivative(root, selection.package, manifest)
 
 
-def selected_info(package, modalities, *, preserve_committed=False, strip_hc_columns=False):
+def selected_info(
+    package,
+    modalities,
+    *,
+    preserve_committed=False,
+    strip_hc_columns=False,
+    strip_diagnostic_columns=False,
+    cast_float64_to_float32=False,
+):
     info = copy.deepcopy(package.document("meta/info.json"))
     if info["codebase_version"] != "v3.0" or info["total_episodes"] != 1:
         raise CollectionIncompatible("independent LeRobot v3 package layout")
@@ -140,6 +180,7 @@ def selected_info(package, modalities, *, preserve_committed=False, strip_hc_col
         if key in excluded
         or any(key.startswith("hc.") and key.endswith("." + d) for d in excluded)
         or (strip_hc_columns and key.startswith("hc."))
+        or (strip_diagnostic_columns and key in DIAGNOSTIC_FEATURES)
     }
     declaration = info.get("hc.capture_contract", {}).get("features")
     if declaration and not preserve_committed:
@@ -153,6 +194,10 @@ def selected_info(package, modalities, *, preserve_committed=False, strip_hc_col
         excluded_columns.update(set(info["features"]) - allowed)
     for key in excluded_columns:
         del info["features"][key]
+    if cast_float64_to_float32:
+        for spec in info["features"].values():
+            if spec.get("dtype") == "float64":
+                spec["dtype"] = "float32"
     for key in ("hc.feature_mapping", "hc.structured_features", "hc.source_shapes"):
         info[key] = {
             k: v
@@ -204,6 +249,8 @@ def _preflight_details(
     processor_version=None,
     preserve_committed=False,
     strip_hc_columns=False,
+    strip_diagnostic_columns=False,
+    cast_float64_to_float32=False,
     preselected=None,
 ):
     if modalities not in {"rgb", "rgbd"} or not 1 <= len(selections) <= 10000:
@@ -222,7 +269,7 @@ def _preflight_details(
     selected = [
         preselected[id(s.package)]
         if id(s.package) in preselected
-        else selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
+        else selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns, strip_diagnostic_columns=strip_diagnostic_columns, cast_float64_to_float32=cast_float64_to_float32)
         for s in sources
     ]
     infos = [item[0] for item in selected]
@@ -286,13 +333,25 @@ def _preflight_details(
     return sources, sorted(tasks), CollectionMetadata(infos[0], processor_version, normalization), selected_by_source
 
 
-def preflight(selections, modalities, *, processor_version=None, preserve_committed=False, strip_hc_columns=False, preselected=None):
+def preflight(
+    selections,
+    modalities,
+    *,
+    processor_version=None,
+    preserve_committed=False,
+    strip_hc_columns=False,
+    strip_diagnostic_columns=False,
+    cast_float64_to_float32=False,
+    preselected=None,
+):
     sources, tasks, metadata, _ = _preflight_details(
         selections,
         modalities,
         processor_version=processor_version,
         preserve_committed=preserve_committed,
         strip_hc_columns=strip_hc_columns,
+        strip_diagnostic_columns=strip_diagnostic_columns,
+        cast_float64_to_float32=cast_float64_to_float32,
         preselected=preselected,
     )
     return sources, tasks, metadata
@@ -333,15 +392,34 @@ def pooled_stats(items):
 
 
 def write_collection(
-    root, selections, *, modalities, checkpoint=lambda: None, processor_version=None, preserve_committed=False, strip_hc_columns=False
+    root,
+    selections,
+    *,
+    modalities,
+    checkpoint=lambda: None,
+    processor_version=None,
+    preserve_committed=False,
+    strip_hc_columns=False,
+    strip_diagnostic_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
 ):
     """Rebuild indexes, task/subtask tables, metadata, moments and media offsets.
 
     Selected views compact media and preserve parent frame mappings before
     collection assembly. Legacy frozen plans retain their original behavior.
     """
+    if clean_dataset:
+        strip_hc_columns = True
+        strip_diagnostic_columns = True
     sources, tasks, metadata, selected_by_source = _preflight_details(
-        selections, modalities, processor_version=processor_version, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns
+        selections,
+        modalities,
+        processor_version=processor_version,
+        preserve_committed=preserve_committed,
+        strip_hc_columns=strip_hc_columns,
+        strip_diagnostic_columns=strip_diagnostic_columns,
+        cast_float64_to_float32=cast_float64_to_float32,
     )
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -367,11 +445,16 @@ def write_collection(
             ("parent_timestamp_ns", pa.int64()),
         ]
     )
-    (root / "hc").mkdir()
-    if metadata.normalization is not None:
-        info["hc.metadata_normalization"] = "hc/metadata_normalization.json"
-        write_json(root, info["hc.metadata_normalization"], metadata.normalization)
-    with pq.ParquetWriter(root / "hc/collection_frames.parquet", mapping_schema) as mapping:
+    if not clean_dataset:
+        (root / "hc").mkdir()
+        if metadata.normalization is not None:
+            info["hc.metadata_normalization"] = "hc/metadata_normalization.json"
+            write_json(root, info["hc.metadata_normalization"], metadata.normalization)
+    with (
+        nullcontext(None)
+        if clean_dataset
+        else pq.ParquetWriter(root / "hc/collection_frames.parquet", mapping_schema)
+    ) as mapping:
         if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
             from .normalized_export import frame_selection
             selected_tasks = set()
@@ -404,10 +487,13 @@ def write_collection(
                 checkpoint,
                 preserve_committed,
                 strip_hc_columns,
+                strip_diagnostic_columns=strip_diagnostic_columns,
+                clean_dataset=clean_dataset,
+                cast_float64_to_float32=cast_float64_to_float32,
                 source_selected=source_selected,
             )
             calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
-            if selection.camera_calibration is not None:
+            if not clean_dataset and selection.camera_calibration is not None:
                 write_json(root, calibration_path, selection.camera_calibration.model_dump(mode="json"))
                 member["camera_calibration"] = calibration_path
             else:
@@ -483,11 +569,15 @@ def write_collection(
             statistics[key] = pooled_stats(items)
             statistics[key]["count"] = [offset]
         if info["features"][key].get("info", {}).get("is_depth_map"):
-            info["features"][key]["info"]["hc.stats_valid_pixels"] = sum(w for _, w in items)
-            if items:
+            if clean_dataset:
+                info["features"][key]["info"].pop("hc.stats_valid_pixels", None)
                 info["features"][key]["info"].pop("hc.stats_status", None)
             else:
-                info["features"][key]["info"]["hc.stats_status"] = "NO_VALID_PIXELS"
+                info["features"][key]["info"]["hc.stats_valid_pixels"] = sum(w for _, w in items)
+                if items:
+                    info["features"][key]["info"].pop("hc.stats_status", None)
+                else:
+                    info["features"][key]["info"]["hc.stats_status"] = "NO_VALID_PIXELS"
     info.update(
         {
             "total_episodes": len(episodes),
@@ -510,22 +600,23 @@ def write_collection(
     if strip_hc_columns:
         for hc_key in [k for k in info if k.startswith("hc.")]:
             info.pop(hc_key, None)
-    write_json(
-        root,
-        "meta/camera_calibration.json",
-        {
-            "format": "hc-collection-camera-calibration/1",
-            "episodes": [
-                {
-                    "episode_index": index,
-                    "path": member["camera_calibration"],
-                    "status": "CONFIGURED" if member["camera_calibration"] else "UNCONFIGURED",
-                }
-                for index, member in enumerate(members)
-            ],
-            "scope": "static parameters; not per-frame observations",
-        },
-    )
+    if not clean_dataset:
+        write_json(
+            root,
+            "meta/camera_calibration.json",
+            {
+                "format": "hc-collection-camera-calibration/1",
+                "episodes": [
+                    {
+                        "episode_index": index,
+                        "path": member["camera_calibration"],
+                        "status": "CONFIGURED" if member["camera_calibration"] else "UNCONFIGURED",
+                    }
+                    for index, member in enumerate(members)
+                ],
+                "scope": "static parameters; not per-frame observations",
+            },
+        )
     (root / EPISODES_PATH).parent.mkdir(parents=True, exist_ok=True)
     # Arrow otherwise infers only the first row's keys, losing later measured
     # statistics when the first Episode has no valid depth. Null means absent.
@@ -535,14 +626,16 @@ def write_collection(
         root / EPISODES_PATH,
     )
     pq.write_table(make_task_table(tasks), root / "meta/tasks.parquet")
-    if subtask_rows:
+    if subtask_rows and not clean_dataset:
         (root / "hc/subtasks.jsonl").write_bytes(
             b"".join(canonical(r) + b"\n" for r in subtask_rows)
         )
-    for path, document in {
+    documents = {
         "meta/info.json": info,
         "meta/stats.json": statistics,
-        "hc/collection.json": {
+    }
+    if not clean_dataset:
+        documents["hc/collection.json"] = {
             "format": metadata.processor_version,
             "members": members,
             "modalities": modalities,
@@ -553,8 +646,8 @@ def write_collection(
             "transcoded": any(op["transcoded"] for member in members for op in member.get("media_operations", [])),
             "requantized": False,
             "model_depth_training_support": "NOT_VALIDATED",
-        },
-    }.items():
+        }
+    for path, document in documents.items():
         write_json(root, path, document)
     manifest = {
         "format": metadata.processor_version,
@@ -573,7 +666,8 @@ def write_collection(
             if p.is_file()
         ],
     }
-    write_json(root, "hc/collection_manifest.json", manifest)
+    if not clean_dataset:
+        write_json(root, "hc/collection_manifest.json", manifest)
     return manifest, digest(manifest)
 
 
@@ -618,6 +712,9 @@ def write_member(
     preserve_committed,
     strip_hc_columns=False,
     *,
+    strip_diagnostic_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
     source_selected=None,
 ):
     parent = selection.package
@@ -625,23 +722,31 @@ def write_member(
     source_info, depth, excluded_columns = (
         source_selected
         if source_selected is not None
-        else selected_info(parent, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns)
+        else selected_info(
+            parent,
+            modalities,
+            preserve_committed=preserve_committed,
+            strip_hc_columns=strip_hc_columns,
+            strip_diagnostic_columns=strip_diagnostic_columns,
+            cast_float64_to_float32=cast_float64_to_float32,
+        )
     )
     excluded = depth if modalities == "rgb" else set()
     attachment = f"hc/episodes/{index:06d}"
     local_info = view.document("meta/info.json")
     depth_paths = view.document("hc/modalities.json").get("depth", {})
     members = {e.path: e for e in view.manifest.files}
-    for entry in view.manifest.files:
-        if entry.path.startswith("videos/") or entry.path.startswith("data/"):
-            continue
-        if entry.path.startswith(("source/", "raw/")) or Path(entry.path).suffix.lower() in {".mcap", ".zip"}:
-            continue
-        if any(entry.path.startswith(depth_paths[d]["evidence_path"] + "/") for d in excluded):
-            continue
-        copy_member(root, view, entry, f"{attachment}/{entry.path}", checkpoint)
-    for name, document in (("parent_manifest", parent.manifest), ("parent_commit", parent.receipt)):
-        write_json(root, f"{attachment}/{name}.json", document.model_dump(mode="json"))
+    if not clean_dataset:
+        for entry in view.manifest.files:
+            if entry.path.startswith("videos/") or entry.path.startswith("data/"):
+                continue
+            if entry.path.startswith(("source/", "raw/")) or Path(entry.path).suffix.lower() in {".mcap", ".zip"}:
+                continue
+            if any(entry.path.startswith(depth_paths[d]["evidence_path"] + "/") for d in excluded):
+                continue
+            copy_member(root, view, entry, f"{attachment}/{entry.path}", checkpoint)
+        for name, document in (("parent_manifest", parent.manifest), ("parent_commit", parent.receipt)):
+            write_json(root, f"{attachment}/{name}.json", document.model_dump(mode="json"))
     with view.file("meta/tasks.parquet") as path:
         task_map = {
             r["task_index"]: tasks.index(r["task"]) for r in pq.read_table(path).to_pylist()
@@ -669,7 +774,16 @@ def write_member(
     seen, used_tasks = 0, set()
     with view.file(DATA_PATH) as path:
         parquet = pq.ParquetFile(path)
-        schema = pa.schema([f for f in parquet.schema_arrow if f.name not in excluded_columns])
+        schema = pa.schema([
+            pa.field(
+                f.name,
+                _cast_float64_type(f.type) if cast_float64_to_float32 else f.type,
+                nullable=f.nullable,
+                metadata=f.metadata,
+            )
+            for f in parquet.schema_arrow
+            if f.name not in excluded_columns
+        ])
         if annotated and selection.annotation_file is None:
             schema = schema.append(pa.field("subtask_index", pa.int64()))
             if not strip_hc_columns:
@@ -714,6 +828,8 @@ def write_member(
                         if key in table.column_names
                         else table.append_column(key, values)
                     )
+                if cast_float64_to_float32:
+                    table = _cast_table_float64_to_float32(table, schema)
                 output.write_table(table)
                 for key in numeric:
                     values = table[key].to_pylist()
@@ -729,19 +845,20 @@ def write_member(
                     if values:
                         numeric[key].add(values)
                         episode_stats[key].add(values)
-                mapping.write_table(
-                    pa.Table.from_arrays(
-                        [
-                            table["index"],
-                            table["episode_index"],
-                            table["frame_index"],
-                            pa.array([data.data_version_id] * len(batch)),
-                            pa.array([view.frames[n][1]["parent_frame_index"] for n in frames], type=pa.int64()) if hasattr(view, "frames") else table["frame_index"],
-                            pa.array([view.frames[n][0] for n in frames], type=pa.int64()) if hasattr(view, "frames") else raw_table["hc.timestamp_ns"],
-                        ],
-                        schema=mapping.schema,
+                if mapping is not None:
+                    mapping.write_table(
+                        pa.Table.from_arrays(
+                            [
+                                table["index"],
+                                table["episode_index"],
+                                table["frame_index"],
+                                pa.array([data.data_version_id] * len(batch)),
+                                pa.array([view.frames[n][1]["parent_frame_index"] for n in frames], type=pa.int64()) if hasattr(view, "frames") else table["frame_index"],
+                                pa.array([view.frames[n][0] for n in frames], type=pa.int64()) if hasattr(view, "frames") else raw_table["hc.timestamp_ns"],
+                            ],
+                            schema=mapping.schema,
+                        )
                     )
-                )
                 seen += len(batch)
     if seen != local_info["total_frames"]:
         raise ValueError("collection source frame count differs from its receipt")
@@ -816,7 +933,7 @@ def write_member(
         "annotation_review": annotation.review.model_dump(mode="json") if annotation else None,
         "camera_mapping": {
             name: feature
-            for name, feature in source_info["hc.feature_mapping"].items()
+            for name, feature in source_info.get("hc.feature_mapping", {}).items()
             if feature in videos
         },
     }

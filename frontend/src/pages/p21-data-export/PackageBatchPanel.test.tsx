@@ -150,56 +150,64 @@ it("publishes the ready collection to the chosen destination and displays the OS
 
 it.each([false, true])("shows only the latest QC OSS receipt (earlier bundle still running: %s)", async (overlap) => {
   const filter = { stage: "qc_passed" as const, batch_numbers: [882] };
+  const { data } = packageDeliveryFixture();
+  const second = { ...data, data_version_id: "dv_" + "2".repeat(64),
+    identity: { ...data.identity, episode_id: "episode-second" } };
   vi.mocked(loadExportFormats).mockResolvedValueOnce([{
     id: "holobrain", title: "HoloBrain", archive_format: "holobrain_collection_zip/9",
     supports_annotations: true, requires_originals: false,
   }]);
-  const { data } = packageDeliveryFixture();
-  const second = { ...data, data_version_id: "dv_" + "2".repeat(64),
-    identity: { ...data.identity, episode_id: "episode-second" } };
   vi.mocked(loadUploadCandidates).mockResolvedValueOnce({
     total: 2, next_after: null, items: [data, second].map(item => ({ data: item, batch_numbers: [882] })),
   });
   const f = mount(false, true, filter);
-  const bundleUri = "oss://managed/Episodes.zip";
-  const jobUri = "oss://managed/HoloBrain.zip";
-  const receipt = { kind: "oss" as const, uri: bundleUri, bytes: 10 };
-  let finish!: () => void;
-  vi.mocked(downloadEpisodeBundle).mockImplementationOnce(
-    () => new Promise(resolve => { finish = () => resolve(receipt); }),
-  ).mockResolvedValue(receipt);
-  vi.mocked(createPackageBatch).mockResolvedValue(f.job);
-  vi.mocked(exportToOss).mockResolvedValue({ ...receipt, uri: jobUri });
+  const mcapUri = "oss://managed/MCAP.zip";
+  const holoUri = "oss://managed/HoloBrain.zip";
+  const origUri = "oss://managed/Original.zip";
+  const mcapJob: PackageJob = { ...f.job, job_id: "ed_" + "1".repeat(64) };
+  const holoJob: PackageJob = { ...f.job, job_id: "ed_" + "2".repeat(64) };
+  const origJob: PackageJob = { ...f.job, job_id: "ed_" + "3".repeat(64) };
+  let finishMcap!: (job: PackageJob) => void;
+  vi.mocked(createPackageBatch)
+    .mockResolvedValueOnce({ ...mcapJob, status: "PENDING", phase: "queued" })
+    .mockResolvedValueOnce(holoJob)
+    .mockResolvedValueOnce(origJob);
+  vi.mocked(loadPackageJob).mockImplementationOnce(
+    () => new Promise(resolve => { finishMcap = resolve; }),
+  );
+  vi.mocked(exportToOss).mockImplementation(async (_scope, target) => ({
+    kind: "oss",
+    bytes: 10,
+    uri: "job_id" in target && target.job_id === mcapJob.job_id ? mcapUri
+      : "job_id" in target && target.job_id === holoJob.job_id ? holoUri : origUri,
+  }));
   const user = userEvent.setup();
   await user.click(await screen.findByRole("checkbox", { name: "全选筛选结果" }));
   await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
+  await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   const submit = screen.getByRole("button", { name: "导出" });
   await user.click(submit);
+  await waitFor(() => expect(loadPackageJob).toHaveBeenCalledTimes(1));
   if (!overlap) {
-    await act(async () => finish());
-    expect(await screen.findByText(bundleUri)).toBeVisible();
+    await act(async () => finishMcap(mcapJob));
+    expect(await screen.findByText(mcapUri)).toBeVisible();
   }
   await user.click(screen.getByRole("radio", { name: "HoloBrain" }).closest("label")!);
   await user.click(submit);
   if (overlap) {
-    await waitFor(() => expect(createPackageBatch).toHaveBeenCalledOnce());
-    await act(async () => finish());
+    await waitFor(() => expect(createPackageBatch).toHaveBeenCalledTimes(2));
+    await act(async () => finishMcap(mcapJob));
   }
-  expect(await screen.findByText(jobUri)).toBeVisible();
-  expect(screen.queryByText(bundleUri)).toBeNull();
+  expect(await screen.findByText(holoUri)).toBeVisible();
+  expect(screen.queryByText(mcapUri)).toBeNull();
   expect(screen.getAllByText("已导出到 OSS")).toHaveLength(1);
-  expect(createPackageBatch).toHaveBeenCalledTimes(1);
-  const [, members, mode] = vi.mocked(createPackageBatch).mock.calls[0]!;
-  expect(mode).toBe("holobrain");
-  expect(members).toHaveLength(2);
-  expect(exportToOss).toHaveBeenCalledTimes(1);
-  expect(downloadEpisodeBundle).toHaveBeenCalledTimes(1);
 
-  await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
+  await user.click(screen.getByRole("radio", { name: /原始文件/ }).closest("label")!);
   await user.click(submit);
-  expect(await screen.findByText(bundleUri)).toBeVisible();
-  expect(screen.queryByText(jobUri)).toBeNull();
-  expect(downloadEpisodeBundle).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText(origUri)).toBeVisible();
+  expect(screen.queryByText(holoUri)).toBeNull();
+  expect(vi.mocked(createPackageBatch).mock.calls.map((c) => c[2])).toEqual(["mcap", "holobrain", "original"]);
+  expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });
 
 it("exports the entire QC selection as one HoloBrain collection", async () => {
@@ -234,61 +242,68 @@ it("preserves the QC selection when the save picker closes and reports transfer 
   await user.click(episode);
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   const button = screen.getByRole("button", { name: "导出" });
-  vi.mocked(downloadEpisodeBundle)
-    .mockResolvedValueOnce({ kind: "cancelled" })
+  f.picker.mockRejectedValueOnce(new DOMException("cancel", "AbortError"));
+  vi.mocked(createPackageBatch)
     .mockRejectedValueOnce(new Error("连接中断"))
-    .mockResolvedValueOnce({ kind: "saved", bytes: 1024, filename: "Episodes.zip" });
+    .mockResolvedValueOnce(f.job);
   await user.click(button);
   expect(await screen.findByText(/尚未选择保存位置/)).toBeVisible();
-  expect(screen.queryByText("导出操作失败")).toBeNull();
+  expect(createPackageBatch).not.toHaveBeenCalled();
   expect(episode).toBeChecked();
   await user.click(button);
   expect(await screen.findByText("连接中断")).toBeVisible();
   await user.click(button);
-  expect(await screen.findByText(/下载完成 · 1 条 Episode/)).toBeVisible();
-  for (const [, members, mode] of vi.mocked(downloadEpisodeBundle).mock.calls) {
-    expect(members).toEqual([f.data]);
-    expect(mode).toBe("mcap");
-  }
+  expect(await screen.findByText(/已保存到所选位置/)).toBeVisible();
+  expect(vi.mocked(createPackageBatch).mock.calls.map((c) => c[2])).toEqual(["mcap", "mcap"]);
+  expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });
 
 it("continues the same Episode bundle across page visits and retains the finished ZIP", async () => {
   const filter = { stage: "qc_passed" as const, batch_numbers: [882] };
   const first = mount(false, true, filter);
   const user = userEvent.setup();
-  let finish!: (result: Awaited<ReturnType<typeof downloadEpisodeBundle>>) => void;
-  vi.mocked(downloadEpisodeBundle).mockImplementationOnce(
-    () => new Promise(resolve => { finish = resolve; }),
+  const runningJob: PackageJob = {
+    ...first.job,
+    status: "RUNNING",
+    phase: "archiving",
+    processed_files: 1,
+    total_files: 2,
+    processed_bytes: 512,
+    total_bytes: 1024,
+    uploaded_bytes: 0,
+    size_bytes: null,
+    artifact_sha256: null,
+  };
+  let complete!: (job: PackageJob) => void;
+  vi.mocked(createPackageBatch).mockResolvedValueOnce(runningJob);
+  vi.mocked(loadPackageJob).mockImplementationOnce(
+    () => new Promise((resolve) => { complete = resolve; }),
   );
-  vi.stubGlobal("URL", class extends URL { static revokeObjectURL = vi.fn(); });
   try {
     await user.click(await screen.findByRole("checkbox", { name: /全选筛选结果/ }));
     await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
     await user.click(screen.getByRole("button", { name: "导出" }));
-    const [, members, mode, , signal, report] = vi.mocked(downloadEpisodeBundle).mock.calls[0]!;
-    expect(members).toEqual([first.data]);
+    await waitFor(() => expect(loadPackageJob).toHaveBeenCalledTimes(1));
+    const [selectedScope, members, mode, , signal] = vi.mocked(createPackageBatch).mock.calls[0]!;
+    expect(selectedScope).toEqual(first.scope);
+    expect(members).toEqual([{ data: first.data, annotation: null }]);
     expect(mode).toBe("mcap");
     first.unmount();
-    expect(signal.aborted).toBe(false);
-    report("准备 Episode 1/1，已复用 0 条");
+    expect(signal?.aborted).toBe(false);
 
     const second = mount(false, true, { stage: "qc_passed" });
-    expect(await screen.findByText("准备 Episode 1/1，已复用 0 条")).toBeVisible();
+    expect(await screen.findByText(/服务器正在归档文件 · 1\/2 个文件/)).toBeVisible();
     await user.click(await screen.findByRole("checkbox", { name: new RegExp(first.data.identity.episode_id) }));
     expect(screen.getByRole("button", { name: /导出$/ })).toBeEnabled();
     second.unmount();
-    await act(async () => finish({ kind: "saved", filename: "Episodes.zip", bytes: 2048 }));
+    await act(async () => complete(first.job));
 
     mount(false, true, filter);
-    expect(await screen.findByText(/下载完成 · 1 条 Episode · Episodes.zip/)).toBeVisible();
+    expect(await screen.findByText(/已保存到所选位置：mcap_.*\.zip/)).toBeVisible();
     expect(screen.queryByRole("link", { name: "下载 ZIP" })).toBeNull();
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-    expect(downloadEpisodeBundle).toHaveBeenCalledTimes(1);
-    act(clearEpisodeBundleExport);
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    expect(downloadEpisodeBundle).not.toHaveBeenCalled();
   } finally {
     clearEpisodeBundleExport();
-    vi.unstubAllGlobals();
   }
 });
 
@@ -305,11 +320,11 @@ it("offers one LeRobot export and retains the key after an interrupted request",
   );
   await user.click(
     screen
-      .getByRole("radio", { name: "LeRobot" })
+      .getByRole("radio", { name: "LeRobot（RGB，默认）" })
       .closest("label")!,
   );
   expect(
-    screen.getByRole("radio", { name: "LeRobot" }),
+    screen.getByRole("radio", { name: "LeRobot（RGB，默认）" }),
   ).toBeChecked();
   const create = screen.getByRole("button", { name: "导出" });
   await user.click(create);
@@ -457,7 +472,7 @@ it("exports the current RGB selection and automatically downloads that job once,
   );
   await user.click(
     screen
-      .getByRole("radio", { name: "LeRobot" })
+      .getByRole("radio", { name: "LeRobot（RGB，默认）" })
       .closest("label")!,
   );
   const button = screen.getByRole("button", { name: "导出" });
@@ -600,26 +615,57 @@ it.each(["success", "failure"])("starts a second selection before the first sett
   const f = mount(false, true, { stage: "qc_passed", all_batches: true });
   const user = userEvent.setup();
   const started: string[] = [];
-  let finish!: () => void;
-  const first = new Promise<void>(resolve => { finish = resolve; });
-  vi.mocked(downloadEpisodeBundle).mockImplementation(async (_scope, _members, mode, _filter, _signal, _report, dest, _datasets, enter) => {
-    await enter!();
-    started.push(`${mode}/${dest}`);
-    if (started.length === 1) {
-      await first;
-      if (outcome === "failure") throw new Error("第一项失败");
-    }
-    return { kind: "saved", bytes: 4, filename: `${mode}.zip` };
+  const origJob: PackageJob = { ...f.job, job_id: "ed_" + "4".repeat(64) };
+  const mcapJob: PackageJob = { ...f.job, job_id: "ed_" + "5".repeat(64) };
+  let settleFirst!: (job: PackageJob) => void;
+  let rejectFirst!: (err: Error) => void;
+  vi.mocked(createPackageBatch).mockImplementation(async (_scope, _members, mode) => {
+    started.push(mode);
+    return mode === "original" ? { ...origJob, status: "PENDING", phase: "queued" } : mcapJob;
   });
+  vi.mocked(loadPackageJob).mockImplementationOnce(
+    () => new Promise<PackageJob>((resolve, reject) => {
+      settleFirst = resolve;
+      rejectFirst = reject;
+    }),
+  );
   await user.click(await screen.findByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) }));
+  await user.click(screen.getByRole("radio", { name: /原始文件/ }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
+  await waitFor(() => expect(loadPackageJob).toHaveBeenCalledTimes(1));
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
-  await waitFor(() => expect(started).toEqual(["lerobot/zip", "mcap/zip"]));
-  expect(await screen.findByText(/下载完成 · 1 条 Episode · mcap.zip/)).toBeVisible();
-  await act(async () => finish());
-  await waitFor(() => expect(started).toEqual(["lerobot/zip", "mcap/zip"]));
-  expect(screen.queryByText("等待前面的导出完成")).toBeNull();
+  await waitFor(() => expect(started).toEqual(["original", "mcap"]));
+  expect(await screen.findByText(/已保存到所选位置：mcap_.*\.zip/)).toBeVisible();
+  await act(async () => {
+    if (outcome === "failure") rejectFirst(new Error("第一项失败"));
+    else settleFirst(origJob);
+  });
+  await waitFor(() => expect(downloadPackageJob).toHaveBeenCalledTimes(outcome === "failure" ? 1 : 2));
+  expect(downloadEpisodeBundle).not.toHaveBeenCalled();
+});
+
+it("displays active server export jobs in ExportTaskList after a page refresh", async () => {
+  const base = packageDeliveryFixture();
+  const runningJob: PackageJob = {
+    ...base.job,
+    job_id: "ed_" + "e".repeat(64),
+    status: "RUNNING",
+    phase: "archiving",
+    processed_files: 3,
+    total_files: 10,
+    processed_bytes: 300,
+    total_bytes: 1000,
+    uploaded_bytes: 0,
+    size_bytes: null,
+    artifact_sha256: null,
+  };
+  vi.mocked(listPackageJobs).mockResolvedValueOnce([runningJob]);
+  mount();
+  expect(await screen.findByText("1 个当前任务")).toBeVisible();
+  expect(await screen.findByText(/服务端导出/)).toBeVisible();
+  expect(screen.getAllByText(/归档文件 · 3\/10 个文件/).length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByRole("button", { name: "取消导出" }).length).toBeGreaterThanOrEqual(2);
 });
 
 it.each(["annotated", "qc_passed"] as const)(
@@ -863,4 +909,60 @@ it("handles omitted source_file_names (undefined) without crashing", async () =>
     </QueryClientProvider>,
   );
   expect(await screen.findByText("episode-fixed")).toBeVisible();
+});
+
+
+it.each([
+  { label: "LeRobot（RGB，默认）", mode: "lerobot", archive: "lerobot_collection_zip/3" },
+  { label: "LeRobot（RGB-D，含深度）", mode: "lerobot_rgbd", archive: "lerobot_rgbd_collection_zip/1" },
+])("exports the entire QC selection as one merged $mode collection", async ({ label, mode, archive }) => {
+  const { data, scope } = packageDeliveryFixture();
+  const second = { ...data, data_version_id: "dv_" + "2".repeat(64),
+    identity: { ...data.identity, episode_id: "episode-second" } };
+  const filter = { stage: "qc_passed" as const, batch_numbers: [882] };
+  vi.mocked(loadUploadCandidates).mockResolvedValueOnce({
+    total: 2, next_after: null, items: [data, second].map(item => ({ data: item, batch_numbers: [882] })),
+  });
+  const f = mount(false, true, filter);
+  const ready = {
+    ...f.job,
+    plan: {
+      ...f.job.plan,
+      archive_format: archive,
+      modalities: mode === "lerobot" ? "rgb" as const : "rgbd" as const,
+      members: [data, second].map((item) => ({
+        ...f.job.plan.members[0]!,
+        data: item,
+        selected_depth_profiles: mode === "lerobot" ? {} : f.job.plan.members[0]!.selected_depth_profiles,
+        excluded_depth_features: mode === "lerobot" ? ["observation.images.head_depth"] : [],
+      })),
+    },
+    status: "READY" as const,
+    phase: "completed" as const,
+    processed_files: 2,
+    total_files: 2,
+    processed_bytes: 20,
+    total_bytes: 20,
+    uploaded_bytes: 20,
+    size_bytes: 20,
+    artifact_sha256: "a".repeat(64),
+  };
+  vi.mocked(createPackageBatch).mockResolvedValueOnce(ready);
+  vi.mocked(downloadPackageJob).mockResolvedValueOnce({
+    job_id: ready.job_id, url: "/merged.zip", expires_seconds: 300,
+    artifact_sha256: "b".repeat(64), size_bytes: 20,
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("checkbox", { name: "全选筛选结果" }));
+  await user.click(screen.getByRole("radio", { name: label }).closest("label")!);
+  await user.click(screen.getByRole("button", { name: "导出" }));
+  await waitFor(() => expect(createPackageBatch).toHaveBeenCalledWith(
+    scope,
+    expect.arrayContaining([data, second].map(item => ({ data: item, annotation: null }))),
+    mode,
+    expect.any(String),
+    expect.any(AbortSignal),
+    filter,
+  ));
+  expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });

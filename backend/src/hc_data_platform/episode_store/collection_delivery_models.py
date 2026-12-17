@@ -42,7 +42,7 @@ class RequestCollectionDelivery(FrozenModel):
     @model_validator(mode="after")
     def selection(self):
         adapter = self.adapter
-        if self.modalities == "auto" and adapter.name != "lerobot":
+        if self.modalities == "auto" and adapter.name not in {"lerobot", "lerobot_rgbd"}:
             raise ValueError("automatic modalities apply to LeRobot Episodes")
         if len(self.members) > 10000 and adapter.name != "holobrain":
             raise ValueError("this collection format supports at most 10000 Episodes")
@@ -51,6 +51,12 @@ class RequestCollectionDelivery(FrozenModel):
         if adapter.name == "hc_lerobot":
             if self.modalities != "rgb":
                 raise ValueError("HC raw LeRobot requires RGB")
+        elif adapter.archive == "lerobot_collection_zip/3":
+            if self.modalities not in {"auto", "rgb"}:
+                raise ValueError("LeRobot RGB export requires rgb modalities")
+        elif adapter.archive == "lerobot_rgbd_collection_zip/1":
+            if self.modalities not in {"auto", "rgbd"}:
+                raise ValueError("LeRobot RGB-D export requires rgbd modalities")
         elif not adapter.homogeneous and self.modalities not in {"auto", "rgbd"}:
             raise ValueError("this export format retains all collected modalities")
         data = [m.data for m in self.members]
@@ -113,6 +119,10 @@ class CollectionDeliveryPlan(FrozenModel):
         adapter = from_archive(self.archive_format)
         if self.archive_format == "lerobot_collection_zip/2" and self.modalities != "rgbd":
             raise ValueError("committed LeRobot exports retain all collected modalities")
+        if self.archive_format == "lerobot_collection_zip/3" and self.modalities != "rgb":
+            raise ValueError("LeRobot RGB export requires rgb modalities")
+        if self.archive_format == "lerobot_rgbd_collection_zip/1" and self.modalities != "rgbd":
+            raise ValueError("LeRobot RGB-D export requires rgbd modalities")
         RequestCollectionDelivery(
             members=tuple(CollectionEpisodeSelection(data=m.data) for m in self.members),
             modalities=self.modalities,

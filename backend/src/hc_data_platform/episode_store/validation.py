@@ -141,6 +141,7 @@ def validate_depth(
     masks = parquet_rows(package_file(root, f"{evidence_path}/validity/flags.parquet"))
     observed, count, with_source = hashlib.sha256(), 0, False
     previous_source = None
+    previous_source_ts = None
     totals = dict.fromkeys(
         (
             "pixels",
@@ -205,6 +206,11 @@ def validate_depth(
             ):
                 raise ValueError("depth source unit/identity missing")
             identity = None if row["missing"] else (row["source_id"], row["source_seq"])
+            identity_ts = (
+                None
+                if row["missing"]
+                else (row["source_id"], row["source_seq"], row["source_timestamp_ns"])
+            )
             error = (
                 None if row["missing"] or undated else row["source_timestamp_ns"] - row["target_timestamp_ns"]
             )
@@ -217,6 +223,18 @@ def validate_depth(
             threshold_error = (
                 None if row["missing"] or undated else row["source_timestamp_ns"] - association_target
             )
+            expected_repeated = identity is not None and identity == previous_source
+            zero_seq_distinct_ts = (
+                expected_repeated
+                and row["source_seq"] == 0
+                and not undated
+                and identity_ts != previous_source_ts
+            )
+            repeated_mismatch = (
+                False
+                if zero_seq_distinct_ts
+                else row["repeated"] != expected_repeated
+            )
             if (
                 row["time_error_ns"] != error
                 or threshold is not None
@@ -226,10 +244,11 @@ def validate_depth(
                     undated or (threshold_error is not None
                     and threshold is not None and abs(threshold_error) > threshold)
                 )
-                or row["repeated"] != (identity is not None and identity == previous_source)
+                or repeated_mismatch
             ):
                 raise ValueError("depth temporal status differs from original source identity/time")
             previous_source = identity
+            previous_source_ts = identity_ts
             expected_source = () if row["missing"] or undated else (row["source_timestamp_ns"],)
             for kind, expected in (
                 ("source_timestamps_ns", list(expected_source)),

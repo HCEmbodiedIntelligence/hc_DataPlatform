@@ -43,8 +43,13 @@ class CollectionDelivery:
     def freeze(self, body, auth):
         if body.export_filter is not None:
             self.owner.verify_export_filter(body.export_filter, [m.data for m in body.members], auth)
+        from .export_formats import CLEAN_LEROBOT_ARCHIVES
+
         adapter = body.adapter
-        modalities = "rgbd" if body.modalities == "auto" else body.modalities
+        if body.modalities == "auto":
+            modalities = "rgb" if adapter.archive == "lerobot_collection_zip/3" else "rgbd"
+        else:
+            modalities = body.modalities
         members, sources, preselected = [], [], {}
         records = episode_records(self.owner.repository, scope_key(), [m.data for m in body.members], body.export_filter)
         for selected in sorted(body.members, key=lambda m: m.data.data_version_id):
@@ -67,7 +72,7 @@ class CollectionDelivery:
 
                 originals(package, self.owner.storage)
             calibration = None
-            if adapter.name == "lerobot":
+            if adapter.name == "lerobot" and adapter.archive not in CLEAN_LEROBOT_ARCHIVES:
                 from .camera_calibration import freeze_camera_calibration
 
                 calibration = freeze_camera_calibration(
@@ -232,11 +237,12 @@ class CollectionDelivery:
     def build(self, plan, directory, archive_path, row, checkpoint, *, file_names=None, cache_receipt=False):
         self.owner.repository.phase(row, "projecting")
         root = directory / "collection"
-        from .export_formats import MCAP_PAYLOAD_ARCHIVES, from_archive
+        from .export_formats import CLEAN_LEROBOT_ARCHIVES, MCAP_PAYLOAD_ARCHIVES, from_archive
 
         adapter = from_archive(plan.archive_format)
         mcap_payload = plan.archive_format in MCAP_PAYLOAD_ARCHIVES
         omit_manifest = adapter.standalone_dataset or mcap_payload
+        omit_records = mcap_payload or plan.archive_format in CLEAN_LEROBOT_ARCHIVES
         private_files = plan.archive_format in {"mcap_collection_zip/9", *MCAP_PAYLOAD_ARCHIVES}
         skip_writer_hash = private_files or (
             omit_manifest and "hash_files" in inspect.signature(adapter.writer).parameters
@@ -256,7 +262,7 @@ class CollectionDelivery:
             "delivery.json": inventory_document(plan),
         }
         records = {m.data.data_version_id: m.collection_record for m in plan.members if m.collection_record}
-        if records and not mcap_payload:
+        if records and not omit_records:
             extra["collection_records.json"] = record_document(records)
         inventory = [
             (

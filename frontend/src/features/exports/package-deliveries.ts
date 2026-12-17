@@ -456,9 +456,10 @@ export async function createPackageBatch(
   }
   if (mode === "independent" && members.some((m) => m.annotation))
     throw new Error("带选定标注的批量交付请选择 LeRobot 集合。");
-  const modalities = mode === "rgb" || mode === "hc_lerobot" ? "rgb" : "rgbd";
+  const modalities = mode === "rgb" || mode === "hc_lerobot" || mode === "lerobot" ? "rgb" : "rgbd";
   const expectedArchive =
-    mode === "lerobot" ? "lerobot_collection_zip/2"
+    mode === "lerobot" ? "lerobot_collection_zip/3"
+    : mode === "lerobot_rgbd" ? "lerobot_rgbd_collection_zip/1"
     : mode === "rgb" || mode === "rgbd"
       ? "lerobot_collection_zip/1"
       : mode === "independent"
@@ -475,7 +476,7 @@ export async function createPackageBatch(
         }
       : {
           members,
-          modalities: mode === "lerobot" ? "auto" : modalities,
+          modalities: mode === "lerobot" || mode === "lerobot_rgbd" ? "auto" : modalities,
           ...(mode !== "rgb" && mode !== "rgbd" ? { output_format: mode } : {}),
         };
   const job = checkedPackageJob(

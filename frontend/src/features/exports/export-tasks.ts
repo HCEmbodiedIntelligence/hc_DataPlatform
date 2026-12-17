@@ -12,6 +12,7 @@ export interface ExportControl {
   report: (message: string, completed?: number, total?: number) => void;
   checkpoint: () => Promise<void>;
   saving: () => void;
+  setJobId: (jobId: string) => void;
 }
 
 interface ExportTask {
@@ -24,6 +25,7 @@ interface ExportTask {
   progress?: number;
   uri?: string;
   hiddenReceipt?: boolean;
+  jobId?: string;
 }
 
 interface TaskControl {
@@ -35,6 +37,28 @@ interface TaskControl {
 const store = create<{ tasks: ExportTask[] }>(() => ({ tasks: [] }));
 const controls = new Map<number, TaskControl>();
 let nextId = 0;
+
+function hasActiveTasks(tasks: readonly ExportTask[]) {
+  return tasks.some((t) => ["running", "pausing", "paused", "saving"].includes(t.status));
+}
+
+const beforeUnloadListener = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  event.returnValue = "";
+};
+let unloadGuarded = false;
+
+store.subscribe((state) => {
+  if (typeof window === "undefined") return;
+  const active = hasActiveTasks(state.tasks);
+  if (active && !unloadGuarded) {
+    window.addEventListener("beforeunload", beforeUnloadListener);
+    unloadGuarded = true;
+  } else if (!active && unloadGuarded) {
+    window.removeEventListener("beforeunload", beforeUnloadListener);
+    unloadGuarded = false;
+  }
+});
 
 export function useExportTasks(scope: Scope | null) {
   const tasks = store(state => state.tasks);
@@ -111,6 +135,7 @@ export async function runExportTask(scope: Scope, label: string, destination: Ex
     const result = await run({
       signal, checkpoint,
       saving: () => update(id, { status: "saving", message: "正在保存文件…" }),
+      setJobId: (jobId) => { if (!signal.aborted) update(id, { jobId }); },
       report: (message, completed, total) => {
         if (!signal.aborted) update(id, { message, progress: completed !== undefined && total && total > 0
           ? Math.min(100, Math.floor(100 * completed / total)) : undefined });

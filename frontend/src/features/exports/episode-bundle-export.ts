@@ -1,6 +1,6 @@
 import { transferLabel } from "../../shared/lib/ordered-transfer";
 import { exportArchiveName } from "./archive-name";
-import { exportHoloBrain } from "./queued-holobrain";
+import { exportQueuedCollection } from "./queued-holobrain";
 import type { Scope } from "../../shared/scope/model";
 import { downloadEpisodeBundle, type BatchMode, type PackageData, type PackageExportFilter } from "./package-deliveries";
 import { episodeItem, saveExportRecord } from "./export-history";
@@ -16,9 +16,10 @@ export function startEpisodeBundleExport(
   const label = `${history?.format ?? mode.toUpperCase()} · ${members.length} 条`;
   return runExportTask(scope, transferLabel(label, members.length), destination, async control => {
     const { signal, report, checkpoint } = control;
-    const result = mode === "holobrain"
-      ? await exportHoloBrain(scope, members, filter, destination, signal, report,
-          exportArchiveName(mode, members.map(({ identity }) => datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id)), checkpoint, control.saving)
+    const queuedLabel = mode === "holobrain" ? "HoloBrain" : mode === "lerobot" ? "LeRobot（RGB）" : mode === "lerobot_rgbd" ? "LeRobot（RGB-D）" : history?.format ?? mode;
+    const result = mode === "holobrain" || mode === "lerobot" || mode === "lerobot_rgbd"
+      ? await exportQueuedCollection(scope, members, mode, filter, destination, signal, report,
+          exportArchiveName(mode, members.map(({ identity }) => datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id)), checkpoint, control.saving, queuedLabel)
       : await downloadEpisodeBundle(scope, members, mode, filter, signal, report, destination, datasetNumbers, checkpoint, control.saving);
     signal.throwIfAborted();
     if (result.kind === "cancelled") return result;

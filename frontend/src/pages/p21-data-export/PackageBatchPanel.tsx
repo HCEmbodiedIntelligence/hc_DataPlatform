@@ -23,8 +23,7 @@ import styles from "./PackageBatchPanel.module.css";
 import type { Scope } from "../../shared/scope/model";
 import { formatBytes } from "../../features/ingest/upload/upload-contract";
 import { startPackageExport } from "../../features/exports/package-export-task";
-import { ExportTaskList } from "../../features/exports/ExportTaskList";
-import { startEpisodeBundleExport } from "../../features/exports/episode-bundle-export";
+import { ExportTaskList, type ServerExportTask } from "../../features/exports/ExportTaskList";
 import { ExportLabelFilter, useExportLabels } from "./ExportLabelFilter";
 import { CollectionAnnotationChooser } from "./CollectionAnnotationChooser";
 import {
@@ -61,13 +60,41 @@ function formatName(job: PackageJob) {
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))
     return "HoloBrain（19维，含腰部）";
-  if (plan.archive_format === "lerobot_collection_zip/2") return "LeRobot";
+  if (plan.archive_format === "lerobot_collection_zip/3") return "LeRobot（RGB）";
+  if (plan.archive_format === "lerobot_rgbd_collection_zip/1") return "LeRobot（RGB-D）";
+  if (plan.archive_format === "lerobot_collection_zip/2") return "LeRobot（历史完整包）";
   if (plan.archive_format.startsWith("hc_lerobot_collection_zip/")) return "LeRobot（原始 MCAP，HC 对齐）";
   if (plan.archive_format === "lerobot_collection_zip/1")
     return plan.modalities === "rgb"
       ? "LeRobot RGB（不含深度）"
       : "LeRobot RGB-D（含深度）";
   return "Episode 归档";
+}
+
+function serverJobProgress(job: PackageJob): { detail: string; percent?: number } {
+  if (job.phase === "uploading" && job.size_bytes) {
+    return {
+      percent: Math.min(100, Math.floor((job.uploaded_bytes / job.size_bytes) * 100)),
+      detail: `已上传 ${formatBytes(job.uploaded_bytes)} / ${formatBytes(job.size_bytes)}`,
+    };
+  }
+  if (job.total_bytes) {
+    return {
+      percent: Math.min(100, Math.floor((job.processed_bytes / job.total_bytes) * 100)),
+      detail: job.total_files
+        ? `${phases[job.phase]} · ${job.processed_files}/${job.total_files} 个文件`
+        : phases[job.phase],
+    };
+  }
+  if (job.total_files) {
+    return {
+      percent: Math.min(100, Math.floor((job.processed_files / job.total_files) * 100)),
+      detail: `${phases[job.phase]} · ${job.processed_files}/${job.total_files} 个文件`,
+    };
+  }
+  return {
+    detail: `服务端正在${phases[job.phase]}，刷新页面不会中断`,
+  };
 }
 
 function depthSummary(job: PackageJob) {
@@ -99,8 +126,13 @@ const builtInFormats = [
   },
   {
     value: "lerobot",
-    title: "LeRobot",
-    label: "LeRobot",
+    title: "LeRobot（RGB）",
+    label: "LeRobot（RGB，默认）",
+  },
+  {
+    value: "lerobot_rgbd",
+    title: "LeRobot（RGB-D）",
+    label: "LeRobot（RGB-D，含深度）",
   },
 ] as const;
 export function PackageBatchPanel({
@@ -142,7 +174,7 @@ export function PackageBatchPanel({
     ...(formats.data ?? [])
       .filter(
         (f) =>
-          !["lerobot", "hc_lerobot", "mcap", "original", "independent"].includes(f.id) &&
+          !["lerobot", "lerobot_rgbd", "hc_lerobot", "mcap", "original", "independent"].includes(f.id) &&
           (!annotated || f.supports_annotations),
       )
       .map((f) => ({
@@ -281,7 +313,7 @@ export function PackageBatchPanel({
   const missingAnnotations = useBatchAnnotations
     ? !labelFilter.ready || !labelFilter.members.length || (!labelFilter.active && labelFilter.members.length !== selections.length)
     : individual && selections.some(d => !annotations[d.data_version_id]);
-  const incompatibleFormat = labelFilter.active && !["lerobot", "mcap", "holobrain"].includes(mode);
+  const incompatibleFormat = labelFilter.active && !["lerobot", "lerobot_rgbd", "mcap", "holobrain"].includes(mode);
   function resetSelection() {
     selectedPageFileNames.current = new Map();
     setSelected({});
@@ -296,6 +328,21 @@ export function PackageBatchPanel({
       commandPackageJob(scope!, action.job, action.kind, lifetime.current!.signal),
     onSuccess: () => jobs.refetch(),
   });
+  const activeServerTasks: ServerExportTask[] = visibleJobs
+    .filter((job) => job.status === "PENDING" || job.status === "RUNNING")
+    .map((job) => {
+      const progress = serverJobProgress(job);
+      return {
+        jobId: job.job_id,
+        label: `${formatName(job)} · ${job.plan.members.length} 条`,
+        phaseLabel: phases[job.phase],
+        detail: progress.detail,
+        progress: progress.percent,
+        canCancel: canCreate,
+        cancelling: mutation.isPending,
+        onCancel: () => mutation.mutate({ kind: "cancel", job }),
+      };
+    });
 
   function startJob(action: "create" | "retry" | "download", destination: ExportDestination, job?: PackageJob) {
     if (!scope) return;
@@ -614,17 +661,8 @@ export function PackageBatchPanel({
               }
               onExport={destination => {
                 if (!scope) return;
-                if (qcBundle && !labelFilter.active && filter) {
-                  mutation.reset();
-                  void startEpisodeBundleExport(scope, selections, mode, filter, destination, datasetNumbers,
-                    {
-                      format: deliveryFormats.find(format => format.value === mode)?.title ?? mode,
-                      batchesByVersion: new Map([...selectedPageBatches.current,
-                        ...uploaded.map(row => [row.data.data_version_id, row.batch_numbers] as const)]),
-                    }).then(() => { if (mode === "holobrain") void jobs.refetch(); });
-                } else {
-                  void startJob("create", destination);
-                }
+                mutation.reset();
+                void startJob("create", destination);
               }}
             />
           </div>
@@ -665,7 +703,7 @@ export function PackageBatchPanel({
         </section>
         {mutation.error && <Alert type="error" title="取消导出失败" description={mutation.error.message} />}
       </section>}
-      <ExportTaskList scope={scope} />
+      <ExportTaskList scope={scope} serverTasks={activeServerTasks} />
       <Card
         className={styles.jobsCard}
         title="导出记录"
@@ -731,21 +769,18 @@ export function PackageBatchPanel({
                   role="status"
                   data-status={job.status}
                 >
-                  <span>
-                    {phases[job.phase]}
-                  </span>
-                  {["PENDING", "RUNNING"].includes(job.status) &&
-                    Boolean(job.total_bytes) && (
-                      <Progress
-                        size="small"
-                        percent={Math.min(
-                          100,
-                          Math.floor(
-                            (job.processed_bytes / job.total_bytes!) * 100,
-                          ),
+                  {(() => {
+                    const active = ["PENDING", "RUNNING"].includes(job.status);
+                    const progress = active ? serverJobProgress(job) : null;
+                    return (
+                      <>
+                        <span>{progress ? progress.detail : phases[job.phase]}</span>
+                        {progress && progress.percent !== undefined && (
+                          <Progress size="small" percent={progress.percent} />
                         )}
-                      />
-                    )}
+                      </>
+                    );
+                  })()}
                 </div>
                 <Space className={styles.jobActions} size={0}>
                   {job.status === "READY" && job.plan.members.every(member => canDownloadData(member.data)) && (

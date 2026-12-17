@@ -32,25 +32,61 @@ def _copy_episode(root, source, checkpoint):
     return files
 
 
-def _merge(root, selections, checkpoint, *, strip_hc_columns=False):
+def _merge(
+    root,
+    selections,
+    checkpoint,
+    *,
+    modalities="rgbd",
+    strip_hc_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
+):
     manifest, _ = write_collection(
         root,
         selections,
-        modalities="rgbd",
+        modalities=modalities,
         checkpoint=checkpoint,
         preserve_committed=True,
         strip_hc_columns=strip_hc_columns,
+        strip_diagnostic_columns=clean_dataset,
+        clean_dataset=clean_dataset,
+        cast_float64_to_float32=cast_float64_to_float32,
     )
     # The manifest cannot include its own hash, but the archive must include the manifest.
-    files = [*manifest["files"], _entry(root, "hc/collection_manifest.json")]
+    files = (
+        manifest["files"]
+        if clean_dataset
+        else [*manifest["files"], _entry(root, "hc/collection_manifest.json")]
+    )
     return {**manifest, "files": files}
 
 
-def write_committed_collection(root, selections, *, checkpoint, strip_hc_columns=False):
+def write_committed_collection(
+    root,
+    selections,
+    *,
+    modalities="rgbd",
+    checkpoint,
+    strip_hc_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
+):
     root = Path(root)
-    if len(selections) > 1 or strip_hc_columns:
+    if len(selections) > 1 or strip_hc_columns or clean_dataset:
         try:
-            return _merge(root, selections, checkpoint, strip_hc_columns=strip_hc_columns), None
+            return (
+                _merge(
+                    root,
+                    selections,
+                    checkpoint,
+                    modalities=modalities,
+                    strip_hc_columns=strip_hc_columns,
+                    clean_dataset=clean_dataset,
+                    cast_float64_to_float32=cast_float64_to_float32,
+                ),
+                None,
+            )
         except CollectionIncompatible as exc:
             # Schema compatibility is checked before the shared dataset directory is created.
             if root.exists() or exc.field in {
@@ -60,17 +96,25 @@ def write_committed_collection(root, selections, *, checkpoint, strip_hc_columns
             }:
                 raise
     if len(selections) == 1 and selections[0].annotation_file is not None:
-        return _merge(root, selections, checkpoint), None
+        return _merge(root, selections, checkpoint, modalities=modalities), None
 
     root.mkdir(parents=True, exist_ok=False)
     members, files = [], []
     for index, source in enumerate(selections):
         checkpoint()
         target = root if len(selections) == 1 else root / f"episodes/{index:06d}"
-        if source.annotation_file is None:
+        if source.annotation_file is None and not (strip_hc_columns or clean_dataset):
             entries = _copy_episode(target, source, checkpoint)
         else:
-            entries = _merge(target, [source], checkpoint)["files"]
+            entries = _merge(
+                target,
+                [source],
+                checkpoint,
+                modalities=modalities,
+                strip_hc_columns=strip_hc_columns,
+                clean_dataset=clean_dataset,
+                cast_float64_to_float32=cast_float64_to_float32,
+            )["files"]
         episode_files = [
             {**entry, "path": (target / entry["path"]).relative_to(root).as_posix()}
             for entry in entries

@@ -81,20 +81,27 @@ it("submits and reads a single HoloBrain job with more than 1000 episodes", asyn
   }));
 });
 
-it("creates a LeRobot job which retains the depth available on each committed Episode", async () => {
+it("creates a LeRobot RGB job by default and a LeRobot RGB-D job when requested", async () => {
   const { scope, job } = packageDeliveryFixture();
-  job.plan.archive_format = "lerobot_collection_zip/2";
-  job.plan.processor_version = "hc-export/1";
-  const second = structuredClone(job.plan.members[0]!);
-  second.data.data_version_id = "dv_" + "4".repeat(64);
-  second.data.identity.episode_id += "-without-depth";
-  second.selected_depth_profiles = {};
-  job.plan.members.push(second);
+  job.plan.archive_format = "lerobot_collection_zip/3";
+  job.plan.modalities = "rgb";
+  job.plan.members[0]!.selected_depth_profiles = {};
+  job.plan.members[0]!.excluded_depth_features = ["observation.images.head_depth"];
   const members = job.plan.members.map(({ data }) => ({ data }));
   vi.mocked(request).mockResolvedValueOnce(job);
-  await expect(createPackageBatch(scope, members, "lerobot", "mixed-depth")).resolves.toEqual(job);
+  await expect(createPackageBatch(scope, members, "lerobot", "rgb-default")).resolves.toEqual(job);
   expect(request).toHaveBeenCalledWith(expect.objectContaining({
     body: { members, modalities: "auto", output_format: "lerobot" },
+  }));
+
+  const rgbd = packageDeliveryFixture();
+  rgbd.job.plan.archive_format = "lerobot_rgbd_collection_zip/1";
+  rgbd.job.plan.modalities = "rgbd";
+  const rgbdMembers = rgbd.job.plan.members.map(({ data }) => ({ data }));
+  vi.mocked(request).mockResolvedValueOnce(rgbd.job);
+  await expect(createPackageBatch(scope, rgbdMembers, "lerobot_rgbd", "rgbd-optional")).resolves.toEqual(rgbd.job);
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({
+    body: { members: rgbdMembers, modalities: "auto", output_format: "lerobot_rgbd" },
   }));
 });
 

@@ -23,11 +23,19 @@ interface Options {
   key: string;
 }
 
+const serverPhases: Record<string, string> = {
+  queued: "排队中",
+  verifying: "校验数据",
+  projecting: "转换数据",
+  archiving: "归档文件",
+  uploading: "保存服务端归档",
+};
+
 export function startPackageExport(options: Options) {
   const { scope, mode, selections, destination, filter, action, onJob } = options;
   const data = options.job ? options.job.plan.members.map(member => member.data) : selections.map(item => item.data);
   const format = options.job
-    ? options.job.plan.archive_format === "lerobot_collection_zip/1" ? options.job.plan.modalities : options.job.plan.archive_format.split("_")[0]!
+    ? options.job.plan.archive_format === "lerobot_collection_zip/1" ? options.job.plan.modalities : options.job.plan.archive_format === "lerobot_rgbd_collection_zip/1" ? "lerobot_rgbd" : options.job.plan.archive_format.split("_")[0]!
     : mode;
   const name = exportArchiveName(format, data.map(({ identity }) => options.datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id));
   return runExportTask(scope, transferLabel(options.label, data.length), destination, async control => {
@@ -37,12 +45,28 @@ export function startPackageExport(options: Options) {
     await checkpoint();
     let job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter)
       : action === "retry" ? await commandPackageJob(scope, options.job!, "retry", signal) : options.job!;
+    control.setJobId(job.job_id);
     let pollErrors = 0;
     while (true) {
       signal.throwIfAborted();
+      control.setJobId(job.job_id);
       onJob(job);
       if (job.status !== "RUNNING" && job.status !== "PENDING") break;
-      report(`服务器正在处理 · ${job.processed_files}/${job.total_files ?? "—"} 个文件`, job.processed_files, job.total_files ?? undefined);
+      if (job.phase === "uploading" && job.size_bytes) {
+        report(
+          `服务器正在保存服务端归档 · ${formatBytes(job.uploaded_bytes)} / ${formatBytes(job.size_bytes)}`,
+          job.uploaded_bytes,
+          job.size_bytes,
+        );
+      } else if (job.total_files) {
+        report(
+          `服务器正在${serverPhases[job.phase] ?? "处理"} · ${job.processed_files}/${job.total_files} 个文件`,
+          job.processed_files,
+          job.total_files,
+        );
+      } else {
+        report(`服务器正在${serverPhases[job.phase] ?? "处理"}…`);
+      }
       try {
         await checkpoint();
         job = await loadPackageJob(scope, job, signal);
@@ -57,14 +81,15 @@ export function startPackageExport(options: Options) {
     }
     if (job.status !== "READY") throw new Error(`服务端任务${job.status === "CANCELLED" ? "已取消" : "失败"} · ${job.error_code ?? job.status}`);
     await checkpoint();
+    const exportFilter = action !== "download" ? filter : undefined;
     if (!file) {
-      const result = await exportToOss(scope, { kind: "job", job_id: job.job_id, ...(filter && { export_filter: filter }) },
+      const result = await exportToOss(scope, { kind: "job", job_id: job.job_id, ...(exportFilter && { export_filter: exportFilter }) },
         signal, bytes => report(`已上传到 OSS ${formatBytes(bytes)}`));
       signal.throwIfAborted();
       saveExportRecord(scope, { source: "job", jobId: job.job_id, uri: result.uri });
       return result;
     }
-    const authorize = () => downloadPackageJob(scope, job, signal, filter?.stage === "qc_passed" ? filter : undefined);
+    const authorize = () => downloadPackageJob(scope, job, signal, exportFilter?.stage === "qc_passed" ? exportFilter : undefined);
     const grant = await authorize();
     let lastReport = 0;
     await writeExportFile(file, signal, writer => streamPackageArchive(writer, grant, job.plan.members.length, authorize, signal, bytes => {

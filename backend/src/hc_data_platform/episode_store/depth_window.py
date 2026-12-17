@@ -194,7 +194,15 @@ def prepare_depth_window(
                     else window.target_time(index)
                 )
                 missing = row["missing"]
-                identity = None if missing else (row["source_id"], row["source_seq"])
+                identity = (
+                    None
+                    if missing
+                    else (
+                        (row["source_id"], row["source_seq"], row["source_timestamp_ns"])
+                        if row["source_seq"] == 0 and row["source_timestamp_ns"] is not None
+                        else (row["source_id"], row["source_seq"])
+                    )
+                )
                 undated = row.get("source_clock") == "unavailable" and row["source_timestamp_ns"] is None
                 error = None if missing or undated else row["source_timestamp_ns"] - target
                 threshold = row["max_time_error_ns"]

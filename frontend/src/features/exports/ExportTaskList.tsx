@@ -9,13 +9,32 @@ const states = {
   finished: "已完成", failed: "失败", cancelled: "已取消",
 };
 
-export function ExportTaskList({ scope }: { scope: Scope | null }) {
+export interface ServerExportTask {
+  jobId: string;
+  label: string;
+  phaseLabel: string;
+  detail: string;
+  progress?: number;
+  canCancel?: boolean;
+  cancelling?: boolean;
+  onCancel?: () => void;
+}
+
+export function ExportTaskList({
+  scope,
+  serverTasks = [],
+}: {
+  scope: Scope | null;
+  serverTasks?: readonly ServerExportTask[];
+}) {
   const tasks = useExportTasks(scope);
   const visible = tasks.filter(t => !(t.uri && t.hiddenReceipt));
-  const active = tasks.filter(t => ["running", "pausing", "paused", "saving"].includes(t.status)).length;
+  const localJobIds = new Set(tasks.map(t => t.jobId).filter((id): id is string => Boolean(id)));
+  const detachedServerTasks = serverTasks.filter(t => !localJobIds.has(t.jobId));
+  const active = tasks.filter(t => ["running", "pausing", "paused", "saving"].includes(t.status)).length + detachedServerTasks.length;
   return (
     <Card size="small" title="下载与转换任务" extra={`${active} 个当前任务`}>
-      {visible.length === 0 && <span className={styles.empty}>暂无当前任务</span>}
+      {visible.length === 0 && detachedServerTasks.length === 0 && <span className={styles.empty}>暂无当前任务</span>}
       <div className={styles.list}>
         {visible.map(task => {
           const local = task.destination === "zip";
@@ -45,6 +64,25 @@ export function ExportTaskList({ scope }: { scope: Scope | null }) {
             </Space>
           </div>;
         })}
+        {detachedServerTasks.map(task => (
+          <div key={task.jobId} className={styles.row} role="group" aria-label={`服务端导出任务 ${task.jobId}`}>
+            <div className={styles.info}>
+              <strong>{task.label} · 服务端导出</strong>
+              <span className={styles.detail}>{task.detail}</span>
+              {task.progress !== undefined && (
+                <Progress size="small" percent={task.progress} status="normal" aria-label="当前阶段进度" />
+              )}
+            </div>
+            <Space wrap>
+              <Tag color="processing">{task.phaseLabel}</Tag>
+              {task.canCancel && task.onCancel && (
+                <Button size="small" loading={task.cancelling} onClick={task.onCancel}>
+                  取消导出
+                </Button>
+              )}
+            </Space>
+          </div>
+        ))}
       </div>
     </Card>
   );

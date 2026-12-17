@@ -413,7 +413,8 @@ describe("P21 data export page", () => {
 
   it.each(["zip", "oss"])("exports the selected QC bundle to %s after navigating away", async destination => {
     const ossUri = "oss://managed/exports/episodes.zip";
-    const first = packageDeliveryFixture().data;
+    const fixture = packageDeliveryFixture();
+    const first = fixture.data;
     const second = packageDeliveryFixture();
     const timeFilter = { uploaded_from: "2026-09-01T00:00:00.000Z", uploaded_before: "2026-09-03T00:00:00.000Z" };
     Object.assign(second.data.identity, {
@@ -422,6 +423,43 @@ describe("P21 data export page", () => {
     });
     Object.assign(first.identity, { ...second.data.identity, episode_id: "batch-one-episode" });
     first.data_version_id = "first-version";
+    const jobId = "ed_" + "9".repeat(64);
+    const pendingJob = {
+      ...fixture.job,
+      job_id: jobId,
+      status: "PENDING" as const,
+      phase: "queued" as const,
+      processed_files: 0,
+      total_files: 2,
+      processed_bytes: 0,
+      total_bytes: 4,
+      uploaded_bytes: 0,
+      size_bytes: null,
+      artifact_key: null,
+      artifact_sha256: null,
+      plan: {
+        ...fixture.job.plan,
+        archive_format: "original_collection_zip/1",
+        modalities: "rgbd" as const,
+        processor_version: "hc-export/1" as const,
+        members: [second.data, first].map((item) => ({
+          ...fixture.job.plan.members[0]!,
+          data: item,
+        })),
+      },
+    };
+    const readyJob = {
+      ...pendingJob,
+      status: "READY" as const,
+      phase: "completed" as const,
+      processed_files: 2,
+      processed_bytes: 4,
+      uploaded_bytes: 4,
+      size_bytes: 4,
+      artifact_key: "exports/original.zip",
+      artifact_sha256: "a".repeat(64),
+    };
+    let jobReady = false;
     const queued = vi.fn();
     const archived = vi.fn();
     let releaseFirstPart!: () => void;
@@ -429,6 +467,9 @@ describe("P21 data export page", () => {
     rawDownloadSession();
     const { close: download } = mockSavePicker();
     server.use(
+      http.get("*/episode-deliveries/formats", () => HttpResponse.json([
+        { id: "original", title: "原始文件", archive_format: "original_collection_zip/1", supports_annotations: true, requires_originals: true },
+      ])),
       http.get("*/episode-deliveries/upload-batches", () => HttpResponse.json([
         { batch_number: 2, channel: "oss", created_at: "2026-09-02T12:00:00Z" },
         { batch_number: 1, channel: "web", created_at: "2026-09-01T12:00:00Z" },
@@ -443,30 +484,33 @@ describe("P21 data export page", () => {
         return HttpResponse.json({ total: both ? 2 : 1, next_after: both && !next ? "page2" : null,
           items: [{ data: next ? second.data : first, batch_numbers: [next ? 2 : 1] }] });
       }),
-      http.get("*/episode-deliveries", () => HttpResponse.json([])),
-      http.post("*/episode-deliveries/bundle-parts", async ({ request }) => {
-        const body = await request.json() as { data: Array<typeof first> };
-        queued(body);
-        const stream = new ReadableStream({
-          async start(controller) {
-            const send = (index: number, reused: boolean) => controller.enqueue(new TextEncoder().encode(
-              JSON.stringify({index, reused, part_id: (body.data[index]!.data_version_id === "first-version" ? "a" : "b").repeat(64)}) + "\n"));
-            send(1, false);
-            await firstPart;
-            send(0, true);
-            controller.close();
-          },
-        });
-        return new HttpResponse(stream, {headers: {"Content-Type":"application/x-ndjson"}});
+      http.get("*/episode-deliveries", () => HttpResponse.json(jobReady ? [readyJob] : [])),
+      http.post("*/episode-deliveries/collections", async ({ request }) => {
+        queued(await request.json());
+        return HttpResponse.json(pendingJob);
       }),
+      http.get(`*/episode-deliveries/${jobId}`, async () => {
+        await firstPart;
+        jobReady = true;
+        return HttpResponse.json(readyJob);
+      }),
+      http.post(`*/episode-deliveries/${jobId}/download`, async ({ request }) => {
+        archived(await request.json());
+        return HttpResponse.json({
+          job_id: jobId,
+          artifact_sha256: "a".repeat(64),
+          size_bytes: 4,
+          url: "http://localhost/qc-original.zip",
+          expires_seconds: 300,
+        });
+      }),
+      http.get("http://localhost/qc-original.zip", () =>
+        new HttpResponse(new Uint8Array([80, 75, 3, 4]), { headers: { "Content-Type": "application/zip" } }),
+      ),
       http.post("*/episode-deliveries/oss", async ({ request }) => {
         archived(await request.json());
         return new HttpResponse(JSON.stringify({ uploaded_bytes: 4, oss_uri: ossUri }) + "\n",
           { headers: { "Content-Type": "application/x-ndjson" } });
-      }),
-      http.post("*/episode-deliveries/bundle", async ({ request }) => {
-        archived(await request.json());
-        return new HttpResponse(new Uint8Array([80,75,3,4]), { headers: { "Content-Type": "application/zip" } });
       }),
     );
     const user = userEvent.setup();
@@ -484,23 +528,30 @@ describe("P21 data export page", () => {
     await user.keyboard("{Escape}");
     await user.click(await screen.findByRole("checkbox", {name: "全选筛选结果"}));
     await waitFor(() => expect(screen.getByText(/查看已选数据（2）/)).toBeVisible());
-    expect(screen.getByRole("radio", { name: "LeRobot" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "LeRobot（RGB，默认）" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: /原始文件/ }).closest("label")!);
     if (destination === "oss") await user.click(screen.getByRole("radio", { name: "导出到 OSS" }).closest("label")!);
     await user.click(screen.getByRole("button", { name: "导出" }));
     await waitFor(() => expect(queued).toHaveBeenCalledTimes(1));
     expect(archived).not.toHaveBeenCalled();
-    expect(await screen.findByText("已准备 Episode 1/2，已复用 0 条", {}, { timeout: 4000 })).toBeVisible();
+    expect(await screen.findByText(/服务器正在排队中 · 0\/2 个文件/)).toBeVisible();
     await user.click(screen.getByRole("link", { name: "数据集列表" }));
     expect(screen.queryByRole("button", { name: /导出$/ })).toBeNull();
     releaseFirstPart();
-    await waitFor(() => expect(queued).toHaveBeenCalledTimes(1));
-    expect(queued).toHaveBeenCalledWith({data: [second.data, first], mode:"lerobot", export_filter:{stage:"qc_passed", all_batches:true, ...timeFilter}});
-    await waitFor(() => expect(archived).toHaveBeenCalledWith({
-      ...(destination === "oss" && { kind: "bundle" }),
-      part_ids: ["b".repeat(64), "a".repeat(64)],
-      download_name: expect.stringMatching(/^lerobot_.+_\d{8}_\d{4}\.zip$/),
+    await waitFor(() => expect(queued).toHaveBeenCalledWith({
+      members: [
+        { data: second.data, annotation: null },
+        { data: first, annotation: null },
+      ],
+      modalities: "rgbd",
+      output_format: "original",
       export_filter: { stage: "qc_passed", all_batches: true, ...timeFilter },
     }));
+    await waitFor(() => expect(archived).toHaveBeenCalledWith(
+      destination === "oss"
+        ? { kind: "job", job_id: jobId, export_filter: { stage: "qc_passed", all_batches: true, ...timeFilter } }
+        : { stage: "qc_passed", all_batches: true, ...timeFilter },
+    ));
     if (destination === "zip") await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
     await user.click(screen.getByRole("link", { name: "返回数据导出" }));
     if (destination === "oss") {
@@ -510,19 +561,14 @@ describe("P21 data export page", () => {
       await user.click(screen.getByRole("link", { name: "返回数据导出" }));
       const copy = await screen.findByRole("button", { name: "复制 OSS 地址" });
       expect(screen.queryByText("已导出到 OSS")).toBeNull();
-      expect(screen.getByText("LeRobot · 2 条 Episode")).toBeVisible();
-      const contents = screen.getByText("查看 Episode 明细（2）").closest("details")!;
-      await user.click(within(contents).getByText("查看 Episode 明细（2）"));
-      expect(await within(contents).findByText("batch-one-episode")).toBeVisible();
-      expect(within(contents).getByText("batch-two-episode")).toBeVisible();
-      expect(contents.textContent).toContain("上传批次 2");
+      expect(await screen.findByText("原始文件 · 2 条数据")).toBeVisible();
       await user.click(copy);
       expect(await navigator.clipboard.readText()).toBe(ossUri);
       expect(archived).toHaveBeenCalledTimes(1);
       expect(download).not.toHaveBeenCalled();
       return;
     }
-    expect(await screen.findByText(/下载完成 · 2 条 Episode/)).toBeVisible();
+    expect(await screen.findByText(/已保存到所选位置/)).toBeVisible();
     expect(screen.queryByRole("link", { name: "下载 ZIP" })).toBeNull();
   });
 
@@ -559,7 +605,7 @@ describe("P21 data export page", () => {
     expect(await screen.findByRole("radio", { name: "质检通过且已入库的数据" })).toBeChecked();
     expect(screen.queryByRole("radio", { name: "数据集数据" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: /独立标准包/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "LeRobot" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "LeRobot（RGB，默认）" })).toBeChecked();
     await waitFor(() => expect(queries.some(query =>
       query.get("stage") === "qc_passed" && query.get("dataset_id") === datasetIds.dataset
     )).toBe(true));

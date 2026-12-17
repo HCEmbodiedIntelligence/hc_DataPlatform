@@ -27,6 +27,7 @@ class ExportFormat:
 
 MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/10"
 MCAP_PAYLOAD_ARCHIVES = {"mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", MCAP_PAYLOAD_ARCHIVE}
+CLEAN_LEROBOT_ARCHIVES = frozenset({"lerobot_collection_zip/3", "lerobot_rgbd_collection_zip/1"})
 
 
 _FORMATS: dict[str, ExportFormat] = {}
@@ -52,6 +53,8 @@ def get_format(name):
 def from_archive(archive):
     if archive == "lerobot_collection_zip/1":
         return ExportFormat("lerobot", archive, "LeRobot", True, lerobot, reader_version="lerobot/0.6.1")
+    if archive == "lerobot_collection_zip/2":
+        return ExportFormat("lerobot", archive, "LeRobot（历史完整包）", False, committed_lerobot, reader_version="lerobot/0.6.1", standalone_dataset=True)
     if archive in {"hc_lerobot_collection_zip/1", "hc_lerobot_collection_zip/2"}:
         version = int(archive.rsplit("/", 1)[1])
         return ExportFormat(
@@ -159,6 +162,20 @@ def committed_lerobot(root, selections, *, storage, modalities, checkpoint):
     return write_committed_collection(root, selections, checkpoint=checkpoint)
 
 
+def clean_lerobot(root, selections, *, storage, modalities, checkpoint):
+    from .committed_lerobot_export import write_committed_collection
+
+    return write_committed_collection(
+        root,
+        selections,
+        modalities=modalities,
+        checkpoint=checkpoint,
+        strip_hc_columns=True,
+        clean_dataset=True,
+        cast_float64_to_float32=True,
+    )
+
+
 def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=True, fast_png=False, hash_files=True, aligned_x1=False):
     from .normalized_export import write_mcap_collection
 
@@ -216,10 +233,21 @@ def original(root, selections, *, storage, modalities, checkpoint):
 register(
     ExportFormat(
         "lerobot",
-        "lerobot_collection_zip/2",
-        "LeRobot",
+        "lerobot_collection_zip/3",
+        "LeRobot（RGB）",
         False,
-        committed_lerobot,
+        clean_lerobot,
+        reader_version="lerobot/0.6.1",
+        standalone_dataset=True,
+    )
+)
+register(
+    ExportFormat(
+        "lerobot_rgbd",
+        "lerobot_rgbd_collection_zip/1",
+        "LeRobot（RGB-D）",
+        False,
+        clean_lerobot,
         reader_version="lerobot/0.6.1",
         standalone_dataset=True,
     )
