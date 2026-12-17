@@ -7,7 +7,7 @@ publication, and every grant requires a fresh scoped committed-package lookup.
 import errno
 import io
 import time
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -26,8 +26,11 @@ from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.data_formats.holobrain_depth import DepthProfile, parallel_decode
 from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
 from hc_data_platform.data_formats.video import preview_timescale
-
-from hc_data_platform.storage.local_cache import CacheError, local_cache_for, local_payload_cache_for
+from hc_data_platform.storage.local_cache import (
+    CacheError,
+    cleanup_cache_for,
+    local_payload_cache_for,
+)
 
 from .errors import PackageConflict
 from .models import DataVersionRef, Digest, FileEntry, FrozenModel, canonical, digest
@@ -111,6 +114,46 @@ class EpisodePreviews:
             f"/{PROFILE}/{digest(feature)}"
         )
 
+    @contextmanager
+    def _rebuild_lock(self, key: str):
+        cache = cleanup_cache_for(self.storage)
+        if cache is not None:
+            with cache.rebuild_lock(key):
+                yield
+            return
+        connections = getattr(self.repository, "connections", None)
+        if callable(connections):
+            connection = connections()
+            try:
+                connection.execute(
+                    "SELECT pg_advisory_lock(hashtextextended(%s, 0))",
+                    ("episode-preview/rebuild/1:" + key,),
+                )
+                connection.commit()
+                yield
+            finally:
+                connection.close()
+            return
+        yield
+
+    @staticmethod
+    def _same_preview_contract(left: PreviewReceipt, right: PreviewReceipt) -> bool:
+        return (
+            left.data == right.data
+            and left.feature == right.feature
+            and left.profile_id == right.profile_id
+            and left.source_hash == right.source_hash
+            and left.source_video_sha256 == right.source_video_sha256
+            and left.kind == right.kind
+            and left.source_reused == right.source_reused
+            and left.fps == right.fps
+            and left.width == right.width
+            and left.height == right.height
+            and left.depth_min_m == right.depth_min_m
+            and left.depth_max_m == right.depth_max_m
+            and left.colorizer == right.colorizer
+        )
+
     def _row(self, data, feature):
         assert_scope(data.identity)
         with self.repository.transaction() as cursor:
@@ -158,14 +201,37 @@ class EpisodePreviews:
         ):
             raise PackageConflict("preview source file differs from the committed camera")
         head = self.storage.head(receipt.object_key)
-        if head is None and not receipt.source_reused:
-            cache = local_cache_for(self.storage)
-            if cache is not None:
-                with cache.rebuild_lock(receipt.object_key):
-                    if self.storage.head(receipt.object_key) is None:
-                        rebuilt = self._materialize(package, feature, info, camera, source, source_hash)
-                        if rebuilt != receipt:
-                            raise PackageConflict("rebuilt preview differs from its committed receipt")
+        if head is None and not receipt.source_reused and self.committer is not None:
+            with self._rebuild_lock(receipt.object_key):
+                fresh = self._row(receipt.data, feature)
+                if fresh and fresh[0] == "READY":
+                    latest = PreviewReceipt.model_validate(fresh[2])
+                    if self._same_preview_contract(latest, receipt):
+                        receipt = latest
+                head = self.storage.head(receipt.object_key)
+                if head is None:
+                    rebuilt = self._materialize(
+                        package, feature, info, camera, source, source_hash
+                    )
+                    if rebuilt != receipt:
+                        if not self._same_preview_contract(rebuilt, receipt):
+                            raise PackageConflict(
+                                "rebuilt preview differs from its committed receipt"
+                            )
+                        with self.repository.transaction() as cursor:
+                            cursor.execute(
+                                """UPDATE episode_store.media_previews
+                                SET receipt=%s::jsonb,updated_at=clock_timestamp()
+                                WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                                  AND data_version_id=%s AND feature=%s AND profile_id=%s
+                                  AND status='READY' AND source_hash=%s""",
+                                (
+                                    canonical(rebuilt.model_dump(mode="json")).decode(),
+                                    *self._key(receipt.data, feature),
+                                    source_hash,
+                                ),
+                            )
+                        receipt = rebuilt
                 head = self.storage.head(receipt.object_key)
         if head is None or head.size != receipt.file.size:
             raise PackageConflict("ready preview file is missing or changed")
