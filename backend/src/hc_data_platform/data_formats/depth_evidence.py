@@ -130,6 +130,7 @@ class DepthEvidenceVideo:
         source_profile: dict[str, Any] | None = None,
         encoded_frame: dict[str, Any] | None = None,
         source_clock: str | None = None,
+        source_identity: Any = None,
     ) -> NDArray[np.uint16]:
         if self.closed:
             raise ValueError("depth evidence writer is closed")
@@ -200,7 +201,15 @@ class DepthEvidenceVideo:
             and max_time_error_ns is not None
             and (abs(error_ns) > max_time_error_ns)
         )
-        identity = None if missing else (source_id, source_seq)
+        identity = (
+            None
+            if missing
+            else (
+                source_identity
+                if source_identity is not None
+                else (source_id, source_seq, source_timestamp_ns)
+            )
+        )
         repeated = identity is not None and identity == self.previous_source
         self.previous_source = identity
         mask_path = "validity/flags.parquet"

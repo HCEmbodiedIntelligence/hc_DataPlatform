@@ -1044,7 +1044,7 @@ def test_bare_mcap_to_slice_package_and_all_exports(
                 assert job.plan.archive_format == (
                     "lerobot_collection_zip/1"
                     if mode == "lerobot_legacy"
-                    else "lerobot_collection_zip/2"
+                    else "lerobot_collection_zip/3"
                 )
             ready = packages.deliveries.status(job.job_id, annotation_auth)
             assert ready.status == "READY", (format, annotated, ready.error_code)
@@ -1159,7 +1159,7 @@ def test_bare_mcap_to_slice_package_and_all_exports(
                     assert info["codebase_version"] == "v3.0"
                     assert info["total_frames"] == (2 if annotated else expected_frames)
                     assert ("observation.images.head_depth" in info["features"]) == (
-                        not joint_only and not rgb_only
+                        mode == "lerobot_legacy" and not joint_only and not rgb_only
                     )
                     (data_name,) = [
                         n
@@ -1175,12 +1175,15 @@ def test_bare_mcap_to_slice_package_and_all_exports(
                             )
                     if not annotated:
                         package = packages.files.open(data.identity, data.data_version_id)
-                        payloads = [data_name] + [
+                        payloads = [
                             n for n in archive.namelist() if n.endswith(".mp4")
                         ]
                         for name in payloads:
                             with package.file(name) as committed_path:
                                 assert archive.read(name) == committed_path.read_bytes()
+                        if mode == "lerobot_legacy":
+                            with package.file(data_name) as committed_path:
+                                assert archive.read(data_name) == committed_path.read_bytes()
                     assert [r["frame_index"] for r in rows] == list(range(info["total_frames"]))
                 if format == "holobrain":
                     import duckdb

@@ -63,6 +63,26 @@ export async function prepareCaptureFiles(
     }
     if (!extracted.length)
       throw new ArchiveSelectionError("ZIP 内没有可上传的文件。");
+    const archiveStem = archive.name.replace(/\.zip$/i, "").trim();
+    const hasRootGenericCapture = extracted.some((file) => {
+      const relative = file.webkitRelativePath;
+      return (
+        !relative.includes("/") &&
+        /^(?:raw|robot|recording|source|data)\.(?:mcap|bag)$/iu.test(relative)
+      );
+    });
+    if (
+      hasRootGenericCapture &&
+      archiveStem &&
+      !archiveStem.includes("/") &&
+      !archiveStem.includes("\\") &&
+      archiveStem !== "." &&
+      archiveStem !== ".."
+    ) {
+      return extracted.map((file) =>
+        withRelativePath(file, `${archiveStem}/${file.webkitRelativePath}`),
+      );
+    }
     return extracted;
   } catch (error) {
     if (error instanceof ArchiveSelectionError) throw error;

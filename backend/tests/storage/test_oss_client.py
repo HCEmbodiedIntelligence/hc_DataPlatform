@@ -148,3 +148,28 @@ def test_oss_projection_retry_recognizes_existing_content(tmp_path):
         store.publish_file(
             "staging/sample.arrow", source, sha256=hashlib.sha256(source.read_bytes()).hexdigest()
         )
+
+
+def test_oss_client_omits_response_content_type_from_presigned_get() -> None:
+    bucket = FakeOssBucket()
+    client = OssBotoCompatClient(bucket)
+
+    url = client.generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": "hc-oss-test",
+            "Key": "videos/head.mp4",
+            "ResponseCacheControl": "private,max-age=300,immutable",
+            "ResponseContentDisposition": 'attachment; filename="head.mp4"',
+            "ResponseContentType": "video/mp4",
+        },
+        ExpiresIn=300,
+    )
+
+    assert url.startswith("https://hc-oss-test.")
+    assert bucket.last_sign["method"] == "GET"
+    assert bucket.last_sign["params"] == {
+        "response-cache-control": "private,max-age=300,immutable",
+        "response-content-disposition": 'attachment; filename="head.mp4"',
+    }
+    assert "response-content-type" not in bucket.last_sign["params"]

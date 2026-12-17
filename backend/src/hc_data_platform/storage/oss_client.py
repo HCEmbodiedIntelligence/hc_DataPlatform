@@ -180,12 +180,13 @@ class OssBotoCompatClient:
         except KeyError as exc:
             raise ValueError(f"unsupported OSS presign operation: {client_method}") from exc
         params: dict[str, str] = {}
+        # Aliyun OSS default endpoints reject `response-content-type` query
+        # overrides (0017-00000902); objects already store Content-Type on upload.
         mappings = {
             "UploadId": "uploadId",
             "PartNumber": "partNumber",
             "ResponseCacheControl": "response-cache-control",
             "ResponseContentDisposition": "response-content-disposition",
-            "ResponseContentType": "response-content-type",
         }
         for source, target in mappings.items():
             value = Params.get(source)

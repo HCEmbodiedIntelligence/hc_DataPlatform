@@ -698,3 +698,123 @@ def test_x1_replay_v3_handles_action_gap_exceeding_joint_max_age(tmp_path):
     _, evidence = prepare(raw, target, cfg, preserve_source=True, training_alignment=LEROBOT_RECORD_REPLAY_V3)
     assert evidence["training_alignment"] == LEROBOT_RECORD_REPLAY_V3
     assert evidence["invalid_frames"] > 0
+
+
+
+def test_depth_evidence_ignores_constant_ros2_zero_sequence(tmp_path):
+    """ROS 2 MCAP messages typically have sequence=0; distinct frames must not be counted as repeated."""
+    from hc_data_platform.continuous_recordings.mcap_native import depth_contract
+    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
+
+    raw = tmp_path / "ros2_seq_zero.mcap"
+    origin = 1_700_000_000_000_000_000
+    depth_info = depth_contract("16UC1", 0.001)
+    with raw.open("wb") as out:
+        writer = Writer(out)
+        writer.start(profile="ros2")
+        img_s = writer.register_schema(SCHEMA.name, SCHEMA.encoding, SCHEMA.data)
+        js_s = writer.register_schema("sensor_msgs/JointState", "jsonschema", b"{}")
+        c_state = writer.register_channel("/observation/joint_states", "json", js_s)
+        c_act = writer.register_channel("/action/joint_states", "json", js_s)
+        c_rgb = writer.register_channel("/camera/head/color/compressed", "cdr", img_s)
+        c_depth = writer.register_channel("/camera/head/depth/compressed", "cdr", img_s, {"hc.depth_source": json.dumps(depth_info)})
+
+        for i, dt_ms in enumerate((0, 20, 90, 125)):
+            t = origin + dt_ms * 1_000_000
+            stamp = {"sec": t // 1_000_000_000, "nanosec": t % 1_000_000_000}
+            rgb_buf = io.BytesIO()
+            Image.new("RGB", (32, 24), (10 + i * 20, 40, 80)).save(rgb_buf, "JPEG")
+            writer.add_message(c_rgb, t, message(rgb_buf.getvalue(), "jpeg", t).data, t, 0)
+            # No depth message at 20ms -> causal replay holds 0ms depth (1 repeated); 90ms and 125ms are distinct (seq=0).
+            if i != 1:
+                depth_buf = io.BytesIO()
+                Image.fromarray(np.full((24, 32), 500 + i * 100, dtype=np.uint16), mode="I;16").save(depth_buf, "PNG")
+                writer.add_message(c_depth, t, message(depth_buf.getvalue(), "16UC1; png", t).data, t, 0)
+            writer.add_message(
+                c_state,
+                t,
+                json.dumps({"header": {"stamp": stamp}, "name": ["j1"], "position": [0.1 * i]}).encode(),
+                t,
+                0,
+            )
+            writer.add_message(
+                c_act,
+                t,
+                json.dumps({"header": {"stamp": stamp}, "name": ["j1"], "position": [0.2 * i]}).encode(),
+                t,
+                0,
+            )
+        writer.finish()
+
+    target = tmp_path / "recording"
+    cfg = dict(
+        state_topic="/observation/joint_states",
+        action_topic="/action/joint_states",
+        state_joint_names=["j1"],
+        state_joint_units=["rad"],
+        action_joint_names=["j1"],
+        action_joint_units=["rad"],
+        primary_camera="/camera/head/color/compressed",
+        depth_scale_m_per_unit=0.001,
+        cameras=[
+            {
+                "camera_id": "head",
+                "topic": "/camera/head/color/compressed",
+                "message_type": "sensor_msgs/msg/CompressedImage",
+                "kind": "rgb",
+                "required": True,
+            },
+            {
+                "camera_id": "head_depth",
+                "topic": "/camera/head/depth/compressed",
+                "message_type": "sensor_msgs/msg/CompressedImage",
+                "kind": "depth",
+                "required": False,
+            },
+        ],
+    )
+    _, evidence = prepare(raw, target, cfg, preserve_source=True, training_alignment=LEROBOT_RECORD_REPLAY_V3)
+    import pyarrow.parquet as pq
+    from hc_data_platform.episode_store.validation import validate_depth
+
+    ev_dir = next((target / "hc/depth").glob("*"))
+    report = json.loads((ev_dir / "report.json").read_bytes())
+    # 30Hz replay grid (0, 33, 67, 100ms): 0ms is unique, 33ms & 67ms hold 0ms (2 repeated), 100ms uses 90ms (unique; seq=0 not miscounted)
+    assert report["frames"] == 4
+    assert report["totals"]["repeated_frames"] == 2
+    ev_rows = pq.read_table(ev_dir / "frames.parquet").to_pylist()
+    assert [r["source_seq"] for r in ev_rows] == [0, 0, 1, 1]
+
+    prof = json.loads((ev_dir / "profile.json").read_bytes())
+    dep_vid = target / "videos/head_depth.mp4"
+    dep_feat = {"dtype": "video", "shape": [24, 32, 1], "info": prof["feature_info"]}
+    ep_rows = [{"hc.timestamp_ns": int(r["target_timestamp_ns"])} for r in ev_rows]
+    validated = validate_depth(
+        target,
+        f"hc/depth/{ev_dir.name}",
+        dep_vid,
+        dep_feat,
+        4,
+        30,
+        target_rows=iter(ep_rows),
+        feature_key="observation.images.head_depth",
+    )
+    assert validated["repeated_frames"] == 2
+
+    # Transitional pre-fix upload compatibility: source_seq=0 for all frames with distinct timestamps and repeated=False
+    orig_tbl = pq.read_table(ev_dir / "frames.parquet")
+    rows_z = orig_tbl.to_pylist()
+    for rz in rows_z:
+        rz["source_seq"] = 0
+    pq.write_table(orig_tbl.schema.empty_table().from_pylist(rows_z, schema=orig_tbl.schema), ev_dir / "frames.parquet")
+    validated_transitional = validate_depth(
+        target,
+        f"hc/depth/{ev_dir.name}",
+        dep_vid,
+        dep_feat,
+        4,
+        30,
+        target_rows=iter(ep_rows),
+        feature_key="observation.images.head_depth",
+    )
+    assert validated_transitional["repeated_frames"] == 2

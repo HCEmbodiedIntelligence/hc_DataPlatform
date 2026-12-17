@@ -906,7 +906,8 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                                 writers[topic].write, pixels,
                                 c["profile"]["scale_m_per_unit"] if row else None,
                                 source_id=topic,
-                                source_seq=row[0] if row else None,
+                                source_seq=(row[0] if row[0] else j) if row else None,
+                                source_identity=(topic, frame_key) if row else None,
                                 source_timestamp_ns=source_ns if row else None,
                                 target_timestamp_ns=read.read_ns["depth"] if read else target,
                                 source_clock=(source_clock or "not_received")

@@ -98,3 +98,83 @@ it("submits both topic-video recordings with their original sidecars", async () 
   expect(manifest.source_format).toBe("MCAP");
   expect(manifest.files.map(({ path }) => path)).toEqual(paths);
 });
+
+it("preserves bundle directory name for a single-bundle topic-video ZIP", async () => {
+  const members = [
+    "manifest.json",
+    "raw.mcap",
+    "session.json",
+    "videos/color.mp4",
+    "videos/depth.mkv",
+  ].map((member) => `teleop_20261216_101146/${member}`);
+  const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  for (const path of members) {
+    const content = path.endsWith("/session.json")
+      ? JSON.stringify({ schema_version: "hc-topic-video/v1" })
+      : "captured bytes";
+    await writer.add(path, new TextReader(content));
+  }
+  const files = await prepareCaptureFiles([
+    new File([await writer.close()], "teleop_20261216_101146.zip"),
+  ]);
+  const selection = await inspectLocalUploadSelection({
+    files,
+    sourceType: "BROWSER_MULTIPART",
+    browserSelectionMode: "folder",
+    objectStorageUri: "",
+  });
+  expect(selection.problems).toEqual([]);
+  expect(selection.manifestFiles).toEqual([]);
+  const manifest = buildLeRobotImportManifest(selection.lerobot!, {
+    datasetId: "test",
+    collectionTaskId: "task",
+    robotId: "robot",
+    processingMode: "PROCESS",
+  });
+  expect(manifest.source_format).toBe("MCAP");
+  expect(manifest.files.map(({ path }) => path)).toEqual(members);
+  expect(manifest.files.map(({ path }) => path)).toContain(
+    "teleop_20261216_101146/raw.mcap",
+  );
+});
+
+it("prefixes flat single-bundle topic-video ZIP entries with the archive stem", async () => {
+  const members = [
+    "manifest.json",
+    "raw.mcap",
+    "session.json",
+    "videos/color.mp4",
+  ];
+  const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  for (const path of members) {
+    const content =
+      path === "session.json"
+        ? JSON.stringify({ schema_version: "hc-topic-video/v1" })
+        : "captured bytes";
+    await writer.add(path, new TextReader(content));
+  }
+  const files = await prepareCaptureFiles([
+    new File([await writer.close()], "teleop_20261216_101146.zip"),
+  ]);
+  const selection = await inspectLocalUploadSelection({
+    files,
+    sourceType: "BROWSER_MULTIPART",
+    browserSelectionMode: "folder",
+    objectStorageUri: "",
+  });
+  expect(selection.problems).toEqual([]);
+  expect(selection.manifestFiles).toEqual([]);
+  const manifest = buildLeRobotImportManifest(selection.lerobot!, {
+    datasetId: "test",
+    collectionTaskId: "task",
+    robotId: "robot",
+    processingMode: "PROCESS",
+  });
+  expect(manifest.source_format).toBe("MCAP");
+  expect(manifest.files.map(({ path }) => path)).toEqual(
+    members.map((member) => `teleop_20261216_101146/${member}`),
+  );
+  expect(manifest.files.map(({ path }) => path)).toContain(
+    "teleop_20261216_101146/raw.mcap",
+  );
+});

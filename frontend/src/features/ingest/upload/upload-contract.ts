@@ -10,6 +10,8 @@ export const MAX_LEROBOT_EPISODES = 10_000;
 
 const CRC64_DECIMAL = /^(?:0|[1-9][0-9]{0,19})$/u;
 const CRC64_MAX = 18_446_744_073_709_551_615n;
+const GENERIC_CAPTURE_FILE =
+  /^(?:raw|robot|recording|source|data)\.(?:mcap|bag)$/iu;
 
 export interface UploadPartPlan {
   readonly partSize: number;
@@ -564,9 +566,16 @@ export function detectOriginalCapture(
     : "";
   const sharedRoot =
     directory && paths.every(({ path }) => path!.startsWith(`${directory}/`));
+  const strippedExposesGenericCapture =
+    Boolean(sharedRoot) &&
+    paths.some(({ path }) => {
+      const stripped = path!.slice(directory.length + 1);
+      return !stripped.includes("/") && GENERIC_CAPTURE_FILE.test(stripped);
+    });
+  const stripSharedRoot = Boolean(sharedRoot) && !strippedExposesGenericCapture;
   const sourceFiles = paths.map(({ file, path }) => ({
     file,
-    path: sharedRoot ? path!.slice(directory.length + 1) : path!,
+    path: stripSharedRoot ? path!.slice(directory.length + 1) : path!,
   }));
   if (new Set(sourceFiles.map((item) => item.path)).size !== sourceFiles.length)
     throw new LocalLeRobotError(
