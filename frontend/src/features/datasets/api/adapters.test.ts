@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { episodePageFixture } from '../../../mocks/fixtures/datasets/core';
 import { adaptEpisodePage } from './adapters';
-import { episodePageEnvelopeWireSchema } from './wire-schemas';
+import {
+  episodePageEnvelopeWireSchema,
+} from './schemas/wire-schemas';
 
 describe('adaptEpisodePage', () => {
   it('preserves a missing review finding count as unknown', () => {

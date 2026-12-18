@@ -26,7 +26,7 @@ import {
   type RobotModelAssetUploadInput,
   type RobotModelJointMapping,
   type RobotModelPublishPreflight,
-} from "../../features/robot-models/api/client";
+} from "../../features/robot-models/api/schemas";
 const detailTabs = [
   { id: "assets", label: "资产文件" },
   { id: "mapping", label: "关节映射" },

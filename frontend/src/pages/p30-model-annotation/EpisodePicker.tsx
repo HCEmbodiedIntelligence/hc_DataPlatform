@@ -6,7 +6,7 @@ import type { components } from "../../shared/api/generated/platform";
 import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import { readableSourceTitle } from "../../shared/lib/resource-labels";
 import { withinTimeRange, type TimeRange } from "../../shared/lib/time-range";
-import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
+import { TimeRangeFilter } from "../../shared/ui/forms/TimeRangeFilter";
 import styles from "./styles.module.css";
 
 export type Episode = components["schemas"]["ModelEpisode"] & {

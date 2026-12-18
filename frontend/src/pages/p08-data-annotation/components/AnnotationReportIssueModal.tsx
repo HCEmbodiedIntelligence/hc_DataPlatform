@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Space } from "antd";
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { ManualIssueType } from "../../../entities/manual-issue";
-import { fetchLogicalSamples } from "../../../features/datasets/api/logical-data";
+import { fetchLogicalSamples } from "../../../features/datasets/api/logical/logical-data";
 import {
   stepToTimelineNs,
   type RuntimeAnnotationBundle,

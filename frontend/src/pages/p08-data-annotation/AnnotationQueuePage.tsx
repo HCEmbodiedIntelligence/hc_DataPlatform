@@ -1,4 +1,4 @@
-import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
+import { TimeRangeFilter } from "../../shared/ui/forms/TimeRangeFilter";
 import { withinTimeRange } from "../../shared/lib/time-range";
 import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import {

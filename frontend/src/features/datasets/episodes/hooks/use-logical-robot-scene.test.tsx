@@ -12,7 +12,7 @@ import {
   loadLogicalRobotScene,
   authorizeLogicalRobotAssets,
   type LogicalRobotScene,
-} from "../../api/logical-robot-scene";
+} from "../../api/logical/logical-robot-scene";
 import { selectRobotActionStream } from "../../../viewer/model/robot-action-stream";
 import { currentBindingPreview } from "../../../viewer/model/robot-scene-provenance";
 import type { StreamDescriptor } from "../../../viewer/types";
@@ -23,7 +23,7 @@ const calls = vi.hoisted(() => ({
   boundVersionId: "version-old",
   resolver: null as RobotSceneAssetResolver | null,
 }));
-vi.mock("../../api/logical-robot-scene", () => ({
+vi.mock("../../api/logical/logical-robot-scene", () => ({
   loadLogicalRobotScene: vi.fn(),
   authorizeLogicalRobotAssets: vi.fn(),
 }));

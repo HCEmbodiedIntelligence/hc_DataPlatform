@@ -14,7 +14,9 @@ import { DatasetFilterPanel } from "./DatasetFilterPanel";
 
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { datasetFacetsWireSchema } from "../../../features/datasets/api/wire-schemas";
+import {
+  datasetFacetsWireSchema,
+} from "../../../features/datasets/api/schemas/primitives";
 import { adaptDatasetFacets } from "../../../features/datasets/api/adapters";
 import { datasetFacetsFixture } from "../../../mocks/fixtures/datasets/core";
 function render(node: ReactElement) {

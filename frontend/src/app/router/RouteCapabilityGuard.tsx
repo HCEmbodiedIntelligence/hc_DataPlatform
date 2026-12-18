@@ -5,8 +5,8 @@ import { cancelActiveTransports } from "../../shared/api/transport-lifecycle";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { isRegisteredCapability } from "../../shared/auth/capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { ForbiddenPanel } from "../../shared/ui/ForbiddenPanel";
-import { SkeletonBlock } from "../../shared/ui/SkeletonBlock";
+import { ForbiddenPanel } from "../../shared/ui/state/ForbiddenPanel";
+import { SkeletonBlock } from "../../shared/ui/state/SkeletonBlock";
 
 export function RouteCapabilityGuard({
   requiredCapabilities,

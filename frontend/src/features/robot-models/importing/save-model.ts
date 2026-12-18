@@ -1,5 +1,5 @@
 import { sha256File } from "../../../shared/lib/browser-crypto";
-import type { RobotModelAssetUploadInput } from "../api/client";
+import type { RobotModelAssetUploadInput } from "../api/schemas";
 import type {
   RobotModelImportGateway,
   RobotModelImportInput,

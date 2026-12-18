@@ -5,7 +5,7 @@ import type {
   RobotModel,
   RobotModelVersion,
 } from "../../../entities/robot-model";
-import type { RobotModelAsset, RobotModelJointMapping } from "../api/client";
+import type { RobotModelAsset, RobotModelJointMapping } from "../api/schemas";
 import { createLazyThreeRobotSceneLoader } from "../../viewer";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { invalidateScopedDomain } from "../../../shared/api/use-scoped-mutation";

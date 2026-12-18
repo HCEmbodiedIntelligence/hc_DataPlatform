@@ -1,13 +1,13 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { AuthorizationSnapshot } from "../../entities/capability";
-import { makeScopeKey, type Scope } from "../../shared/scope/model";
+import type { AuthorizationSnapshot } from "../../../entities/capability";
+import { makeScopeKey, type Scope } from "../../../shared/scope/model";
 import {
   cancelActiveTransports,
   releaseScopedResources,
-} from "../../shared/api/transport-lifecycle";
-import { useJobCenterStore } from "../../shared/jobs/job-center-store";
-import type { ScopeSwitchHooks } from "../../shared/scope/scope-context";
-import { getShellState, useShellStore } from "../../shared/scope/shell-store";
+} from "../../../shared/api/transport-lifecycle";
+import { useJobCenterStore } from "../../../shared/jobs/job-center-store";
+import type { ScopeSwitchHooks } from "../../../shared/scope/scope-context";
+import { getShellState, useShellStore } from "../../../shared/scope/shell-store";
 
 export type { ScopeSwitchHooks };
 

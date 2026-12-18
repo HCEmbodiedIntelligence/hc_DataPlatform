@@ -6,10 +6,8 @@ import type { EpisodeId, EpisodeRevisionId } from "../../../entities/episode";
 import { makeQueryKey, normalizeFilters } from "../../../shared/api/query-keys";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import type {
-  ApproveReviewCommandWire,
-  CreateDatasetRequestWire,
-  ReturnReviewCommandWire,
-} from "./wire-schemas";
+  ApproveReviewCommandWire, CreateDatasetRequestWire, ReturnReviewCommandWire,
+} from "./schemas/review-schemas";
 import {
   approveVersionReview,
   createDataset,

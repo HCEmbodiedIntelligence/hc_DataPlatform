@@ -1,4 +1,4 @@
-import type { RobotModelJointMapping } from "../api/client";
+import type { RobotModelJointMapping } from "../api/schemas";
 import type { PendingRobotModelAsset } from "./model-file-selection";
 
 export interface ParsedUrdfJoint {

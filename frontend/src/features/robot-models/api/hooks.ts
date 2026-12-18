@@ -7,6 +7,8 @@ import {
   useScopedMutation,
 } from "../../../shared/api/use-scoped-mutation";
 import * as api from "./client";
+import { uploadRobotModelAssets } from "./asset-upload";
+import type { RobotModelAssetUploadInput } from "./schemas";
 
 function organizationScope(organizationId: string | null) {
   return organizationId ? { organizationId } : null;
@@ -170,11 +172,11 @@ export function useScopedUploadRobotModelAssets(organizationId: string | null) {
       scope,
       intent: Readonly<{
         versionId: string;
-        files: readonly api.RobotModelAssetUploadInput[];
+        files: readonly RobotModelAssetUploadInput[];
         idempotencyKey: string;
       }>,
     ) =>
-      api.uploadRobotModelAssets(
+      uploadRobotModelAssets(
         scope.organizationId,
         intent.versionId,
         intent.files,

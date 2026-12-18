@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { request } from "../../../shared/api/http-client";
-import { useShellStore } from "../../../shared/scope/shell-store";
+import { request } from "../../../../shared/api/http-client";
+import { useShellStore } from "../../../../shared/scope/shell-store";
 import {
   configureRuntime,
   resetRuntimeConfigForTests,
-} from "../../../shared/config/runtime";
+} from "../../../../shared/config/runtime";
 import {
   authorizeLogicalRobotAsset,
   authorizeLogicalRobotAssets,
@@ -12,7 +12,7 @@ import {
   type LogicalRobotScene,
 } from "./logical-robot-scene";
 import type { LogicalSelection, LogicalSnapshot } from "./logical-data";
-vi.mock("../../../shared/api/http-client", () => ({ request: vi.fn() }));
+vi.mock("../../../../shared/api/http-client", () => ({ request: vi.fn() }));
 const mocked = vi.mocked(request);
 const scope = {
   organizationId: "org",

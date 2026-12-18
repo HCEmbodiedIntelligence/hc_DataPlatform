@@ -12,7 +12,7 @@ import {
   type LogicalSelection,
   type LogicalSnapshot,
   type LogicalStream,
-} from "../api/logical-data";
+} from "../api/logical/logical-data";
 import {
   decodeTemporalValues,
   stepWindowForTime,

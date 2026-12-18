@@ -1,15 +1,10 @@
-export * from './StandardTable';
-export * from './FilterBar';
-export * from './StatusBadge';
-export * from './EmptyState';
-export * from './SkeletonBlock';
-export * from './ErrorPanel';
-export * from './ForbiddenPanel';
-export * from './ConfirmDialog';
-export * from './SideDrawer';
-export * from './DetailTabs';
-export * from './RelativeTime';
-export * from './CopyableId';
+export * from './state/EmptyState';
+export * from './state/SkeletonBlock';
+export * from './state/ErrorPanel';
+export * from './state/ForbiddenPanel';
+export * from './overlays/ConfirmDialog';
+export * from './layout/DetailTabs';
+export * from './data/CopyableId';
 
 export {
   DetailPageScaffold,

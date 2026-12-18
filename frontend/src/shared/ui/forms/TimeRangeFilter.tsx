@@ -2,7 +2,7 @@ import { Button, DatePicker } from "antd";
 import dayjs, { type Dayjs } from "dayjs";
 import "dayjs/locale/zh-cn";
 import { useMemo, useState } from "react";
-import type { TimeRange } from "../lib/time-range";
+import type { TimeRange } from "../../lib/time-range";
 
 const hours = Array.from({ length: 24 }, (_, hour) => hour);
 const minutes = Array.from({ length: 60 }, (_, minute) => minute);

@@ -4,7 +4,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { PageHeader } from './layout/PageHeader';
+import { PageHeader } from './PageHeader';
 
 function LocationProbe() {
   return <output data-testid="location">{useLocation().pathname}</output>;

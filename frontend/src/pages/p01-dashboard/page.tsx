@@ -24,7 +24,7 @@ import {
 } from "../../shared/ui";
 import { AssetCapacityBoard } from "./components/AssetCapacityBoard";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
-import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
+import { TimeRangeFilter } from "../../shared/ui/forms/TimeRangeFilter";
 import { dashboardQueryCodec, type DashboardRange } from "./query-codec";
 import styles from "./styles.module.css";
 

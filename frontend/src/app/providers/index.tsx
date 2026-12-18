@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, type RouterProviderProps } from "react-router-dom";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ScopeProvider } from "./ScopeProvider";
-import { ToastProvider } from "../../shared/ui/ToastProvider";
+import { ToastProvider } from "../../shared/ui/feedback/ToastProvider";
 import { UiProvider } from "./UiProvider";
 
 function ApplicationProviderStack({

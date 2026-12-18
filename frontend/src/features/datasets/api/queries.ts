@@ -27,37 +27,41 @@ import {
 } from "./adapters";
 import {
   CONTRACT_VERSION,
-  approveReviewCommandWireSchema,
-  approveReviewResultWireSchema,
-  createDatasetRequestWireSchema,
   datasetBootstrapWireSchema,
   datasetFacetsEnvelopeWireSchema,
-  datasetEnvelopeWireSchema,
   datasetListEnvelopeWireSchema,
   datasetSummaryEnvelopeWireSchema,
   datasetsPageCapabilitiesEnvelopeWireSchema,
+  publishedDatasetManifestWireSchema,
+} from "./schemas/primitives";
+import {
   datasetVersionCapacityWireSchema,
   datasetVersionSchemaSummaryWireSchema,
-  deletionPreflightWireSchema,
   episodePageEnvelopeWireSchema,
   episodeRevisionHistoryWireSchema,
   episodeRevisionWireSchema,
-  jobAcceptedWireSchema,
   operationalInventoryPageWireSchema,
-  publishedDatasetManifestWireSchema,
   requiredStoragePageWireSchema,
+  sourceProvenancePageWireSchema,
+  versionBootstrapWireSchema,
+  versionPageEnvelopeWireSchema,
+  versionSchemaWireSchema,
+} from "./schemas/wire-schemas";
+import {
+  approveReviewCommandWireSchema,
+  approveReviewResultWireSchema,
+  createDatasetRequestWireSchema,
+  datasetEnvelopeWireSchema,
+  deletionPreflightWireSchema,
+  jobAcceptedWireSchema,
   returnReviewCommandWireSchema,
   returnReviewResultWireSchema,
   reviewChecksWireSchema,
-  sourceProvenancePageWireSchema,
-  versionBootstrapWireSchema,
   versionManifestWireSchema,
-  versionPageEnvelopeWireSchema,
-  versionSchemaWireSchema,
   type ApproveReviewCommandWire,
   type CreateDatasetRequestWire,
   type ReturnReviewCommandWire,
-} from "./wire-schemas";
+} from "./schemas/review-schemas";
 
 export type DatasetListApiFilters = Readonly<{
   collectionTaskId?: string;

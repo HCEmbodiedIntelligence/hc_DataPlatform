@@ -17,7 +17,7 @@ import {
   datasetListEnvelopeWireSchema,
   datasetSummaryEnvelopeWireSchema,
   datasetsPageCapabilitiesEnvelopeWireSchema,
-} from "../../features/datasets/api/wire-schemas";
+} from "../../features/datasets/api/schemas/primitives";
 import {
   datasetFacetsFixture,
   datasetListFixture,

@@ -9,7 +9,9 @@ import { EpisodeViewerShell } from "./ViewerShell";
 import { loadEpisodeOverview } from "../../../features/datasets/episodes/episode-detail";
 import { loadEpisodeAnnotationTracks } from "../../../features/datasets/episodes/episode-annotations";
 import { episodeMigrationFixture } from "../testing/episode-detail-fixture";
-import type { EpisodeRevisionWire } from "../../../features/datasets/api/wire-schemas";
+import type {
+  EpisodeRevisionWire,
+} from "../../../features/datasets/api/schemas/wire-schemas";
 
 vi.mock(
   "../../../features/datasets/episodes/episode-detail",
@@ -32,9 +34,9 @@ const state = vi.hoisted(() => ({
   robotScene: vi.fn(),
   capabilities: new Set<string>(),
 }));
-vi.mock("../../../features/datasets/api/logical-data", async (original) => ({
+vi.mock("../../../features/datasets/api/logical/logical-data", async (original) => ({
   ...(await original<
-    typeof import("../../../features/datasets/api/logical-data")
+    typeof import("../../../features/datasets/api/logical/logical-data")
   >()),
   fetchLogicalSnapshot: state.fetchLogicalSnapshot,
 }));

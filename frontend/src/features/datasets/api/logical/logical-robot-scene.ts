@@ -1,16 +1,16 @@
 import { z } from "zod";
-import type { components } from "../../../shared/api/generated/platform";
-import { request } from "../../../shared/api/http-client";
-import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
-import { parseWire } from "../../../shared/api/validate";
-import { getShellState } from "../../../shared/scope/shell-store";
-import { getRuntimeConfig } from "../../../shared/config/runtime";
+import type { components } from "../../../../shared/api/generated/platform";
+import { request } from "../../../../shared/api/http-client";
+import { createSessionScopeLease } from "../../../../shared/api/session-scope-lease";
+import { parseWire } from "../../../../shared/api/validate";
+import { getShellState } from "../../../../shared/scope/shell-store";
+import { getRuntimeConfig } from "../../../../shared/config/runtime";
 import {
   robotModelAssetWire,
   robotModelAssetAuthorizationWire,
   robotModelViewerAssetGrantWire,
-  validateRobotModelViewerAssets,
-} from "../../robot-models/api/client";
+} from "../../../robot-models/api/schemas";
+import { validateRobotModelViewerAssets } from "../../../robot-models/api/client";
 import {
   logicalDataEndpoint,
   type LogicalSelection,

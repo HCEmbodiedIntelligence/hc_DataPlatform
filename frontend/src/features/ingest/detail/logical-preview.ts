@@ -4,11 +4,11 @@ import { parseWire } from "../../../shared/api/validate";
 import { createDomainError } from "../../../shared/api/domain-error";
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
 import { getShellState } from "../../../shared/scope/shell-store";
-import { versionBootstrapWireSchema } from "../../datasets/api/wire-schemas";
+import { versionBootstrapWireSchema } from "../../datasets/api/schemas/wire-schemas";
 import {
   fetchLogicalSnapshot,
   type LogicalSelection,
-} from "../../datasets/api/logical-data";
+} from "../../datasets/api/logical/logical-data";
 import { adaptLogicalViewerStreams } from "../../datasets/episodes/logical-viewer";
 import type { FormalUploadProcessingStatus } from "./client";
 

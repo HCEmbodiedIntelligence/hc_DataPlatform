@@ -1,12 +1,12 @@
-import { request } from "../../../shared/api/http-client";
-import type { components } from "../../../shared/api/generated/platform";
+import { request } from "../../../../shared/api/http-client";
+import type { components } from "../../../../shared/api/generated/platform";
 import {
   CollectionReleasePreflightWire,
   CollectionReleaseWire,
-} from "../../../shared/api/generated/platform-wires";
-import type { Scope } from "../../../shared/scope/model";
-import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
-import { parseWire } from "../../../shared/api/validate";
+} from "../../../../shared/api/generated/platform-wires";
+import type { Scope } from "../../../../shared/scope/model";
+import { createSessionScopeLease } from "../../../../shared/api/session-scope-lease";
+import { parseWire } from "../../../../shared/api/validate";
 
 // Identity constraints are domain rules. Wire fields, enums, hashes and limits
 // come from the production contract; cross-receipt checks remain below.

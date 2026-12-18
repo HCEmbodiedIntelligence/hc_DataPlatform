@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   configureRuntime,
   resetRuntimeConfigForTests,
-} from "../../../shared/config/runtime";
-import { useShellStore } from "../../../shared/scope/shell-store";
+} from "../../../../shared/config/runtime";
+import { useShellStore } from "../../../../shared/scope/shell-store";
 import {
   loadCollectionRelease,
   preflightCollectionRelease,

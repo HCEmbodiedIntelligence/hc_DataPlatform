@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
-import { authorizeLogicalRobotAssets, loadLogicalRobotScene } from "../../datasets/api/logical-robot-scene";
+import { authorizeLogicalRobotAssets, loadLogicalRobotScene } from "../../datasets/api/logical/logical-robot-scene";
 import { preloadAuthorizedModel } from "../../viewer/model/authorized-model-cache";
 import type {
   RuntimeAnnotationScope, RuntimeAnnotationTask, RuntimeAnnotationBundle, AnnotationWorkbenchMode,

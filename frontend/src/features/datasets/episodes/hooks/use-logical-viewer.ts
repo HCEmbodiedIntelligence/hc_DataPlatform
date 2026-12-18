@@ -5,8 +5,10 @@ import { useShellStore } from "../../../../shared/scope/shell-store";
 import {
   fetchLogicalSnapshot,
   type LogicalSelection,
-} from "../../api/logical-data";
-import type { EpisodeRevisionWire } from "../../api/wire-schemas";
+} from "../../api/logical/logical-data";
+import type {
+  EpisodeRevisionWire,
+} from "../../api/schemas/wire-schemas";
 import { adaptLogicalViewerStreams } from "../logical-viewer";
 
 export function useLogicalViewer(

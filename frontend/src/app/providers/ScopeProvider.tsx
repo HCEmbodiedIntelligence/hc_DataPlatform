@@ -5,7 +5,7 @@ import {
   useScope,
   type ScopeContextValue,
 } from "../../shared/scope/scope-context";
-import { executeScopeSwitch } from "../shell/scope-transaction";
+import { executeScopeSwitch } from "../shell/context/scope-transaction";
 
 export function ScopeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();

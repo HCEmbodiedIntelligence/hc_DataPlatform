@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { navigationManifest } from "../../app/shell/navigation-manifest";
+import { navigationManifest } from "../../app/shell/navigation/navigation-manifest";
 import { LifecyclePage } from "../p13-storage-lifecycle/page";
 import lifecycleRoutes from "../p13-storage-lifecycle/routes";
 import { StorageOverviewPage } from "./page";

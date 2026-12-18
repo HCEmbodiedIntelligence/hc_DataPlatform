@@ -1,11 +1,11 @@
-import type { AuthorizationSnapshot } from "../../shared/auth/contracts";
+import type { AuthorizationSnapshot } from "../../../shared/auth/contracts";
 import {
   filterPageNavigation,
   type NavigationGroupId,
   type NavigationManifest,
   type PageAvailability,
-} from "../../shared/routing/page-descriptor";
-import { pageCatalog } from "../router/page-catalog";
+} from "../../../shared/routing/page-descriptor";
+import { pageCatalog } from "../../router/page-catalog";
 
 export type {
   NavigationGroupId,
@@ -13,7 +13,7 @@ export type {
   NavigationGroup,
   NavigationManifest,
   PageAvailability,
-} from "../../shared/routing/page-descriptor";
+} from "../../../shared/routing/page-descriptor";
 
 export type NavigationCapabilitySource =
   | ReadonlySet<string>

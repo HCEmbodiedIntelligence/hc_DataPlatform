@@ -9,7 +9,7 @@ import {
   logicalSnapshotWire,
   type LogicalSelection,
   type LogicalSnapshot,
-} from "../../datasets/api/logical-data";
+} from "../../datasets/api/logical/logical-data";
 import { adaptLogicalViewerStreams } from "../../datasets/episodes/logical-viewer";
 import type { StreamDescriptor } from "../../viewer";
 import type {

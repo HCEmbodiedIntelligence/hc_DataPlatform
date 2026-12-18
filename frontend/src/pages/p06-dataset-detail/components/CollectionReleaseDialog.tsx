@@ -19,7 +19,7 @@ import {
   type CollectionRelease,
   type CollectionReleaseCommand,
   type CollectionReleasePreflight,
-} from "../../../features/datasets/api/collection-releases";
+} from "../../../features/datasets/api/releases/collection-releases";
 
 const reasons = {
   ANNOTATION_NOT_APPROVED: "没有与此数据版本匹配的已审核标注",

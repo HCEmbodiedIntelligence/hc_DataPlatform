@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   configureRuntime,
   resetRuntimeConfigForTests,
-} from "../../../shared/config/runtime";
-import { useShellStore } from "../../../shared/scope/shell-store";
+} from "../../../../shared/config/runtime";
+import { useShellStore } from "../../../../shared/scope/shell-store";
 import {
   fetchLogicalSnapshot,
   fetchLogicalSamples,
@@ -11,7 +11,7 @@ import {
   type LogicalSelection,
   type LogicalSnapshot,
 } from "./logical-data";
-import { adaptLogicalViewerStreams } from "../episodes/logical-viewer";
+import { adaptLogicalViewerStreams } from "../../episodes/logical-viewer";
 
 const scope = {
   organizationId: "org-logical",

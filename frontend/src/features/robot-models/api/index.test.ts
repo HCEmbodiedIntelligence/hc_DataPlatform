@@ -15,8 +15,8 @@ import {
   listRobotModelAssets,
   loadRobotBindingTarget,
   preflightRobotModelPublish,
-  uploadRobotModelAssets,
 } from ".";
+import { uploadRobotModelAssets } from "./asset-upload";
 
 const scope = {
   organizationId: "org-assets",

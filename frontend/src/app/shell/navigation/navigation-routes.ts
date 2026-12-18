@@ -2,4 +2,4 @@
 export {
   dataUploadRoutes,
   dataAnnotationRoutes,
-} from "../../shared/routing/navigation-routes";
+} from "../../../shared/routing/navigation-routes";

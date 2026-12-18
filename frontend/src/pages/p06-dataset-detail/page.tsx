@@ -69,7 +69,7 @@ import {
 } from "./components/DatasetFilterBars";
 import { EpisodeInspector } from "./components/EpisodeInspector";
 import { ManualPublishModal } from "./components/ManualPublishModal";
-import { workingCollectionId } from "../../features/datasets/api/collection-releases";
+import { workingCollectionId } from "../../features/datasets/api/releases/collection-releases";
 
 const invalidDataset = "dataset_invalid" as DatasetId;
 const invalidVersion = "version_invalid" as DatasetVersionId;

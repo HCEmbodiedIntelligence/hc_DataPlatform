@@ -3,7 +3,7 @@ export {
   filesFromDrop as robotModelFilesFromDrop,
   type BrowserFileCandidate as RobotModelFileCandidate,
 } from "../../../shared/lib/files-from-drop";
-import type { RobotModelAssetUploadInput } from "../api/client";
+import type { RobotModelAssetUploadInput } from "../api/schemas";
 
 export type PendingRobotModelAsset = Omit<RobotModelAssetUploadInput, "sha256">;
 

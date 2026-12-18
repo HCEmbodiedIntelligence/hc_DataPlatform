@@ -5,13 +5,15 @@ import type {
 import type {
   CreateRobotModelIntent,
   CreateRobotModelDraftIntent,
-  RobotModelAssetUploadInput,
   RobotModelDangerousIntent,
-  RobotModelJointMapping,
-  RobotModelPublishPreflight,
   RobotModelPublishPreflightIntent,
   ReplaceRobotModelJointMappingsIntent,
 } from "../api/client";
+import type {
+  RobotModelAssetUploadInput,
+  RobotModelJointMapping,
+  RobotModelPublishPreflight,
+} from "../api/schemas";
 import type { PendingRobotModelAsset } from "./model-file-selection";
 import type { ParsedRobotModel } from "./urdf-import";
 

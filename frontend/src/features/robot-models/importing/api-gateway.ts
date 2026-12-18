@@ -1,5 +1,7 @@
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
 import * as api from "../api/client";
+import { uploadRobotModelAssets } from "../api/asset-upload";
+import type { RobotModelAsset } from "../api/schemas";
 import type { RobotModelImportGateway } from "./contracts";
 import type { RobotModelFileCandidate } from "./model-file-selection";
 
@@ -24,7 +26,7 @@ export function createRobotModelImportOperation(
       ),
     uploadAssets: (version, files, key) =>
       run(() =>
-        api.uploadRobotModelAssets(
+        uploadRobotModelAssets(
           organizationId,
           version,
           files,
@@ -67,7 +69,7 @@ export function createRobotModelImportOperation(
     gateway,
     downloadAssets: (
       versionId: string,
-      assets: readonly api.RobotModelAsset[],
+      assets: readonly RobotModelAsset[],
     ) =>
       run(async () =>
         Promise.all(

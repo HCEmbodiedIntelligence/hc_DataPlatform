@@ -1,4 +1,4 @@
-import type { DomainError } from '../api/domain-error';
+import type { DomainError } from '../../api/domain-error';
 
 export function ErrorPanel({ error, onRetry }: { error: DomainError; onRetry?: () => void }) {
   return (

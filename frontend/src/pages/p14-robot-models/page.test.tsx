@@ -103,6 +103,8 @@ vi.mock("../../features/robot-models/api/client", () => ({
   preflightRobotModelPublish: preflight,
   publishRobotModelVersion: publishVersion,
   replaceRobotModelJointMappings: replaceMappings,
+}));
+vi.mock("../../features/robot-models/api/asset-upload", () => ({
   uploadRobotModelAssets: uploadAssets,
 }));
 vi.mock("../../features/robot-models/api/hooks", () => ({

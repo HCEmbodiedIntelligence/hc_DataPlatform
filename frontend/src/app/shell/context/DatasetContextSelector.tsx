@@ -1,10 +1,10 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Select } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useDatasetsQuery } from '../../features/datasets/api/hooks';
-import { useResourceLabel } from '../../shared/lib/resource-labels';
-import { useCapabilities } from '../../shared/auth/use-capabilities';
-import { useShellStore } from '../../shared/scope/shell-store';
+import { useDatasetsQuery } from '../../../features/datasets/api/hooks';
+import { useResourceLabel } from '../../../shared/lib/resource-labels';
+import { useCapabilities } from '../../../shared/auth/use-capabilities';
+import { useShellStore } from '../../../shared/scope/shell-store';
 import {
   datasetContextKind,
   datasetSelectionLocation,

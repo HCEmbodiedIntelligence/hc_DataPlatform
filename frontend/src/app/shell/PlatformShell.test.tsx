@@ -22,7 +22,8 @@ import {
   configureRuntime,
   resetRuntimeConfigForTests,
 } from "../../shared/config/runtime";
-import { PlatformShell, type ScopeOption } from "./PlatformShell";
+import { PlatformShell } from "./PlatformShell";
+import type { ScopeOption } from "./context/use-shell-viewport";
 import {
   resetUploadQueueStoreForTests,
   useUploadQueueStore,

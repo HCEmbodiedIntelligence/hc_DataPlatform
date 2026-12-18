@@ -16,9 +16,10 @@ import {
 import { isDomainError } from "../../shared/api/domain-error";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { dataAnnotationRoutes } from "../../shared/routing/navigation-routes";
-import { useToast } from "../../shared/ui/ToastProvider";
-import type { PageAvailability } from "./navigation-manifest";
-import { PlatformShell, type ScopeOption } from "./PlatformShell";
+import { useToast } from "../../shared/ui/feedback/ToastProvider";
+import type { PageAvailability } from "./navigation/navigation-manifest";
+import { PlatformShell } from "./PlatformShell";
+import type { ScopeOption } from "./context/use-shell-viewport";
 
 export function RuntimePlatformShell({
   pageAvailability,

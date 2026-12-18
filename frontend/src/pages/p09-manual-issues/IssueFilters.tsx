@@ -5,7 +5,7 @@ import type { ManualIssueSeverity } from "../../entities/manual-issue";
 import type { AutoQualityProblem } from "../../features/cleaning/api";
 import { manualIssuesQueryCodec } from "../../features/cleaning/routing";
 import { PageState } from "../../shared/ui";
-import { TimeRangeFilter } from "../../shared/ui/TimeRangeFilter";
+import { TimeRangeFilter } from "../../shared/ui/forms/TimeRangeFilter";
 import {
   SEVERITY_LABELS,
   type WorkView,

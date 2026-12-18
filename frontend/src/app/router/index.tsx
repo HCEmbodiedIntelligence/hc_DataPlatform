@@ -9,7 +9,7 @@ import { RuntimePlatformShell } from "../shell/RuntimePlatformShell";
 import { authRoutes } from "../../pages/auth/routes";
 import { expandGrantedCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { filterNavigationManifest } from "../shell/navigation-manifest";
+import { filterNavigationManifest } from "../shell/navigation/navigation-manifest";
 
 export const aggregatedPageRoutes: readonly RouteObject[] = pageCatalog.routes;
 export const pageAvailability = pageCatalog.availability;

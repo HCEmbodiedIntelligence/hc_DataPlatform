@@ -6,8 +6,8 @@ import { useScopedQuery } from "../../../../shared/api/use-scoped-query";
 import {
   authorizeLogicalRobotAssets,
   loadLogicalRobotScene,
-} from "../../api/logical-robot-scene";
-import type { LogicalSelection, LogicalSnapshot } from "../../api/logical-data";
+} from "../../api/logical/logical-robot-scene";
+import type { LogicalSelection, LogicalSnapshot } from "../../api/logical/logical-data";
 import { useEpisodeRobotScene } from "../../../viewer/model/use-episode-robot-scene";
 import type { RobotSceneProvenance } from "../../../viewer/model/robot-scene-provenance";
 import { buildJointFrameSource } from "../../../viewer/model/joint-frame-source";
@@ -19,7 +19,7 @@ import type { RobotSceneCoreProps } from "../../../viewer/components/RobotSceneC
 export interface LogicalRobotTarget {
   readonly selection: LogicalSelection;
   readonly view: LogicalSnapshot;
-  readonly robot?: import("../../api/logical-robot-scene").LogicalRobotScene;
+  readonly robot?: import("../../api/logical/logical-robot-scene").LogicalRobotScene;
   readonly robotAssets?: Awaited<ReturnType<typeof authorizeLogicalRobotAssets>>;
 }
 

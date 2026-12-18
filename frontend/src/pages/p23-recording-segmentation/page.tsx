@@ -25,7 +25,7 @@ import { recordingPreviewPath } from "../../shared/routing/navigation-routes";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { StandardPageScaffold } from "../../shared/ui/layout/StandardPageScaffold";
 import { PageState } from "../../shared/ui/state/PageState";
-import { useToast } from "../../shared/ui/ToastProvider";
+import { useToast } from "../../shared/ui/feedback/ToastProvider";
 import {
   recordingGateway,
   type RecordingGateway,

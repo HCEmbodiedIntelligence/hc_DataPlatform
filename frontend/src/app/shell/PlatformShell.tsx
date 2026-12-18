@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 const ReturnedProcessingRecord = lazy(
   () => import("../../features/ingest/processing/ReturnedProcessingRecord"),
@@ -14,36 +13,16 @@ const ReturnedProcessingRecord = lazy(
 import { useQuery } from "@tanstack/react-query";
 import {
   Bell,
-  Bot,
-  BotMessageSquare,
-  Box,
   ChevronDown,
-  ClipboardList,
-  Clock3,
-  CloudUpload,
-  Cpu,
-  Gamepad2,
-  Database,
-  Download,
   FolderKanban,
   HardDrive,
-  History,
   House,
-  ListChecks,
   LogOut,
-  MapPin,
   Menu as MenuIcon,
   PanelLeftClose,
   PanelLeftOpen,
-  Scissors,
   Search,
   Settings,
-  ShieldAlert,
-  ScrollText,
-  SlidersHorizontal,
-  ServerCog,
-  Tags,
-  UserRound,
   X,
 } from "lucide-react";
 import {
@@ -54,45 +33,48 @@ import {
   Drawer,
   Dropdown,
   Layout,
-  Menu,
   Select,
   Space,
-  type MenuProps,
 } from "antd";
 import {
   Link,
   Outlet,
-  matchPath,
   useLocation,
   useNavigate,
 } from "react-router-dom";
 import type { AuthorizationSnapshot } from "../../entities/capability";
 import type { Scope } from "../../shared/scope/model";
-import { useCapabilities } from "../../shared/auth/use-capabilities";
-import { expandGrantedCapabilities } from "../../shared/auth/use-capabilities";
+import { useCapabilities, expandGrantedCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { useScope } from "../providers/ScopeProvider";
-import { useToast } from "../../shared/ui/ToastProvider";
+import { useToast } from "../../shared/ui/feedback/ToastProvider";
 import {
   filterNavigationManifest,
   navigationManifest,
-  type NavigationManifest,
   type PageAvailability,
-} from "./navigation-manifest";
-import hangchaLogo from "../../assets/hangcha-logo.png";
+} from "./navigation/navigation-manifest";
 import styles from "./PlatformShell.module.css";
-import { preloadNavigationPage } from "../router/page-catalog";
 import { ShellLoadingPage } from "./ShellLoadingPage";
-import { datasetContextKind } from "./dataset-context";
+import { datasetContextKind } from "./context/dataset-context";
 import { useUnreadNotificationCount } from "../../features/notifications/api";
+import { getPlatformObjectStoreLocation } from "../../features/platform-operations/api";
+import { BrandMark, NavigationMenu } from "./components/ShellNavigationMenu";
+import { joinProjectOption, ScopeSelectors } from "./components/ShellScopeSelectors";
 import {
-  getPlatformObjectStoreLocation,
-  type PlatformObjectStoreLocation,
-} from "../../features/platform-operations/api";
-import { useUploadQueueStore } from "../../features/ingest/upload/upload-queue-store";
+  e02VisualFixtureEnabled,
+  e02VisualPrincipal,
+  e02VisualScope,
+  e02VisualScopeOptions,
+  e02VisualStorageLocation,
+  isStudioWorkbenchRoute,
+  persistNavigationCollapsedPreference,
+  readNavigationCollapsedPreference,
+  useShellViewportMode,
+  type ScopeOption,
+} from "./context/use-shell-viewport";
 
 const { Content, Header, Sider } = Layout;
-const DatasetContextSelector = lazy(() => import("./DatasetContextSelector"));
+const DatasetContextSelector = lazy(() => import("./context/DatasetContextSelector"));
 const NotificationInbox = lazy(
   () => import("../../features/notifications/NotificationInbox"),
 );
@@ -100,14 +82,7 @@ const GlobalRobotSearchDialog = lazy(
   () => import("../../features/global-search/GlobalRobotSearchDialog"),
 );
 
-export interface ScopeOption extends Scope {
-  organizationName: string;
-  projectName?: string;
-  regionName?: string;
-  projectWide?: boolean;
-}
-
-export interface PlatformShellProps {
+interface PlatformShellProps {
   scopeOptions?: readonly ScopeOption[];
   pageAvailability?: PageAvailability;
   authorizationLoader?: (
@@ -119,494 +94,11 @@ export interface PlatformShellProps {
   onLogout?: () => void;
 }
 
-type ShellViewportMode = "desktop" | "compact" | "mobile";
-
 const noPages: PageAvailability = {};
-const tabletQuery = "(min-width: 768px)";
-const desktopQuery = "(min-width: 1360px)";
-const navigationPreferenceKey = "hc-platform-navigation-collapsed";
-const e02VisualFixtureEnabled =
-  import.meta.env.VITE_E02_VISUAL_FIXTURE === "loading";
-const e02VisualScope: Scope = Object.freeze({
-  organizationId: "org_e02_visual",
-  projectId: "project_e02_visual",
-  regionCode: "cn-east-01",
-});
-const e02VisualScopeOptions: readonly ScopeOption[] = Object.freeze([
-  {
-    ...e02VisualScope,
-    organizationName: "杭叉集团",
-    projectName: "双臂采集一期",
-    regionName: "华东-01",
-  },
-]);
-const e02VisualStorageLocation: PlatformObjectStoreLocation = Object.freeze({
-  format_version: "hc-object-store-location/v1",
-  configured: true,
-  provider: "oss",
-  public_endpoint: "https://oss-cn-hangzhou.aliyuncs.com",
-  region: "cn-east-01",
-});
-const e02VisualPrincipal = Object.freeze({
-  actorId: "actor_e02_visual",
-  displayName: "张驰",
-  roleIds: ["PROJECT_ADMIN"],
-});
-
-const pageIcons: Readonly<Record<string, ReactNode>> = {
-  P01: <House aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P20: <ClipboardList aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P02: <Database aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P03: <CloudUpload aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P23: <Scissors aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P05: <Box aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P30: <Cpu aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P08: <Tags aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P21: <Download aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P28: <History aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P09: <ShieldAlert aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P10Q: <ListChecks aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P12: <HardDrive aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P13: <Clock3 aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P14: <Bot aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P25: <Gamepad2 aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P26: <Cpu aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P24: <SlidersHorizontal aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P29: <Tags aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P27: <ListChecks aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P15: <BotMessageSquare aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P18: <UserRound aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P19: <ScrollText aria-hidden="true" size={18} strokeWidth={1.8} />,
-  P22: <ServerCog aria-hidden="true" size={18} strokeWidth={1.8} />,
-};
-
-function BrandMark() {
-  return (
-    <span className={styles.brandMark}>
-      <img alt="杭叉集团" height="62" src={hangchaLogo} width="106" />
-    </span>
-  );
-}
-
 function focusMainContent(event: React.MouseEvent<HTMLAnchorElement>) {
   event.preventDefault();
   document.getElementById("main-content")?.focus();
 }
-
-function readViewportMode(): ShellViewportMode {
-  if (
-    typeof window === "undefined" ||
-    typeof window.matchMedia !== "function"
-  ) {
-    return "desktop";
-  }
-  if (window.matchMedia(desktopQuery).matches) return "desktop";
-  if (window.matchMedia(tabletQuery).matches) return "compact";
-  return "mobile";
-}
-
-function useShellViewportMode(): ShellViewportMode {
-  const [mode, setMode] = useState<ShellViewportMode>(readViewportMode);
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return undefined;
-    const desktopMedia = window.matchMedia(desktopQuery);
-    const tabletMedia = window.matchMedia(tabletQuery);
-    const update = () => {
-      setMode(
-        desktopMedia.matches
-          ? "desktop"
-          : tabletMedia.matches
-            ? "compact"
-            : "mobile",
-      );
-    };
-    desktopMedia.addEventListener("change", update);
-    tabletMedia.addEventListener("change", update);
-    update();
-    return () => {
-      desktopMedia.removeEventListener("change", update);
-      tabletMedia.removeEventListener("change", update);
-    };
-  }, []);
-
-  return mode;
-}
-
-function readNavigationCollapsedPreference(): boolean | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const preference = window.localStorage.getItem(navigationPreferenceKey);
-    return preference === "true" ? true : preference === "false" ? false : null;
-  } catch {
-    return null;
-  }
-}
-
-function persistNavigationCollapsedPreference(collapsed: boolean): void {
-  try {
-    window.localStorage.setItem(navigationPreferenceKey, String(collapsed));
-  } catch {
-    // Navigation remains usable when storage is unavailable or blocked.
-  }
-}
-
-function NavigationMenu({
-  manifest,
-  id,
-  collapsed = false,
-  label,
-  onNavigate,
-}: {
-  manifest: NavigationManifest;
-  id?: string;
-  collapsed?: boolean;
-  label: string;
-  onNavigate?: () => void;
-}) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const activeUploadCount = useUploadQueueStore((state) =>
-    state.items.reduce(
-      (count, item) =>
-        !["committed", "cancelled"].includes(item.transferStatus)
-          ? count + 1
-          : count,
-      0,
-    ),
-  );
-  const uploadNeedsAttention = useUploadQueueStore((state) =>
-    state.items.some((item) =>
-      ["paused", "offline", "failed", "needs-file"].includes(
-        item.transferStatus,
-      ),
-    ),
-  );
-  const activeItem = manifest
-    .flatMap((group) => group.items)
-    .find((item) =>
-      item.activePatterns.some((pattern) =>
-        Boolean(matchPath({ path: pattern, end: true }, location.pathname)),
-      ),
-    );
-  const itemByPageId = useMemo(
-    () =>
-      new Map(
-        manifest
-          .flatMap((group) => group.items)
-          .map((item) => [item.pageId, item]),
-      ),
-    [manifest],
-  );
-  const menuItems = useMemo<MenuProps["items"]>(() => {
-    const groups: NonNullable<MenuProps["items"]> = [];
-    for (const group of manifest) {
-      const items: NonNullable<MenuProps["items"]> = group.items.map(
-        (item) => ({
-          key: item.pageId,
-          icon:
-            item.pageId === "P03" && activeUploadCount > 0 ? (
-              <Badge
-                dot
-                status={uploadNeedsAttention ? "warning" : "processing"}
-                aria-hidden="true"
-              >
-                {pageIcons[item.pageId]}
-              </Badge>
-            ) : (
-              pageIcons[item.pageId]
-            ),
-          label: (
-            <Link
-              to={item.path}
-              onPointerEnter={() => preloadNavigationPage(item.path)}
-              onFocus={() => preloadNavigationPage(item.path)}
-              onTouchStart={() => preloadNavigationPage(item.path)}
-              title={
-                item.pageId === "P03" && activeUploadCount > 0
-                  ? `${activeUploadCount} 个上传任务${uploadNeedsAttention ? "需要处理" : "正在进行"}`
-                  : undefined
-              }
-            >
-              <span className={styles.navigationItemLabel}>
-                <span>{item.label}</span>
-                {item.pageId === "P03" && activeUploadCount > 0 ? (
-                  <Badge
-                    aria-hidden="true"
-                    className={styles.uploadActivityBadge}
-                    count={activeUploadCount}
-                    overflowCount={99}
-                    color={
-                      uploadNeedsAttention
-                        ? "var(--hc-color-warning, #d97706)"
-                        : "var(--hc-color-primary, #2563EB)"
-                    }
-                  />
-                ) : null}
-              </span>
-            </Link>
-          ),
-          title: item.label,
-        }),
-      );
-      if (group.groupId === "dashboard") groups.push(...items);
-      else {
-        groups.push({
-          key: `group:${group.groupId}`,
-          type: "group" as const,
-          label: group.label,
-          children: items,
-        });
-      }
-    }
-    return groups;
-  }, [activeUploadCount, manifest, uploadNeedsAttention]);
-
-  return (
-    <nav aria-label={label} className={styles.navigation} id={id}>
-      <Menu
-        key={`${label}:${collapsed ? "collapsed" : "expanded"}`}
-        items={menuItems}
-        mode="inline"
-        inlineCollapsed={collapsed}
-        selectedKeys={activeItem ? [activeItem.pageId] : []}
-        onClick={({ key, domEvent }) => {
-          const item = itemByPageId.get(key);
-          if (item === undefined) return;
-          onNavigate?.();
-          const target = domEvent.target;
-          if (target instanceof Element && target.closest("a") !== null) return;
-          void navigate(item.path);
-        }}
-      />
-    </nav>
-  );
-}
-
-interface ScopeSelectorsProps {
-  disabled: boolean;
-  scope: Scope | null;
-  scopeOptions: readonly ScopeOption[];
-  storageLocation: PlatformObjectStoreLocation | null;
-  storageLoading: boolean;
-  onJoinProject: () => void;
-  onSelect: (scope: Scope) => void;
-  onStorageOpen: () => void;
-}
-
-const joinProjectOption = "__join_project__";
-
-function toScope(option: ScopeOption): Scope {
-  const regionCode =
-    option.regionCode ?? (option.projectWide ? "global" : undefined);
-  return {
-    organizationId: option.organizationId,
-    ...(option.projectId === undefined ? {} : { projectId: option.projectId }),
-    ...(regionCode === undefined ? {} : { regionCode }),
-  };
-}
-
-function projectOptionKey(
-  scope: Pick<Scope, "organizationId" | "projectId">,
-): string {
-  return JSON.stringify([scope.organizationId, scope.projectId]);
-}
-
-function storageLocationKey(location: PlatformObjectStoreLocation): string {
-  return JSON.stringify([
-    location.provider,
-    location.region,
-    location.public_endpoint,
-  ]);
-}
-
-function storageLocationLabel(location: PlatformObjectStoreLocation): string {
-  if (location.local_path) return `本机存储 · ${location.local_path}`;
-  let endpoint = location.public_endpoint;
-  try {
-    endpoint = new URL(location.public_endpoint).host;
-  } catch {
-    // The API schema already validates the value; retaining it is safer for
-    // non-URL-compatible private endpoints.
-  }
-  return `${location.provider.toUpperCase()} · ${location.region} · ${endpoint}`;
-}
-
-function ScopeSelectors({
-  disabled,
-  scope,
-  scopeOptions,
-  storageLocation,
-  storageLoading,
-  onJoinProject,
-  onSelect,
-  onStorageOpen,
-}: ScopeSelectorsProps) {
-  const projectCandidates = [
-    ...new Map(
-      scopeOptions.flatMap((option) =>
-        option.projectId === undefined
-          ? []
-          : [[projectOptionKey(option), option] as const],
-      ),
-    ).values(),
-  ];
-  const projectOptions = [
-    ...projectCandidates.map((option) => ({
-      value: projectOptionKey(option),
-      label: `${option.projectName ?? option.projectId}${option.organizationName ? ` · ${option.organizationName}` : ""}`,
-    })),
-    { value: joinProjectOption, label: "加入项目" },
-  ];
-  const selectedProject = projectCandidates.find(
-    (option) =>
-      option.organizationId === scope?.organizationId &&
-      option.projectId === scope?.projectId,
-  );
-  const businessRegions = [
-    ...new Set(
-      scopeOptions.flatMap((option) =>
-        option.organizationId === scope?.organizationId &&
-        option.projectId === scope?.projectId &&
-        option.regionCode
-          ? [option.regionCode]
-          : [],
-      ),
-    ),
-  ];
-  const storageOptions =
-    storageLocation?.configured === true
-      ? [
-          {
-            value: storageLocationKey(storageLocation),
-            label: storageLocationLabel(storageLocation),
-          },
-        ]
-      : [];
-
-  return (
-    <div aria-label="当前作用域" className={styles.scopePanel} role="group">
-      <label
-        className={`${styles.scopeField} ${styles.projectField}`}
-        data-scope-slot="project"
-      >
-        <FolderKanban
-          aria-hidden="true"
-          className={styles.scopeIcon}
-          size={17}
-          strokeWidth={1.8}
-        />
-        <span className={styles.srOnly}>当前项目</span>
-        <Select
-          aria-label="当前项目"
-          disabled={disabled}
-          loading={disabled && scope !== null}
-          optionFilterProp="label"
-          options={projectOptions}
-          placeholder="请选择项目"
-          showSearch
-          virtual={false}
-          value={
-            selectedProject ? projectOptionKey(selectedProject) : undefined
-          }
-          onChange={(selectedProjectKey: string) => {
-            if (selectedProjectKey === joinProjectOption) {
-              onJoinProject();
-              return;
-            }
-            const candidate =
-              scopeOptions.find(
-                (option) =>
-                  projectOptionKey(option) === selectedProjectKey &&
-                  option.regionCode === scope?.regionCode,
-              ) ??
-              scopeOptions.find(
-                (option) => projectOptionKey(option) === selectedProjectKey,
-              );
-            if (candidate !== undefined) {
-              onSelect(toScope(candidate));
-            }
-          }}
-        />
-      </label>
-      {businessRegions.length > 1 && scope ? (
-        <label
-          className={`${styles.scopeField} ${styles.businessRegionField}`}
-          data-scope-slot="business-region"
-        >
-          <MapPin
-            aria-hidden="true"
-            className={styles.scopeIcon}
-            size={17}
-            strokeWidth={1.8}
-          />
-          <span className={styles.srOnly}>当前数据区域</span>
-          <Select
-            aria-label="当前数据区域"
-            disabled={disabled}
-            virtual={false}
-            value={scope.regionCode}
-            options={businessRegions.map((region) => ({
-              value: region,
-              label: region,
-            }))}
-            onChange={(regionCode: string) =>
-              onSelect({ ...scope, regionCode })
-            }
-          />
-        </label>
-      ) : null}
-      <label
-        className={`${styles.scopeField} ${styles.regionField}`}
-        data-scope-slot="storage"
-        title="当前项目绑定的对象存储位置"
-      >
-        <HardDrive
-          aria-hidden="true"
-          className={styles.scopeIcon}
-          size={17}
-          strokeWidth={1.8}
-        />
-        <span className={styles.srOnly}>当前存储地址</span>
-        <Select
-          aria-label="当前存储地址"
-          disabled={disabled || scope?.projectId === undefined}
-          loading={storageLoading}
-          optionFilterProp="label"
-          options={storageOptions}
-          placeholder={
-            scope?.projectId === undefined
-              ? "请先选择项目"
-              : storageLocation?.configured === false
-                ? "未配置存储位置"
-                : "存储位置"
-          }
-          showSearch
-          value={
-            storageLocation?.configured === true
-              ? storageLocationKey(storageLocation)
-              : undefined
-          }
-          onOpenChange={(open) => {
-            if (open) onStorageOpen();
-          }}
-        />
-      </label>
-    </div>
-  );
-}
-
-function isStudioWorkbenchRoute(pathname: string): boolean {
-  return (
-    /^\/datasets\/[^/]+\/(?:(?:versions|data-versions)\/[^/]+\/)?episodes\//.test(
-      pathname,
-    ) ||
-    /^\/datasets\/[^/]+\/data-versions\//.test(pathname) ||
-    /^\/annotations(\/|$)/.test(pathname) ||
-    /^\/recordings\/[^/]+\/slice(\/|$)/.test(pathname)
-  );
-}
-
 export function PlatformShell({
   scopeOptions = [],
   pageAvailability = noPages,

@@ -1,14 +1,14 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { makeScopeKey } from "../../shared/scope/model";
-import { useShellStore } from "../../shared/scope/shell-store";
+import { makeScopeKey } from "../../../shared/scope/model";
+import { useShellStore } from "../../../shared/scope/shell-store";
 import {
   configureRuntime,
   resetRuntimeConfigForTests,
-} from "../../shared/config/runtime";
-import { request } from "../../shared/api/http-client";
-import { makeScopedQueryKey } from "../../shared/api/query-keys";
-import { explicitScopeQueryMeta } from "../../shared/api/use-scoped-query";
+} from "../../../shared/config/runtime";
+import { request } from "../../../shared/api/http-client";
+import { makeScopedQueryKey } from "../../../shared/api/query-keys";
+import { explicitScopeQueryMeta } from "../../../shared/api/use-scoped-query";
 import { executeScopeSwitch } from "./scope-transaction";
 
 afterEach(() => {

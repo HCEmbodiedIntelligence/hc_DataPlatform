@@ -18,24 +18,14 @@ import type {
   ReviewFindingId,
 } from "../../../entities/review-finding";
 import type {
-  ApproveReviewResultWire,
-  DatasetBootstrapWire,
-  DatasetFacetsWire,
-  DatasetListEnvelopeWire,
-  DatasetSummaryWire,
-  DatasetsPageCapabilitiesWire,
-  DatasetVersionCapacityWire,
-  DatasetVersionSchemaSummaryWire,
-  EpisodeRevisionHistoryWire,
-  OperationalInventoryPageWire,
-  RequiredStoragePageWire,
-  EpisodePageEnvelopeWire,
-  ReturnReviewResultWire,
-  SourceProvenancePageWire,
-  VersionSchemaWire,
-  VersionBootstrapWire,
-  VersionPageEnvelopeWire,
-} from "./wire-schemas";
+  DatasetBootstrapWire, DatasetFacetsWire, DatasetListEnvelopeWire, DatasetSummaryWire, DatasetsPageCapabilitiesWire,
+} from "./schemas/primitives";
+import type {
+  DatasetVersionCapacityWire, DatasetVersionSchemaSummaryWire, EpisodeRevisionHistoryWire, OperationalInventoryPageWire, RequiredStoragePageWire, EpisodePageEnvelopeWire, SourceProvenancePageWire, VersionSchemaWire, VersionBootstrapWire, VersionPageEnvelopeWire,
+} from "./schemas/wire-schemas";
+import type {
+  ApproveReviewResultWire, ReturnReviewResultWire,
+} from "./schemas/review-schemas";
 
 export type ScopeVm = Readonly<{
   organizationId: string;

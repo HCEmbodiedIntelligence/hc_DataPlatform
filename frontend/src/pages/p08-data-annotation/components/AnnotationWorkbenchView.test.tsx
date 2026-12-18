@@ -24,7 +24,7 @@ import {
 import { StrictMode, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { JSX } from "react";
-import * as logicalApi from "../../../features/datasets/api/logical-data";
+import * as logicalApi from "../../../features/datasets/api/logical/logical-data";
 import { bundleLogicalFixture } from "../testing/annotation-logical-fixture";
 import { createDomainError } from "../../../shared/api/domain-error";
 import type { ViewerPanelRenderContext } from "../../../features/viewer";
