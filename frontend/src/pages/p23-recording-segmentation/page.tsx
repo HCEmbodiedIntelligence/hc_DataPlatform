@@ -17,9 +17,9 @@ import {
   selectCameraStreams,
   SynchronizedEpisodeWorkbench,
 } from "../../features/viewer";
-import { selectRobotActionTopic } from "../../features/viewer/robot-action-stream";
-import { useEpisodeRobotScene } from "../../features/viewer/use-episode-robot-scene";
-import { usePlaybackClock } from "../../features/viewer/use-playback-clock";
+import { selectRobotActionTopic } from "../../features/viewer/model/robot-action-stream";
+import { useEpisodeRobotScene } from "../../features/viewer/model/use-episode-robot-scene";
+import { usePlaybackClock } from "../../features/viewer/model/use-playback-clock";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { recordingPreviewPath } from "../../shared/routing/navigation-routes";
 import { useShellStore } from "../../shared/scope/shell-store";

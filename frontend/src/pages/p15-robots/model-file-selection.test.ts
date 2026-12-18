@@ -6,7 +6,7 @@ import {
   classifyRobotModelFiles,
   modelAssetSelectionError,
   robotModelFilesFromDrop,
-} from "./model-file-selection";
+} from "../../features/robot-models/importing/model-file-selection";
 
 describe("robot model file selection", () => {
   it("classifies a selected folder and preserves its relative paths", () => {

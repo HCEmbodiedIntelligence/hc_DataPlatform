@@ -13,11 +13,11 @@ import {
   type VersionBootstrapVm,
 } from "../../../features/datasets/api";
 import { RegionState } from "../../../features/datasets/components/RegionState";
-import { buildSuccessorDraftPendingLink } from "../../../features/datasets/pending-links";
+import { routes as cleaningRoutes } from "../../../features/cleaning/routing";
 import {
   canRunReviewMutation,
   getReviewStatePolicy,
-} from "../../../features/datasets/review-state-machine";
+} from "../../../features/datasets/model/review-state-machine";
 import { isDomainError } from "../../../shared/api/domain-error";
 import {
   formatTimeRange,
@@ -362,9 +362,7 @@ export function VersionReviewSection({
                 type="primary"
                 onClick={() =>
                   onNavigate(
-                    buildSuccessorDraftPendingLink(
-                      returnResult.successorDraftId,
-                    ),
+                    cleaningRoutes.cleaningWorkbench.build({ draftId: returnResult.successorDraftId }),
                   )
                 }
               >
@@ -391,9 +389,7 @@ export function VersionReviewSection({
                 type="primary"
                 onClick={() =>
                   onNavigate(
-                    buildSuccessorDraftPendingLink(
-                      returnLineage.successorDraftId,
-                    ),
+                    cleaningRoutes.cleaningWorkbench.build({ draftId: returnLineage.successorDraftId }),
                   )
                 }
               >

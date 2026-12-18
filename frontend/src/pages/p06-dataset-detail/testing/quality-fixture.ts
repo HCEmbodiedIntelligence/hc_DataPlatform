@@ -1,4 +1,4 @@
-import type { EpisodeQuality } from "../episode-quality";
+import type { EpisodeQuality } from "../model/episode-quality";
 import { dataReviewFixture } from "./data-review-fixture";
 
 export function qualityFixture() {

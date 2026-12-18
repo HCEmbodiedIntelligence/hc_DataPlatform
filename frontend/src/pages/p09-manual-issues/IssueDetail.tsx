@@ -2,7 +2,7 @@ import { Alert, Button, Collapse, Descriptions, Space, Typography } from "antd";
 import { LocateFixed } from "lucide-react";
 import type { ManualIssue } from "../../entities/manual-issue";
 import { DiscardReportedPackage } from "../../features/cleaning/DiscardReportedPackage";
-import { DataTraceLink } from "../../features/datasets/episodes/DataTraceLink";
+import { DataTraceLink } from "../../features/datasets/components/DataTraceLink";
 import { formatTimeRange } from "../../shared/lib/metric-presentation";
 import { ResourceLabel } from "../../shared/lib/resource-labels";
 import { PageState, StatusTag } from "../../shared/ui";

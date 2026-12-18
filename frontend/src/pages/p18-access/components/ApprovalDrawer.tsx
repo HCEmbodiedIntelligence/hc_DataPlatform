@@ -4,14 +4,14 @@ import { useId, useState, type FormEvent } from "react";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import { StatusTag } from "../../../shared/ui";
-import type { AccessDecisionInput } from "../access-api";
-import type { AccessDecision, AccessRequestRow } from "../contracts";
+import type { AccessDecisionInput } from "../api/access-api";
+import type { AccessDecision, AccessRequestRow } from "../model/contracts";
 import {
   availableDecisions,
   decisionLabel,
   statusLabel,
   statusTone,
-} from "../presentation";
+} from "../model/presentation";
 import styles from "../styles.module.css";
 import { AccessRequestDetails } from "./AccessRequestDetails";
 

@@ -13,13 +13,13 @@ import { DiscardRecordingsModal, type DiscardTarget } from "./DiscardRecordingsM
 import { DiscardFailedMcapModal, type DiscardMcapTarget } from "./DiscardFailedMcapModal";
 import { DashboardMcapRetry } from "./DashboardMcapRetry";
 import { EntityDrawer } from "../../../shared/ui";
-import { VideoPreviewModal } from "../../../features/viewer/VideoPreviewModal";
+import { VideoPreviewModal } from "../../../features/viewer/components/VideoPreviewModal";
 
 const OriginalSourceBrowser = lazy(
   () => import("../../../features/ingest/browser/OriginalSourceBrowser"),
 );
 const DuplicateIssueActions = lazy(() => import("./DuplicateIssueActions"));
-const ResumeProcessingAction = lazy(() => import("./ResumeProcessingAction"));
+const ResumeProcessingAction = lazy(() => import("../../../features/ingest/processing/ResumeProcessingAction"));
 
 function issuePackageLabel(issue: DashboardDataIssue): string {
   if (issue.source_file_name) return issue.source_file_name;

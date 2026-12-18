@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from 'vitest';
-import { routes } from '../../features/datasets/routing';
+import { routes } from '../../features/datasets/model/routing';
 import { activeDatasetFilterCount } from './components/DatasetFilterPanel';
 import datasetsQueryCodec, { type DatasetsSearch } from './query-codec';
 

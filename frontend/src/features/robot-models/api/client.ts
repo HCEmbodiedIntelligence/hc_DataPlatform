@@ -14,7 +14,7 @@ import { parseWire, parseOrganizationWire } from "../../../shared/api/validate";
 import { getRobotBootstrap } from "../../robots/api/client";
 import { getRuntimeConfig } from "../../../shared/config/runtime";
 import type { Scope } from "../../../shared/scope/model";
-import { authorizedModelSceneAssets, type ModelLoadProgress } from "../../viewer/authorized-model-cache";
+import { authorizedModelSceneAssets, type ModelLoadProgress } from "../../viewer/model/authorized-model-cache";
 
 const id = z.string().min(1).max(128);
 

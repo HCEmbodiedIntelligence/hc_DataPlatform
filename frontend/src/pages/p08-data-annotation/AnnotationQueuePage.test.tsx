@@ -15,8 +15,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { AnnotationQueuePage, TagReviewQueuePage } from "./AnnotationQueuePage";
-import { annotationQueueQueryCodec } from "./query-codec";
-import type { AnnotationQueueStage } from "./query-codec";
+import { annotationQueueQueryCodec } from "../../features/annotation/query-codec";
+import type { AnnotationQueueStage } from "../../features/annotation/query-codec";
 import type { RuntimeAnnotationTask } from "../../features/annotation/runtime/runtime-annotation-adapter";
 
 const { grantedCapabilities, listTasksMock, claimTaskMock, reopenTaskMock } = vi.hoisted(

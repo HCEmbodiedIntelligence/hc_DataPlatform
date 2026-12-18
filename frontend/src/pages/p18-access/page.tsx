@@ -5,18 +5,18 @@ import { useSearchParams } from "react-router-dom";
 import { expandGrantedCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { PageState } from "../../shared/ui";
-import { AccessApprovalView } from "./AccessApprovalView";
-import { useManagedAccounts } from "./user-api";
-import { UserManagementContainer } from "./UserManagementContainer";
+import { AccessApprovalView } from "./components/AccessApprovalView";
+import { useManagedAccounts } from "./api/user-api";
+import { UserManagementContainer } from "./components/UserManagementContainer";
 import {
   useAccessDecision,
   useCapabilityRequests,
   useMembershipRequests,
   type AccessDecisionInput,
-} from "./access-api";
-import { capabilityRequestRow, membershipRequestRow } from "./contracts";
-import { decisionLabel } from "./presentation";
-import { accessQueryCodec, type AccessSearch } from "./query-codec";
+} from "./api/access-api";
+import { capabilityRequestRow, membershipRequestRow } from "./model/contracts";
+import { decisionLabel } from "./model/presentation";
+import { accessQueryCodec, type AccessSearch } from "./model/query-codec";
 
 export function Component() {
   const [params, setParams] = useSearchParams();

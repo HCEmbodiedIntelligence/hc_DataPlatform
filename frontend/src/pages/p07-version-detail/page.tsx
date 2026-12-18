@@ -27,8 +27,8 @@ import {
 } from "../../features/datasets/api";
 import { RegionState } from "../../features/datasets/components/RegionState";
 import { datasetRegionStateForError } from "../../features/datasets/components/error-state";
-import { getReviewStatePolicy } from "../../features/datasets/review-state-machine";
-import { routes, type VersionDetailTab } from "../../features/datasets/routing";
+import { getReviewStatePolicy } from "../../features/datasets/model/review-state-machine";
+import { routes, type VersionDetailTab } from "../../features/datasets/model/routing";
 import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";

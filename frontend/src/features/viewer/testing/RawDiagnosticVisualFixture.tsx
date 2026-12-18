@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CameraOff } from 'lucide-react';
-import { createPlaybackClock } from '../PlaybackClock';
-import { RawDiagnosticWorkbench } from '../RawDiagnosticWorkbench';
-import type { ViewerPanelRenderContext, ViewerTimelineTrack } from '../EpisodeWorkbenchCore';
-import type { RuntimeManifestDiscoveryProjection } from '../raw-diagnostic-adapter';
+import { createPlaybackClock } from '../model/PlaybackClock';
+import { RawDiagnosticWorkbench } from '../components/RawDiagnosticWorkbench';
+import type { ViewerPanelRenderContext, ViewerTimelineTrack } from '../components/EpisodeWorkbenchCore';
+import type { RuntimeManifestDiscoveryProjection } from '../model/raw-diagnostic-adapter';
 import type { StreamDescriptor } from '../types';
 import styles from './RawDiagnosticVisualFixture.module.css';
 

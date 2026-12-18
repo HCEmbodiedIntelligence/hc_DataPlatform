@@ -21,8 +21,8 @@ import type { Material, Object3D } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import URDFLoader from 'urdf-loader';
-import type { RobotSceneRuntime } from '../RobotSceneCore';
-import type { RobotSceneAssets } from '../lazy-three-loader';
+import type { RobotSceneRuntime } from '../components/RobotSceneCore';
+import type { RobotSceneAssets } from '../model/lazy-three-loader';
 import { ParsedRobotCache, clearOnAuthorizationChange } from './parsed-robot-cache';
 
 type JointDrivenRobot = Object3D & {

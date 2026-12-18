@@ -178,12 +178,12 @@ for (const source of [
 
 for (const [owner, source] of [
   [
-    "pages/p07-version-detail/page.tsx",
-    'import { createPublishedExport } from "./export-api";',
+    "pages/p03-upload-jobs/page.tsx",
+    'import { fetchLeRobotSource } from "./lerobot-client";',
   ],
   [
-    "pages/p06-dataset-detail/page.tsx",
-    'type T = import("./episode-detail").EpisodeOverview;',
+    "pages/p03-upload-jobs/page.tsx",
+    'type T = import("./upload-queue-store").UploadQueueState;',
   ],
   [
     "pages/p03-upload-jobs/page.tsx",

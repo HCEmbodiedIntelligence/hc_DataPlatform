@@ -1,14 +1,14 @@
 import { Button } from "antd";
 import type { RefObject } from "react";
 import { StatusTag } from "../../../shared/ui";
-import type { AccessRequestRow } from "../contracts";
+import type { AccessRequestRow } from "../model/contracts";
 import {
   accessRequestSummary,
   formatDateTime,
   shortIdentity,
   statusLabel,
   statusTone,
-} from "../presentation";
+} from "../model/presentation";
 import styles from "../styles.module.css";
 
 export interface AccessRequestListProps {

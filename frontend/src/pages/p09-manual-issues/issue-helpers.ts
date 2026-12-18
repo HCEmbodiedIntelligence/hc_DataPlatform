@@ -12,7 +12,7 @@ import {
   manualIssuesQueryCodec,
   routes as cleaningRoutes,
 } from "../../features/cleaning/routing";
-import { routes as datasetRoutes } from "../../features/datasets/routing";
+import { routes as datasetRoutes } from "../../features/datasets/model/routing";
 import { isDomainError } from "../../shared/api/domain-error";
 import { formatEffectiveDuration } from "../../shared/lib/metric-presentation";
 import {

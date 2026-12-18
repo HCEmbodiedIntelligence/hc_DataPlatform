@@ -12,7 +12,7 @@ import {
   createPublishedExport,
   fetchPublishedExport,
   retryPublishedExport,
-} from "./export-api";
+} from "../../features/exports/api";
 import { versionDetailQueryCodec } from "./query-codec";
 
 const target = {

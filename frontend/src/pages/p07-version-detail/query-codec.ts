@@ -9,8 +9,8 @@ import {
   enumValue,
   safeInternalReturnTo,
   valuesChanged,
-} from "../../features/datasets/query-codec";
-import type { VersionDetailTab } from "../../features/datasets/routing";
+} from "../../features/datasets/model/query-codec";
+import type { VersionDetailTab } from "../../features/datasets/model/routing";
 
 const TABS = [
   "revisions",

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { builtinViewerRenderers } from "./builtin-renderers";
+import { builtinViewerRenderers } from "./renderers/builtin-renderers";
 import { createViewerRendererCatalog } from "./renderer-catalog";
 import type { ViewerRendererRegistration } from "./renderer-contract";
 import { resolveViewerComposition } from "./ViewerCompositionResolver";

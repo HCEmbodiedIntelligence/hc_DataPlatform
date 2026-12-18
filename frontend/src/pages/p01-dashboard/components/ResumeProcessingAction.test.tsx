@@ -11,7 +11,7 @@ import * as matchers from "@testing-library/jest-dom/matchers";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { request } from "../../../shared/api/http-client";
-import ResumeProcessingAction from "./ResumeProcessingAction";
+import ResumeProcessingAction from "../../../features/ingest/processing/ResumeProcessingAction";
 
 expect.extend(matchers);
 

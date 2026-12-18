@@ -6,8 +6,8 @@ import { request } from "../../shared/api/http-client";
 import type { components } from "../../shared/api/generated/platform";
 import type { AutoQualityProblem } from "../cleaning/api/auto-quality-problems.queries";
 import { DataVisualizationWorkbench } from "../viewer";
-import { buildRecordingCameraStreams } from "../viewer/recording-camera-streams";
-import { usePlaybackClock } from "../viewer/use-playback-clock";
+import { buildRecordingCameraStreams } from "../viewer/model/recording-camera-streams";
+import { usePlaybackClock } from "../viewer/model/use-playback-clock";
 
 type Source = components["schemas"]["RecordingVideoSource"];
 type Sources = components["schemas"]["RecordingVideoSourceEnvelope"];

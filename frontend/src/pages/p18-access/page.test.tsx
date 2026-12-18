@@ -10,7 +10,7 @@ import { makeScopeKey } from "../../entities/scope";
 import { createDomainError } from "../../shared/api/domain-error";
 import { request } from "../../shared/api/http-client";
 import { useShellStore } from "../../shared/scope/shell-store";
-import type { MembershipRequest } from "./contracts";
+import type { MembershipRequest } from "./model/contracts";
 import AccessPage from "./page";
 
 vi.mock("../../shared/api/http-client", async (original) => ({

@@ -7,14 +7,14 @@ import {
   defineQueryCodec,
   enumValue,
   valuesChanged,
-} from '../../features/datasets/query-codec';
+} from '../../features/datasets/model/query-codec';
 import type {
   DatasetAssetState,
   DatasetStorageClass,
   DatasetWorkflowState,
   DatasetsRouteFilters,
   DatasetsSort,
-} from '../../features/datasets/routing';
+} from '../../features/datasets/model/routing';
 
 const SORTS = ['activityDesc', 'createdDesc', 'nameAsc'] as const;
 const ASSET_STATES = ['ready', 'validating', 'problem', 'frozen', 'pending_ingest', 'unknown'] as const;

@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
-import type { PendingRobotModelAsset } from "./model-file-selection";
+import type { PendingRobotModelAsset } from "../../features/robot-models/importing/model-file-selection";
 import {
   buildRobotConfigurationAsset,
   mappingsCoverUrdf,
   parseRobotModelAssets,
   replaceRobotConfigurationAsset,
-} from "./urdf-import";
+} from "../../features/robot-models/importing/urdf-import";
 
 function asset(
   content: string,

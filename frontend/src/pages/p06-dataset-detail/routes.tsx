@@ -19,7 +19,7 @@ export const p06Routes: PageRoute[] = [
     requiredCapabilities: ["episode.workspace"],
     navigationOwnerPageId: "P05",
     lazy: async () => ({
-      Component: (await import("./ViewerShell")).EpisodeViewerShell,
+      Component: (await import("./components/ViewerShell")).EpisodeViewerShell,
     }),
   },
 ];

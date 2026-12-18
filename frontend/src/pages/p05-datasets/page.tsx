@@ -21,7 +21,7 @@ import {
   type DatasetListItemVm,
   type EpisodeListItemVm,
 } from "../../features/datasets/api";
-import { routes } from "../../features/datasets/routing";
+import { routes } from "../../features/datasets/model/routing";
 import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";

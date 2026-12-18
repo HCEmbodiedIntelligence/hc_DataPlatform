@@ -11,7 +11,7 @@ import { loadEpisodeAnnotationTracks } from "../../features/datasets/episodes/ep
 import { isDatasetId } from "../../entities/dataset";
 import { isDatasetVersionId } from "../../entities/dataset-version";
 import { isEpisodeId } from "../../entities/episode";
-import { routes } from "../../features/datasets/routing";
+import { routes } from "../../features/datasets/model/routing";
 import type { Sample } from "./api";
 import styles from "./styles.module.css";
 

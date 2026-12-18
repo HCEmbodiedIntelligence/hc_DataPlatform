@@ -25,7 +25,7 @@ import {
 import { createContext, useContext, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { DatasetId } from "../../../entities/dataset";
-import { routes } from "../../../features/datasets/routing";
+import { routes } from "../../../features/datasets/model/routing";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { DataTable } from "../../../shared/ui/data/DataTable";
 import { useCompactLayout } from "../../../shared/ui/layout/responsive";

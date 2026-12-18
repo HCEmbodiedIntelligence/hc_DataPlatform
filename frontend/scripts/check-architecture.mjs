@@ -75,7 +75,7 @@ export function checkSource(file, content, sourceRoot, options = {}) {
       .split(path.sep)
       .join("/");
     const compatibilityEntry =
-      /^(entities\/(scope|actor)|features\/(robots|robot-models)\/api(?:\/index)?|pages\/p07-version-detail\/export-api)(?:\.tsx?)?$/u.test(
+      /^(entities\/scope|features\/(robots|robot-models)\/api(?:\/index)?)(?:\.tsx?)?$/u.test(
         targetRelative,
       ) ||
       (ts.sys.fileExists(target) &&

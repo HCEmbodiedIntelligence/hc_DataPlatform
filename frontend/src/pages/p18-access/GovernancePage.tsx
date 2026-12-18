@@ -1,6 +1,6 @@
-import { AssignProjectDialog } from "./AssignProjectDialog";
-import { MemberDetailDrawer } from "./MemberDetailDrawer";
-import { ManagementTree, type ScopeNode } from "./ManagementTree";
+import { AssignProjectDialog } from "./components/AssignProjectDialog";
+import { MemberDetailDrawer } from "./components/MemberDetailDrawer";
+import { ManagementTree, type ScopeNode } from "./components/ManagementTree";
 import ui from "./OrganizationManagement.module.css";
 import { ArrowUpRight, Building2, Folder, Inbox, Network, RefreshCw, Search, Settings2, Users } from "lucide-react";
 import { ObjectStoreConfigurationPanel } from "../../features/platform-operations/ObjectStoreConfigurationPanel";

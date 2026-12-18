@@ -11,7 +11,7 @@ import {
   type ViewerTimelineTrack,
   type WorkbenchFinding,
 } from "../../viewer/index";
-import type { RuntimeManifestDiscoveryProjection } from "../../viewer/raw-diagnostic-adapter";
+import type { RuntimeManifestDiscoveryProjection } from "../../viewer/model/raw-diagnostic-adapter";
 import type { StreamDescriptor } from "../../viewer/types";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { useCapabilities } from "../../../shared/auth/use-capabilities";
@@ -23,7 +23,7 @@ import {
 } from "../../../shared/lib/metric-presentation";
 import { qualityFindingText } from "../../../shared/lib/quality-presentation";
 import { safeReturnTo } from "../../../shared/routing/route-registry";
-import { routes as datasetRoutes } from "../../datasets/routing";
+import { routes as datasetRoutes } from "../../datasets/model/routing";
 import { annotationRoutes } from "../../annotation/routing";
 import { createDatasetAlignedMediaSource } from "../../datasets/episodes/aligned-media-source";
 import {

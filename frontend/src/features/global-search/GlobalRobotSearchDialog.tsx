@@ -13,7 +13,7 @@ import { useShellStore } from "../../shared/scope/shell-store";
 import { PageState } from "../../shared/ui";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { routes } from "../ingest/routing";
-import { routes as datasetRoutes } from "../datasets/routing";
+import { routes as datasetRoutes } from "../datasets/model/routing";
 import {
   useGlobalDataSourceSearch,
   useGlobalDatasetSearch,

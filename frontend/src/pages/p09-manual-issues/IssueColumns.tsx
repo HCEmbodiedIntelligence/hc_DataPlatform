@@ -9,7 +9,7 @@ import {
   DiscardReportedPackageModal,
   useCanDiscardReportedPackage,
 } from "../../features/cleaning/DiscardReportedPackage";
-import { DataTraceLink } from "../../features/datasets/episodes/DataTraceLink";
+import { DataTraceLink } from "../../features/datasets/components/DataTraceLink";
 import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import { ResourceLabel, readableSourceTitle } from "../../shared/lib/resource-labels";
 import { StatusTag } from "../../shared/ui";

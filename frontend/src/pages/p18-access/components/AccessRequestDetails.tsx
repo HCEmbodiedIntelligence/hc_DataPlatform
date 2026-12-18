@@ -1,11 +1,11 @@
 import { Descriptions } from "antd";
 import { TriangleAlert } from "lucide-react";
-import type { AccessRequestRow } from "../contracts";
+import type { AccessRequestRow } from "../model/contracts";
 import {
   capabilityLabel,
   elevatedImpactNotes,
   formatDateTime,
-} from "../presentation";
+} from "../model/presentation";
 import styles from "../styles.module.css";
 
 export function AccessRequestDetails({

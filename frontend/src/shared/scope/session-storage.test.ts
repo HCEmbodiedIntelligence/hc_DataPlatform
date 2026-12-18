@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it } from "vitest";
-import type { ActorSummary } from "../../entities/actor";
+import type { ActorSummary } from "../auth/contracts";
 import type { Scope } from "../../entities/scope";
 import { readPersistedSession, writePersistedSession } from "./session-storage";
 

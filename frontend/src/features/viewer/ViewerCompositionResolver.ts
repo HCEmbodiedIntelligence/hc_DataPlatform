@@ -3,7 +3,7 @@ import type {
   StreamDescriptor,
   ViewerPanelSpec,
 } from "./types";
-import { defaultViewerRendererCatalog } from "./builtin-renderers";
+import { defaultViewerRendererCatalog } from "./renderers/builtin-renderers";
 import type { ViewerRendererCatalog } from "./renderer-catalog";
 
 function availabilityState(stream: StreamDescriptor): ViewerPanelSpec["state"] {

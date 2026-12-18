@@ -30,7 +30,7 @@ import {
   usePublishDatasetVersionMutation,
   useVersionEpisodesQuery,
 } from "../../features/datasets/api";
-import { routes, type DatasetDetailTab } from "../../features/datasets/routing";
+import { routes, type DatasetDetailTab } from "../../features/datasets/model/routing";
 import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
@@ -56,14 +56,14 @@ import {
 } from "../../features/datasets/components/DatasetTables";
 import datasetDetailQueryCodec, {
   type DatasetDetailSearch,
-} from "./query-codec";
+} from "./model/query-codec";
 import {
   episodeInclusionLabel,
   episodeReviewPresentation,
   episodeSuccessPresentation,
 } from "../../features/datasets/episodes/episode-presentation";
 import styles from "./styles.module.css";
-import { CollectionReleaseDialog } from "./CollectionReleaseDialog";
+import { CollectionReleaseDialog } from "./components/CollectionReleaseDialog";
 import { workingCollectionId } from "../../features/datasets/api/collection-releases";
 
 const invalidDataset = "dataset_invalid" as DatasetId;

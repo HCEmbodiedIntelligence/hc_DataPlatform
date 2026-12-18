@@ -7,8 +7,8 @@ import {
   selectCameraStreams,
   type StreamDescriptor,
 } from "../../features/viewer";
-import { usePlaybackClock } from "../../features/viewer/use-playback-clock";
-import { VideoPreviewModal } from "../../features/viewer/VideoPreviewModal";
+import { usePlaybackClock } from "../../features/viewer/model/use-playback-clock";
+import { VideoPreviewModal } from "../../features/viewer/components/VideoPreviewModal";
 import type { EditableSlice } from "./model";
 
 /** Uses the annotation player, bounded to the selected Episode's original time range. */

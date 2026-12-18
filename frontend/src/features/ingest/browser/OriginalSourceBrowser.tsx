@@ -14,9 +14,9 @@ import {
   originalPreviewReason,
   type OriginalEpisode,
 } from "./original-source-api";
-import type { PlaybackClock } from "../../viewer/PlaybackClock";
-import { usePlaybackClock } from "../../viewer/use-playback-clock";
-import { DataVisualizationWorkbench } from "../../viewer/DataVisualizationWorkbench";
+import type { PlaybackClock } from "../../viewer/model/PlaybackClock";
+import { usePlaybackClock } from "../../viewer/model/use-playback-clock";
+import { DataVisualizationWorkbench } from "../../viewer/components/DataVisualizationWorkbench";
 import type { StreamDescriptor } from "../../viewer/types";
 import OriginalFileExplorer from "./OriginalFileExplorer";
 import styles from "./OriginalSourceBrowser.module.css";

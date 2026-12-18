@@ -1,5 +1,5 @@
 import type { components } from "../../../shared/api/generated/platform";
-import type { ViewerTimelineTrack } from "../../viewer/EpisodeWorkbenchCore";
+import type { ViewerTimelineTrack } from "../../viewer/components/EpisodeWorkbenchCore";
 
 type RuntimeAnnotationTag = Pick<
   components["schemas"]["AnnotationTag"],

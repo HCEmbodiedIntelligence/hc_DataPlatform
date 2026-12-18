@@ -1,6 +1,6 @@
 import type { ViewerTimelineTrack } from "../../features/viewer";
 import type { EditableSlice } from "./model";
-export { buildRecordingCameraStreams } from "../../features/viewer/recording-camera-streams";
+export { buildRecordingCameraStreams } from "../../features/viewer/model/recording-camera-streams";
 
 export function buildEpisodeTimelineTracks(
   slices: readonly EditableSlice[],

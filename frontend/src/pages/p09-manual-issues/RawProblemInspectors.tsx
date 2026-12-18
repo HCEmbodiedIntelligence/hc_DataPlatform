@@ -8,9 +8,8 @@ import {
 } from "../../features/cleaning/api";
 import { ActionGapPreview } from "../../features/quality/ActionGapPreview";
 import { RecordingProcessingDetails } from "../../features/quality/RecordingProcessingDetails";
-import { VideoPreviewModal } from "../../features/viewer/VideoPreviewModal";
+import { VideoPreviewModal } from "../../features/viewer/components/VideoPreviewModal";
 import { EntityDrawer, PageState } from "../../shared/ui";
-import { RawDiagnosticActions } from "./RawDiagnosticActions";
 
 const OriginalSourceBrowser = lazy(
   () => import("../../features/ingest/browser/OriginalSourceBrowser"),
@@ -89,7 +88,7 @@ export function RawProblemInspectors({
         >
           <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
             {rawProblem.progress === "OPEN" ? (
-              <RawDiagnosticActions
+              <AutoQualityProblemActions
                 key={`${rawScopeKey}:${rawProblem.id}`}
                 scope={scope}
                 problem={rawProblem}

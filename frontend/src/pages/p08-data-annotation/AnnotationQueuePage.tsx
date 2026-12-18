@@ -52,7 +52,7 @@ import {
 } from "../../features/annotation/query-codec";
 import { annotationRoutes } from "../../features/annotation/routing";
 import { annotationTaskListKey } from "../../features/annotation/runtime/task-preload";
-import { QueueUploadFilters } from "./QueueUploadFilters";
+import { QueueUploadFilters } from "./components/QueueUploadFilters";
 import { collectionIdForTaskNumber, compareAnnotationTasks, matchesQueueUploadBatch } from "../../features/annotation/runtime/task-order";
 import { useScopeQueryRevision } from "../../shared/api/use-scoped-query";
 import "./p08.css";

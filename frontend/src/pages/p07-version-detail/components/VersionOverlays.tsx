@@ -11,7 +11,7 @@ import {
 } from "../../../features/datasets/api";
 import { RegionState } from "../../../features/datasets/components/RegionState";
 import { datasetRegionStateForError } from "../../../features/datasets/components/error-state";
-import { routes } from "../../../features/datasets/routing";
+import { routes } from "../../../features/datasets/model/routing";
 import { formatEffectiveDuration } from "../../../shared/lib/metric-presentation";
 import { EntityDrawer } from "../../../shared/ui";
 import styles from "../styles.module.css";

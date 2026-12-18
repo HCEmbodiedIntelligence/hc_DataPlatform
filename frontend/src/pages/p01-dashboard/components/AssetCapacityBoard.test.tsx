@@ -26,7 +26,7 @@ import { AssetCapacityBoard } from "./AssetCapacityBoard";
 vi.mock("./DuplicateIssueActions", () => ({
   default: () => <div>解决这条数据的处理冲突</div>,
 }));
-vi.mock("./ResumeProcessingAction", () => ({
+vi.mock("../../../features/ingest/processing/ResumeProcessingAction", () => ({
   default: ({ importId }: { importId: string }) => (
     <button>直接重试 {importId}</button>
   ),

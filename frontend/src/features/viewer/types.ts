@@ -172,4 +172,4 @@ export interface ResolvedViewerComposition {
   }>;
   readonly diagnostics: readonly ViewerCompositionDiagnostic[];
 }
-import type { PlaybackClock } from "./PlaybackClock";
+import type { PlaybackClock } from "./model/PlaybackClock";
