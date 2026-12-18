@@ -12,11 +12,11 @@ describe("application page catalog", () => {
       P02: true,
       P03: true,
       P04: true,
-      P16: false,
-      P17: false,
       ACCOUNT: true,
       ACCOUNT_SETTINGS: true,
     });
+    expect(pageCatalog.availability.P16).toBeUndefined();
+    expect(pageCatalog.availability.P17).toBeUndefined();
     expect(
       pageCatalog.routes.every((route) => typeof route.lazy === "function"),
     ).toBe(true);

@@ -80,9 +80,6 @@ from hc_data_platform.audit_projection.governance import (
 from hc_data_platform.audit_projection.repository import PostgresAuditProjectionRepository
 from hc_data_platform.audit_projection.router import configure_audit_projection
 from hc_data_platform.audit_projection.service import AuditProjectionService
-from hc_data_platform.calibrations.repository import PostgresCalibrationRepository
-from hc_data_platform.calibrations.router import configure_calibrations
-from hc_data_platform.calibrations.service import CalibrationService
 from hc_data_platform.capture_schemes.components import CaptureServices
 from hc_data_platform.capture_schemes.postgres import PostgresRecordingPlans
 from hc_data_platform.capture_schemes.samples import StoredSampleValidator
@@ -114,9 +111,6 @@ from hc_data_platform.core.ingest_timing import configure_ingest_timing_hooks
 from hc_data_platform.dashboard.postgres import PostgresDashboardRepository
 from hc_data_platform.dashboard.router import configure_dashboard
 from hc_data_platform.dashboard.service import DashboardService
-from hc_data_platform.data_schemas.repository import PostgresDataSchemaRepository
-from hc_data_platform.data_schemas.router import configure_data_schemas
-from hc_data_platform.data_schemas.service import DataSchemaService
 from hc_data_platform.data_sources.models import DataSourceMutationRecord
 from hc_data_platform.data_sources.repository import PostgresDataSourceRepository
 from hc_data_platform.data_sources.router import configure_data_sources
@@ -568,8 +562,6 @@ class RuntimeComponents:
     storage: StorageGovernanceService
     registry: RegistryService
     robot_assets: OrganizationRobotAssetService
-    calibrations: CalibrationService
-    data_schemas: DataSchemaService
     data_sources: DataSourceService
     robot_ingest: RobotIngestService
     robot_processing: ProcessingStore
@@ -978,14 +970,6 @@ def build_runtime(
         robot_asset_repository,
         resolution=PostgresRobotResolution(connection_factory, collection_tasks.deletion),
     )
-    calibrations = CalibrationService(
-        PostgresCalibrationRepository(connection_factory),
-        cursor_secret=resolved.cursor_secret,
-    )
-    data_schemas = DataSchemaService(
-        PostgresDataSchemaRepository(connection_factory),
-        cursor_secret=resolved.cursor_secret,
-    )
     data_sources = DataSourceService(
         PostgresDataSourceRepository(connection_factory),
         cursor_secret=resolved.cursor_secret,
@@ -1366,8 +1350,6 @@ def build_runtime(
             organization_exists=robot_asset_repository.organization_exists,
         ),
         lerobot_uploads=lerobot_uploads,
-        calibrations=calibrations,
-        data_schemas=data_schemas,
         data_sources=data_sources,
         robot_ingest=robot_ingest,
         robot_processing=robot_processing,
@@ -1404,8 +1386,6 @@ def configure_api(runtime: RuntimeComponents) -> None:
     configure_storage_governance(runtime.storage)
     configure_registry(runtime.registry)
     configure_organization_robot_assets(runtime.robot_assets)
-    configure_calibrations(runtime.calibrations)
-    configure_data_schemas(runtime.data_schemas)
     configure_data_sources(runtime.data_sources)
     configure_robot_ingest(runtime.robot_ingest)
     configure_processing(runtime.robot_processing)

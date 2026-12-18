@@ -270,10 +270,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/organizations/{organization_id}/robot-model-versions/{version_id}:preflight-publish` | N1；未批准发布合同。 |
 | `/api/v1/organizations/{organization_id}/robot-model-versions/{version_id}:publish` | N1；正式 `FEATURE_UNAVAILABLE`。 |
 | `/api/v1/organizations/{organization_id}/robot-models` | N1；P14 组织范围。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas` | N1；P17 组织范围。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}` | N1；schema 版本读取。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:preflight-publish` | N1；未批准发布合同。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:publish` | N1；正式 `FEATURE_UNAVAILABLE`。 |
 | `/api/v1/projects/{project_id}/audit/bootstrap` | N1；P19 红脱敏读投影。 |
 | `/api/v1/projects/{project_id}/audit/events` | N1；P19 keyset 范围。 |
 | `/api/v1/projects/{project_id}/audit/events/facets` | N1；P19 范围。 |
@@ -303,10 +299,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/datasets:summary` | N1；P05 project 范围。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/manifest-discovery` | N1；P08 task-bound 脱敏 discovery。 |
 | `/api/v1/annotations/revisions` | N1；P08 项目/区域 Scope、签名游标与脱敏读审计。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets` | N1；P16 RLS 范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}` | N1；P16 RLS 范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:preflight-publish` | N1；未批准发布合同。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:publish` | N1；正式 `FEATURE_UNAVAILABLE`。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/cleaning-drafts` | N1；P10 只读 RLS 投影。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/bootstrap` | N1；P11 workbench 范围。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/cleaning-drafts/{draft_id}/commits` | N1；P11 提交 capability/幂等。 |
@@ -335,7 +327,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/regions/{region_code}/search` | N1；A1 shell 机器人检索只在 `robot.read`、项目/区域 RLS 范围内执行，游标绑定主体、权限版本、作用域和查询。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/robots/{robot_id}/bootstrap` | N1；P15 RLS 范围。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/robots/{robot_id}/components` | N1；P15 RLS 范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/route-resolutions/p15-to-p17` | N1；P15→P17 范围深链。 |
 | `/api/v1/account/notifications` | N1；A2 当前账户收件箱，session-only、recipient RLS、无项目头。 |
 | `/api/v1/account/notifications/unread-count` | N1；A2 当前账户未读计数，session-only、no-store。 |
 | `/api/v1/account/notifications/{notification_id}:read` | N1；A2 当前账户已读幂等写入与脱敏审计。 |
@@ -394,7 +385,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/storage/objects/{object_id}:trash` | N1；P12 recoverable delete 受项目 scope、保留期与审计保护。 |
 | `/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:cancel` | N1；P07 导出取消 capability。 |
 | `/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:retry` | N1；P07 导出重试 capability。 |
-| `/api/v1/organizations/{organization_id}/projects/{project_id}/regions/{region_code}/stream-schemas/{schema_id}/versions/{schema_version}/dataset-references` | N1；P17 schema/dataset 关联范围。 |
 | `/api/v1/organizations/{organization_id}/robot-model-asset-uploads/{upload_id}:authorize-parts` | N1；P14 未批准 asset 上传授权。 |
 | `/api/v1/organizations/{organization_id}/robot-model-asset-uploads/{upload_id}:complete-file` | N1；P14 未批准 asset 上传完成。 |
 | `/api/v1/organizations/{organization_id}/robot-model-assets/upload-part` | N0；仅接受平台短期签发、绑定 organization/key/upload/part/expiry 的传输 token，不接受 cookie；无 token 或篡改 token 失败关闭。 |
@@ -403,8 +393,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/organizations/{organization_id}/robot-model-versions/{version_id}/assets/{asset_id}/download` | N1；P14 asset 下载范围。 |
 | `/api/v1/organizations/{organization_id}/robot-model-versions/{version_id}/bindings` | N1；P14 关节绑定范围。 |
 | `/api/v1/organizations/{organization_id}/robot-model-versions/{version_id}/joint-mappings` | N1；P14 关节映射范围。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:validate` | N1；P17 schema 校验范围。 |
-| `/api/v1/organizations/{organization_id}/stream-schemas:import` | N1；P17 schema 导入范围。 |
 | `/api/v1/projects/{project_id}/audit/integrity` | N1；P19 审计完整性只读校验。 |
 | `/api/v1/projects/{project_id}/collection-tasks/{collection_task_id}/packages` | N1；P20 collection task 与 package 投影的同项目读取范围。 |
 | `/api/v1/projects/{project_id}/collection-tasks/{collection_task_id}:cancel` | N1；P20 collection task 取消 capability。 |
@@ -413,11 +401,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}` | N1；project/region 与 recording 归属必须同时匹配。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}/slice-draft` | N1；切片草稿命令要求精确 project/region/recording 写权限。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}/slice-draft:finalize` | N1；finalize 使用同一 scope 与草稿状态机约束。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions` | N1；P16 校准版本范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/dataset-associations` | N1；P16 dataset 关联范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/document` | N1；P16 版本文档范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:validate` | N1；P16 校验范围。 |
-| `/api/v1/projects/{project_id}/regions/{region_code}/calibration-validation-reports/{report_id}` | N1；P16 校验报告范围。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/components/{component_id}` | N1；P15 component 单资源范围。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/components/{component_id}:transition` | N1；P15 component 状态写 capability。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/robots/{robot_id}` | N1；P15 robot 单资源范围。 |

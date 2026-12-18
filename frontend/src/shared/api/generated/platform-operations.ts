@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: baa196f25aef9ba4e65b1f92d98c172a33bd5a0924a4bef257fdc26c43ce31dc
+// Runtime-OpenAPI-SHA256: f75246563d9746675ba4400e9d491ec198b81ec5929b5b719564405f018f7535
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -113,8 +113,6 @@ export const runtimeOperations = [
   { method: "POST", path: "/organizations/{organization_id}/projects/{project_id}/membership-requests/{access_request_id}:reject" },
   { method: "POST", path: "/organizations/{organization_id}/projects/{project_id}/membership-requests/{access_request_id}:revoke" },
   { method: "POST", path: "/organizations/{organization_id}/projects/{project_id}/membership-requests/{access_request_id}:withdraw" },
-  { method: "GET", path: "/organizations/{organization_id}/projects/{project_id}/regions/{region_code}/stream-schemas/{schema_id}/versions/{schema_version}/dataset-references" },
-  { method: "POST", path: "/organizations/{organization_id}/projects/{project_id}/regions/{region_code}/stream-schemas/{schema_id}/versions/{schema_version}/dataset-references" },
   { method: "GET", path: "/organizations/{organization_id}/quality-rules" },
   { method: "POST", path: "/organizations/{organization_id}/quality-rules" },
   { method: "POST", path: "/organizations/{organization_id}/robot-model-asset-uploads/{upload_id}:authorize-parts" },
@@ -158,14 +156,6 @@ export const runtimeOperations = [
   { method: "POST", path: "/organizations/{organization_id}/robots/{robot_id}/processing-config/{scheme_id}:publish" },
   { method: "POST", path: "/organizations/{organization_id}/robots/{robot_id}/processing-config/{scheme_id}:validate" },
   { method: "GET", path: "/organizations/{organization_id}/robots/model-bindings" },
-  { method: "GET", path: "/organizations/{organization_id}/stream-schemas" },
-  { method: "POST", path: "/organizations/{organization_id}/stream-schemas" },
-  { method: "POST", path: "/organizations/{organization_id}/stream-schemas:import" },
-  { method: "GET", path: "/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}" },
-  { method: "PATCH", path: "/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}" },
-  { method: "POST", path: "/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:preflight-publish" },
-  { method: "POST", path: "/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:publish" },
-  { method: "POST", path: "/organizations/{organization_id}/stream-schemas/{schema_id}/versions/{schema_version}:validate" },
   { method: "GET", path: "/organizations/{organization_id}/teleoperation/robots" },
   { method: "GET", path: "/organizations/{organization_id}/teleoperation/robots/{robot_id}/capture" },
   { method: "POST", path: "/organizations/{organization_id}/teleoperation/robots/{robot_id}/capture" },
@@ -286,18 +276,6 @@ export const runtimeOperations = [
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/tag-episodes/{job_id}" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/tag-episodes/{job_id}/cancel" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/tag-episodes/{job_id}/retry" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:preflight-publish" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:publish" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}:validate" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/dataset-associations" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/dataset-associations" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-sets/{set_id}/versions/{version}/document" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/calibration-validation-reports/{report_id}" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/collection-tasks:batch-progress" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
@@ -440,7 +418,6 @@ export const runtimeOperations = [
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/alignment" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/quality" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/raw-verification" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/route-resolutions/p15-to-p17" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-manifests:preflight" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions" },

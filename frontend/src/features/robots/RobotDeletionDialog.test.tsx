@@ -234,3 +234,38 @@ it("opens the capture scheme list with the bound version and management link", a
   await userEvent.click(manage);
   expect(onCancel).toHaveBeenCalledOnce();
 });
+
+it("shows non-link retirement notice for calibration blockers without linking to retired page", async () => {
+  state.data!.blockers = [
+    {
+      kind: "calibration",
+      count: 1,
+      label: "历史标定关联",
+      resolution: "清理关联",
+    },
+  ];
+  state.data!.items = [
+    {
+      kind: "calibration",
+      id: "cal_set_1",
+      name: "头部相机标定",
+      version: 2,
+      scheme_id: null,
+      origin_robot_id: "robot",
+      status: "PUBLISHED",
+      project_id: null,
+      region_code: null,
+      collection_task_id: null,
+      task_code: null,
+      task_name: null,
+      raw_source_id: null,
+      dataset_id: null,
+    },
+  ];
+  mount();
+  await waitFor(() => expect(screen.getByText(/头部相机标定/)).toBeVisible());
+  expect(
+    screen.getByText("历史标定关联（原标定管理页已下线，请先由管理员清理关联后再删除）"),
+  ).toBeVisible();
+  expect(screen.queryByRole("link", { name: "查看标定" })).toBeNull();
+});

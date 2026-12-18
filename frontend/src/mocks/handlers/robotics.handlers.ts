@@ -1,7 +1,5 @@
 import { http, HttpResponse } from 'msw';
 import {
-  calibrationSetsPageFixture,
-  dataSchemasPageFixture,
   robotModelsPageFixture,
   robotsPageFixture,
 } from '../fixtures/management';
@@ -19,6 +17,4 @@ const gate = () => getManagementScenario() === 'forbidden'
 export default [
   http.get('*/api/v1/organizations/:organizationId/robot-models', () => gate() ?? HttpResponse.json(robotModelsPageFixture)),
   http.get('*/api/v1/projects/:projectId/regions/:regionCode/robots', () => gate() ?? HttpResponse.json(robotsPageFixture)),
-  http.get('*/api/v1/projects/:projectId/regions/:regionCode/calibration-sets', () => gate() ?? HttpResponse.json(calibrationSetsPageFixture)),
-  http.get('*/api/v1/organizations/:organizationId/stream-schemas', () => gate() ?? HttpResponse.json(dataSchemasPageFixture)),
 ];

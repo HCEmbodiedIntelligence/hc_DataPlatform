@@ -119,11 +119,9 @@ export function RobotDeletionDialog({
             `/settings/robot-instances?robot=${encodeURIComponent(robot.id)}&section=processing&scheme=${encodeURIComponent(row.scheme_id ?? "")}`,
             "查看方案版本",
           )}
-        {row.kind === "calibration" &&
-          link(
-            `/settings/calibrations?robotId=${encodeURIComponent(row.origin_robot_id ?? robot.id)}&setId=${encodeURIComponent(row.id)}&version=${row.version}`,
-            "查看标定",
-          )}
+        {row.kind === "calibration" && (
+          <span>历史标定关联（原标定管理页已下线，请先由管理员清理关联后再删除）</span>
+        )}
         {row.kind === "source" &&
           link(
             `/ingest/sources?tab=external&sourceId=${encodeURIComponent(row.id)}`,

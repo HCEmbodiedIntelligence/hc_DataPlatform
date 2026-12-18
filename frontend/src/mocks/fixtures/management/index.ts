@@ -55,41 +55,6 @@ export const robotsPageFixture = {
   request_id: 'req_fx_robots', contract_version: 'robotics-calibration-schema.v1alpha1',
 } as const;
 
-export const calibrationSetsPageFixture = {
-  items: [{
-    id: 'calibration_set_fx_01', robot_instance_id: 'robot_fx_01',
-    component_id: 'component_fx_camera_01', version: '4', snapshot_status: 'READY',
-    availability: 'ACTIVE', content_hash: 'sha256:calibration-fixture',
-    validation_context_hash: 'sha256:calibration-context-fixture',
-    validation: {
-      status: 'PASSED', content_hash: 'sha256:calibration-fixture',
-      validation_context_hash: 'sha256:calibration-context-fixture',
-      report_id: 'calibration_report_fx_01',
-    },
-    etag: '"calibration-4"', allowed_actions: ['VIEW'], blocked_reasons: [],
-  }],
-  page_info: pageInfo, snapshot_at: at,
-  scope: { project_id: 'prj_fx_01', region_code: 'cn-shanghai' },
-  request_id: 'req_fx_calibrations', contract_version: 'robotics-calibration-schema.v1alpha1',
-} as const;
-
-export const dataSchemasPageFixture = {
-  items: [{
-    schema_id: 'schema_fx_joint_state', family_id: 'schema_family_fx_robot',
-    schema_version: '3', display_name: 'Robot Joint State', logical_type: 'JOINT_STATE',
-    status: 'PUBLISHED', compatibility_mode: 'BACKWARD', compatibility_result: 'COMPATIBLE',
-    schema_hash: {
-      algorithm: 'SHA-256', canonicalization_version: 'canonical-json-v1',
-      value: 'sha256:schema-fixture',
-    },
-    schema_definition: { fields: [{ name: 'position', type: 'float64[]' }] },
-    etag: '"schema-3"', allowed_actions: ['VIEW'], blocked_reasons: [],
-  }],
-  page_info: pageInfo, snapshot_at: at,
-  scope: { organization_id: 'org_fx_01' },
-  request_id: 'req_fx_schemas', contract_version: 'robotics-calibration-schema.v1alpha1',
-} as const;
-
 export const accessBootstrapFixture = {
   data: {
     role_version: 'roles-v2-conditional', capability_catalog_version: 'capabilities-v2-conditional',
