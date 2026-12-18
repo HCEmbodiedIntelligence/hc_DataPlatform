@@ -7,7 +7,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
-from hc_data_platform.capture_schemes import plans, schemes, associations
+from hc_data_platform.capture_schemes import associations, plans, schemes
 from hc_data_platform.capture_schemes.common import digest
 from hc_data_platform.capture_schemes.models import PrepareRecording, SchemeDraft, VersionReference
 from hc_data_platform.capture_schemes.processing import resolve_raw_snapshot, save_raw_snapshot
@@ -140,7 +140,7 @@ def test_reprocess_rollback_leaves_no_execution_or_pending_work(environment):  #
         assert db.execute("SELECT status FROM ingest.mcap_processing_files WHERE raw_source_id=%s",(raw.raw_source_id,)).fetchall()==[("FAILED",)]
 
 
-def test_ready_source_can_create_new_revision_without_erasing_old_result(environment):
+def test_ready_source_can_create_new_revision_without_erasing_old_result(environment):  # noqa: F811
     dsn, scope, _, raw, manifest, original = seed(environment, validate_new_mapping=False)
     with psycopg.connect(dsn) as db:
         db.execute("UPDATE ingest.mcap_processing_files SET status='READY',recording_id='historic-recording' WHERE raw_source_id=%s", (raw.raw_source_id,))
@@ -151,7 +151,7 @@ def test_ready_source_can_create_new_revision_without_erasing_old_result(environ
         assert result["original_snapshot"] == original
 
 @pytest.mark.parametrize("intake_error", ["CAPTURE_PLAN_REQUIRED", "CAPTURE_MAPPING_UNVERIFIED"])
-def test_bound_upload_pins_selected_version_and_retains_its_rejected_receipt(environment, intake_error):
+def test_bound_upload_pins_selected_version_and_retains_its_rejected_receipt(environment, intake_error):  # noqa: F811
     dsn, scope, task, raw, manifest, original = seed(environment, intake_error=intake_error)
     cmd = ReprocessMcap(request_id="late-bound", plan_revision=2)
     with psycopg.connect(dsn) as db:

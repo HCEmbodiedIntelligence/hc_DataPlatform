@@ -576,8 +576,8 @@ def test_episode_outcome_is_versioned_reviewed_and_exported_without_tags(outcome
 
 
 def test_episode_outcome_idempotency_conflict_and_clear():
-    from hc_data_platform.annotation.service import AnnotationMutationConflictError
     from hc_data_platform.annotation.models import EpisodeOutcome
+    from hc_data_platform.annotation.service import AnnotationMutationConflictError
 
     service, annotator = service_with_claimed_task()
     task = service.get_task("task-1")
@@ -604,9 +604,9 @@ def test_episode_outcome_idempotency_conflict_and_clear():
 
 
 def test_postgres_queue_sql_filters_matched_tasks_first_and_binds_filters():
+    from hc_data_platform.annotation.internal.queue_sql import QUEUE_TASKS
     from hc_data_platform.annotation.model_episodes import _EPISODES
     from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
-    from hc_data_platform.annotation.queue_sql import QUEUE_TASKS
 
     assert "WITH scope AS NOT MATERIALIZED" in QUEUE_TASKS
     assert "matched_tasks AS MATERIALIZED" in QUEUE_TASKS

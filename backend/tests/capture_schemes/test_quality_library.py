@@ -7,11 +7,14 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from hc_data_platform.capture_schemes.components import CaptureServices
-from hc_data_platform.capture_schemes.quality_library import INACTIVE_ENGINE_CODES, ThresholdRule, library
+from hc_data_platform.capture_schemes.quality_library import (
+    INACTIVE_ENGINE_CODES,
+    ThresholdRule,
+    library,
+)
 from hc_data_platform.continuous_recordings import capture_quality, processing
 from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHECKS
 from hc_data_platform.quality.models import QualityCode
-from hc_data_platform.verification.models import VerificationCode
 
 from .test_application_dependencies import Samples, application, identity
 from .test_transactions import environment as environment

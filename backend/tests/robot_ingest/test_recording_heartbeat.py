@@ -6,7 +6,7 @@ import pytest
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment
 
-from hc_data_platform.robot_ingest import recording_heartbeat as heartbeat_module
+from hc_data_platform.robot_ingest.internal import recording_heartbeat as heartbeat_module
 from hc_data_platform.robot_ingest.recording_bridge import RecordingOutboxHandler
 
 

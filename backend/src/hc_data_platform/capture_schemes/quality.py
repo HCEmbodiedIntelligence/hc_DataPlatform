@@ -8,8 +8,8 @@ threshold is owned by the same scheme and exposed in its editor.
 from hc_data_platform.quality.models import QualityProfileV1
 
 from .common import digest
+from .internal.quality_models import CaptureQualityPolicy, CaptureSynchronizationRules
 from .schema import native_topic
-from .quality_models import CaptureQualityPolicy, CaptureSynchronizationRules
 
 
 def _effective_synchronization(

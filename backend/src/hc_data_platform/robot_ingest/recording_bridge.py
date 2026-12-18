@@ -34,9 +34,9 @@ from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.core.execution import ExecutionScope
 from hc_data_platform.security.audit import canonical_hash
 
+from .internal.recording_heartbeat import recording_heartbeat
 from .models import RobotIngestUpload
 from .recording_contract import OpenArmRawRecordingUpload, OpenArmRecordingComplete
-from .recording_heartbeat import recording_heartbeat
 
 EVENT_TYPE = "robot.recording.register.requested.v1"
 

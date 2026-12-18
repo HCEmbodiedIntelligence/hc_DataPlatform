@@ -5,12 +5,12 @@ import pytest
 
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.robot_ingest.connections import LocalRobot, RedeemConnection
+from hc_data_platform.robot_ingest.internal.onboarding_models import OnboardingFacts
 from hc_data_platform.robot_ingest.models import (
     IdentityState,
     IssueCredentialCommand,
     UpdateRobotIngestIdentity,
 )
-from hc_data_platform.robot_ingest.onboarding_models import OnboardingFacts
 from hc_data_platform.robot_ingest.service import RobotIngestService
 from tests.robot_ingest.test_robot_ingest_service import (
     NOW,

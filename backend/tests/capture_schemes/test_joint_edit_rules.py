@@ -11,6 +11,7 @@ from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessing
 from hc_data_platform.continuous_recordings.mcap_native import decoded
 from hc_data_platform.continuous_recordings.mcap_selection import select_mcap
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
+
 from .test_mcap_v3 import JOINT
 from .test_mcap_v4 import config
 
@@ -110,8 +111,8 @@ def test_independent_selection_preserves_other_commands(tmp_path):
 
 @pytest.mark.parametrize("algorithm", ["capture-structure/v1", "capture-structure/v2"])
 def test_new_scheme_with_independent_layout_runs_full_decoder(tmp_path, algorithm):
+    from hc_data_platform.capture_schemes.internal.automatic import complete_adapters
     from hc_data_platform.continuous_recordings.mcap_native import prepare
-    from hc_data_platform.capture_schemes.automatic import complete_adapters
     axes = ["mast", "tilt", "lift"]
     actions = ["lift", "mast"]
     cfg = config().model_dump(mode="json")
@@ -212,9 +213,13 @@ def test_missing_actions_use_next_aligned_state_and_terminal_current(tmp_path, c
 
 
 def test_interior_gaps_reject_but_edge_runs_are_filled(tmp_path):
-    from hc_data_platform.continuous_recordings.capture_quality import interior_action_gaps, summarize
-    from hc_data_platform.continuous_recordings.mcap_native import prepare
     from types import SimpleNamespace
+
+    from hc_data_platform.continuous_recordings.capture_quality import (
+        interior_action_gaps,
+        summarize,
+    )
+    from hc_data_platform.continuous_recordings.mcap_native import prepare
     raw, dest = tmp_path / "raw.mcap", tmp_path / "derived"
     record(raw, [140, 260], state_times=[100, 140, 180, 220, 260, 300])
     ops = [op.model_dump() for op in rules().postprocessing_rules.rules if op.kind != "generate_action"]
@@ -318,7 +323,10 @@ def test_tail_requires_monotone_capture_times(tmp_path, actions, states):
 
 def test_final_left_action_uses_same_aligned_state_by_joint_name():
     from hc_data_platform.alignment.models import AlignedRowV1, AlignedValueV1
-    from hc_data_platform.continuous_recordings.action_labels import aligned_left_action, left_action_axes
+    from hc_data_platform.continuous_recordings.action_labels import (
+        aligned_left_action,
+        left_action_axes,
+    )
     from hc_data_platform.data_formats.feature_names import native_feature_topic
 
     selected = {"kind": "action_from_state", "enabled": True, "axes": ["Joint1_L", "Joint2_L"]}
@@ -350,7 +358,11 @@ def test_final_left_action_uses_same_aligned_state_by_joint_name():
 
 def test_replay_v2_reads_physical_actions_and_v1_retains_future_state_dependency(tmp_path):
     from hc_data_platform.continuous_recordings.mcap_native import prepare
-    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V1
+    from hc_data_platform.hc_lerobot.recording_time import (
+        LEROBOT_RECORD_REPLAY,
+        LEROBOT_RECORD_REPLAY_V1,
+    )
+
     from .test_mcap_v4 import fixture
 
     cfg = rules().model_copy(update={"fps": 100})
@@ -390,6 +402,7 @@ def test_replay_v2_reads_physical_actions_and_v1_retains_future_state_dependency
 def test_capture_bundle_and_mcap_replay_v3_apply_postprocessing_rules(tmp_path):
     import av
     import numpy as np
+
     from hc_data_platform.continuous_recordings.mcap_native import prepare
     from hc_data_platform.continuous_recordings.topic_video import prepare as prepare_bundle
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
@@ -533,9 +546,11 @@ def test_capture_bundle_and_mcap_replay_v3_apply_postprocessing_rules(tmp_path):
 
 def test_lerobot_v3_applies_postprocessing_rules(tmp_path):
     import math
+
     import pyarrow as pa
     import pyarrow.parquet as pq
-    from hc_data_platform.capture_schemes.contracts import compare_lerobot
+
+    from hc_data_platform.capture_schemes.internal.contracts import compare_lerobot
     from hc_data_platform.capture_schemes.models import OutputContract
     from hc_data_platform.lerobot_imports.reader import read_episode
 
@@ -665,7 +680,8 @@ def test_lerobot_v3_applies_postprocessing_rules(tmp_path):
 
 def _explicit_multi_adapter_scheme_doc(*, bundle_rules=None, lerobot_rules=None):
     from copy import deepcopy
-    from hc_data_platform.capture_schemes.automatic import complete_adapters
+
+    from hc_data_platform.capture_schemes.internal.automatic import complete_adapters
 
     axes = ["Joint1_R", "Joint1_L"]
     cfg = config().model_dump(mode="json")
@@ -713,6 +729,7 @@ def _explicit_multi_adapter_scheme_doc(*, bundle_rules=None, lerobot_rules=None)
 
 def test_explicit_scheme_unifies_v2_postprocessing_rules_across_all_adapters():
     from pydantic import ValidationError
+
     from hc_data_platform.capture_schemes.models import SchemeDraft
 
     doc, expected_rules = _explicit_multi_adapter_scheme_doc()
@@ -733,7 +750,7 @@ def test_explicit_scheme_unifies_v2_postprocessing_rules_across_all_adapters():
 
 
 def test_effective_adapter_applies_scheme_postprocessing_rules_to_all_formats_even_for_existing_v4_scheme():
-    from hc_data_platform.capture_schemes.contracts import effective_adapter
+    from hc_data_platform.capture_schemes.internal.contracts import effective_adapter
     from hc_data_platform.capture_schemes.models import DeviceMapping
 
     doc, expected_rules = _explicit_multi_adapter_scheme_doc()

@@ -9,8 +9,9 @@ from pydantic import ValidationError
 from hc_data_platform.capture_schemes.bundles import validate_prepared
 from hc_data_platform.capture_schemes.hc_tj import configuration
 from hc_data_platform.capture_schemes.models import SchemeDraft
-from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.capture_schemes.processing import normalized_lerobot_evidence
+from hc_data_platform.core.errors import ProblemException
+
 from .test_mcap_v4 import config
 from .test_sample_validation import stored
 

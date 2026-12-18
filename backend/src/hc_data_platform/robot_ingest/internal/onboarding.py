@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from hc_data_platform.core.errors import problem
 
-from .models import CredentialState
+from ..models import CredentialState
 from .onboarding_models import (
     ConnectionState,
     CredentialAvailability,

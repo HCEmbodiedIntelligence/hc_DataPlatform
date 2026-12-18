@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from . import schemes
-from .automatic import validation_coverage
 from .common import Document, audit, check_revision, digest, encoded, lock, now, reject
-from .contracts import effective_adapter
+from .internal.automatic import validation_coverage
+from .internal.contracts import effective_adapter
 from .models import AssociateScheme
 
 

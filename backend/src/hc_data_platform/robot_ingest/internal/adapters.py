@@ -6,7 +6,7 @@ from pydantic import Field
 
 from hc_data_platform.core.errors import problem
 
-from .models import (
+from ..models import (
     CameraVerification,
     CaptureMode,
     QualityStatus,

@@ -696,7 +696,6 @@ def test_ingest_commit_projects_idempotent_cumulative_viewer_snapshots() -> None
 
 
 def test_incremental_projection_writer_hashes_schema_order_updates_and_conflicts() -> None:
-    import json as _json
     from hc_data_platform.security.audit import canonical_hash
 
     dsn = _database_dsn()
@@ -837,7 +836,10 @@ def test_incremental_projection_writer_hashes_schema_order_updates_and_conflicts
             r3 = _ready(project_id=project_id, dataset_id=dataset_id, number=3, rollout_id=m1.rollout_id, source_sha256=m1_upd.sha256, content_hash=v3.content_hash)
             # Direct writer call for existing episode_id update path
             with _scope(organization_id, project_id):
-                from hc_data_platform.dataset_registry.projection_models import ProjectionFacts, projection_target
+                from hc_data_platform.dataset_registry.projection_models import (
+                    ProjectionFacts,
+                    projection_target,
+                )
                 src1_upd = src1.model_copy(update={"source_sha256": m1_upd.sha256})
                 t3 = projection_target(src1_upd, v3, r3)
                 with projector._connection_factory() as wconn:

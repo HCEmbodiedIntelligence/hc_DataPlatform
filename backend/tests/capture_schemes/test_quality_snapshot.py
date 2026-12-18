@@ -1,13 +1,15 @@
 import psycopg
-from hc_data_platform.capture_schemes import schemes, plans
-from hc_data_platform.capture_schemes.models import SchemeDraft, PrepareRecording, VersionReference
+
+from hc_data_platform.capture_schemes import plans, schemes
 from hc_data_platform.capture_schemes.common import digest
+from hc_data_platform.capture_schemes.models import PrepareRecording, SchemeDraft, VersionReference
 from hc_data_platform.capture_schemes.quality import from_snapshot
+
 from .test_contracts import draft
-from .test_transactions import environment, associate, selection  # noqa: F401
+from .test_transactions import associate, environment, selection  # noqa: F401
 
 
-def test_published_quality_changes_follow_task_plan_but_not_old_recording(environment):
+def test_published_quality_changes_follow_task_plan_but_not_old_recording(environment):  # noqa: F811
     dsn, scope, tasks = environment
     snapshots = []
     with psycopg.connect(dsn) as db:

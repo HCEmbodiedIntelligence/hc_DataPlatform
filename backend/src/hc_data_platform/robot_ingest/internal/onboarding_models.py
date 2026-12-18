@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .models import (
+from ..models import (
     CreateRobotIngestIdentity,
     RobotCredentialSummary,
     RobotIdentityEnvelope,

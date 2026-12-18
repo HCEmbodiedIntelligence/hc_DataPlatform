@@ -17,8 +17,8 @@ from hc_data_platform.object_storage.ports import BrowsableObjectReader
 from hc_data_platform.robot_ingest.raw_recording import verify
 
 from .common import Document, digest, reject
-from .contracts import effective_adapter
-from .draft_frequency import mcap_frequency, with_frequency
+from .internal.contracts import effective_adapter
+from .internal.draft_frequency import mcap_frequency, with_frequency
 from .models import DeviceMapping, OutputContract, Sample
 from .processing import validate_lerobot, validate_mcap_output
 
@@ -183,7 +183,9 @@ def validate_sample(
                             resolved, sample.source_format, mapping or DeviceMapping()
                         )["configuration"]
                     )
-                    from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT
+                    from hc_data_platform.hc_lerobot.recording_time import (
+                        DEFAULT_TRAINING_ALIGNMENT,
+                    )
 
                     _, decoded = prepare(
                         path,
@@ -192,7 +194,9 @@ def validate_sample(
                         preserve_source=True,
                         training_alignment=DEFAULT_TRAINING_ALIGNMENT if cfg.action_topic else None,
                     )
-                    from hc_data_platform.continuous_recordings.takeovers import add_bundle_takeovers
+                    from hc_data_platform.continuous_recordings.takeovers import (
+                        add_bundle_takeovers,
+                    )
 
                     add_bundle_takeovers(root, cfg.postprocessing_rules, decoded)
                     evidence.update(

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from .onboarding_models import LegacyRobotSource, OnboardingFacts
+from .internal.onboarding_models import LegacyRobotSource, OnboardingFacts
 
 
 def read_facts(

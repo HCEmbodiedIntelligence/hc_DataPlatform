@@ -84,7 +84,10 @@ def recording_modalities(configuration, snapshot, training_alignment=None):
     camera_keys = {camera.modality_key for camera in configuration.cameras}
     observed = camera_keys | {sensor.topic for sensor in configuration.sensors}
     if snapshot and snapshot["effective_adapter"].get("configuration", {}).get("semantic_output"):
-        from hc_data_platform.hc_lerobot.recording_time import REPLAY_VERSIONS, SOURCE_TIMING_FEATURES
+        from hc_data_platform.hc_lerobot.recording_time import (
+            REPLAY_VERSIONS,
+            SOURCE_TIMING_FEATURES,
+        )
 
         allowed = {native_topic(name) for name in snapshot["output"]["features"]}
         if training_alignment in REPLAY_VERSIONS:

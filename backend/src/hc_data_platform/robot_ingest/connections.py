@@ -149,7 +149,7 @@ def robot_info(service, identity):
 
 class Connections:
     def __init__(self, service, *, capture_plans: RecordingPlans | None = None):
-        from .connection_repository import ConnectionStore
+        from .internal.connection_repository import ConnectionStore
 
         self.service = service
         self.store = ConnectionStore(service.repository)

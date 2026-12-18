@@ -6,8 +6,8 @@ import psycopg
 import pytest
 
 from hc_data_platform.core.errors import ProblemException
+from hc_data_platform.robot_ingest.internal.onboarding import robot_page
 from hc_data_platform.robot_ingest.models import IssueCredentialCommand
-from hc_data_platform.robot_ingest.onboarding import robot_page
 from hc_data_platform.robot_ingest.service import RobotIngestService
 from tests.robot_ingest.test_onboarding_postgres import (
     DSN,

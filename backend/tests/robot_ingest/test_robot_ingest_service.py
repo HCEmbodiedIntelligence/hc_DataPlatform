@@ -8,7 +8,7 @@ import pytest
 
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.robot_ingest.adapters import AdapterVerification, CustomFormatAdapter
+from hc_data_platform.robot_ingest.internal.adapters import AdapterVerification, CustomFormatAdapter
 from hc_data_platform.robot_ingest.models import (
     AuthorizePartsCommand,
     CameraVerification,

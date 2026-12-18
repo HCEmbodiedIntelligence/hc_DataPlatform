@@ -9,7 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hc_data_platform.annotation import codex_responses, codex_video, codex_video_tool
+from hc_data_platform.annotation import codex_video
+from hc_data_platform.annotation.internal import codex_responses, codex_video_tool
 from hc_data_platform.core.errors import ProblemException
 
 

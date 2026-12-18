@@ -4,9 +4,15 @@ import math
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+
 from hc_data_platform.quality.models import (
-    QualityCode, ActionQualityProfileV1, CompleteStepProfileV1, ImageQualityProfileV1,
-    ModalityOffsetProfileV1, PointCloudQualityProfileV1, TopicTimingProfileV1,
+    ActionQualityProfileV1,
+    CompleteStepProfileV1,
+    ImageQualityProfileV1,
+    ModalityOffsetProfileV1,
+    PointCloudQualityProfileV1,
+    QualityCode,
+    TopicTimingProfileV1,
 )
 
 

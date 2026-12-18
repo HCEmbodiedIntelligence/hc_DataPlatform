@@ -12,15 +12,14 @@ from hc_data_platform.robot_assets.service import OrganizationRobotAssetService
 from hc_data_platform.robotics.models import CreateRobotRequest
 from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
-from .models import CreateRobotIngestIdentity, IssueCredentialCommand
-from .onboarding import (
+from .internal.onboarding import (
     ACTIVITY_LEASE_SECONDS,
     ONLINE_TIMEOUT_SECONDS,
     project_robot,
     require_active_robot,
     robot_page,
 )
-from .onboarding_models import (
+from .internal.onboarding_models import (
     ConnectionState,
     CredentialAvailability,
     OnboardingFacts,
@@ -34,6 +33,7 @@ from .onboarding_models import (
     RobotSort,
     SuccessfulUploadVolume,
 )
+from .models import CreateRobotIngestIdentity, IssueCredentialCommand
 from .router import OrganizationId, RegionCode, RobotToken, Service, _no_store
 
 router = APIRouter(prefix="/api/v1", tags=["robot-onboarding"])

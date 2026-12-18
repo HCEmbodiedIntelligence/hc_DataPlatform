@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import TypeAdapter, ValidationError
 
 from .common import Document, digest, encoded, reject
-from .contracts import compare_lerobot
+from .internal.contracts import compare_lerobot
 from .models import Adapter, OutputContract, VersionReference
 
 Scope = tuple[str, str, str]
@@ -65,7 +65,7 @@ def validate_snapshot(snapshot: Document, scope: Scope, raw: Document) -> Docume
         return unresolved("CAPTURE_VERSION_MISMATCH", "Raw 归属或快照摘要不一致")
     try:
         VersionReference.model_validate(snapshot["scheme"])
-        from .quality_models import CaptureQualityPolicy
+        from .internal.quality_models import CaptureQualityPolicy
         CaptureQualityPolicy.model_validate(snapshot.get("quality_policy") or {})
         output = OutputContract.model_validate(snapshot["output"])
         adapter: Any = TypeAdapter(Adapter).validate_python(snapshot["effective_adapter"])

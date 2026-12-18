@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from .common import Document, audit, check_revision, digest, encoded, lock, now, reject
-from .contracts import output_hash
-from .tag_library import require_names
+from .internal.contracts import output_hash
 from .models import CaptureDefinition, SchemeDraft, VersionReference
+from .tag_library import require_names
 
 
 def detail(db: Any, org: str, scheme: str) -> Document:

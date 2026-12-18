@@ -12,8 +12,8 @@ from hc_data_platform.continuous_recordings.presentation import (
 from hc_data_platform.dataset_registry.display_labels import annotation_task_label
 from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
+from .internal.queue_sql import QUEUE_TASKS
 from .models import ModelEpisodeUpload
-from .queue_sql import QUEUE_TASKS
 from .task_labels import SCHEME_TAG_NAMES_SQL
 
 

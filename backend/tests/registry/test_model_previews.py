@@ -5,14 +5,18 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
+from hc_data_platform.core.context import (
+    RequestContext,
+    bind_request_context,
+    reset_request_context,
+)
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.registry.models import RobotModelAsset
-from hc_data_platform.registry.service import RegistryService
-from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
-from tests.registry.test_robot_model_api import _auth, _service, _app
 from hc_data_platform.registry.router import configure_registry
-from fastapi.testclient import TestClient
+from hc_data_platform.registry.service import RegistryService
+from tests.registry.test_robot_model_api import _app, _auth, _service
 
 
 def test_all_viewers_get_one_scoped_metadata_batch_with_lightweight_meshes(tmp_path, monkeypatch):

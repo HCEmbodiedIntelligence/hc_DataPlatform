@@ -3,7 +3,7 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.capture_schemes.contracts import (
+from hc_data_platform.capture_schemes.internal.contracts import (
     compare_lerobot,
     effective_adapter,
     structure_summary,
@@ -126,7 +126,7 @@ def test_unknown_axis_semantics_cannot_be_published_as_a_dimension_guess():
 
 
 def test_automatic_inputs_share_one_definition_and_one_ros_mapping():
-    from hc_data_platform.capture_schemes.draft_frequency import with_frequency
+    from hc_data_platform.capture_schemes.internal.draft_frequency import with_frequency
 
     value = draft(fps=None).model_dump(mode="json")
     value["input_mode"] = "AUTO"
@@ -229,7 +229,10 @@ def test_automatic_22_topic_defaults_cover_cameras_pose_twist_hand_and_metadata(
 
 def test_legacy_hc_tj_ban_and_head_calibration_remain_valid():
     from hc_data_platform.continuous_recordings.joint_normalization import JOINTS
-    from hc_data_platform.continuous_recordings.mcap_contracts import JointNormalization, McapDraftConfig
+    from hc_data_platform.continuous_recordings.mcap_contracts import (
+        JointNormalization,
+        McapDraftConfig,
+    )
 
     policy = JointNormalization(
         clock_domain="ros_system_time",

@@ -8,7 +8,7 @@ from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHEC
 from hc_data_platform.quality.models import V6_DEFAULTS, QualityCode
 
 from .common import encoded, reject
-from .quality_models import CaptureQualityPolicy
+from .internal.quality_models import CaptureQualityPolicy
 
 Group = Literal["timing", "completeness", "synchronization", "image", "action", "point_cloud"]
 # Point-cloud quality checks are defined in the quality contract but not yet

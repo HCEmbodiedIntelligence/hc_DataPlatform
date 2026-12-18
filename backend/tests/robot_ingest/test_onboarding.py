@@ -9,17 +9,17 @@ from starlette.requests import Request
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.robot_assets.repository import InMemoryOrganizationRobotAssetRepository
 from hc_data_platform.robot_assets.service import OrganizationRobotAssetService
+from hc_data_platform.robot_ingest.internal.onboarding import project_robot, robot_page
+from hc_data_platform.robot_ingest.internal.onboarding_models import (
+    OnboardingFacts,
+    OnboardRobotCommand,
+    RobotHeartbeat,
+)
 from hc_data_platform.robot_ingest.models import IdentityState, IssueCredentialCommand
-from hc_data_platform.robot_ingest.onboarding import project_robot, robot_page
 from hc_data_platform.robot_ingest.onboarding_api import (
     onboard_robot,
     robot_heartbeat,
     successful_volume,
-)
-from hc_data_platform.robot_ingest.onboarding_models import (
-    OnboardingFacts,
-    OnboardRobotCommand,
-    RobotHeartbeat,
 )
 from tests.robot_ingest.test_robot_ingest_service import (
     NOW,

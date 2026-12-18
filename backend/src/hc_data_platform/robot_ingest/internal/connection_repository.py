@@ -6,7 +6,7 @@ import copy
 import json
 from contextlib import contextmanager
 
-from .connections import reject
+from ..connections import reject
 
 
 class ConnectionStore:

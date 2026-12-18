@@ -14,12 +14,12 @@ from pathlib import Path
 
 from hc_data_platform.core.errors import problem
 
-from .codex_responses import relay, responses_endpoint
-from .codex_video_tool import PORT
+from .internal.codex_responses import relay, responses_endpoint
+from .internal.codex_video_tool import PORT
 
 __all__ = ["responses_endpoint", "run_video_annotation"]
 _MAX_RESULT = 2 * 1024**2
-_TOOL = Path(__file__).with_name("codex_video_tool.py")
+_TOOL = Path(__file__).with_name("internal") / "codex_video_tool.py"
 
 
 def _error(status, code, detail):

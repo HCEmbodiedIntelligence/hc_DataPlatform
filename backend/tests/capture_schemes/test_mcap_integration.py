@@ -286,7 +286,8 @@ async def test_mcap_temporal_without_annotation(
         records = PostgresContinuousRecordingRepository(repository.connections)
         recording = records.get(target, result["recording_id"])
         from tests.continuous_recordings.test_recording_quality import (
-            check_recording, check_recording_workflow,
+            check_recording,
+            check_recording_workflow,
         )
         if shared_output == "versioned":
             await check_recording_workflow(repository, runtime, target, recording.recording_id,
@@ -447,7 +448,7 @@ async def test_mcap_temporal_without_annotation(
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_slice_task_descriptions_reach_annotation_and_export(uploaded_raw, tmp_path, monkeypatch):
+async def test_slice_task_descriptions_reach_annotation_and_export(uploaded_raw, tmp_path, monkeypatch):  # noqa: F811
     await test_mcap_temporal_without_annotation(
         uploaded_raw, tmp_path, monkeypatch, include_camera=False,
         shared_output=False, with_labels=True,
@@ -456,7 +457,7 @@ async def test_slice_task_descriptions_reach_annotation_and_export(uploaded_raw,
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_whole_recording_ingests_before_any_human_slice(uploaded_raw, tmp_path, monkeypatch):
+async def test_whole_recording_ingests_before_any_human_slice(uploaded_raw, tmp_path, monkeypatch):  # noqa: F811
     await test_mcap_temporal_without_annotation(
         uploaded_raw, tmp_path, monkeypatch, include_camera=True,
         shared_output=False, ingest_first=True,

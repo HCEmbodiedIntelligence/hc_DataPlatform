@@ -14,7 +14,6 @@ from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.security.audit import canonical_hash
 
 from .models import (
-    EpisodeOutcome,
     AnnotationRevision,
     AnnotationStatus,
     AnnotationTag,
@@ -22,6 +21,7 @@ from .models import (
     AnnotationTaskCreationSource,
     AnnotationTaskKind,
     AutoAnnotationSamplingReference,
+    EpisodeOutcome,
     TagSchemaVersion,
 )
 from .ports import AnnotationAggregate

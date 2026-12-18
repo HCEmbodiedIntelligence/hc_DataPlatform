@@ -26,8 +26,9 @@ def test_quality_compiles_selected_scheme_without_project_policy_or_fixed_rate()
 
 def test_scheme_rules_change_qc_result_and_preserve_prior_snapshot():
     import copy
+
     from hc_data_platform.quality.engine import QualityEngine
-    from hc_data_platform.quality.models import QualityInputV1, JointObservation
+    from hc_data_platform.quality.models import JointObservation, QualityInputV1
     _, output = configuration(holobrain=False, clock_evidence="synthetic clock")
     old = {"output": output.model_dump(mode="json"), "quality_policy": {"joint_limits": {"leg_1": [-1, 1]}}}
     new = copy.deepcopy(old)
@@ -77,7 +78,8 @@ def test_all_legacy_rule_groups_are_owned_by_scheme_and_use_source_mapping():
 def test_historical_empty_policy_serialization_and_invalid_rules():
     import pytest
     from pydantic import ValidationError
-    from hc_data_platform.capture_schemes.quality_models import CaptureQualityPolicy
+
+    from hc_data_platform.capture_schemes.internal.quality_models import CaptureQualityPolicy
     assert CaptureQualityPolicy.model_validate({}).model_dump(mode='json') == {}
     for value in ({"timing": {"minimum_frequency_ratio_reject": 1}},
                   {"joint_limits": {"axis": [2, 1]}}, {"action": {"topic": "/other"}}):

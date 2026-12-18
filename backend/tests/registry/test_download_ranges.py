@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
-from hc_data_platform.registry.downloads import model_download_response
+
+from hc_data_platform.registry.router import model_download_response
 
 
 def test_resume_ranges_preserve_exact_private_model_bytes():

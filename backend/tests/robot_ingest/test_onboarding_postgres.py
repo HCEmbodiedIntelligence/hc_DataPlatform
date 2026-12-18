@@ -20,12 +20,12 @@ from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.ingest.ports import InMemoryObjectStorage
 from hc_data_platform.lerobot_imports import configuration, mcap_processing
 from hc_data_platform.lerobot_imports.robot_eligibility import import_robots
+from hc_data_platform.robot_ingest.internal.onboarding import robot_page
 from hc_data_platform.robot_ingest.models import (
     CreateRobotIngestIdentity,
     IdentityState,
     IssueCredentialCommand,
 )
-from hc_data_platform.robot_ingest.onboarding import robot_page
 from hc_data_platform.robot_ingest.repository import PostgresRobotIngestRepository
 from hc_data_platform.robot_ingest.service import RobotIngestService
 from hc_data_platform.security.auth import AuthContext

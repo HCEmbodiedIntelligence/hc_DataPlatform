@@ -12,7 +12,7 @@ from .test_transactions import environment  # noqa: F401
 from .test_versioned_reprocess import seed
 
 
-def test_selected_failures_only_and_stale_requests(environment):
+def test_selected_failures_only_and_stale_requests(environment):  # noqa: F811
     dsn, scope, task, raw, manifest, original = seed(environment)
     with psycopg.connect(dsn) as db:
         more = {"files": [{"path": path, "size": 100, "sha256": "b"*64}

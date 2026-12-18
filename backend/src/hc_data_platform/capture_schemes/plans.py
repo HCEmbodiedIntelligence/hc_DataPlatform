@@ -8,7 +8,7 @@ from hc_data_platform.lerobot_imports.robot_eligibility import import_robots
 
 from . import associations, schemes
 from .common import Document, audit, check_revision, digest, encoded, lock, now, reject
-from .contracts import effective_adapter
+from .internal.contracts import effective_adapter
 from .models import DeviceMapping, PrepareRecording, SetTaskPlan, VersionReference
 from .references import AddParticipants
 from .schema import format_version, structure_contract

@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from hc_data_platform.capture_schemes.save_errors import save_validation_hint
 from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessingConfig
+
 from .test_mcap_v4 import config
 
 

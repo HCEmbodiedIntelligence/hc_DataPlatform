@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from hc_data_platform.core.app import create_app
 from hc_data_platform.core.config import Settings
 from hc_data_platform.core.errors import ProblemException
-from hc_data_platform.robot_ingest.credential_vault import CredentialVault
+from hc_data_platform.robot_ingest.internal.credential_vault import CredentialVault
 from hc_data_platform.robot_ingest.models import (
     CreateRobotIngestIdentity,
     IdentityState,

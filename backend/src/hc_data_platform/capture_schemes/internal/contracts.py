@@ -5,9 +5,9 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .axes import source_axis_order
-from .common import Document, digest, reject
-from .models import DeviceMapping, OutputContract, SchemeDraft
+from ..axes import source_axis_order
+from ..common import Document, digest, reject
+from ..models import DeviceMapping, OutputContract, SchemeDraft
 
 
 def structure_summary(info: Document) -> Document:

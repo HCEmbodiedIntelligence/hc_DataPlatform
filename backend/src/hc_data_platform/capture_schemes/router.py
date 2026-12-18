@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Header, Path, Query
+from fastapi import APIRouter, Depends, Header, Path, Query, Request
 
 from hc_data_platform.core.context import select_organization_scope
 from hc_data_platform.security.auth import AuthContext
@@ -13,7 +13,6 @@ from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 from . import associations, plans, quality_library, schemes, tag_library
 from .common import digest, reject
 from .components import CaptureServices
-from .dependencies import Services, require_services
 from .models import (
     AddParticipants,
     AssociateScheme,
@@ -36,6 +35,21 @@ from .responses import (
     CaptureSchemeVersion,
     CaptureTaskPlanEnvelope,
 )
+
+
+def application_capture(request: Request) -> CaptureServices | None:
+    # Check authorization in the endpoint before reporting missing dependencies.
+    return cast(CaptureServices | None, getattr(request.app.state, "capture_schemes", None))
+
+
+Services = Annotated[CaptureServices | None, Depends(application_capture)]
+
+
+def require_services(services: CaptureServices | None) -> CaptureServices:
+    if services is None:
+        reject("CAPTURE_STORE_UNAVAILABLE", "当前服务未配置采集方案存储。", 503)
+    return services
+
 
 router = APIRouter(prefix="/api/v1", tags=["capture-schemes"])
 Organization = Annotated[str, Header(alias="X-Organization-Id", min_length=1, max_length=128)]

@@ -120,7 +120,7 @@ def test_camera_recording_keeps_explicit_state_clock_on_serialization(tmp_path):
 
 
 def test_fractional_source_rate_does_not_require_15hz_or_drop_frames(tmp_path):
-    from hc_data_platform.capture_schemes.draft_frequency import mcap_frequency
+    from hc_data_platform.capture_schemes.internal.draft_frequency import mcap_frequency
 
     source = joint_source(tmp_path / "source.mcap", fps=99.5)
     assert mcap_frequency(source, config()) == 100

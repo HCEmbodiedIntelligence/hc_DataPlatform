@@ -35,12 +35,12 @@ from hc_data_platform.annotation.router import (
     router,
 )
 from hc_data_platform.annotation.service import InMemoryAnnotationService
+from hc_data_platform.core.errors import ProblemException
+from hc_data_platform.security.auth import AuthContext
 from tests.annotation._inmemory_auto_jobs import (
     InMemoryAutoAnnotationJobRepository,
     InMemoryAutoAnnotationSamplingRepository,
 )
-from hc_data_platform.core.errors import ProblemException
-from hc_data_platform.security.auth import AuthContext
 
 NOW = datetime(2026, 8, 21, 8, 0, tzinfo=timezone.utc)
 

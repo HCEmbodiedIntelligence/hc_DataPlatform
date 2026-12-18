@@ -6,7 +6,7 @@ from pathlib import Path
 
 from mcap.reader import make_reader
 
-from .common import Document
+from ..common import Document
 
 
 def with_frequency(document: Document, frequency: float) -> Document:

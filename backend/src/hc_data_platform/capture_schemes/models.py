@@ -12,11 +12,12 @@ from typing_extensions import Self
 from hc_data_platform.continuous_recordings.mcap_contracts import (
     ActionPostprocessingRules,
     JointEditRules,
+    JointNormalization,
     McapDraftConfig,
     MetadataFeatureKey,
-    JointNormalization,
 )
 
+from .internal.quality_models import CaptureQualityPolicy
 from .references import AddParticipants as AddParticipants
 from .references import CaptureReference as CaptureReference
 from .references import Identifier as Identifier
@@ -28,7 +29,6 @@ from .references import SourceFormat as SourceFormat
 from .references import Strict as Strict
 from .references import TagName
 from .references import VersionReference as VersionReference
-from .quality_models import CaptureQualityPolicy
 
 
 class Feature(Strict):
@@ -363,7 +363,7 @@ class SchemeDraft(CaptureDraftDefinition):
     @model_validator(mode="before")
     @classmethod
     def automatic_inputs(cls, value):
-        from .automatic import complete_adapters
+        from .internal.automatic import complete_adapters
 
         if not isinstance(value, dict):
             return value

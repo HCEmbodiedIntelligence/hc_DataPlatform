@@ -13,6 +13,7 @@ from hc_data_platform.continuous_recordings.joint_normalization import JOINTS
 from hc_data_platform.continuous_recordings.mcap_native import decoded
 from hc_data_platform.continuous_recordings.mcap_selection import select_mcap
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
+
 from .test_mcap_v3 import JOINT
 
 
@@ -161,14 +162,15 @@ def test_absent_action_topic_uses_state_frames_only_if_selected(tmp_path):
 
 def test_x1_normalization_contract_defaults_and_validators():
     from pydantic import ValidationError
+
     from hc_data_platform.continuous_recordings.joint_normalization import (
-        HANDS,
         HAND_BIN_FIELD,
         HAND_SOURCE_FIELD,
+        HANDS,
         HOLOBRAIN_JOINTS,
         X1_AUX_TOPICS,
-        X1_CAMERAS,
         X1_CAMERA_NAMES,
+        X1_CAMERAS,
         X1_METADATA_FEATURES,
     )
     from hc_data_platform.continuous_recordings.mcap_contracts import JointNormalization
@@ -234,7 +236,10 @@ def test_x1_hand_projection_and_22_topic_selection(tmp_path):
             header=dict(stamp=dict(sec=stamp // 10**9, nanosec=stamp % 10**9), frame_id="hand"),
             name=["gripper", "extra_finger"], position=[0.75, 42.0], velocity=[], effort=[],
         )), stamp, 0)
-        from hc_data_platform.continuous_recordings.joint_normalization import X1_AUX_TOPICS, X1_CAMERAS
+        from hc_data_platform.continuous_recordings.joint_normalization import (
+            X1_AUX_TOPICS,
+            X1_CAMERAS,
+        )
         for cam in X1_CAMERAS.values():
             for topic in cam.values():
                 ch = writer.register_channel(topic, "json", s_schema)
@@ -310,8 +315,9 @@ def test_x1_optional_wrist_and_hand_no_waist_fallback(tmp_path):
         select_mcap(no_info, tmp_path / "err.mcap", cfg)
 
     # Hand topic missing gripper fails with MCAP_JOINT_LAYOUT_MISMATCH (no waist fallback).
-    from hc_data_platform.continuous_recordings.joint_normalization import normalize
     from types import SimpleNamespace
+
+    from hc_data_platform.continuous_recordings.joint_normalization import normalize
     msg = SimpleNamespace(log_time=stamp, publish_time=stamp, sequence=0)
     with pytest.raises(ValueError, match="MCAP_JOINT_LAYOUT_MISMATCH"):
         normalize({"header": {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": "hand"},

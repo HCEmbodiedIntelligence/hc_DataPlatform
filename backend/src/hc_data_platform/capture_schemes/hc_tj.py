@@ -2,13 +2,16 @@
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_MS
 from hc_data_platform.continuous_recordings.joint_normalization import (
-    HANDS,
     HAND_BIN_FIELD,
+    HANDS,
     JOINTS,
     X1_AUX_TOPICS,
     X1_CAMERAS,
 )
-from hc_data_platform.continuous_recordings.mcap_contracts import JointNormalization, McapProcessingConfig
+from hc_data_platform.continuous_recordings.mcap_contracts import (
+    JointNormalization,
+    McapProcessingConfig,
+)
 
 from .models import OutputContract
 
