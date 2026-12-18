@@ -21,10 +21,14 @@ from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.ingest.models import Identifier
 
-from .models import CommitLeRobotImportV1, CreateLeRobotImportV1, LeRobotImportAcceptedV1, lerobot_part_plan
+from .models import (
+    CommitLeRobotImportV1,
+    CreateLeRobotImportV1,
+    LeRobotImportAcceptedV1,
+    lerobot_part_plan,
+)
 from .oss_archive import publish_archive, stage_archive
 from .service import _canonical_manifest, read_bounded
-
 
 logger = logging.getLogger(__name__)
 

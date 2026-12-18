@@ -45,7 +45,8 @@ WITH bounds AS (
     WHERE e.included AND e.started_at >= lo AND e.started_at < hi
     GROUP BY 1
 )
-SELECT bucket AS start, COALESCE(episodes,0) AS episodes, COALESCE(frames,0) AS frames, COALESCE(seconds,0) AS seconds
+SELECT bucket AS start, COALESCE(episodes,0) AS episodes,
+       COALESCE(frames,0) AS frames, COALESCE(seconds,0) AS seconds
 FROM bounds CROSS JOIN LATERAL generate_series(lo,hi,stride) bucket
 LEFT JOIN volumes ON start=bucket
 WHERE bucket < hi ORDER BY bucket

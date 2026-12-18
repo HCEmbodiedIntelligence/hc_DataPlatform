@@ -709,7 +709,7 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
     assert exc.value.problem.code == "OSS_IMPORT_SOURCE_CHANGED"
     assert inspect_calls == 2
 
-    # When reuse_inspected=True (batch path), matching inventory hits the TTL cache without OSS call.
+    # With reuse_inspected=True (batch path), matching inventory hits TTL cache without OSS call.
     bucket.objects["root/input/one.mcap"] = b"v1"
     fresh = inspect_source(storage, "oss://bucket/root/input/", scope=SCOPE)
     assert inspect_calls == 3
@@ -735,9 +735,11 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
 
     # Non-archive_members ZIPs must never be cached because TemporaryDirectory is ephemeral.
     assert not oss_imports._cacheable_inventory({"archive": {"sha256": "a" * 64}, "files": []})
-    assert oss_imports._cacheable_inventory({"archive": {"sha256": "a" * 64}, "archive_members": True, "files": []})
+    assert oss_imports._cacheable_inventory(
+        {"archive": {"sha256": "a" * 64}, "archive_members": True, "files": []}
+    )
 
-    # _commit_source(..., inspected=...) deep-copies nested structures so caller's dict is untouched.
+    # _commit_source(..., inspected=...) deep-copies nested structures, leaving caller dict intact.
     from pathlib import Path as _Path
     from tempfile import TemporaryDirectory as _TmpDir
 
@@ -751,8 +753,20 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
         "archive": {"sha256": "b" * 64},
         "archive_members": True,
         "files": [
-            {"path": "a.mcap", "size": 2, "sha256": "c" * 64, "object_key": "root/input/a.mcap", "etag": "e1"},
-            {"path": "b.mcap", "size": 2, "sha256": "d" * 64, "object_key": "root/input/b.mcap", "etag": "e2"},
+            {
+                "path": "a.mcap",
+                "size": 2,
+                "sha256": "c" * 64,
+                "object_key": "root/input/a.mcap",
+                "etag": "e1",
+            },
+            {
+                "path": "b.mcap",
+                "size": 2,
+                "sha256": "d" * 64,
+                "object_key": "root/input/b.mcap",
+                "etag": "e2",
+            },
         ],
         "total_bytes": 4,
     }
