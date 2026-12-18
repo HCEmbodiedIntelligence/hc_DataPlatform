@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.temporal import TemporalBackupError, TemporalPolicyArtifact
-from hc_data_platform.backup.temporal_cli import (
+from hc_backup.temporal import TemporalBackupError, TemporalPolicyArtifact
+from hc_backup.temporal_cli import (
     _artifact_from_receipt,
     _parser,
     _write_receipt,

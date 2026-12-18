@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from hc_data_platform.backup.postgresql import (
+from hc_backup.postgresql import (
     MaintenanceBackupLease,
     PostgresBackupError,
     PostgresEndpoint,

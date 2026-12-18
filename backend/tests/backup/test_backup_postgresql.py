@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.backup.postgresql import (
+from hc_backup.postgresql import (
     DatabaseVerificationEvidence,
     LogicalDumpArtifact,
     MaintenanceBackupLease,

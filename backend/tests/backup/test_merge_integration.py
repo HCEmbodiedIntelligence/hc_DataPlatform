@@ -15,14 +15,14 @@ from botocore.config import Config
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from hc_data_platform.backup import merge_bundle
-from hc_data_platform.backup.merge_bundle import (
+from hc_backup import merge_bundle
+from hc_backup.merge_bundle import (
     check_objects,
     copy_objects,
     export_bundle,
     load_bundle,
 )
-from hc_data_platform.backup.merge_database import MergeError, merge_database
+from hc_backup.merge_database import MergeError, merge_database
 from hc_data_platform.core.migrations import apply_migrations
 
 ADMIN = "617856ca-3688-4393-a7a9-0318f4c27b7b"

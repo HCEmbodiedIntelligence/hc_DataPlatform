@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from hc_data_platform.backup.objects import (
+from hc_backup.objects import (
     AgeCliDecryptor,
     AgeCliEncryptor,
     AgeToolchain,
@@ -18,7 +18,7 @@ from hc_data_platform.backup.objects import (
     ObjectBackupVerifier,
     S3ObjectBackupAdapter,
 )
-from hc_data_platform.backup.postgresql import (
+from hc_backup.postgresql import (
     MaintenanceBackupLease,
     PostgresEndpoint,
     assert_current_backup_lease,

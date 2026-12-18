@@ -9,8 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from hc_data_platform.backup.postgresql import MaintenanceBackupLease
-from hc_data_platform.backup.temporal import (
+from hc_backup.postgresql import MaintenanceBackupLease
+from hc_backup.temporal import (
     TemporalBackupAdapter,
     TemporalBackupVerifier,
     TemporalConnectionConfig,

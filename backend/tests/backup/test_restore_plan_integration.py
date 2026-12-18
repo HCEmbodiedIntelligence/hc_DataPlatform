@@ -12,13 +12,13 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from psycopg.conninfo import conninfo_to_dict
 
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     RestoreTargetV1,
     canonical_json_bytes,
     verify_signed_manifest,
 )
-from hc_data_platform.backup.postgresql import PostgresEndpoint
-from hc_data_platform.backup.restore import (
+from hc_backup.postgresql import PostgresEndpoint
+from hc_backup.restore import (
     CompositeRestoreTargetInspector,
     PostgreSQLRestoreTargetAdapter,
     RestorePlanError,

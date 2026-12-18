@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.whole import WholeBackupError
-from hc_data_platform.backup.whole_cli import InProcessStageInvoker, _parser, main, run
+from hc_backup.whole import WholeBackupError
+from hc_backup.whole_cli import InProcessStageInvoker, _parser, main, run
 
 
 def test_whole_cli_exposes_backup_and_restore_plan_without_secret_arguments() -> None:
@@ -74,12 +74,12 @@ def test_whole_cli_dispatches_all_backup_operations(
         seen.append("restore-reconcile")
         return {"status": "RECONCILIATION_PASSED", "backup_id": "backup-1"}
 
-    monkeypatch.setattr("hc_data_platform.backup.whole_cli._create", create)
-    monkeypatch.setattr("hc_data_platform.backup.whole_cli._list_backups", listing)
-    monkeypatch.setattr("hc_data_platform.backup.whole_cli._verify", verify)
-    monkeypatch.setattr("hc_data_platform.backup.restore_cli.plan", restore_plan)
-    monkeypatch.setattr("hc_data_platform.backup.restore_cli.execute", restore_execute)
-    monkeypatch.setattr("hc_data_platform.backup.restore_cli.reconcile", restore_reconcile)
+    monkeypatch.setattr("hc_backup.whole_cli._create", create)
+    monkeypatch.setattr("hc_backup.whole_cli._list_backups", listing)
+    monkeypatch.setattr("hc_backup.whole_cli._verify", verify)
+    monkeypatch.setattr("hc_backup.restore_cli.plan", restore_plan)
+    monkeypatch.setattr("hc_backup.restore_cli.execute", restore_execute)
+    monkeypatch.setattr("hc_backup.restore_cli.reconcile", restore_reconcile)
 
     assert (
         run(
@@ -212,7 +212,7 @@ def test_in_process_stage_invoker_rejects_secret_shaped_or_duplicate_summary(
         return 0
 
     monkeypatch.setitem(
-        __import__("hc_data_platform.backup.whole_cli", fromlist=["_STAGE_RUNNERS"])._STAGE_RUNNERS,
+        __import__("hc_backup.whole_cli", fromlist=["_STAGE_RUNNERS"])._STAGE_RUNNERS,
         "objects",
         secret_stage,
     )

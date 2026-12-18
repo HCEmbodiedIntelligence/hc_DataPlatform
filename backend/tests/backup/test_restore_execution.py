@@ -13,13 +13,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from hc_data_platform.backup.contracts import canonical_json_bytes
-from hc_data_platform.backup.restore import (
+from hc_backup.contracts import canonical_json_bytes
+from hc_backup.restore import (
     RestoreCapacityCheckV1,
     RestorePlanV1,
     RestorePreflightCheckV1,
 )
-from hc_data_platform.backup.restore_execution import (
+from hc_backup.restore_execution import (
     RESTORE_STEPS,
     FileRestoreCheckpointStore,
     LoadedRestoreCheckpoint,

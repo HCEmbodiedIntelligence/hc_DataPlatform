@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.composition import BackupInfrastructure
-from hc_data_platform.backup.whole import WholeBackupError
+from hc_backup.composition import BackupInfrastructure
+from hc_backup.whole import WholeBackupError
 from tests.backup.test_backup_whole import _fixtures
 
 

@@ -34,11 +34,6 @@ from hc_data_platform.core.error_messages import (
     safe_http_status_detail,
     safe_http_status_title,
 )
-from hc_data_platform.backup.catalog import (
-    BackupCatalogRepository,
-    InMemoryBackupCatalogRepository,
-    PostgresBackupCatalogRepository,
-)
 from hc_data_platform.platform_control.maintenance_contract import MaintenanceContractError
 from hc_data_platform.platform_control.release_identity import release_identity_from_settings
 from hc_data_platform.platform_ops.audit import (
@@ -46,6 +41,11 @@ from hc_data_platform.platform_ops.audit import (
     PlatformAuditRepository,
     PlatformAuditService,
     PostgresPlatformAuditRepository,
+)
+from hc_data_platform.platform_ops.backup_catalog import (
+    BackupCatalogRepository,
+    InMemoryBackupCatalogRepository,
+    PostgresBackupCatalogRepository,
 )
 from hc_data_platform.platform_ops.instances import (
     InMemoryPlatformInstanceRepository,

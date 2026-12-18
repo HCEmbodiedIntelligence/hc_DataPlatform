@@ -68,11 +68,11 @@ hc-openapi = "hc_data_platform.core.openapi:main"
 hc-capacity-gate = "hc_data_platform.core.capacity_gate:main"
 hc-data-worker = "hc_data_platform.workflow.worker:main"
 hc-storage-inventory = "hc_data_platform.storage.inventory_cli:main"
-hc-postgres-backup = "hc_data_platform.backup.postgresql_cli:main"
-hc-object-backup = "hc_data_platform.backup.object_cli:main"
-hc-configuration-backup = "hc_data_platform.backup.dependency_cli:main"
-hc-temporal-backup = "hc_data_platform.backup.temporal_cli:main"
-hc-platform = "hc_data_platform.backup.whole_cli:main"
+hc-postgres-backup = "hc_backup.postgresql_cli:main"
+hc-object-backup = "hc_backup.object_cli:main"
+hc-configuration-backup = "hc_backup.dependency_cli:main"
+hc-temporal-backup = "hc_backup.temporal_cli:main"
+hc-platform = "hc_backup.whole_cli:main"
 hc-frontend-heartbeat = "hc_data_platform.platform_ops.frontend_heartbeat:main"
 hc-lerobot-import = "hc_data_platform.tools.lerobot_platform_upload:main"
 hc-lerobot-platform-upload = "hc_data_platform.tools.lerobot_platform_upload:main"
@@ -82,7 +82,7 @@ hc-release-controller = "hc_data_platform.platform_control.release_cli:main"
 hc-dr-evidence-gate = "hc_data_platform.platform_control.dr_evidence:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/hc_data_platform"]
+packages = ["src/hc_data_platform", "src/hc_backup"]
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers --import-mode=importlib -p no:launch_testing -p no:launch_ros"

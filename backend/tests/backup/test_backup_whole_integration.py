@@ -13,35 +13,35 @@ from urllib.request import Request, urlopen
 import pytest
 from cryptography.hazmat.primitives import serialization
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     PostgresBackupCatalogRepository,
 )
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupContractError,
     BackupManifestV1,
     BackupRepositoryV1,
     canonical_json_bytes,
 )
-from hc_data_platform.backup.dependencies import (
+from hc_backup.dependencies import (
     ConfigurationBackupArtifact,
     PublicConfigArtifact,
     SecretsEnvelopeArtifact,
 )
-from hc_data_platform.backup.objects import ObjectBackupArtifact, ObjectInventoryArtifact
-from hc_data_platform.backup.postgresql import (
+from hc_backup.objects import ObjectBackupArtifact, ObjectInventoryArtifact
+from hc_backup.postgresql import (
     DatabaseVerificationEvidence,
     LogicalDumpArtifact,
     PostgresWalAnchor,
 )
-from hc_data_platform.backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
-from hc_data_platform.backup.signing import (
+from hc_backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
+from hc_backup.signing import (
     VaultTransitEd25519Signer,
     VaultTransitSignerConfig,
 )
-from hc_data_platform.backup.temporal import TemporalPolicyArtifact
-from hc_data_platform.backup.whole import (
+from hc_backup.temporal import TemporalPolicyArtifact
+from hc_backup.whole import (
     VerificationDomain,
     WholeBackupPlanV1,
     WholeVerificationEvidence,
@@ -51,7 +51,7 @@ from hc_data_platform.backup.whole import (
     publish_whole_backup,
     verify_published_whole_backup,
 )
-from hc_data_platform.backup.whole_cli import run as run_whole_cli
+from hc_backup.whole_cli import run as run_whole_cli
 from hc_data_platform.core.dbapi import normalize_postgres_dsn
 
 ROOT = Path(__file__).resolve().parents[3]

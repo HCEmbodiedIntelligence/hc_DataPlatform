@@ -96,7 +96,9 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
         "verification",
         "workflow",
     }
-    if is_package and module.removeprefix("hc_data_platform.") in lazy_packages:
+    if is_package and (
+        module.removeprefix("hc_data_platform.") in lazy_packages or module == "hc_backup"
+    ):
         # TYPE_CHECKING imports remain visible to type checkers without runtime effects.
         for node in tree.body:
             if isinstance(node, ast.ImportFrom) and (
@@ -335,12 +337,14 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
             "hc_data_platform.dataset_registry.projection_models",
         } and matches(target, "hc_data_platform.dataset_registry.ingest_projection"):
             failures.add(f"{line}: projection ownership must not depend back on ingest service")
+        if matches(module, "hc_data_platform") and matches(target, "hc_backup"):
+            failures.add(f"{line}: core platform must not import detached hc_backup {target}")
         if module in {
-            "hc_data_platform.backup.composition",
-            "hc_data_platform.backup.restore_cli",
-        } and matches(target, "hc_data_platform.backup.whole_cli"):
+            "hc_backup.composition",
+            "hc_backup.restore_cli",
+        } and matches(target, "hc_backup.whole_cli"):
             failures.add(f"{line}: backup/restore must consume shared public composition")
-        if module == "hc_data_platform.backup.composition" and target.endswith("_cli"):
+        if module == "hc_backup.composition" and target.endswith("_cli"):
             failures.add(f"{line}: shared backup composition cannot depend on command entrypoints")
         if module in {
             "hc_data_platform.logical_data.models",
@@ -482,8 +486,11 @@ def main() -> int:
     options = parser.parse_args()
     root = options.source_root
     files = sorted((root / "hc_data_platform").rglob("*.py"))
+    hc_backup_dir = root / "hc_backup"
+    if hc_backup_dir.is_dir():
+        files.extend(sorted(hc_backup_dir.rglob("*.py")))
     if not files:
-        parser.error("source root must contain hc_data_platform Python modules")
+        parser.error("source root must contain hc_data_platform or hc_backup Python modules")
     sources = []
     for file in files:
         parts = file.relative_to(root).with_suffix("").parts

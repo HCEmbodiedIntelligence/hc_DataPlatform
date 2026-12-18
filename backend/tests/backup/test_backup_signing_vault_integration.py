@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from hc_data_platform.backup.signing import (
+from hc_backup.signing import (
     VaultSigningError,
     VaultTransitEd25519Signer,
     VaultTransitSignerConfig,

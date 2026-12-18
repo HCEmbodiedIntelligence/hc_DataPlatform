@@ -11,15 +11,15 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupManifestV1,
     RestoreTargetV1,
     canonical_json_bytes,
     verify_signed_manifest,
 )
-from hc_data_platform.backup.postgresql import PostgresEndpoint
-from hc_data_platform.backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
-from hc_data_platform.backup.restore import (
+from hc_backup.postgresql import PostgresEndpoint
+from hc_backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
+from hc_backup.restore import (
     ObjectStoreTargetInspectionV1,
     PostgreSQLRestoreTargetAdapter,
     PostgreSQLTargetInspectionV1,

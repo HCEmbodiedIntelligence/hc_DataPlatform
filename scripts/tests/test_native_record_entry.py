@@ -3,17 +3,15 @@
 import base64
 import io
 import json
-from pathlib import Path
 import traceback
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from mcap.writer import Writer
 from PIL import Image
-
-from scripts import record_openarm_mcap_reference as reference
-
+from scripts.openarm_eval import record_openarm_mcap_reference as reference
 
 ENTRY_NS = 1_700_000_000_000_000_000
 MS = 1_000_000

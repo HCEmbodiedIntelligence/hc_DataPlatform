@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.postgresql import PostgresBackupError
-from hc_data_platform.backup.postgresql_cli import _endpoint, _parser
+from hc_backup.postgresql import PostgresBackupError
+from hc_backup.postgresql_cli import _endpoint, _parser
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -51,8 +51,8 @@ def test_installed_cli_help_runs_without_loading_credentials(
 
 def test_cli_receipt_json_shape_has_no_connection_material(tmp_path: Path) -> None:
     # A static guard: receipts are artifact models, never endpoint/lease composites.
-    from hc_data_platform.backup.postgresql import PhysicalBackupFile, PhysicalBaselineArtifact
-    from hc_data_platform.backup.postgresql_cli import _write_receipt
+    from hc_backup.postgresql import PhysicalBackupFile, PhysicalBaselineArtifact
+    from hc_backup.postgresql_cli import _write_receipt
 
     tmp_path.chmod(0o700)
     artifact = PhysicalBaselineArtifact(
@@ -105,4 +105,4 @@ def test_postgres_tools_are_isolated_in_a_nonroot_dedicated_image() -> None:
     ):
         assert program in stage
     assert 'USER 65532:65532\nENTRYPOINT ["hc-postgres-backup"]' in stage
-    assert 'hc-postgres-backup = "hc_data_platform.backup.postgresql_cli:main"' in pyproject
+    assert 'hc-postgres-backup = "hc_backup.postgresql_cli:main"' in pyproject

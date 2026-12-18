@@ -16,10 +16,6 @@ from prometheus_client import REGISTRY, Gauge
 from pydantic import ValidationError
 from starlette.responses import JSONResponse, Response
 
-from hc_data_platform.backup.catalog import (
-    InMemoryBackupCatalogRepository,
-    PostgresBackupCatalogRepository,
-)
 from hc_data_platform.core import health as health_module
 from hc_data_platform.core import migrations as migration_module
 from hc_data_platform.core.app import _request_id, create_app
@@ -49,6 +45,10 @@ from hc_data_platform.core.openapi import (
     main as openapi_main,
 )
 from hc_data_platform.core.pagination import CursorCodec
+from hc_data_platform.platform_ops.backup_catalog import (
+    InMemoryBackupCatalogRepository,
+    PostgresBackupCatalogRepository,
+)
 from hc_data_platform.platform_ops.instances import (
     InMemoryPlatformInstanceRepository,
     PostgresPlatformInstanceRepository,

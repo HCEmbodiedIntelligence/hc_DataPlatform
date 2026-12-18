@@ -132,7 +132,7 @@ def main() -> int:
                 f"type=bind,source={bundle},target=/merge-bundle,readonly",
             ]
             container_bundle = "/merge-bundle"
-        helper += [api["Image"], "-m", "hc_data_platform.backup.merge_cli"]
+        helper += [api["Image"], "-m", "hc_backup.merge_cli"]
         try:
             if running:
                 run([*compose, "stop", "--timeout", "90", *running])

@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from hc_data_platform.backup.signing import (
+from hc_backup.signing import (
     FunctionalFileEd25519Signer,
     VaultSigningError,
     VaultTransitEd25519Signer,

@@ -62,7 +62,7 @@ forever; deleting them would invalidate migration checksums and disaster-recover
 
 ## Capacity evidence
 
-`backend/benchmarks/aligned_media_pipeline.py` and
+`backend/tools/benchmarks/aligned_media_pipeline.py` and
 `backend/tests/load/results/aligned-media-capacity-20260831.json` are local component evidence for
 four cameras, 30 Hz, 60 seconds, upload concurrency 1/2/4, global media capacity two, and 100
 authorize-plus-Range clients. The result is deliberately labelled

@@ -9,13 +9,13 @@ from typing import Any, BinaryIO, cast
 
 import pytest
 
-from hc_data_platform.backup.repository import (
+from hc_backup.repository import (
     BackupRepositoryError,
     LockedRepositoryConfig,
     RepositoryUploadSource,
     S3LockedBackupRepository,
 )
-from hc_data_platform.backup.whole import assemble_whole_backup, prepare_postgresql_artifact
+from hc_backup.whole import assemble_whole_backup, prepare_postgresql_artifact
 from tests.backup.test_backup_whole import _evidence, _fixtures
 
 NOW = datetime(2026, 8, 29, tzinfo=timezone.utc)

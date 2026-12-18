@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from hc_data_platform.backup.dependencies import (
+from hc_backup.dependencies import (
     ConfigurationBackupError,
     HelmRenderedDependencyAdapter,
     VaultKvTransitProvider,

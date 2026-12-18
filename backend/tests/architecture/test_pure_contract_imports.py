@@ -26,8 +26,8 @@ import pytest
         ("verification", "RawVerificationReportV1"),
         ("publishing", "PublishedDatasetManifestV1"),
         ("workflow", "JobRecord"),
-        ("backup", "BackupManifestV1"),
-        ("backup.contracts", "BackupManifestV1"),
+        ("hc_backup", "BackupManifestV1"),
+        ("hc_backup.contracts", "BackupManifestV1"),
         ("audit_projection", "AuditEventEnvelope"),
         ("collection_tasks", "CollectionTask"),
         ("capture_schemes.models", "OutputContract"),
@@ -51,7 +51,8 @@ class NoImplementation(importlib.abc.MetaPathFinder):
             raise AssertionError('contract loaded implementation: ' + fullname)
 sys.meta_path.insert(0, NoImplementation())
 module, symbol = __import__('json').loads(sys.argv[1])
-value = getattr(importlib.import_module('hc_data_platform.' + module), symbol)
+full = module if module.startswith('hc_') else 'hc_data_platform.' + module
+value = getattr(importlib.import_module(full), symbol)
 assert value is not None
 assert 'hc_data_platform.lance_catalog.adapters' not in sys.modules
 assert 'hc_data_platform.lance_catalog.service' not in sys.modules
@@ -80,7 +81,7 @@ if symbol == 'DatasetSchemaSnapshot':
         ("continuous_recordings/openarm_raw/named.py", "from .alignment import clock_reasons"),
         ("continuous_recordings/openarm_raw/clock_diagnostics.py", "import numpy"),
         ("lance_catalog/__init__.py", "from .adapters import LanceAdapter"),
-        ("backup/__init__.py", "from .whole import WholeBackupPlanV1"),
+        ("hc_backup/__init__.py", "from .whole import WholeBackupPlanV1"),
         (
             "robot_ingest/processing_worker.py",
             "from hc_data_platform.workflow.activities import _worker_scope",
@@ -105,7 +106,7 @@ if symbol == 'DatasetSchemaSnapshot':
     ],
 )
 def test_architecture_rejects_restored_import_side_effects(tmp_path, module, source):
-    path = tmp_path / "hc_data_platform" / module
+    path = tmp_path / module if module.startswith("hc_backup/") else tmp_path / "hc_data_platform" / module
     path.parent.mkdir(parents=True)
     path.write_text(source)
     checker = Path(__file__).resolve().parents[2] / "tools/check_architecture.py"

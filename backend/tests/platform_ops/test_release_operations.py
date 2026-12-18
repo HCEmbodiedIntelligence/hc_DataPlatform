@@ -9,11 +9,6 @@ from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
-from hc_data_platform.backup.catalog import (
-    BackupCatalogListItem,
-    BackupCatalogPage,
-    BackupCatalogRepository,
-)
 from hc_data_platform.core.app import create_app
 from hc_data_platform.core.config import Settings
 from hc_data_platform.platform_control.release_contract import AdjacentReleaseEdgeV1
@@ -24,6 +19,11 @@ from hc_data_platform.platform_control.release_feed import (
     ReleaseImagesV1,
     canonical_json_bytes,
     sign_release_feed,
+)
+from hc_data_platform.platform_ops.backup_catalog import (
+    BackupCatalogListItem,
+    BackupCatalogPage,
+    BackupCatalogRepository,
 )
 from hc_data_platform.platform_ops.instances import (
     InstanceReadinessSummary,

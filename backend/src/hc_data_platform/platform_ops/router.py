@@ -4,24 +4,24 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, TypeVar, cast
+from typing import Annotated, Any, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from hc_data_platform.backup.catalog import (
-    BackupCatalogError,
-    BackupCatalogPage,
-    BackupCatalogRepository,
-    CatalogStatus,
-)
 from hc_data_platform.core.config import Settings
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.platform_control.maintenance_contract import (
     MaintenanceCommandV1,
     MaintenanceContractError,
     MaintenanceState,
+)
+from hc_data_platform.platform_ops.backup_catalog import (
+    BackupCatalogError,
+    BackupCatalogPage,
+    BackupCatalogRepository,
+    CatalogStatus,
 )
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.capabilities import (
@@ -94,104 +94,118 @@ from .runtime_config import (
 router = APIRouter(prefix="/api/v1/platform", tags=["platform-operations"])
 
 
-def _instance_service(request: Request) -> PlatformInstanceService:
-    service = getattr(request.app.state, "platform_instance_service", None)
-    if not isinstance(service, PlatformInstanceService):
-        raise RuntimeError("platform instance service is not initialized")
-    return service
-
-
-InstanceServiceDependency = Annotated[PlatformInstanceService, Depends(_instance_service)]
 _T = TypeVar("_T")
 
 
-def _runtime_config_service(request: Request) -> RuntimeConfigService:
-    service = getattr(request.app.state, "runtime_config_service", None)
-    if not isinstance(service, RuntimeConfigService):
-        raise RuntimeError("runtime configuration service is not initialized")
-    return service
+def _state_dep(attr: str, expected: type[_T], message: str) -> Callable[[Request], _T]:
+    def _dependency(request: Request) -> _T:
+        value = getattr(request.app.state, attr, None)
+        if not isinstance(value, expected):
+            raise RuntimeError(message)
+        return value
+
+    return _dependency
 
 
-RuntimeConfigServiceDependency = Annotated[RuntimeConfigService, Depends(_runtime_config_service)]
+def _protocol_state_dep(attr: str, required_method: str, message: str) -> Callable[[Request], Any]:
+    def _dependency(request: Request) -> Any:
+        value = getattr(request.app.state, attr, None)
+        if value is None or not callable(getattr(value, required_method, None)):
+            raise RuntimeError(message)
+        return value
+
+    return _dependency
 
 
-def _object_store_config_service(request: Request) -> ObjectStoreConfigurationService:
-    service = getattr(request.app.state, "object_store_config_service", None)
-    if not isinstance(service, ObjectStoreConfigurationService):
-        raise RuntimeError("object-store configuration service is not initialized")
-    return service
-
-
+InstanceServiceDependency = Annotated[
+    PlatformInstanceService,
+    Depends(
+        _state_dep(
+            "platform_instance_service",
+            PlatformInstanceService,
+            "platform instance service is not initialized",
+        )
+    ),
+]
+RuntimeConfigServiceDependency = Annotated[
+    RuntimeConfigService,
+    Depends(
+        _state_dep(
+            "runtime_config_service",
+            RuntimeConfigService,
+            "runtime configuration service is not initialized",
+        )
+    ),
+]
 ObjectStoreConfigServiceDependency = Annotated[
-    ObjectStoreConfigurationService, Depends(_object_store_config_service)
+    ObjectStoreConfigurationService,
+    Depends(
+        _state_dep(
+            "object_store_config_service",
+            ObjectStoreConfigurationService,
+            "object-store configuration service is not initialized",
+        )
+    ),
 ]
-
-
-def _platform_project_service(request: Request) -> PlatformProjectService:
-    service = getattr(request.app.state, "platform_project_service", None)
-    if not isinstance(service, PlatformProjectService):
-        raise RuntimeError("platform project service is not initialized")
-    return service
-
-
 PlatformProjectServiceDependency = Annotated[
-    PlatformProjectService, Depends(_platform_project_service)
+    PlatformProjectService,
+    Depends(
+        _state_dep(
+            "platform_project_service",
+            PlatformProjectService,
+            "platform project service is not initialized",
+        )
+    ),
 ]
-
-
-def _platform_audit_service(request: Request) -> PlatformAuditService:
-    service = getattr(request.app.state, "platform_audit_service", None)
-    if not isinstance(service, PlatformAuditService):
-        raise RuntimeError("platform audit service is not initialized")
-    return service
-
-
-PlatformAuditServiceDependency = Annotated[PlatformAuditService, Depends(_platform_audit_service)]
-
-
-def _platform_log_service(request: Request) -> PlatformLogService:
-    service = getattr(request.app.state, "platform_log_service", None)
-    if not isinstance(service, PlatformLogService):
-        raise RuntimeError("platform log service is not initialized")
-    return service
-
-
-PlatformLogServiceDependency = Annotated[PlatformLogService, Depends(_platform_log_service)]
-
-
-def _platform_operations_overview_service(
-    request: Request,
-) -> PlatformOperationsOverviewService:
-    service = getattr(request.app.state, "platform_operations_overview_service", None)
-    if not isinstance(service, PlatformOperationsOverviewService):
-        raise RuntimeError("platform operations overview service is not initialized")
-    return service
-
-
+PlatformAuditServiceDependency = Annotated[
+    PlatformAuditService,
+    Depends(
+        _state_dep(
+            "platform_audit_service",
+            PlatformAuditService,
+            "platform audit service is not initialized",
+        )
+    ),
+]
+PlatformLogServiceDependency = Annotated[
+    PlatformLogService,
+    Depends(
+        _state_dep(
+            "platform_log_service",
+            PlatformLogService,
+            "platform log service is not initialized",
+        )
+    ),
+]
 PlatformOperationsOverviewDependency = Annotated[
-    PlatformOperationsOverviewService, Depends(_platform_operations_overview_service)
+    PlatformOperationsOverviewService,
+    Depends(
+        _state_dep(
+            "platform_operations_overview_service",
+            PlatformOperationsOverviewService,
+            "platform operations overview service is not initialized",
+        )
+    ),
 ]
-
-
-def _release_service(request: Request) -> ReleaseService:
-    service = getattr(request.app.state, "release_service", None)
-    if not isinstance(service, ReleaseService):
-        raise RuntimeError("platform release service is not initialized")
-    return service
-
-
-ReleaseServiceDependency = Annotated[ReleaseService, Depends(_release_service)]
-
-
-def _backup_catalog_repository(request: Request) -> BackupCatalogRepository:
-    repository = getattr(request.app.state, "backup_catalog_repository", None)
-    if repository is None or not callable(getattr(repository, "list_page", None)):
-        raise RuntimeError("backup catalog repository is not initialized")
-    return cast(BackupCatalogRepository, repository)
-
-
+ReleaseServiceDependency = Annotated[
+    ReleaseService,
+    Depends(
+        _state_dep(
+            "release_service",
+            ReleaseService,
+            "platform release service is not initialized",
+        )
+    ),
+]
 BackupCatalogRepositoryDependency = Annotated[
-    BackupCatalogRepository, Depends(_backup_catalog_repository)
+    BackupCatalogRepository,
+    Depends(
+        _protocol_state_dep(
+            "backup_catalog_repository",
+            "list_page",
+            "backup catalog repository is not initialized",
+        )
+    ),
 ]
 
 
@@ -224,34 +238,30 @@ class MaintenanceReconciliationRequest(MaintenanceLeaseRequest):
     expected_state_version: int = Field(ge=0)
 
 
-def _maintenance_repository(request: Request) -> PostgresMaintenanceRepository:
-    repository = getattr(request.app.state, "maintenance_write_gate", None)
-    if not isinstance(repository, PostgresMaintenanceRepository):
-        raise RuntimeError("PostgreSQL maintenance repository is not initialized")
-    return repository
-
-
-def _settings(request: Request) -> Settings:
-    settings = getattr(request.app.state, "settings", None)
-    if not isinstance(settings, Settings):
-        raise RuntimeError("application settings are not initialized")
-    return settings
-
-
 MaintenanceRepositoryDependency = Annotated[
-    PostgresMaintenanceRepository, Depends(_maintenance_repository)
+    PostgresMaintenanceRepository,
+    Depends(
+        _state_dep(
+            "maintenance_write_gate",
+            PostgresMaintenanceRepository,
+            "PostgreSQL maintenance repository is not initialized",
+        )
+    ),
 ]
-SettingsDependency = Annotated[Settings, Depends(_settings)]
-
-
-def _maintenance_audit_sink(request: Request) -> MaintenanceWriteGate:
-    sink = getattr(request.app.state, "maintenance_write_gate", None)
-    if sink is None or not callable(getattr(sink, "append_platform_audit", None)):
-        raise RuntimeError("platform operations audit sink is not initialized")
-    return cast(MaintenanceWriteGate, sink)
-
-
-MaintenanceAuditDependency = Annotated[MaintenanceWriteGate, Depends(_maintenance_audit_sink)]
+SettingsDependency = Annotated[
+    Settings,
+    Depends(_state_dep("settings", Settings, "application settings are not initialized")),
+]
+MaintenanceAuditDependency = Annotated[
+    MaintenanceWriteGate,
+    Depends(
+        _protocol_state_dep(
+            "maintenance_write_gate",
+            "append_platform_audit",
+            "platform operations audit sink is not initialized",
+        )
+    ),
+]
 
 _COMMAND_CAPABILITIES = (
     CAPABILITY_PLATFORM_MAINTENANCE_OPERATE,
@@ -307,24 +317,44 @@ _RUNTIME_CONFIG_CONFLICT_RESPONSE = _problem_response(
 )
 
 
-def _release_action(action: Callable[[], _T]) -> _T:
+def _operations_read_capability(auth: AuthContext) -> str:
+    return (
+        CAPABILITY_PLATFORM_ADMIN
+        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
+        else CAPABILITY_PLATFORM_OPERATIONS_READ
+    )
+
+
+_E = TypeVar("_E", bound=Exception)
+
+
+def _run_problem_action(
+    action: Callable[[], _T],
+    error_type: type[_E],
+    describe: Callable[[_E], tuple[int, str, str, str, bool]],
+) -> _T:
     try:
         return action()
-    except ReleaseOperationError as exc:
-        status = (
-            404
-            if exc.code == "RELEASE_NOT_FOUND"
-            else 503
-            if exc.code == ("RELEASE_FEED_TRUST_NOT_CONFIGURED")
-            else 409
-        )
+    except error_type as exc:
+        status, code, title, detail, retryable = describe(exc)
         raise problem(
-            status=status,
-            code=exc.code,
-            title="Release operation rejected",
-            detail="The release operation did not pass its fail-closed contract.",
-            retryable=False,
+            status=status, code=code, title=title, detail=detail, retryable=retryable
         ) from exc
+
+
+def _release_action(action: Callable[[], _T]) -> _T:
+    statuses = {"RELEASE_NOT_FOUND": 404, "RELEASE_FEED_TRUST_NOT_CONFIGURED": 503}
+    return _run_problem_action(
+        action,
+        ReleaseOperationError,
+        lambda exc: (
+            statuses.get(exc.code, 409),
+            exc.code,
+            "Release operation rejected",
+            "The release operation did not pass its fail-closed contract.",
+            False,
+        ),
+    )
 
 
 @router.get(
@@ -680,11 +710,7 @@ def get_platform_operations_overview(
     )
     result = service.overview()
     response.headers["Cache-Control"] = "private, no-store"
-    capability = (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
+    capability = _operations_read_capability(auth)
     _append_platform_audit(
         audit_sink,
         request=request,
@@ -777,11 +803,7 @@ def query_platform_runtime_logs(
             retryable=exc.retryable,
         ) from exc
     response.headers["Cache-Control"] = "private, no-store"
-    capability = (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
+    capability = _operations_read_capability(auth)
     _append_platform_audit(
         audit_sink,
         request=request,
@@ -997,60 +1019,54 @@ def _append_failed_audit(
     )
 
 
+_RUNTIME_CONFIG_PROBLEMS: dict[str, tuple[int, str, str]] = {
+    "PLATFORM_RUNTIME_CONFIG_REVISION_NOT_FOUND": (
+        404,
+        "Runtime configuration revision not found",
+        "The target runtime configuration revision does not exist.",
+    ),
+    "PLATFORM_RUNTIME_CONFIG_REVISION_CONFLICT": (
+        409,
+        "Runtime configuration conflict",
+        "The expected runtime configuration revision is stale.",
+    ),
+}
+
+
 def _runtime_config_action(action: Callable[[], _T]) -> _T:
-    try:
-        return action()
-    except RuntimeConfigError as exc:
-        status = (
-            404
-            if exc.code == "PLATFORM_RUNTIME_CONFIG_REVISION_NOT_FOUND"
-            else 409
-            if exc.code == "PLATFORM_RUNTIME_CONFIG_REVISION_CONFLICT"
-            else 422
+    def _describe(exc: RuntimeConfigError) -> tuple[int, str, str, str, bool]:
+        status, title, detail = _RUNTIME_CONFIG_PROBLEMS.get(
+            exc.code,
+            (
+                422,
+                "Runtime configuration rejected",
+                "The runtime configuration command violates the allowlisted schema.",
+            ),
         )
-        title = (
-            "Runtime configuration revision not found"
-            if status == 404
-            else "Runtime configuration conflict"
-            if status == 409
-            else "Runtime configuration rejected"
-        )
-        detail = (
-            "The target runtime configuration revision does not exist."
-            if status == 404
-            else "The expected runtime configuration revision is stale."
-            if status == 409
-            else "The runtime configuration command violates the allowlisted schema."
-        )
-        raise problem(
-            status=status,
-            code=exc.code,
-            title=title,
-            detail=detail,
-            retryable=status == 409,
-        ) from exc
+        return status, exc.code, title, detail, status == 409
+
+    return _run_problem_action(action, RuntimeConfigError, _describe)
 
 
 def _platform_project_action(action: Callable[[], _T]) -> _T:
-    try:
-        return action()
-    except PlatformProjectError as exc:
-        not_found = exc.code == "PLATFORM_ORGANIZATION_NOT_FOUND"
-        raise problem(
-            status=404 if not_found else 409,
-            code=exc.code,
-            title=(
-                "Platform organization not found"
-                if not_found
-                else "Platform directory entry already exists"
-            ),
-            detail=(
-                "The selected organization does not exist."
-                if not_found
-                else "The organization or project directory entry already exists."
-            ),
-            retryable=False,
-        ) from exc
+    def _describe(exc: PlatformProjectError) -> tuple[int, str, str, str, bool]:
+        if exc.code == "PLATFORM_ORGANIZATION_NOT_FOUND":
+            return (
+                404,
+                exc.code,
+                "Platform organization not found",
+                "The selected organization does not exist.",
+                False,
+            )
+        return (
+            409,
+            exc.code,
+            "Platform directory entry already exists",
+            "The organization or project directory entry already exists.",
+            False,
+        )
+
+    return _run_problem_action(action, PlatformProjectError, _describe)
 
 
 @router.get(
@@ -1265,25 +1281,24 @@ def create_platform_project(
 
 
 def _object_store_config_action(action: Callable[[], _T]) -> _T:
-    try:
-        return action()
-    except ObjectStoreConfigurationError as exc:
-        status = 409 if exc.code == "PLATFORM_OBJECT_STORE_CONFIG_REVISION_CONFLICT" else 422
-        raise problem(
-            status=status,
-            code=exc.code,
-            title=(
-                "Object-store configuration conflict"
-                if status == 409
-                else "Object-store configuration rejected"
-            ),
-            detail=(
-                "The expected object-store configuration revision is stale."
-                if status == 409
-                else "Complete credentials are required for the first configuration."
-            ),
-            retryable=status == 409,
-        ) from exc
+    def _describe(exc: ObjectStoreConfigurationError) -> tuple[int, str, str, str, bool]:
+        if exc.code == "PLATFORM_OBJECT_STORE_CONFIG_REVISION_CONFLICT":
+            return (
+                409,
+                exc.code,
+                "Object-store configuration conflict",
+                "The expected object-store configuration revision is stale.",
+                True,
+            )
+        return (
+            422,
+            exc.code,
+            "Object-store configuration rejected",
+            "Complete credentials are required for the first configuration.",
+            False,
+        )
+
+    return _run_problem_action(action, ObjectStoreConfigurationError, _describe)
 
 
 @router.get(
@@ -1299,8 +1314,12 @@ def get_object_store_location(
     organization_id: str | None = None,
 ) -> ObjectStoreLocationStatus:
     if service.settings.object_store_owner_organization_id:
-        if not organization_id or (not auth.is_platform_admin and organization_id not in auth.organization_ids):
-            return ObjectStoreLocationStatus(configured=False,provider="oss",public_endpoint="",region="")
+        if not organization_id or (
+            not auth.is_platform_admin and organization_id not in auth.organization_ids
+        ):
+            return ObjectStoreLocationStatus(
+                configured=False, provider="oss", public_endpoint="", region=""
+            )
         service=service.for_organization(organization_id)
     response.headers["Cache-Control"] = "private, no-store"
     return service.location()
@@ -1428,14 +1447,6 @@ def update_object_store_config(
     return result
 
 
-def _runtime_config_read_capability(auth: AuthContext) -> str:
-    return (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
-
-
 @router.get(
     "/runtime-config",
     operation_id="getPlatformRuntimeConfig",
@@ -1473,7 +1484,7 @@ def get_runtime_config(
         resource_id=str(result.revision),
         outcome="SUCCEEDED",
         safe_details={
-            "capability_key": _runtime_config_read_capability(auth),
+            "capability_key": _operations_read_capability(auth),
             "revision": result.revision,
             "schema_version": result.schema_version,
         },
@@ -1519,7 +1530,7 @@ def list_runtime_config_revisions(
         resource_id="current-environment",
         outcome="SUCCEEDED",
         safe_details={
-            "capability_key": _runtime_config_read_capability(auth),
+            "capability_key": _operations_read_capability(auth),
             "count": result.count,
         },
     )
@@ -1714,11 +1725,7 @@ def list_platform_instances(
     )
     response.headers["Cache-Control"] = "private, no-store"
     result = service.list_instances(stale=stale, role=role)
-    capability = (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
+    capability = _operations_read_capability(auth)
     _append_platform_audit(
         audit_sink,
         request=request,
@@ -1779,11 +1786,7 @@ def list_platform_backups(
             retryable=False,
         ) from exc
     response.headers["Cache-Control"] = "private, no-store"
-    capability = (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
+    capability = _operations_read_capability(auth)
     _append_platform_audit(
         audit_sink,
         request=request,
@@ -1899,11 +1902,7 @@ def get_maintenance_operation(
             error_code=error_code,
         ),
     )
-    capability = (
-        CAPABILITY_PLATFORM_ADMIN
-        if auth.has_exact_platform_capability(CAPABILITY_PLATFORM_ADMIN)
-        else CAPABILITY_PLATFORM_OPERATIONS_READ
-    )
+    capability = _operations_read_capability(auth)
     _append_platform_audit(
         audit_sink,
         request=request,
@@ -1917,16 +1916,56 @@ def get_maintenance_operation(
     return operation
 
 
+_MAINTENANCE_COMMAND_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: _AUTHENTICATION_RESPONSE,
+    403: _CAPABILITY_RESPONSE,
+    404: _NOT_FOUND_RESPONSE,
+    409: _CONFLICT_RESPONSE,
+}
+
+
+def _execute_maintenance_command(
+    *,
+    request: Request,
+    response: Response,
+    auth: VerifiedAuth,
+    repository: PostgresMaintenanceRepository,
+    settings: Settings,
+    operation_id: str,
+    action_name: str,
+    capabilities: tuple[str, ...],
+    execute: Callable[[MaintenanceOperation], MaintenanceOperation],
+) -> MaintenanceOperation:
+    _require_exact_with_audit(
+        auth,
+        *capabilities,
+        request=request,
+        audit_sink=repository,
+        action=action_name,
+        resource_id=operation_id,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return _configured_maintenance_action(
+        repository,
+        settings,
+        operation_id,
+        execute,
+        on_failure=lambda error_code: _append_failed_audit(
+            repository,
+            request=request,
+            auth=auth,
+            action=action_name,
+            operation_id=operation_id,
+            error_code=error_code,
+        ),
+    )
+
+
 @router.post(
     "/maintenance-operations/{operation_id}:acquire",
     operation_id="acquirePlatformMaintenanceOperation",
     response_model=MaintenanceOperation,
-    responses={
-        401: _AUTHENTICATION_RESPONSE,
-        403: _CAPABILITY_RESPONSE,
-        404: _NOT_FOUND_RESPONSE,
-        409: _CONFLICT_RESPONSE,
-    },
+    responses=_MAINTENANCE_COMMAND_RESPONSES,
     openapi_extra={"x-hc-platform-capability-policy": _OPERATION_CAPABILITY_POLICY},
 )
 def acquire_maintenance_operation(
@@ -1938,20 +1977,16 @@ def acquire_maintenance_operation(
     repository: MaintenanceRepositoryDependency,
     settings: SettingsDependency,
 ) -> MaintenanceOperation:
-    _require_exact_with_audit(
-        auth,
-        *_COMMAND_CAPABILITIES,
+    return _execute_maintenance_command(
         request=request,
-        audit_sink=repository,
-        action="platform.maintenance.acquire",
-        resource_id=operation_id,
-    )
-    response.headers["Cache-Control"] = "private, no-store"
-    return _configured_maintenance_action(
-        repository,
-        settings,
-        operation_id,
-        lambda operation: _authorized_operation_action(
+        response=response,
+        auth=auth,
+        repository=repository,
+        settings=settings,
+        operation_id=operation_id,
+        action_name="platform.maintenance.acquire",
+        capabilities=_COMMAND_CAPABILITIES,
+        execute=lambda operation: _authorized_operation_action(
             auth,
             operation,
             request=request,
@@ -1963,14 +1998,6 @@ def acquire_maintenance_operation(
                 audit=_audit_context(request, auth, capability),
             ),
         ),
-        on_failure=lambda error_code: _append_failed_audit(
-            repository,
-            request=request,
-            auth=auth,
-            action="platform.maintenance.acquire",
-            operation_id=operation_id,
-            error_code=error_code,
-        ),
     )
 
 
@@ -1978,12 +2005,7 @@ def acquire_maintenance_operation(
     "/maintenance-operations/{operation_id}:renew",
     operation_id="renewPlatformMaintenanceOperation",
     response_model=MaintenanceOperation,
-    responses={
-        401: _AUTHENTICATION_RESPONSE,
-        403: _CAPABILITY_RESPONSE,
-        404: _NOT_FOUND_RESPONSE,
-        409: _CONFLICT_RESPONSE,
-    },
+    responses=_MAINTENANCE_COMMAND_RESPONSES,
     openapi_extra={"x-hc-platform-capability-policy": _OPERATION_CAPABILITY_POLICY},
 )
 def renew_maintenance_operation(
@@ -1995,20 +2017,16 @@ def renew_maintenance_operation(
     repository: MaintenanceRepositoryDependency,
     settings: SettingsDependency,
 ) -> MaintenanceOperation:
-    _require_exact_with_audit(
-        auth,
-        *_COMMAND_CAPABILITIES,
+    return _execute_maintenance_command(
         request=request,
-        audit_sink=repository,
-        action="platform.maintenance.renew",
-        resource_id=operation_id,
-    )
-    response.headers["Cache-Control"] = "private, no-store"
-    return _configured_maintenance_action(
-        repository,
-        settings,
-        operation_id,
-        lambda operation: _authorized_operation_action(
+        response=response,
+        auth=auth,
+        repository=repository,
+        settings=settings,
+        operation_id=operation_id,
+        action_name="platform.maintenance.renew",
+        capabilities=_COMMAND_CAPABILITIES,
+        execute=lambda operation: _authorized_operation_action(
             auth,
             operation,
             request=request,
@@ -2021,14 +2039,6 @@ def renew_maintenance_operation(
                 audit=_audit_context(request, auth, capability),
             ),
         ),
-        on_failure=lambda error_code: _append_failed_audit(
-            repository,
-            request=request,
-            auth=auth,
-            action="platform.maintenance.renew",
-            operation_id=operation_id,
-            error_code=error_code,
-        ),
     )
 
 
@@ -2036,12 +2046,7 @@ def renew_maintenance_operation(
     "/maintenance-operations/{operation_id}:takeover",
     operation_id="takeoverPlatformMaintenanceOperation",
     response_model=MaintenanceOperation,
-    responses={
-        401: _AUTHENTICATION_RESPONSE,
-        403: _CAPABILITY_RESPONSE,
-        404: _NOT_FOUND_RESPONSE,
-        409: _CONFLICT_RESPONSE,
-    },
+    responses=_MAINTENANCE_COMMAND_RESPONSES,
     openapi_extra={
         "x-hc-platform-capability-policy": {
             "mode": "one-exact",
@@ -2058,31 +2063,19 @@ def takeover_maintenance_operation(
     repository: MaintenanceRepositoryDependency,
     settings: SettingsDependency,
 ) -> MaintenanceOperation:
-    _require_exact_with_audit(
-        auth,
-        CAPABILITY_PLATFORM_BREAK_GLASS,
+    return _execute_maintenance_command(
         request=request,
-        audit_sink=repository,
-        action="platform.maintenance.takeover",
-        resource_id=operation_id,
-    )
-    response.headers["Cache-Control"] = "private, no-store"
-    return _configured_maintenance_action(
-        repository,
-        settings,
-        operation_id,
-        lambda _: repository.takeover(
+        response=response,
+        auth=auth,
+        repository=repository,
+        settings=settings,
+        operation_id=operation_id,
+        action_name="platform.maintenance.takeover",
+        capabilities=(CAPABILITY_PLATFORM_BREAK_GLASS,),
+        execute=lambda _: repository.takeover(
             operation_id,
             new_owner_instance_id=body.owner_instance_id,
             audit=_audit_context(request, auth, CAPABILITY_PLATFORM_BREAK_GLASS),
-        ),
-        on_failure=lambda error_code: _append_failed_audit(
-            repository,
-            request=request,
-            auth=auth,
-            action="platform.maintenance.takeover",
-            operation_id=operation_id,
-            error_code=error_code,
         ),
     )
 
@@ -2091,12 +2084,7 @@ def takeover_maintenance_operation(
     "/maintenance-operations/{operation_id}:transition",
     operation_id="transitionPlatformMaintenanceOperation",
     response_model=MaintenanceOperation,
-    responses={
-        401: _AUTHENTICATION_RESPONSE,
-        403: _CAPABILITY_RESPONSE,
-        404: _NOT_FOUND_RESPONSE,
-        409: _CONFLICT_RESPONSE,
-    },
+    responses=_MAINTENANCE_COMMAND_RESPONSES,
     openapi_extra={"x-hc-platform-capability-policy": _TRANSITION_CAPABILITY_POLICY},
 )
 def transition_maintenance_operation(
@@ -2108,15 +2096,6 @@ def transition_maintenance_operation(
     repository: MaintenanceRepositoryDependency,
     settings: SettingsDependency,
 ) -> MaintenanceOperation:
-    _require_exact_with_audit(
-        auth,
-        *_COMMAND_CAPABILITIES,
-        request=request,
-        audit_sink=repository,
-        action="platform.maintenance.transition",
-        resource_id=operation_id,
-    )
-    response.headers["Cache-Control"] = "private, no-store"
     command = MaintenanceCommandV1(
         operation_id=operation_id,
         environment_id=settings.platform_environment_id,
@@ -2127,11 +2106,16 @@ def transition_maintenance_operation(
         next_state=body.next_state,
         manual_approval_id=body.manual_approval_id,
     )
-    return _configured_maintenance_action(
-        repository,
-        settings,
-        operation_id,
-        lambda operation: _authorized_transition(
+    return _execute_maintenance_command(
+        request=request,
+        response=response,
+        auth=auth,
+        repository=repository,
+        settings=settings,
+        operation_id=operation_id,
+        action_name="platform.maintenance.transition",
+        capabilities=_COMMAND_CAPABILITIES,
+        execute=lambda operation: _authorized_transition(
             auth,
             operation,
             body,
@@ -2142,14 +2126,6 @@ def transition_maintenance_operation(
                 audit=_audit_context(request, auth, capability),
             ),
         ),
-        on_failure=lambda error_code: _append_failed_audit(
-            repository,
-            request=request,
-            auth=auth,
-            action="platform.maintenance.transition",
-            operation_id=operation_id,
-            error_code=error_code,
-        ),
     )
 
 
@@ -2157,12 +2133,7 @@ def transition_maintenance_operation(
     "/maintenance-operations/{operation_id}:reconcile",
     operation_id="reconcilePlatformMaintenanceOperation",
     response_model=MaintenanceOperation,
-    responses={
-        401: _AUTHENTICATION_RESPONSE,
-        403: _CAPABILITY_RESPONSE,
-        404: _NOT_FOUND_RESPONSE,
-        409: _CONFLICT_RESPONSE,
-    },
+    responses=_MAINTENANCE_COMMAND_RESPONSES,
     openapi_extra={
         "x-hc-platform-capability-policy": {
             "mode": "one-exact",
@@ -2179,20 +2150,16 @@ def reconcile_maintenance_operation(
     repository: MaintenanceRepositoryDependency,
     settings: SettingsDependency,
 ) -> MaintenanceOperation:
-    _require_exact_with_audit(
-        auth,
-        CAPABILITY_PLATFORM_MAINTENANCE_VERIFY,
+    return _execute_maintenance_command(
         request=request,
-        audit_sink=repository,
-        action="platform.maintenance.reconcile",
-        resource_id=operation_id,
-    )
-    response.headers["Cache-Control"] = "private, no-store"
-    return _configured_maintenance_action(
-        repository,
-        settings,
-        operation_id,
-        lambda _: repository.mark_reconciliation_passed(
+        response=response,
+        auth=auth,
+        repository=repository,
+        settings=settings,
+        operation_id=operation_id,
+        action_name="platform.maintenance.reconcile",
+        capabilities=(CAPABILITY_PLATFORM_MAINTENANCE_VERIFY,),
+        execute=lambda _: repository.mark_reconciliation_passed(
             operation_id,
             owner_instance_id=body.owner_instance_id,
             fencing_token=body.fencing_token,
@@ -2202,13 +2169,5 @@ def reconcile_maintenance_operation(
                 auth,
                 CAPABILITY_PLATFORM_MAINTENANCE_VERIFY,
             ),
-        ),
-        on_failure=lambda error_code: _append_failed_audit(
-            repository,
-            request=request,
-            auth=auth,
-            action="platform.maintenance.reconcile",
-            operation_id=operation_id,
-            error_code=error_code,
         ),
     )

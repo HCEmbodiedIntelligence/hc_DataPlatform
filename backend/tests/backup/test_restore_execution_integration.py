@@ -16,20 +16,20 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from psycopg.conninfo import conninfo_to_dict
 
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupManifestV1,
     BackupRepositoryV1,
     RestoreTargetV1,
     canonical_json_bytes,
     verify_signed_manifest,
 )
-from hc_data_platform.backup.dependencies import (
+from hc_backup.dependencies import (
     ConfigurationBackupArtifact,
     PublicConfigArtifact,
     SecretsEnvelopeArtifact,
 )
-from hc_data_platform.backup.objects import S3ObjectBackupAdapter, S3ObjectRestoreAdapter
-from hc_data_platform.backup.postgresql import (
+from hc_backup.objects import S3ObjectBackupAdapter, S3ObjectRestoreAdapter
+from hc_backup.postgresql import (
     MaintenanceBackupLease,
     PostgresEndpoint,
     PostgresLogicalBackupAdapter,
@@ -37,8 +37,8 @@ from hc_data_platform.backup.postgresql import (
     assert_current_backup_lease,
     collect_database_evidence,
 )
-from hc_data_platform.backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
-from hc_data_platform.backup.restore import (
+from hc_backup.repository import LockedRepositoryConfig, S3LockedBackupRepository
+from hc_backup.restore import (
     CompositeRestoreTargetInspector,
     PostgreSQLRestoreTargetAdapter,
     RestorePlanRequestV1,
@@ -47,7 +47,7 @@ from hc_data_platform.backup.restore import (
     S3RestoreTargetAdapter,
     create_restore_plan,
 )
-from hc_data_platform.backup.restore_execution import (
+from hc_backup.restore_execution import (
     FileRestoreCheckpointStore,
     RestoreApprovalSignatureV1,
     RestoreApprovalV1,
@@ -55,12 +55,12 @@ from hc_data_platform.backup.restore_execution import (
     execute_restore,
     verify_restore_approval,
 )
-from hc_data_platform.backup.restore_reconciliation import (
+from hc_backup.restore_reconciliation import (
     load_restore_reconciliation_report,
     publish_restore_reconciliation_report,
     reconcile_restore,
 )
-from hc_data_platform.backup.restore_reconciliation_adapters import (
+from hc_backup.restore_reconciliation_adapters import (
     ReadOnlyRuntimeInspector,
     RestoredObjectInventoryInspector,
     TemporalWorkflowInspector,
@@ -68,8 +68,8 @@ from hc_data_platform.backup.restore_reconciliation_adapters import (
     inspect_postgresql_restore,
     reconciliation_inspector_map,
 )
-from hc_data_platform.backup.restore_runtime import PostgresRestoreTargetFence
-from hc_data_platform.backup.restore_steps import (
+from hc_backup.restore_runtime import PostgresRestoreTargetFence
+from hc_backup.restore_steps import (
     ObjectsRestoredStep,
     PayloadVerifiedStep,
     PostgreSQLRestoredStep,
@@ -77,11 +77,11 @@ from hc_data_platform.backup.restore_steps import (
     ServicesReadOnlyStep,
     TemporalReadyStep,
 )
-from hc_data_platform.backup.signing import (
+from hc_backup.signing import (
     VaultTransitEd25519Signer,
     VaultTransitSignerConfig,
 )
-from hc_data_platform.backup.temporal import (
+from hc_backup.temporal import (
     TemporalBackupAdapter,
     TemporalBackupError,
     TemporalConnectionConfig,
@@ -90,7 +90,7 @@ from hc_data_platform.backup.temporal import (
     TemporalSdkAdminAdapter,
     load_temporal_policy_document,
 )
-from hc_data_platform.backup.whole import (
+from hc_backup.whole import (
     WholeBackupPlanV1,
     assemble_whole_backup,
     prepare_postgresql_artifact,

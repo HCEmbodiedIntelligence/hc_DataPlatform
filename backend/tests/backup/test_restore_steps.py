@@ -5,19 +5,19 @@ from typing import Any
 
 import pytest
 
-from hc_data_platform.backup.contracts import verify_signed_manifest
-from hc_data_platform.backup.objects import ObjectRestoreReport
-from hc_data_platform.backup.postgresql import RestoreVerificationReport
-from hc_data_platform.backup.repository import RepositoryVerifiedBackup
-from hc_data_platform.backup.restore import create_restore_plan
-from hc_data_platform.backup.restore_execution import RestoreExecutionError
-from hc_data_platform.backup.restore_steps import (
+from hc_backup.contracts import verify_signed_manifest
+from hc_backup.objects import ObjectRestoreReport
+from hc_backup.postgresql import RestoreVerificationReport
+from hc_backup.repository import RepositoryVerifiedBackup
+from hc_backup.restore import create_restore_plan
+from hc_backup.restore_execution import RestoreExecutionError
+from hc_backup.restore_steps import (
     ObjectsRestoredStep,
     PayloadVerifiedStep,
     PostgreSQLRestoredStep,
     RestorePayloadResolver,
 )
-from hc_data_platform.backup.whole import assemble_whole_backup, prepare_postgresql_artifact
+from hc_backup.whole import assemble_whole_backup, prepare_postgresql_artifact
 from tests.backup.test_backup_whole import _evidence, _fixtures
 from tests.backup.test_restore_plan import _Inspector, _request
 

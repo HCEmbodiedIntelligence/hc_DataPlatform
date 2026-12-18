@@ -10,15 +10,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from hc_data_platform.backup.catalog import (
+from hc_data_platform.core.app import create_app
+from hc_data_platform.core.config import Settings
+from hc_data_platform.platform_control.release_identity import release_identity_from_settings
+from hc_data_platform.platform_ops.backup_catalog import (
     BackupCatalogListItem,
     BackupCatalogPage,
     BackupCatalogRepository,
     CatalogStatus,
 )
-from hc_data_platform.core.app import create_app
-from hc_data_platform.core.config import Settings
-from hc_data_platform.platform_control.release_identity import release_identity_from_settings
 from hc_data_platform.platform_ops.instances import (
     InMemoryPlatformInstanceRepository,
     InstanceReadinessSummary,

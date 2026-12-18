@@ -11,12 +11,12 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     PostgresBackupCatalogRepository,
 )
-from hc_data_platform.backup.contracts import canonical_json_bytes, verify_signed_manifest
+from hc_backup.contracts import canonical_json_bytes, verify_signed_manifest
 from hc_data_platform.core.dbapi import normalize_postgres_dsn
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.platform_ops.audit import (

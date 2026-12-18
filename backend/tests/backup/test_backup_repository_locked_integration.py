@@ -9,7 +9,7 @@ from typing import cast
 
 import pytest
 
-from hc_data_platform.backup.repository import (
+from hc_backup.repository import (
     BackupRepositoryError,
     LockedRepositoryConfig,
     RepositoryUploadSource,

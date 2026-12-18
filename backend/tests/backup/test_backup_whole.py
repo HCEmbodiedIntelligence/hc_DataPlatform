@@ -8,35 +8,35 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     InMemoryBackupCatalogRepository,
 )
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupManifestV1,
     canonical_json_bytes,
     verify_signed_manifest,
 )
-from hc_data_platform.backup.dependencies import (
+from hc_backup.dependencies import (
     ConfigurationBackupArtifact,
     PublicConfigArtifact,
     SecretsEnvelopeArtifact,
 )
-from hc_data_platform.backup.objects import ObjectBackupArtifact, ObjectInventoryArtifact
-from hc_data_platform.backup.postgresql import (
+from hc_backup.objects import ObjectBackupArtifact, ObjectInventoryArtifact
+from hc_backup.postgresql import (
     DatabaseVerificationEvidence,
     LogicalDumpArtifact,
     PostgresWalAnchor,
 )
-from hc_data_platform.backup.repository import (
+from hc_backup.repository import (
     FunctionalFileBackupRepository,
     FunctionalFileRepositoryConfig,
     RepositoryStoredObject,
     RepositoryVerifiedBackup,
 )
-from hc_data_platform.backup.temporal import TemporalPolicyArtifact
-from hc_data_platform.backup.whole import (
+from hc_backup.temporal import TemporalPolicyArtifact
+from hc_backup.whole import (
     WholeBackupError,
     WholeBackupPlanV1,
     assemble_whole_backup,

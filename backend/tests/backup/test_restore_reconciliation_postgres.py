@@ -5,7 +5,7 @@ import os
 import psycopg
 import pytest
 
-from hc_data_platform.backup.restore_reconciliation_adapters import (
+from hc_backup.restore_reconciliation_adapters import (
     _audit_integrity_check,
     _database_object_references,
     _outbox_check,

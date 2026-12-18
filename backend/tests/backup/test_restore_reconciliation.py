@@ -7,19 +7,19 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.backup.contracts import canonical_json_bytes
-from hc_data_platform.backup.restore import (
+from hc_backup.contracts import canonical_json_bytes
+from hc_backup.restore import (
     RestoreCapacityCheckV1,
     RestorePlanV1,
     RestorePreflightCheckV1,
 )
-from hc_data_platform.backup.restore_execution import (
+from hc_backup.restore_execution import (
     RESTORE_STEPS,
     LoadedRestoreCheckpoint,
     RestoreExecutionCheckpointV1,
     RestoreStepReceiptV1,
 )
-from hc_data_platform.backup.restore_reconciliation import (
+from hc_backup.restore_reconciliation import (
     RESTORE_RECONCILIATION_CHECKS,
     RestoreReconciliationCheckV1,
     RestoreReconciliationError,

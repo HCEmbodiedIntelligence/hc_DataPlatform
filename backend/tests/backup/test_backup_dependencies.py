@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 import yaml
 
-from hc_data_platform.backup.dependencies import (
+from hc_backup.dependencies import (
     ConfigurationBackupAdapter,
     ConfigurationBackupError,
     ConfigurationBackupVerifier,
@@ -21,7 +21,7 @@ from hc_data_platform.backup.dependencies import (
     VaultKvTransitProvider,
     VaultProviderConfig,
 )
-from hc_data_platform.backup.postgresql import MaintenanceBackupLease
+from hc_backup.postgresql import MaintenanceBackupLease
 
 _SECRET_KEYS = {
     "HC_AUTH_ABUSE_HMAC_SECRET": "auth-abuse-hmac-secret",

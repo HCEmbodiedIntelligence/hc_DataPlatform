@@ -10,14 +10,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from hc_data_platform.backup.catalog import BackupCatalogRepository, CatalogStatus
-from hc_data_platform.backup.contracts import Sha256
 from hc_data_platform.platform_control.release_identity import (
     PlatformReleaseIdentityV1,
     ReleaseDigest,
     ReleaseId,
 )
 
+from .backup_catalog import BackupCatalogRepository, CatalogStatus, Sha256
 from .instances import InstanceRole, PlatformInstanceService, ReadinessState
 
 

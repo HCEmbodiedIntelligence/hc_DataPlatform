@@ -1,12 +1,14 @@
 """Check the historical MCAP device clock without recording the original sources."""
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "openarm_eval"))
 
 from lerobot_robot_mcap_inputs import Replay
 
@@ -66,7 +68,7 @@ time.sleep(0.05)
 """)
     cli.chmod(0o755)
     out = tmp_path / "native"
-    wrapper = Path(__file__).resolve().parents[1] / "record_native_mcap_cli.py"
+    wrapper = Path(__file__).resolve().parents[1] / "openarm_eval" / "record_native_mcap_cli.py"
     subprocess.run([sys.executable, str(wrapper), str(tmp_path / "mock.mcap"), str(out),
                     "--cli", str(cli), *flags], check=True)
     args = dict(arg[2:].split("=", 1) for arg in json.loads((out / "argv.json").read_bytes())[1:])

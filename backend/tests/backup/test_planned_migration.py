@@ -10,9 +10,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import ValidationError
 
-from hc_data_platform.backup.contracts import canonical_json_bytes
-from hc_data_platform.backup.migration_cli import validate_plan
-from hc_data_platform.backup.planned_migration import (
+from hc_backup.contracts import canonical_json_bytes
+from hc_backup.migration_cli import validate_plan
+from hc_backup.planned_migration import (
     MIGRATION_STEPS,
     FileMigrationCheckpointStore,
     MigrationCapacityEvidenceV1,
@@ -30,7 +30,7 @@ from hc_data_platform.backup.planned_migration import (
     verify_migration_cutover_approval,
     verify_migration_observation_files,
 )
-from hc_data_platform.backup.whole_cli import run as run_whole_cli
+from hc_backup.whole_cli import run as run_whole_cli
 
 NOW = datetime(2026, 8, 29, 1, 0, tzinfo=timezone.utc)
 REFERENCED_OBJECT_BYTES = 100_000_000

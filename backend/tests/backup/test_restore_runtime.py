@@ -8,8 +8,8 @@ from typing import cast
 import httpx
 import pytest
 
-from hc_data_platform.backup.restore_execution import RestoreExecutionError
-from hc_data_platform.backup.restore_runtime import (
+from hc_backup.restore_execution import RestoreExecutionError
+from hc_backup.restore_runtime import (
     ComposeRestoreRuntime,
     ComposeRestoreRuntimeConfig,
     KubernetesRestoreRuntime,

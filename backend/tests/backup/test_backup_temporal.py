@@ -13,8 +13,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.backup.postgresql import MaintenanceBackupLease
-from hc_data_platform.backup.temporal import (
+from hc_backup.postgresql import MaintenanceBackupLease
+from hc_backup.temporal import (
     TemporalBackupAdapter,
     TemporalBackupError,
     TemporalBackupVerifier,

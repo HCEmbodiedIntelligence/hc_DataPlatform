@@ -16,19 +16,19 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     PostgresBackupCatalogRepository,
 )
-from hc_data_platform.backup.composition import BackupInfrastructure
-from hc_data_platform.backup.contracts import BackupContractError, canonical_json_bytes
-from hc_data_platform.backup.whole import (
+from hc_backup.composition import BackupInfrastructure
+from hc_backup.contracts import BackupContractError, canonical_json_bytes
+from hc_backup.whole import (
     assemble_whole_backup,
     prepare_postgresql_artifact,
     publish_whole_backup,
 )
-from hc_data_platform.backup.whole_cli import run
+from hc_backup.whole_cli import run
 from tests.backup.test_backup_whole import _evidence, _fixtures
 from tests.backup.test_restore_plan import _request
 

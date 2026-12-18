@@ -8,24 +8,24 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupManifestV1,
     RestoreTargetV1,
     SignatureEnvelopeV1,
 )
-from hc_data_platform.backup.planned_migration import (
+from hc_backup.planned_migration import (
     MigrationCheckpointV1,
     MigrationCutoverApprovalV1,
     MigrationObservationV1,
     PlannedMigrationPlanV1,
 )
-from hc_data_platform.backup.restore import RestorePlanRequestV1, RestorePlanV1
-from hc_data_platform.backup.restore_execution import (
+from hc_backup.restore import RestorePlanRequestV1, RestorePlanV1
+from hc_backup.restore_execution import (
     RestoreApprovalV1,
     RestoreExecutionCheckpointV1,
 )
-from hc_data_platform.backup.restore_reconciliation import RestoreReconciliationReportV1
-from hc_data_platform.backup.whole import WholeBackupChecksumsV1, WholeBackupPlanV1
+from hc_backup.restore_reconciliation import RestoreReconciliationReportV1
+from hc_backup.whole import WholeBackupChecksumsV1, WholeBackupPlanV1
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_DIRECTORY = ROOT / "docs/architecture/contracts"

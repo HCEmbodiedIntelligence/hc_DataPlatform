@@ -12,13 +12,13 @@ from uuid import UUID
 
 import pytest
 
-from hc_data_platform.backup.objects import (
+from hc_backup.objects import (
     ObjectBackupError,
     ObjectBackupVerifier,
     S3ObjectBackupAdapter,
     S3ObjectRestoreAdapter,
 )
-from hc_data_platform.backup.postgresql import MaintenanceBackupLease
+from hc_backup.postgresql import MaintenanceBackupLease
 
 NOW = datetime(2026, 8, 28, 8, 0, tzinfo=timezone.utc)
 RECIPIENT = "age1" + "q" * 58

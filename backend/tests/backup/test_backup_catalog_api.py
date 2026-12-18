@@ -7,12 +7,12 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi.testclient import TestClient
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     InMemoryBackupCatalogRepository,
 )
-from hc_data_platform.backup.contracts import canonical_json_bytes, verify_signed_manifest
+from hc_backup.contracts import canonical_json_bytes, verify_signed_manifest
 from hc_data_platform.core.app import create_app
 from hc_data_platform.core.config import Settings
 from hc_data_platform.platform_ops.maintenance import InMemoryMaintenanceWriteGate

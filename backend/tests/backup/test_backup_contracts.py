@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 from pydantic import ValidationError
 
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupContractError,
     BackupManifestV1,
     RestoreTargetV1,
@@ -25,12 +25,12 @@ from hc_data_platform.backup.contracts import (
     verify_backup_for_target,
     verify_signed_manifest,
 )
-from hc_data_platform.backup.restore import RestorePlanRequestV1, RestorePlanV1
-from hc_data_platform.backup.restore_execution import (
+from hc_backup.restore import RestorePlanRequestV1, RestorePlanV1
+from hc_backup.restore_execution import (
     RestoreApprovalV1,
     RestoreExecutionCheckpointV1,
 )
-from hc_data_platform.backup.whole import WholeBackupChecksumsV1, WholeBackupPlanV1
+from hc_backup.whole import WholeBackupChecksumsV1, WholeBackupPlanV1
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT_DIRECTORY = ROOT / "docs/architecture/contracts"

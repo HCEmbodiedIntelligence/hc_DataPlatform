@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.object_cli import _parser, _write_receipt, main
-from hc_data_platform.backup.objects import (
+from hc_backup.object_cli import _parser, _write_receipt, main
+from hc_backup.objects import (
     AgeCliEncryptor,
     ObjectBackupArtifact,
     ObjectBackupError,

@@ -2,7 +2,7 @@
 
 ## 1. 阅读范围
 
-本文说明 `/home/czy/hc_DataPlatform` 当前项目目录，采用 ASCII 树展示。只展开项目自有目录；`.git/`、`node_modules/`、`.venv/` 和各类缓存目录只说明用途，不展开内部内容。
+本文说明 `hc_DataPlatform` 当前项目目录，采用 ASCII 树展示。只展开项目自有目录；`.git/`、`node_modules/`、`.venv/` 和各类缓存目录只说明用途，不展开内部内容。
 
 这个仓库目前同时包含 **React 前端、浏览器 Mock、Python 后端、API 合同、数据库迁移、部署/可观测性资产和设计实施文档**。后端已具备可运行的应用骨架和多个领域实现，但不能仅根据目录存在就推断所有前端页面都已接入生产适配器；具体完成度应以模块代码、运行装配和测试为准。
 
@@ -38,7 +38,11 @@ hc_DataPlatform/
 |   +-- public/              # 构建时原样发布的静态资源和 MSW Worker
 |   +-- scripts/             # OpenAPI 类型生成等维护脚本
 |   `-- src/                 # 前端运行源码
-`-- scripts/                 # 测试门禁、验收产物整理等仓库维护脚本
+`-- scripts/                 # 仓库维护、门禁与评估脚本
+    +-- openarm_eval/        # OpenArm / 原生 LeRobot MCAP 回放对比与基准评估工具
+    +-- tests/               # scripts/ 自测套件
+    +-- first_wave_gate.py   # 发布与敏感产物扫描门禁入口
+    `-- artifact_security.py # 敏感产物校验规则库
 ```
 
 `backend/.venv/`、`frontend/node_modules/` 和工具缓存都是可重建的本地依赖/缓存，不属于业务源码。`frontend/dist/` 会在前端构建后生成；`backend/openapi.generated.yaml` 则是由模块合同聚合后提交到仓库的生成文件。
@@ -58,8 +62,12 @@ backend/
 +-- observability/                  # 指标合同、Collector、Dashboard、告警和验证器
 +-- openapi/                        # 按模块维护的 OpenAPI YAML 片段
 +-- runbooks/                       # 运行故障与告警处理说明
-+-- src/hc_data_platform/           # 可打包的 Python 源码
++-- scripts/                        # OpenAPI 片段渲染与维护脚本（如 render_openapi_fragment.py）
++-- src/
+|   +-- hc_data_platform/           # 主平台 API / Worker / 领域 Python 源码
+|   `-- hc_backup/                  # 独立备份、恢复、迁移与合库包及 CLI 入口
 +-- tests/                          # 与源码模块对应的测试和跨模块验收
++-- tools/                          # 架构边界检查（check_architecture.py）、基准测试（benchmarks/）等开发工具
 +-- .env.example                    # 本地环境变量示例，不存放真实密钥
 +-- Dockerfile                      # 独立的 api 和 worker 镜像目标
 +-- Makefile                        # 安装、静态检查、测试、合同和镜像命令
@@ -80,11 +88,14 @@ backend/src/hc_data_platform/
 +-- ingest/                 # 采集任务、分片直传、Raw 清单提交和离线导入 CLI
 +-- lance_catalog/          # Lance Schema、逻辑版本、Rollout 血缘和稳定 Step 读取
 +-- aligned_media/          # 接入期逐相机固定 30 Hz H.264 MP4、发布收据和直接授权
++-- platform_ops/           # 平台运维、实例目录、只读备份目录边界（backup_catalog.py）、维护与发布管理
 +-- publishing/             # 冻结审核快照并导出 Lance/LeRobot V3 发布版本
 +-- quality/                # 频率、丢帧、图像/点云等规则驱动的数据质量评估
 +-- security/               # JWT、Scope/RLS、工作单元、幂等、审计和 Outbox
 +-- verification/           # 流式 MCAP 结构、索引、CRC、Topic 和解码探针校验
 `-- workflow/               # 异步 Job API、管线编排、Temporal Workflow/Activity 和 Worker
+
+backend/src/hc_backup/      # 与主业务解耦的独立备份/恢复/物理迁移/合库工具包
 ```
 
 领域模块通常按以下职责拆分；并非每个模块都需要全部文件：
@@ -98,7 +109,7 @@ router.py                   # FastAPI HTTP 边界
 memory.py / InMemory*       # 单元测试和合同测试使用的内存实现
 ```
 
-其中 `core/app.py` 是 API 应用工厂；后端还通过 `pyproject.toml` 暴露四个命令入口：`hc-data-api`、`hc-data-worker`、`hc-offline-import` 和 `hc-openapi`。
+其中 `core/app.py` 是 API 应用工厂；`hc_data_platform` 与 `hc_backup` 各自作为独立顶层包打包发布（`platform_ops/backup_catalog.py` 为平台 API 提供只读目录接口且零依赖 `hc_backup`）。后端通过 `pyproject.toml` 暴露平台命令入口（`hc-data-api`、`hc-data-worker`、`hc-offline-import`、`hc-openapi` 等）及 5 个 `hc_backup` 运维 CLI 入口。
 
 ## 5. 后端合同、持久化与验证
 
@@ -251,6 +262,9 @@ frontend/src/shared/
 ```text
 后端应用装配和公共协议    -> backend/src/hc_data_platform/core/
 后端领域规则和用例        -> backend/src/hc_data_platform/<domain>/
+备份/恢复/迁移与合库 CLI  -> backend/src/hc_backup/
+统一 OpenAPI 片段渲染脚本 -> backend/scripts/render_openapi_fragment.py
+OpenArm 评估与回放脚本    -> scripts/openarm_eval/
 后端外部依赖抽象与实现    -> 对应领域的 ports.py 与 adapters.py/postgres.py
 后端 HTTP 合同            -> backend/openapi/ 与对应 router.py
 后端数据库结构            -> backend/migrations/<domain>/

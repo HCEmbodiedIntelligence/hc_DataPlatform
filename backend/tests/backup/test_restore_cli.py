@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, cast
 
-from hc_data_platform.backup import restore_cli
+from hc_backup import restore_cli
 
 
 def test_restore_plan_uses_dedicated_target_object_store_identity(monkeypatch: Any) -> None:

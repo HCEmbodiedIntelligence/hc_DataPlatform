@@ -14,18 +14,18 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
-from hc_data_platform.backup.catalog import (
+from hc_backup.catalog import (
     BackupCatalogAuditContext,
     BackupCatalogService,
     PostgresBackupCatalogRepository,
 )
-from hc_data_platform.backup.contracts import (
+from hc_backup.contracts import (
     BackupContractError,
     BackupManifestV1,
     SignedManifestV1,
     sign_backup_manifest,
 )
-from hc_data_platform.backup.repository import S3BackupManifestRepository
+from hc_backup.repository import S3BackupManifestRepository
 from hc_data_platform.core.dbapi import normalize_postgres_dsn
 
 ROOT = Path(__file__).resolve().parents[3]

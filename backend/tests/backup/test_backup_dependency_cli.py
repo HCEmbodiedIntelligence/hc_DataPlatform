@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from hc_data_platform.backup.contracts import SecretDependencyV1
-from hc_data_platform.backup.dependencies import (
+from hc_backup.contracts import SecretDependencyV1
+from hc_backup.dependencies import (
     ConfigurationBackupArtifact,
     ConfigurationBackupError,
     PublicConfigArtifact,
     SecretsEnvelopeArtifact,
 )
-from hc_data_platform.backup.dependency_cli import (
+from hc_backup.dependency_cli import (
     _artifact_from_receipt,
     _parser,
     _write_receipt,
