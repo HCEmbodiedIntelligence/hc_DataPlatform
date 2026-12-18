@@ -6,7 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
 
-from ..repository import (
+from .repository_contracts import (
     AuditEventRecord,
     AuditFacetValues,
     AuditIntegritySummary,

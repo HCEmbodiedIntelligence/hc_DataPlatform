@@ -7,10 +7,9 @@ import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
-if TYPE_CHECKING:
-    from ..repository import AuditEventRecord, AuditQueryFilters, DbApiConnection, DbApiCursor
+from .repository_contracts import AuditEventRecord, AuditQueryFilters, DbApiConnection, DbApiCursor
 
 _SAFE_DETAIL_KEYS = frozenset(
     {
@@ -144,7 +143,7 @@ def _close_cleanly(connection: DbApiConnection, cursor: DbApiCursor) -> None:
 
 
 def _record(row: Mapping[str, object]) -> AuditEventRecord:
-    from ..repository import AuditEventRecord
+    from .repository_contracts import AuditEventRecord
 
     occurred_at = row.get("occurred_at")
     if not isinstance(occurred_at, datetime) or occurred_at.tzinfo is None:

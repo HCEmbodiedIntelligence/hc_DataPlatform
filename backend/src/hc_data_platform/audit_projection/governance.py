@@ -15,6 +15,21 @@ from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.scope import ScopeGuard
 
+from .internal.governance_stores import (
+    _etag_conflict as _etag_conflict,
+)
+from .internal.governance_stores import (
+    _idempotency_conflict as _idempotency_conflict,
+)
+from .internal.governance_stores import (
+    _is_precondition_failed as _is_precondition_failed,
+)
+from .internal.governance_stores import (
+    _policy_etag as _policy_etag,
+)
+from .internal.governance_stores import (
+    _region as _region,
+)
 from .models import (
     AuditExportArtifact,
     AuditExportDownloadAuthorization,
@@ -38,16 +53,8 @@ def _now(clock: Clock) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-def _region(value: str | None) -> str:
-    return value or ""
 
 
-def _policy_etag(scope: AuditScope, version: int, standard: int, security: int) -> str:
-    value = (
-        f"{scope.organization_id}:{scope.project_id}:{scope.region_code}:"
-        f"{version}:{standard}:{security}"
-    )
-    return f'"audit-retention:{hashlib.sha256(value.encode()).hexdigest()[:32]}"'
 
 
 def _authorize(
@@ -659,34 +666,10 @@ def _time_window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
     return normalized
 
 
-def _etag_conflict(current: str) -> Exception:
-    return problem(
-        status=409,
-        code="AUDIT_RETENTION_ETAG_MISMATCH",
-        title="Audit retention policy changed",
-        detail="Refresh the policy before updating it.",
-        details={"current_etag": current},
-    )
 
 
-def _idempotency_conflict() -> Exception:
-    return problem(
-        status=409,
-        code="IDEMPOTENCY_KEY_REUSED",
-        title="Idempotency key reused",
-        detail="The Idempotency-Key was already used for a different audit export.",
-    )
 
 
-def _is_precondition_failed(error: BaseException) -> bool:
-    """Recognize S3 conditional-put failure without coupling to boto3 types."""
-    response = getattr(error, "response", None)
-    if not isinstance(response, Mapping):
-        return False
-    details = response.get("Error")
-    if not isinstance(details, Mapping):
-        return False
-    return str(details.get("Code", "")) in {"PreconditionFailed", "412"}
 
 
 def _not_found(code: str, title: str) -> Exception:

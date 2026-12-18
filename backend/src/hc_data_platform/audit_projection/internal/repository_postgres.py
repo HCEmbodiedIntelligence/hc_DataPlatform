@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ..repository import (
+from .repository_contracts import (
     ConnectionFactory,
 )
 from .repository_postgres_reads import _PostgresAuditReadMixin

@@ -24,13 +24,46 @@ from ..models import (
 Clock = Callable[[], datetime]
 _EXPORT_WINDOW = timedelta(days=3660)
 _DOWNLOAD_TTL = timedelta(minutes=15)
-from ..governance import (
-    _etag_conflict,
-    _idempotency_conflict,
-    _is_precondition_failed,
-    _policy_etag,
-    _region,
-)
+def _region(value: str | None) -> str:
+    return value or ""
+
+
+def _policy_etag(scope: AuditScope, version: int, standard: int, security: int) -> str:
+    value = (
+        f"{scope.organization_id}:{scope.project_id}:{scope.region_code}:"
+        f"{version}:{standard}:{security}"
+    )
+    return f'"audit-retention:{hashlib.sha256(value.encode()).hexdigest()[:32]}"'
+
+
+def _etag_conflict(current: str) -> Exception:
+    return problem(
+        status=409,
+        code="AUDIT_RETENTION_ETAG_MISMATCH",
+        title="Audit retention policy changed",
+        detail="Refresh the policy before updating it.",
+        details={"current_etag": current},
+    )
+
+
+def _idempotency_conflict() -> Exception:
+    return problem(
+        status=409,
+        code="IDEMPOTENCY_KEY_REUSED",
+        title="Idempotency key reused",
+        detail="The Idempotency-Key was already used for a different audit export.",
+    )
+
+
+def _is_precondition_failed(error: BaseException) -> bool:
+    """Recognize S3 conditional-put failure without coupling to boto3 types."""
+    response = getattr(error, "response", None)
+    if not isinstance(response, Mapping):
+        return False
+    details = response.get("Error")
+    if not isinstance(details, Mapping):
+        return False
+    return str(details.get("Code", "")) in {"PreconditionFailed", "412"}
 
 
 class InMemoryAuditArtifactStore:

@@ -23,7 +23,7 @@ from ..models import (
 Clock = Callable[[], datetime]
 _EXPORT_WINDOW = timedelta(days=3660)
 _DOWNLOAD_TTL = timedelta(minutes=15)
-from ..governance import (
+from .governance_stores import (
     _etag_conflict,
     _idempotency_conflict,
     _policy_etag,
@@ -43,7 +43,7 @@ class PostgresAuditGovernanceRepository:
         cursor = connection.cursor()
         try:
             yield connection, cursor
-        except Exception:
+        except BaseException:
             connection.rollback()
             raise
         finally:
@@ -94,44 +94,40 @@ class PostgresAuditGovernanceRepository:
 
     def put_policy(self, policy: AuditRetentionPolicy, *, if_match: str) -> AuditRetentionPolicy:
         with self._db() as (connection, cursor):
-            try:
-                current = self.get_policy(policy.scope)
-                expected = current.etag if current else _policy_etag(policy.scope, 0, 365, 2555)
-                if expected != if_match:
-                    raise _etag_conflict(expected)
-                cursor.execute(
-                    """INSERT INTO core.audit_retention_policies (
-                           project_id, region_code, organization_id, policy_version,
-                           standard_days, security_days, etag, updated_by, updated_at
-                       ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                       ON CONFLICT (organization_id, project_id, region_code) DO UPDATE SET
-                           organization_id=EXCLUDED.organization_id,
-                           policy_version=EXCLUDED.policy_version,
-                           standard_days=EXCLUDED.standard_days,
-                           security_days=EXCLUDED.security_days,
-                           etag=EXCLUDED.etag, updated_by=EXCLUDED.updated_by,
-                           updated_at=EXCLUDED.updated_at
-                        WHERE core.audit_retention_policies.etag = %s""",
-                    (
-                        policy.scope.project_id,
-                        _region(policy.scope.region_code),
-                        policy.scope.organization_id,
-                        policy.policy_version,
-                        policy.standard_days,
-                        policy.security_days,
-                        policy.etag,
-                        policy.updated_by,
-                        policy.updated_at,
-                        if_match,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise _etag_conflict(expected)
-                connection.commit()
-                return policy
-            except BaseException:
-                connection.rollback()
-                raise
+            current = self.get_policy(policy.scope)
+            expected = current.etag if current else _policy_etag(policy.scope, 0, 365, 2555)
+            if expected != if_match:
+                raise _etag_conflict(expected)
+            cursor.execute(
+                """INSERT INTO core.audit_retention_policies (
+                       project_id, region_code, organization_id, policy_version,
+                       standard_days, security_days, etag, updated_by, updated_at
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (organization_id, project_id, region_code) DO UPDATE SET
+                       organization_id=EXCLUDED.organization_id,
+                       policy_version=EXCLUDED.policy_version,
+                       standard_days=EXCLUDED.standard_days,
+                       security_days=EXCLUDED.security_days,
+                       etag=EXCLUDED.etag, updated_by=EXCLUDED.updated_by,
+                       updated_at=EXCLUDED.updated_at
+                    WHERE core.audit_retention_policies.etag = %s""",
+                (
+                    policy.scope.project_id,
+                    _region(policy.scope.region_code),
+                    policy.scope.organization_id,
+                    policy.policy_version,
+                    policy.standard_days,
+                    policy.security_days,
+                    policy.etag,
+                    policy.updated_by,
+                    policy.updated_at,
+                    if_match,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise _etag_conflict(expected)
+            connection.commit()
+            return policy
 
     def list_holds(self, scope: AuditScope) -> tuple[AuditLegalHold, ...]:
         with self._db() as (_, cursor):
@@ -161,72 +157,64 @@ class PostgresAuditGovernanceRepository:
 
     def create_hold(self, hold: AuditLegalHold) -> AuditLegalHold:
         with self._db() as (connection, cursor):
-            try:
-                cursor.execute(
-                    """INSERT INTO core.audit_legal_holds (
-                           hold_id, project_id, region_code, organization_id, reason,
-                           occurred_from, occurred_to, status, created_by, created_at
-                       ) VALUES (%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,%s)""",
-                    (
-                        hold.hold_id,
-                        hold.scope.project_id,
-                        _region(hold.scope.region_code),
-                        hold.scope.organization_id,
-                        hold.reason,
-                        hold.occurred_from,
-                        hold.occurred_to,
-                        hold.created_by,
-                        hold.created_at,
-                    ),
-                )
-                connection.commit()
-                return hold
-            except BaseException:
-                connection.rollback()
-                raise
+            cursor.execute(
+                """INSERT INTO core.audit_legal_holds (
+                       hold_id, project_id, region_code, organization_id, reason,
+                       occurred_from, occurred_to, status, created_by, created_at
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,'ACTIVE',%s,%s)""",
+                (
+                    hold.hold_id,
+                    hold.scope.project_id,
+                    _region(hold.scope.region_code),
+                    hold.scope.organization_id,
+                    hold.reason,
+                    hold.occurred_from,
+                    hold.occurred_to,
+                    hold.created_by,
+                    hold.created_at,
+                ),
+            )
+            connection.commit()
+            return hold
 
     def release_hold(
         self, scope: AuditScope, hold_id: str, *, actor_id: str, released_at: datetime
     ) -> AuditLegalHold | None:
         with self._db() as (connection, cursor):
-            try:
-                cursor.execute(
-                    """UPDATE core.audit_legal_holds
-                          SET status = 'RELEASED', released_by = %s, released_at = %s
+            cursor.execute(
+                """UPDATE core.audit_legal_holds
+                      SET status = 'RELEASED', released_by = %s, released_at = %s
+                    WHERE hold_id = %s AND organization_id = %s
+                      AND project_id = %s AND region_code = %s
+                      AND status = 'ACTIVE'
+                    RETURNING *""",
+                (
+                    actor_id,
+                    released_at,
+                    hold_id,
+                    scope.organization_id,
+                    scope.project_id,
+                    _region(scope.region_code),
+                ),
+            )
+            raw = cursor.fetchone()
+            if raw is None:
+                connection.rollback()
+                existing = self._one(
+                    """SELECT * FROM core.audit_legal_holds
                         WHERE hold_id = %s AND organization_id = %s
-                          AND project_id = %s AND region_code = %s
-                          AND status = 'ACTIVE'
-                        RETURNING *""",
+                          AND project_id = %s AND region_code = %s""",
                     (
-                        actor_id,
-                        released_at,
                         hold_id,
                         scope.organization_id,
                         scope.project_id,
                         _region(scope.region_code),
                     ),
                 )
-                raw = cursor.fetchone()
-                if raw is None:
-                    connection.rollback()
-                    existing = self._one(
-                        """SELECT * FROM core.audit_legal_holds
-                            WHERE hold_id = %s AND organization_id = %s
-                              AND project_id = %s AND region_code = %s""",
-                        (
-                            hold_id,
-                            scope.organization_id,
-                            scope.project_id,
-                            _region(scope.region_code),
-                        ),
-                    )
-                    return None if existing is None else self._hold(existing)
-                row = self._row(cursor, raw)
-                connection.commit()
-                return self._hold(row)
-            except BaseException:
-                connection.rollback()
-                raise
+                return None if existing is None else self._hold(existing)
+            row = self._row(cursor, raw)
+            connection.commit()
+            return self._hold(row)
 
     def _job(self, row: Mapping[str, object]) -> AuditExportJob:
         artifact = None
@@ -261,57 +249,53 @@ class PostgresAuditGovernanceRepository:
         execution_event: DomainEventEnvelope,
     ) -> tuple[AuditExportJob, bool]:
         with self._db() as (connection, cursor):
-            try:
+            cursor.execute(
+                """INSERT INTO core.audit_export_jobs (
+                       job_id, project_id, region_code, organization_id,
+                       idempotency_key, request_fingerprint, status,
+                       occurred_from, occurred_to, created_by, created_at, updated_at
+                   ) VALUES (%s,%s,%s,%s,%s,%s,'QUEUED',%s,%s,%s,%s,%s)
+                   ON CONFLICT (organization_id, project_id, region_code, idempotency_key)
+                   DO NOTHING
+                   RETURNING *""",
+                (
+                    job.job_id,
+                    job.scope.project_id,
+                    _region(job.scope.region_code),
+                    job.scope.organization_id,
+                    idempotency_key,
+                    request_fingerprint,
+                    job.occurred_from,
+                    job.occurred_to,
+                    job.created_by,
+                    job.created_at,
+                    job.updated_at,
+                ),
+            )
+            raw = cursor.fetchone()
+            if raw is None:
                 cursor.execute(
-                    """INSERT INTO core.audit_export_jobs (
-                           job_id, project_id, region_code, organization_id,
-                           idempotency_key, request_fingerprint, status,
-                           occurred_from, occurred_to, created_by, created_at, updated_at
-                       ) VALUES (%s,%s,%s,%s,%s,%s,'QUEUED',%s,%s,%s,%s,%s)
-                       ON CONFLICT (organization_id, project_id, region_code, idempotency_key)
-                       DO NOTHING
-                       RETURNING *""",
+                    """SELECT * FROM core.audit_export_jobs
+                        WHERE organization_id = %s AND project_id = %s AND region_code = %s
+                          AND idempotency_key = %s""",
                     (
-                        job.job_id,
+                        job.scope.organization_id,
                         job.scope.project_id,
                         _region(job.scope.region_code),
-                        job.scope.organization_id,
                         idempotency_key,
-                        request_fingerprint,
-                        job.occurred_from,
-                        job.occurred_to,
-                        job.created_by,
-                        job.created_at,
-                        job.updated_at,
                     ),
                 )
                 raw = cursor.fetchone()
-                if raw is None:
-                    cursor.execute(
-                        """SELECT * FROM core.audit_export_jobs
-                            WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                              AND idempotency_key = %s""",
-                        (
-                            job.scope.organization_id,
-                            job.scope.project_id,
-                            _region(job.scope.region_code),
-                            idempotency_key,
-                        ),
-                    )
-                    raw = cursor.fetchone()
-                    row = self._row(cursor, raw)
-                    if str(row["request_fingerprint"]) != request_fingerprint:
-                        raise _idempotency_conflict()
-                    connection.commit()
-                    return self._job(row), False
-                else:
-                    row = self._row(cursor, raw)
-                self._insert_outbox(cursor, execution_event)
+                row = self._row(cursor, raw)
+                if str(row["request_fingerprint"]) != request_fingerprint:
+                    raise _idempotency_conflict()
                 connection.commit()
-                return self._job(row), True
-            except BaseException:
-                connection.rollback()
-                raise
+                return self._job(row), False
+            else:
+                row = self._row(cursor, raw)
+            self._insert_outbox(cursor, execution_event)
+            connection.commit()
+            return self._job(row), True
 
     def get_export(self, scope: AuditScope, job_id: str) -> AuditExportJob | None:
         row = self._one(
@@ -329,45 +313,41 @@ class PostgresAuditGovernanceRepository:
 
     def save_export(self, job: AuditExportJob, *, expected_statuses: frozenset[str]) -> bool:
         with self._db() as (connection, cursor):
-            try:
-                artifact_key = f"audit-exports/{job.job_id}/events.jsonl" if job.artifact else None
-                cursor.execute(
-                    """UPDATE core.audit_export_jobs
-                          SET status = %s,
-                              exported_event_count = %s,
-                              scanned_page_count = %s,
-                              artifact_key = %s,
-                              artifact_sha256 = %s,
-                              artifact_size_bytes = %s,
-                              error_code = %s,
-                              error_message = %s,
-                              updated_at = %s
-                        WHERE job_id = %s AND organization_id = %s
-                          AND project_id = %s AND region_code = %s
-                          AND status = ANY(%s)""",
-                    (
-                        job.status,
-                        job.progress.exported_event_count,
-                        job.progress.scanned_page_count,
-                        artifact_key,
-                        None if job.artifact is None else job.artifact.sha256,
-                        None if job.artifact is None else int(job.artifact.size_bytes),
-                        job.error_code,
-                        job.error_message,
-                        job.updated_at,
-                        job.job_id,
-                        job.scope.organization_id,
-                        job.scope.project_id,
-                        _region(job.scope.region_code),
-                        list(expected_statuses),
-                    ),
-                )
-                changed = int(cursor.rowcount) == 1
-                connection.commit()
-                return changed
-            except BaseException:
-                connection.rollback()
-                raise
+            artifact_key = f"audit-exports/{job.job_id}/events.jsonl" if job.artifact else None
+            cursor.execute(
+                """UPDATE core.audit_export_jobs
+                      SET status = %s,
+                          exported_event_count = %s,
+                          scanned_page_count = %s,
+                          artifact_key = %s,
+                          artifact_sha256 = %s,
+                          artifact_size_bytes = %s,
+                          error_code = %s,
+                          error_message = %s,
+                          updated_at = %s
+                    WHERE job_id = %s AND organization_id = %s
+                      AND project_id = %s AND region_code = %s
+                      AND status = ANY(%s)""",
+                (
+                    job.status,
+                    job.progress.exported_event_count,
+                    job.progress.scanned_page_count,
+                    artifact_key,
+                    None if job.artifact is None else job.artifact.sha256,
+                    None if job.artifact is None else int(job.artifact.size_bytes),
+                    job.error_code,
+                    job.error_message,
+                    job.updated_at,
+                    job.job_id,
+                    job.scope.organization_id,
+                    job.scope.project_id,
+                    _region(job.scope.region_code),
+                    list(expected_statuses),
+                ),
+            )
+            changed = int(cursor.rowcount) == 1
+            connection.commit()
+            return changed
 
     @staticmethod
     def _insert_outbox(cursor: Any, event: DomainEventEnvelope) -> None:
@@ -397,47 +377,43 @@ class PostgresAuditGovernanceRepository:
         execution_event: DomainEventEnvelope,
     ) -> bool:
         with self._db() as (connection, cursor):
-            try:
-                artifact_key = None
-                cursor.execute(
-                    """UPDATE core.audit_export_jobs
-                          SET status = %s,
-                              exported_event_count = %s,
-                              scanned_page_count = %s,
-                              artifact_key = %s,
-                              artifact_sha256 = %s,
-                              artifact_size_bytes = %s,
-                              error_code = %s,
-                              error_message = %s,
-                              updated_at = %s
-                        WHERE job_id = %s AND organization_id = %s
-                          AND project_id = %s AND region_code = %s
-                          AND status = ANY(%s)""",
-                    (
-                        job.status,
-                        job.progress.exported_event_count,
-                        job.progress.scanned_page_count,
-                        artifact_key,
-                        None,
-                        None,
-                        job.error_code,
-                        job.error_message,
-                        job.updated_at,
-                        job.job_id,
-                        job.scope.organization_id,
-                        job.scope.project_id,
-                        _region(job.scope.region_code),
-                        list(expected_statuses),
-                    ),
-                )
-                changed = int(cursor.rowcount) == 1
-                if changed:
-                    self._insert_outbox(cursor, execution_event)
-                connection.commit()
-                return changed
-            except BaseException:
-                connection.rollback()
-                raise
+            artifact_key = None
+            cursor.execute(
+                """UPDATE core.audit_export_jobs
+                      SET status = %s,
+                          exported_event_count = %s,
+                          scanned_page_count = %s,
+                          artifact_key = %s,
+                          artifact_sha256 = %s,
+                          artifact_size_bytes = %s,
+                          error_code = %s,
+                          error_message = %s,
+                          updated_at = %s
+                    WHERE job_id = %s AND organization_id = %s
+                      AND project_id = %s AND region_code = %s
+                      AND status = ANY(%s)""",
+                (
+                    job.status,
+                    job.progress.exported_event_count,
+                    job.progress.scanned_page_count,
+                    artifact_key,
+                    None,
+                    None,
+                    job.error_code,
+                    job.error_message,
+                    job.updated_at,
+                    job.job_id,
+                    job.scope.organization_id,
+                    job.scope.project_id,
+                    _region(job.scope.region_code),
+                    list(expected_statuses),
+                ),
+            )
+            changed = int(cursor.rowcount) == 1
+            if changed:
+                self._insert_outbox(cursor, execution_event)
+            connection.commit()
+            return changed
 
     def append_audit(
         self,
@@ -452,27 +428,23 @@ class PostgresAuditGovernanceRepository:
         occurred_at: datetime,
     ) -> None:
         with self._db() as (connection, cursor):
-            try:
-                cursor.execute(
-                    """INSERT INTO core.audit_events (
-                           audit_id, organization_id, project_id, region_code, actor_id, action,
-                           resource_type, resource_id, request_id, details, occurred_at
-                       ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
-                    (
-                        str(uuid4()),
-                        scope.organization_id,
-                        scope.project_id,
-                        scope.region_code,
-                        actor_id,
-                        action,
-                        resource_type,
-                        resource_id,
-                        request_id,
-                        json.dumps(dict(details), sort_keys=True),
-                        occurred_at,
-                    ),
-                )
-                connection.commit()
-            except BaseException:
-                connection.rollback()
-                raise
+            cursor.execute(
+                """INSERT INTO core.audit_events (
+                       audit_id, organization_id, project_id, region_code, actor_id, action,
+                       resource_type, resource_id, request_id, details, occurred_at
+                   ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)""",
+                (
+                    str(uuid4()),
+                    scope.organization_id,
+                    scope.project_id,
+                    scope.region_code,
+                    actor_id,
+                    action,
+                    resource_type,
+                    resource_id,
+                    request_id,
+                    json.dumps(dict(details), sort_keys=True),
+                    occurred_at,
+                ),
+            )
+            connection.commit()

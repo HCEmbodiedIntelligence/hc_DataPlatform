@@ -25,7 +25,7 @@ from ..models import (
     ManualIssueScope,
     ManualIssueSourceFacts,
 )
-from ..repository import (
+from .repository_contracts import (
     ManualIssueFilters,
     ManualIssueRepository,
 )

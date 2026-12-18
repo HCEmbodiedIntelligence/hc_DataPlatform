@@ -12,7 +12,7 @@ from ..models import (
     ManualIssueScope,
     ManualIssueSourceFacts,
 )
-from ..repository import (
+from .repository_contracts import (
     ManualIssueDuplicateError,
     ManualIssueFilters,
     ManualIssuePreconditionError,

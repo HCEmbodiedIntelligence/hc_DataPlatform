@@ -17,7 +17,7 @@ from ..models import (
     AuditRetentionPolicy,
     AuditScope,
 )
-from ..repository import (
+from .repository_contracts import (
     AuditEventRecord,
     AuditQueryFilters,
 )

@@ -11,7 +11,7 @@ from ..models import (
     ManualIssueAuditEvent,
     ManualIssueRecord,
 )
-from ..repository import (
+from .repository_contracts import (
     ConnectionFactory,
     DbApiCursor,
     ManualIssueDuplicateError,

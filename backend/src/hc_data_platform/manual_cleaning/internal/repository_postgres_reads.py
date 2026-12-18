@@ -22,7 +22,7 @@ from ..models import (
     ManualIssueScope,
     ManualIssueSourceFacts,
 )
-from ..repository import DbApiConnection, DbApiCursor, ManualIssueFilters
+from .repository_contracts import DbApiConnection, DbApiCursor, ManualIssueFilters
 from .repository_memory import _scope_key
 
 

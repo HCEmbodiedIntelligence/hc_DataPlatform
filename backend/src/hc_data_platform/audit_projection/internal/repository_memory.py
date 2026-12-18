@@ -7,7 +7,7 @@ from datetime import datetime
 from threading import RLock
 from typing import Literal
 
-from ..repository import (
+from .repository_contracts import (
     AuditEventRecord,
     AuditFacetValues,
     AuditIntegritySummary,

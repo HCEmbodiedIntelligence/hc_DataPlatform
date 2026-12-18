@@ -40,7 +40,7 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
         try:
             with connection.cursor() as cursor:
                 yield connection, cursor
-        except Exception:
+        except BaseException:
             rollback = getattr(connection, "rollback", None)
             if callable(rollback):
                 rollback()
@@ -208,98 +208,90 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
     def create(
         self, task: CollectionTaskRecord, *, capture_plan: SetTaskPlan | None = None
     ) -> CollectionTaskRecord:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                region = task_upload_region(
-                    cursor, task, region_code=current_request_context().region_code
+        with self._db() as (connection, cursor):
+            region = task_upload_region(
+                cursor, task, region_code=current_request_context().region_code
+            )
+            cursor.execute(
+                """
+                INSERT INTO collection_tasks.collection_tasks (
+                    collection_task_id, organization_id, project_id, created_by,
+                    dataset_id, task_code, name, task_type,
+                    scenario, description, target_json, quality_threshold, governance_json,
+                    status, version, create_fingerprint, created_at, updated_at,
+                    upload_region_code, collection_description, upload_day_notes
+                ) VALUES (
+                    %s, %s, %s, %s, %s,
+                    lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
+                    %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
                 )
-                cursor.execute(
-                    """
-                    INSERT INTO collection_tasks.collection_tasks (
-                        collection_task_id, organization_id, project_id, created_by,
-                        dataset_id, task_code, name, task_type,
-                        scenario, description, target_json, quality_threshold, governance_json,
-                        status, version, create_fingerprint, created_at, updated_at,
-                        upload_region_code, collection_description, upload_day_notes
-                    ) VALUES (
-                        %s, %s, %s, %s, %s,
-                        lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
-                        %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
-                    )
-                    ON CONFLICT (organization_id, project_id, collection_task_id) DO NOTHING
-                    """,
-                    (
-                        task.collection_task_id,
-                        task.organization_id,
-                        task.project_id,
-                        task.created_by,
-                        task.dataset_id
-                        or dataset_id_for_collection_task(
-                            task.organization_id,
-                            task.project_id,
-                            task.collection_task_id,
-                        ),
-                        task.name,
-                        task.type,
-                        task.scenario,
-                        task.description,
-                        self._target_json(task.target),
-                        task.quality_threshold,
-                        self._governance_json(task.governance),
-                        task.status.value,
-                        task.version,
-                        task.create_fingerprint,
-                        task.created_at,
-                        task.updated_at,
-                        region,
-                        task.collection_description,
-                        json.dumps(task.upload_day_notes),
-                    ),
-                )
-                inserted = cursor.rowcount == 1
-                record = self._select_task(
-                    cursor,
+                ON CONFLICT (organization_id, project_id, collection_task_id) DO NOTHING
+                """,
+                (
+                    task.collection_task_id,
                     task.organization_id,
                     task.project_id,
-                    task.collection_task_id,
-                )
-                if record is None:
-                    raise task_not_found()
-                if record.create_fingerprint != task.create_fingerprint:
-                    raise problem(
-                        status=409,
-                        code="IDEMPOTENCY_KEY_REUSED",
-                        title="Idempotency key reused",
-                        detail="The create identity already exists with different content.",
-                    )
-                if inserted:
-                    self._audit(cursor, action="collection_task.created", before=None, after=record)
-                # Task creation is project-scoped. Its persisted upload Region
-                # supplies the Dataset scope when the caller has no Region.
-                ensure_task_dataset(cursor, record, region_code=region)
-                if inserted and capture_plan is not None:
-                    from hc_data_platform.capture_schemes.transactions import bind_task_plan
-
-                    bind_task_plan(
-                        connection,
-                        (
-                            task.organization_id,
-                            task.project_id,
-                            region,
-                        ),
+                    task.created_by,
+                    task.dataset_id
+                    or dataset_id_for_collection_task(
+                        task.organization_id,
+                        task.project_id,
                         task.collection_task_id,
-                        capture_plan,
-                        task.created_by or current_request_context().subject_id or "task-service",
-                    )
-            connection.commit()
-            return record
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+                    ),
+                    task.name,
+                    task.type,
+                    task.scenario,
+                    task.description,
+                    self._target_json(task.target),
+                    task.quality_threshold,
+                    self._governance_json(task.governance),
+                    task.status.value,
+                    task.version,
+                    task.create_fingerprint,
+                    task.created_at,
+                    task.updated_at,
+                    region,
+                    task.collection_description,
+                    json.dumps(task.upload_day_notes),
+                ),
+            )
+            inserted = cursor.rowcount == 1
+            record = self._select_task(
+                cursor,
+                task.organization_id,
+                task.project_id,
+                task.collection_task_id,
+            )
+            if record is None:
+                raise task_not_found()
+            if record.create_fingerprint != task.create_fingerprint:
+                raise problem(
+                    status=409,
+                    code="IDEMPOTENCY_KEY_REUSED",
+                    title="Idempotency key reused",
+                    detail="The create identity already exists with different content.",
+                )
+            if inserted:
+                self._audit(cursor, action="collection_task.created", before=None, after=record)
+            # Task creation is project-scoped. Its persisted upload Region
+            # supplies the Dataset scope when the caller has no Region.
+            ensure_task_dataset(cursor, record, region_code=region)
+            if inserted and capture_plan is not None:
+                from hc_data_platform.capture_schemes.transactions import bind_task_plan
 
+                bind_task_plan(
+                    connection,
+                    (
+                        task.organization_id,
+                        task.project_id,
+                        region,
+                    ),
+                    task.collection_task_id,
+                    capture_plan,
+                    task.created_by or current_request_context().subject_id or "task-service",
+                )
+        connection.commit()
+        return record
     def update(
         self,
         *,
@@ -405,50 +397,42 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
         collection_task_id: str,
         expected_version: int,
     ) -> CollectionTaskRecord:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                current = self._select_task(
-                    cursor,
-                    organization_id,
-                    project_id,
-                    collection_task_id,
-                    for_update=True,
-                )
-                if current is None:
-                    raise task_not_found()
-                if current.status is CollectionTaskStatus.CLOSED:
-                    connection.commit()
-                    return current
-                if current.status is CollectionTaskStatus.CANCELLED:
-                    raise task_cancelled()
-                if current.version != expected_version:
-                    raise version_conflict(current.version)
-                cursor.execute(
-                    f"""
-                    UPDATE collection_tasks.collection_tasks
-                    SET status = 'CLOSED', version = version + 1, updated_at = now()
-                    WHERE organization_id = %s AND project_id = %s AND collection_task_id = %s
-                    RETURNING {self._columns()}
-                    """,
-                    (organization_id, project_id, collection_task_id),
-                )
-                closed = self._record(cursor.fetchone())
-                self._audit(
-                    cursor,
-                    action="collection_task.closed",
-                    before=current,
-                    after=closed,
-                )
-                self._notify_lifecycle_transition(cursor, current, closed)
-            connection.commit()
-            return closed
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
-
+        with self._db() as (connection, cursor):
+            current = self._select_task(
+                cursor,
+                organization_id,
+                project_id,
+                collection_task_id,
+                for_update=True,
+            )
+            if current is None:
+                raise task_not_found()
+            if current.status is CollectionTaskStatus.CLOSED:
+                connection.commit()
+                return current
+            if current.status is CollectionTaskStatus.CANCELLED:
+                raise task_cancelled()
+            if current.version != expected_version:
+                raise version_conflict(current.version)
+            cursor.execute(
+                f"""
+                UPDATE collection_tasks.collection_tasks
+                SET status = 'CLOSED', version = version + 1, updated_at = now()
+                WHERE organization_id = %s AND project_id = %s AND collection_task_id = %s
+                RETURNING {self._columns()}
+                """,
+                (organization_id, project_id, collection_task_id),
+            )
+            closed = self._record(cursor.fetchone())
+            self._audit(
+                cursor,
+                action="collection_task.closed",
+                before=current,
+                after=closed,
+            )
+            self._notify_lifecycle_transition(cursor, current, closed)
+        connection.commit()
+        return closed
     def cancel(
         self,
         *,
@@ -493,58 +477,50 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
         target_status: CollectionTaskStatus,
         action: str,
     ) -> CollectionTaskRecord:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                current = self._select_task(
-                    cursor,
-                    organization_id,
-                    project_id,
-                    collection_task_id,
-                    for_update=True,
+        with self._db() as (connection, cursor):
+            current = self._select_task(
+                cursor,
+                organization_id,
+                project_id,
+                collection_task_id,
+                for_update=True,
+            )
+            if current is None:
+                raise task_not_found()
+            if current.status is target_status:
+                connection.commit()
+                return current
+            if target_status is CollectionTaskStatus.CANCELLED:
+                if current.status is CollectionTaskStatus.CLOSED:
+                    raise task_closed()
+                if current.status is not CollectionTaskStatus.ACTIVE:
+                    raise task_cancelled()
+            elif target_status is CollectionTaskStatus.ACTIVE:
+                if current.status not in {
+                    CollectionTaskStatus.CLOSED,
+                    CollectionTaskStatus.CANCELLED,
+                }:
+                    raise task_closed()
+            else:
+                raise ValueError(
+                    f"unsupported collection task transition target {target_status.value}"
                 )
-                if current is None:
-                    raise task_not_found()
-                if current.status is target_status:
-                    connection.commit()
-                    return current
-                if target_status is CollectionTaskStatus.CANCELLED:
-                    if current.status is CollectionTaskStatus.CLOSED:
-                        raise task_closed()
-                    if current.status is not CollectionTaskStatus.ACTIVE:
-                        raise task_cancelled()
-                elif target_status is CollectionTaskStatus.ACTIVE:
-                    if current.status not in {
-                        CollectionTaskStatus.CLOSED,
-                        CollectionTaskStatus.CANCELLED,
-                    }:
-                        raise task_closed()
-                else:
-                    raise ValueError(
-                        f"unsupported collection task transition target {target_status.value}"
-                    )
-                if current.version != expected_version:
-                    raise version_conflict(current.version)
-                cursor.execute(
-                    f"""
-                    UPDATE collection_tasks.collection_tasks
-                    SET status = %s, version = version + 1, updated_at = now()
-                    WHERE organization_id = %s AND project_id = %s AND collection_task_id = %s
-                    RETURNING {self._columns()}
-                    """,
-                    (target_status.value, organization_id, project_id, collection_task_id),
-                )
-                updated = self._record(cursor.fetchone())
-                self._audit(cursor, action=action, before=current, after=updated)
-                self._notify_lifecycle_transition(cursor, current, updated)
-            connection.commit()
-            return updated
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
-
+            if current.version != expected_version:
+                raise version_conflict(current.version)
+            cursor.execute(
+                f"""
+                UPDATE collection_tasks.collection_tasks
+                SET status = %s, version = version + 1, updated_at = now()
+                WHERE organization_id = %s AND project_id = %s AND collection_task_id = %s
+                RETURNING {self._columns()}
+                """,
+                (target_status.value, organization_id, project_id, collection_task_id),
+            )
+            updated = self._record(cursor.fetchone())
+            self._audit(cursor, action=action, before=current, after=updated)
+            self._notify_lifecycle_transition(cursor, current, updated)
+        connection.commit()
+        return updated
     @staticmethod
     def _columns() -> str:
         return (
