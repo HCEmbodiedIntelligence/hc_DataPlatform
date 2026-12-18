@@ -177,9 +177,9 @@ def test_x1_replay_v3_derived_cache_recovers_rgb_and_selected_mcap(tmp_path):
 
 def test_retirement_plan_handles_rgb_local_cache_and_pure_oss_fallback(tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from uuid import uuid5, NAMESPACE_URL
+    from uuid import NAMESPACE_URL, uuid5
+
     from hc_data_platform.continuous_recordings.asset_models import (
-        CameraRecordingConfigV1,
         CameraRecordingConfigV1,
         CreateRecordingUploadCommand,
         RecordingAsset,
@@ -187,7 +187,11 @@ def test_retirement_plan_handles_rgb_local_cache_and_pure_oss_fallback(tmp_path,
         RecordingScope,
         RecordingUpload,
     )
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
 
     scope = ("o", "p", "r")
@@ -354,7 +358,8 @@ def test_retirement_plan_handles_rgb_local_cache_and_pure_oss_fallback(tmp_path,
 
 def test_video_media_pure_oss_fallback_uses_committed_episode_video():
     from datetime import datetime, timedelta, timezone
-    from uuid import uuid5, NAMESPACE_URL
+    from uuid import NAMESPACE_URL, uuid5
+
     from hc_data_platform.continuous_recordings.asset_models import (
         CameraRecordingConfigV1,
         CreateRecordingUploadCommand,
@@ -466,7 +471,8 @@ def test_video_media_pure_oss_fallback_uses_committed_episode_video():
 
 def test_evictable_includes_restored_mcap_and_default_retirement_skips_ffmpeg(tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from uuid import uuid5, NAMESPACE_URL
+    from uuid import NAMESPACE_URL, uuid5
+
     from hc_data_platform.continuous_recordings.asset_models import (
         CameraRecordingConfigV1,
         CreateRecordingUploadCommand,
@@ -476,7 +482,11 @@ def test_evictable_includes_restored_mcap_and_default_retirement_skips_ffmpeg(tm
         RecordingUpload,
     )
     from hc_data_platform.continuous_recordings.derived_cache import evictable
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
 
     assert evictable("restored.mcap")
@@ -621,9 +631,10 @@ def test_evictable_includes_restored_mcap_and_default_retirement_skips_ffmpeg(tm
 
 def test_retirement_plan_skips_qc_retired_episode_without_keyerror_and_retire_skips_full_hash(monkeypatch):
     from contextlib import contextmanager
+    from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
-    from uuid import uuid5, NAMESPACE_URL
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from uuid import NAMESPACE_URL, uuid5
+
     from hc_data_platform.continuous_recordings import retention
     from hc_data_platform.continuous_recordings.asset_models import (
         CameraRecordingConfigV1,
@@ -633,8 +644,12 @@ def test_retirement_plan_skips_qc_retired_episode_without_keyerror_and_retire_sk
         RecordingScope,
         RecordingUpload,
     )
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
-    from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
     scope = ("o", "p", "r")
@@ -1005,7 +1020,6 @@ def test_restore_preview_supports_pure_oss_with_pg_advisory_lock(monkeypatch) ->
     from datetime import datetime, timedelta, timezone
     from uuid import NAMESPACE_URL, uuid5
 
-    from hc_data_platform.continuous_recordings import preview_cache
     from hc_data_platform.continuous_recordings.asset_models import (
         CameraRecordingConfigV1,
         CreateRecordingUploadCommand,
@@ -1014,6 +1028,7 @@ def test_restore_preview_supports_pure_oss_with_pg_advisory_lock(monkeypatch) ->
         RecordingScope,
         RecordingUpload,
     )
+    from hc_data_platform.continuous_recordings.media import preview_cache
     from hc_data_platform.continuous_recordings.previews import preview_key
 
     now = datetime.now(timezone.utc)

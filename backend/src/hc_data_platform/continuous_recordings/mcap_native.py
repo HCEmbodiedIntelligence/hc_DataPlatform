@@ -48,10 +48,10 @@ from hc_data_platform.hc_lerobot.recording_time import (
 )
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
-from .camera_replay import CameraArrival, camera_updates
 from .mcap_contracts import CameraMapping as CameraMapping
 from .mcap_contracts import McapProcessingConfig as McapProcessingConfig
 from .mcap_selection import ALIASES, joint_values, ros_type, selected_topics
+from .replay.camera import CameraArrival, camera_updates
 
 VERSION = "native-mcap-recording/4"
 TOPICS = ("/observation/state", "/action", "/openarm/capture_validity", "source.timestamp_ns")
@@ -472,7 +472,7 @@ def prepare(path, destination, config, progress=lambda: None, *, native_cli_rece
                 STATE,
             )
 
-            from .motion_source_timing import RawTaskTiming
+            from .replay.motion_timing import RawTaskTiming
             evidence["inventory"] = raw_inventory
             evidence["motion_capture"] = dict(contract=MOTION_CAPTURE_VERSION, state_topic=STATE,
                                                published_action_topic=COMMAND, logical_grip_topic=GRIPS,
@@ -492,13 +492,13 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
     if training_alignment not in REPLAY_VERSIONS:
         config = config.current_joint_timing()
     if config.semantic_output is not None:
-        from .mcap_semantic import prepare_semantic
+        from .mcap.semantic import prepare_semantic
 
         return prepare_semantic(path, destination, config, progress, cli=cli, training_alignment=training_alignment, source_inventory=source_inventory, source_sha256=source_sha256, preview_frames=preview_frames, rgb_keyframe_interval=rgb_keyframe_interval, depth_encoder_pools=depth_encoder_pools)
     path, destination = Path(path), Path(destination)
     with path.open("rb") as stream:
         if make_reader(stream).get_header().profile == "hc-episode-mcap/1":
-            from .mcap_transport import prepare_transport
+            from .mcap.transport import prepare_transport
 
             return prepare_transport(path, destination, progress)
     replay = training_alignment in REPLAY_VERSIONS

@@ -27,7 +27,7 @@ from .models import (
     LeRobotImportAcceptedV1,
     lerobot_part_plan,
 )
-from .oss_archive import publish_archive, stage_archive
+from .oss.archive import publish_archive, stage_archive
 from .service import _canonical_manifest, read_bounded
 
 logger = logging.getLogger(__name__)

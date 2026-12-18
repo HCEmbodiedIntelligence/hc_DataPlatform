@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
 from hc_data_platform.lerobot_imports.profiles import NativeProfile, quality_profile
-from hc_data_platform.lerobot_imports.schema_diagnostics import schema_conflict_detail
+from hc_data_platform.lerobot_imports.sources.schema_diagnostics import schema_conflict_detail
 
 
 def snapshot(fields, frequency=15, semantic_contract=None):

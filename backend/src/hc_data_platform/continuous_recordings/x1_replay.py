@@ -349,8 +349,8 @@ def frameset_ticks(view, writer, channels, ticks, declared, counts, checkpoint, 
     from hc_data_platform.episode_store.mcap_images import get_field
     from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
-    from .camera_replay import CameraArrival, camera_updates
     from .mcap_native import decoded, replay_source_stamp
+    from .replay.camera import CameraArrival, camera_updates
 
     events = {topic: [] for topic in declared}
     decoder = McapRos2DecoderProbe()
@@ -618,7 +618,9 @@ def prepare_recording(
     raw, root, cfg, meta, inventory, checkpoint, *, training_alignment, **options
 ):
     from hc_data_platform.hc_lerobot.recording_time import (
-        LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3, REPLAY_VERSIONS,
+        LEROBOT_RECORD_REPLAY,
+        LEROBOT_RECORD_REPLAY_V3,
+        REPLAY_VERSIONS,
     )
 
     from .mcap_native import _prepare

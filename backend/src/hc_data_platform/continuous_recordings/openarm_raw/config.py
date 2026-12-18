@@ -5,11 +5,16 @@ import hashlib
 import json
 import math
 import re
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from hc_data_platform.data_formats.baselines import (
     DEFAULT_CAPTURE_FPS,
     OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS,
 )
+from hc_data_platform.ingest.models import Identifier
 
 from . import ALIGNMENT_VERSION, LEROBOT_VERSION, SCHEMA_VERSION
 
@@ -403,8 +408,6 @@ def validate(value):
     cfg["versions"] = copy.deepcopy(DEFAULT["versions"])
     cfg["requirement_status"] = copy.deepcopy(DEFAULT["requirement_status"])
     if cfg["capture"]:
-        from .profile import validate_capture_config
-
         validate_capture_config(cfg)
     return cfg
 
@@ -413,3 +416,87 @@ def config_hash(cfg):
     return hashlib.sha256(
         json.dumps(cfg, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     ).hexdigest()
+
+
+_PROFILE_CONTRACTS = Path(__file__).with_name("contracts")
+_ProfileText = Annotated[str, Field(min_length=1)]
+_ProfilePositive = Annotated[int, Field(ge=1, strict=True)]
+
+
+class _ProfileModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _ProfileAxis(_ProfileModel):
+    name: _ProfileText
+    unit: Literal["rad", "m"]
+    group: Literal["arm", "gripper"]
+
+
+class _ProfileCamera(_ProfileModel):
+    id: Identifier
+    width: _ProfilePositive
+    height: _ProfilePositive
+    calibration_ref: _ProfileText
+
+
+class _ProfileRule(_ProfileModel):
+    mode: Literal["periodic"]
+    max_age_ms: _ProfilePositive
+    invalidate_on: list[_ProfileText] = Field(min_length=1)
+
+
+class _ProfileValidity(_ProfileModel):
+    arm: _ProfileRule
+    gripper: _ProfileRule
+
+
+class _CaptureProfile(_ProfileModel):
+    profile_version: _ProfileText
+    robot_type: _ProfileText
+    fps: _ProfilePositive
+    axes: list[_ProfileAxis] = Field(min_length=1)
+    cameras: list[_ProfileCamera] = Field(min_length=1)
+    action_stage: Literal["sent"]
+    command_boundary: Literal["motion_or_teleop_to_driver_request"]
+    validity: _ProfileValidity
+
+
+def openarm_profile():
+    return json.loads((_PROFILE_CONTRACTS / "openarmx-v1.json").read_text())
+
+
+def validate_capture_config(cfg):
+    profile = cfg["capture"]["profile"]
+    _CaptureProfile.model_validate(profile)
+    names = [a["name"] for a in profile["axes"]]
+    cameras = [c["id"] for c in profile["cameras"]]
+    if len(set(names)) != len(names) or len(set(cameras)) != len(cameras):
+        raise ValueError("Duplicate profile identity")
+    # G0 source-mapping schema fixes time_base to 1/30, including generic profiles.
+    if profile["fps"] != 30 or cfg["dataset"]["fps"] != profile["fps"]:
+        raise ValueError("openarm-capture/v1 requires 30 Hz; other rates need a contract revision")
+    if profile["profile_version"] == "openarmx-v1" and profile != openarm_profile():
+        raise ValueError("OpenArm profile differs from frozen G0; request E revision")
+    for kind in ("state", "action"):
+        actual = [
+            a
+            for s in cfg["sources"].values()
+            if s["kind"] == kind and s["required"]
+            for a in s.get("named_axes", [])
+        ]
+        if len(actual) != len(names) or {a["name"]: a["unit"] for a in actual} != {
+            a["name"]: a["unit"] for a in profile["axes"]
+        }:
+            raise ValueError("Every profile axis needs exactly one named " + kind + " source")
+        for axis in actual:
+            expected = next(a for a in profile["axes"] if a["name"] == axis["name"])
+            rule = profile["validity"][expected["group"]]
+            if (
+                axis["max_age_ms"] != rule["max_age_ms"]
+                or axis.get("mode", "periodic") != rule["mode"]
+            ):
+                raise ValueError("Axis validity differs from profile")
+    actual_cameras = {n for n, s in cfg["sources"].items() if s["kind"] == "rgbd" and s["required"]}
+    if actual_cameras != set(cameras):
+        raise ValueError("Required cameras differ from profile")

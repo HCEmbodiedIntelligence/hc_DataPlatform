@@ -3,12 +3,14 @@
 import hashlib
 import json
 import math
+from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
 
 from mcap.reader import make_reader
 from mcap.writer import Writer
 
+from hc_data_platform.alignment.timing import JOINT_MATCH_NS
 from hc_data_platform.episode_store.mcap_images import get_field
 from hc_data_platform.episode_store.models import canonical
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
@@ -97,15 +99,15 @@ def joint_values(value, selected, required, *, topic, stamp, nan_as_missing=(), 
 def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=None, source_inventory=None, source_sha256=None, legacy_tail=False, preserve_depth_profiles=False, record_replay=False):
     """Validate the full container, decode only selected fields, preserve all three clocks."""
     from .joint_normalization import (
-        HANDS,
         HAND_BIN_FIELD,
         HAND_FINGER_JOINTS,
         HAND_GRIPPER_FIELDS,
-        HAND_SOURCE_FIELD,
+        HANDS,
         JOINTS,
         X1_AUX_TOPICS,
         X1_CAMERAS,
         capture_time,
+        get_field,
         normalize,
         reference,
         resolve_hand_gripper_field,
@@ -199,7 +201,6 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
                 value = decoded(schema, channel, message, decoder)
                 stamp = capture_time(value, message, verify_domain=bool(cfg.normalization))
                 if edits:
-                    from .joint_edits import read_fields
                     needed = set(edits.action_from_state)
                     fill = edits.active.get("fill_position")
                     if fill:
@@ -272,7 +273,6 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
                     )
                     joint_values(value, mapped, mapped, topic=topic, stamp=message.log_time)
                 if edits and roles:
-                    from .joint_edits import edit_joints
                     if "action" in roles:
                         action_messages_seen += 1
                         if edits.action_from_state:
@@ -399,7 +399,6 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
         writer.finish()
     tail = None
     if first_unmatched_tail_error and not legacy_tail:
-        from .action_tail import summarize_tail
         tail = summarize_tail(Path(path), cfg, sources, dropped, progress)
     def sha(file):
         h = hashlib.sha256()
@@ -443,3 +442,109 @@ def select_mcap(path, target, cfg, progress=lambda: None, *, metadata_output=Non
         "source_topics": sources, "message_counts": dict(counts), "joint_evidence": layouts,
         **({"normalization": normalization} if normalization else {}),
     }
+
+
+MAX_ACTION_TAIL_NS = 100_000_000
+
+
+def summarize_tail(path, cfg, sources, dropped, progress):
+    tail = [row for row in dropped if "last_state_capture_time_ns" in row]
+    first, last = tail[0], tail[-1]
+    end = first["last_state_capture_time_ns"]
+    gap = last["capture_time_ns"] - end
+    summary = {
+        "first_action_number": first["action_number"], "last_action_number": last["action_number"],
+        "first_capture_time_ns": first["capture_time_ns"], "last_capture_time_ns": last["capture_time_ns"],
+        "last_state_capture_time_ns": end, "action_count": len(tail), "tail_delta_ns": gap,
+        "limit_ns": MAX_ACTION_TAIL_NS,
+    }
+    rgb_detail = ""
+    if cfg.normalization and cfg.time_source == "RGB_LOG_TIME":
+        from hc_data_platform.verification.ports import McapRos2DecoderProbe
+
+        from .mcap_native import capture_stamp
+
+        topics = [topic for topic, selected in sources.items() if selected == cfg.primary_camera]
+        decoder = McapRos2DecoderProbe()
+        outside = set()
+        with path.open("rb") as stream:
+            for schema, channel, message in make_reader(stream, validate_crcs=True).iter_messages(topics=topics):
+                progress()
+                stamp = capture_stamp(schema, channel, message, decoder, cfg)
+                if stamp > end + JOINT_MATCH_NS:
+                    outside.add(stamp)
+        summary["rgb_after_state_window"] = len(outside)
+        rgb_detail = f" rgb_after_state_window={len(outside)}"
+    if gap > MAX_ACTION_TAIL_NS:
+        raise ValueError(
+            f"{first['reason']} last_state_ns={end} tail_actions={len(tail)} "
+            f"tail_delta_ns={gap} limit_ns={MAX_ACTION_TAIL_NS}{rgb_detail}"
+        )
+    return summary
+
+
+_EDIT_FIELDS = ("position", "velocity", "effort")
+
+
+def read_fields(value, names, *, topic, stamp, optional=(), nan_axes=()):
+    """Validate only retained values, but always check the raw array layout."""
+    positions = joint_values(value, names, set(names) - set(optional), topic=topic, stamp=stamp,
+                             nan_as_missing=nan_axes, allow_empty=not names or bool(optional))
+    indices = {name: i for i, name in enumerate(get_field(value, "name", []))}
+    result = {"position": positions}
+    for field in _EDIT_FIELDS[1:]:
+        values = get_field(value, field, [])
+        result[field] = {n: float(values[indices[n]]) for n in names if n in indices} if len(values) else {}
+    return result
+
+
+def edit_joints(value, names, *, rules, action, states, state_times, topic, message, ordinal, profile=True, required=None):
+    from .joint_normalization import JOINTS, capture_time, nearest_index, reference
+
+    aligns = rules.action_from_state or "fill_position" in rules.active
+    stamp = capture_time(value, message, verify_domain=profile) if profile or aligns else message.log_time
+    names = list(dict.fromkeys([*names, *rules.zero_joints]))
+    zeros = set(rules.zero_joints)
+    copies = set(rules.action_from_state) if action else set()
+    kept = [n for n in names if n not in zeros and n not in copies]
+    fill = rules.active.get("fill_position") if action else None
+    optional = (JOINTS[14:] if fill.missing_position_axes is None else fill.missing_position_axes) if fill else ()
+    sparse = set(kept) - set(required) if required is not None and not profile else set()
+    raw = read_fields(value, kept, topic=topic, stamp=stamp, optional=set(optional) | sparse, nan_axes=fill.nan_position_axes if fill else ())
+    absent = sparse - raw["position"].keys() - set(optional) - set(fill.nan_position_axes if fill else ())
+    kept = [n for n in kept if n not in absent]
+    names = [n for n in names if n not in absent]
+    missing = [n for n in kept if n not in raw["position"]]
+    audited = {n: {"source": "command" if action else "measured_state"} for n in kept}
+    measured = {}
+    if copies:
+        # Sorted ROS header stamps, never arrival order, log time or an earlier sample.
+        idx = bisect_left(state_times, stamp)
+        if idx == len(state_times):
+            raise ValueError(f"MCAP_FOLLOWING_STATE_UNAVAILABLE: {topic} capture_time_ns={stamp}")
+        measured, ref = states[idx]
+        audited.update({n: {"source": "state_replacement", "state": ref, "delta_ns": state_times[idx] - stamp}
+                        for n in copies})
+    if missing:
+        idx = nearest_index(state_times, stamp, round(fill.max_state_delta_ms * 1_000_000)) if fill else None
+        if idx is None:
+            raise ValueError(f"MCAP_WAIST_STATE_UNAVAILABLE: {topic} axes={missing} capture_time_ns={stamp}")
+        snapshot, ref = states[idx]
+        for n in missing:
+            raw["position"][n] = snapshot["position"][n]
+            audited[n] = {"source": "state_fallback", "state": ref, "delta_ns": state_times[idx] - stamp}
+    audited.update({n: {"source": "constant", "value": 0} for n in zeros})
+    header = get_field(value, "header", {})
+    raw_stamp = get_field(header, "stamp", {})
+    result = {"header": {"stamp": {"sec": get_field(raw_stamp, "sec", 0), "nanosec": get_field(raw_stamp, "nanosec", 0)},
+                         "frame_id": get_field(header, "frame_id", "")}, "name": names}
+    unavailable = []
+    for field in _EDIT_FIELDS:
+        values = {**raw[field], **{n: 0.0 for n in zeros}}
+        values.update({n: measured[field][n] for n in copies if n in measured[field]})
+        # JointState optional arrays must be either complete or empty.
+        result[field] = [values[n] for n in names] if len(values) == len(names) else []
+        if not result[field]:
+            unavailable.append(field)
+    return result, {"topic": topic, "action" if action else "message": reference(message, stamp, ordinal),
+                    "axes": audited, "unavailable_fields": unavailable}

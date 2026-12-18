@@ -6,8 +6,7 @@ from uuid import uuid4
 import pytest
 
 from hc_data_platform.lerobot_imports import resolutions
-from hc_data_platform.lerobot_imports.orchestration import build_import_plan
-from hc_data_platform.lerobot_imports.pipeline_ports import NativeStateChange
+from hc_data_platform.lerobot_imports.orchestration import NativeStateChange, build_import_plan
 from hc_data_platform.lerobot_imports.resolutions import ResolveEpisode
 from hc_data_platform.lerobot_imports.state_store import PostgresNativeProcessingState
 from hc_data_platform.workflow.result_queries import PostgresTerminalWorkflowResults

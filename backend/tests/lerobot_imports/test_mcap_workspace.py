@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hc_data_platform.lerobot_imports import mcap_workspace as scratch
+from hc_data_platform.lerobot_imports.mcap import workspace as scratch
 
 MIB = 1024**2
 

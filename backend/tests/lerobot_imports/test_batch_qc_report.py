@@ -1,8 +1,8 @@
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
-from hc_data_platform.lerobot_imports import batch_report_analysis as analysis
 from hc_data_platform.lerobot_imports.batch_report_xlsx import write_workbook
+from hc_data_platform.lerobot_imports.reports import analysis
 
 
 def test_only_rejecting_items_and_their_frame_ranges_are_exported():

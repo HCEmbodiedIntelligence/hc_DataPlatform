@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
-from hc_data_platform.lerobot_imports.schema_diagnostics import (
+from hc_data_platform.lerobot_imports.sources.schema_diagnostics import (
     feature_label,
     schema_conflict_detail,
 )

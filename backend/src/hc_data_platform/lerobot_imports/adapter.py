@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image, ImageStat
+import numpy as np
 
 from hc_data_platform.aligned_media.models import OriginalVideoReferenceV1
 from hc_data_platform.alignment.models import (
@@ -20,8 +20,6 @@ from hc_data_platform.alignment.models import (
 )
 from hc_data_platform.data_formats import lerobot_g1 as source_reader
 from hc_data_platform.data_formats.feature_names import native_feature_topic
-import numpy as np
-
 from hc_data_platform.quality.image_metrics import analyze_gray_array
 from hc_data_platform.quality.models import (
     ActionObservation,

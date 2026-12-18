@@ -55,15 +55,15 @@ from hc_data_platform.workflow.models import (
 
 from .adapter import EpisodeStream, LeRobotAdapter
 from .cache import SourceCache
-from .orchestration import LeRobotEpisodeTaskV1
-from .pipeline_ports import (
+from .orchestration import (
+    LeRobotEpisodeTaskV1,
     NativePlanningQuery,
     NativeProcessingState,
     NativeStateChange,
     SourceRolloutRegistration,
 )
 from .reader import read_episode, required_episode_files
-from .schema_diagnostics import schema_conflict_detail
+from .sources.schema_diagnostics import schema_conflict_detail
 
 # Neighbouring episodes usually share a v3 chunk file and are cached together.
 _SIBLING_EPISODE_SPAN = 32

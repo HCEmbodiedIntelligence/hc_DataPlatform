@@ -19,8 +19,15 @@ from hc_data_platform.alignment.timing import JOINT_MATCH_NS
 from hc_data_platform.episode_store.mcap_images import get_field
 from hc_data_platform.episode_store.models import canonical
 from hc_data_platform.hc_lerobot.recording_time import (
-    CAMERA_CACHE_LIMIT_NS, CAMERA_MAX_AGE_NS, JOINT_MAX_AGE_NS, LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3,
-    PHYSICAL_REPLAY_VERSIONS, REPLAY_VERSIONS, nearest_index as source_nearest_index,
+    CAMERA_CACHE_LIMIT_NS,
+    CAMERA_MAX_AGE_NS,
+    JOINT_MAX_AGE_NS,
+    LEROBOT_RECORD_REPLAY_V3,
+    PHYSICAL_REPLAY_VERSIONS,
+    REPLAY_VERSIONS,
+)
+from hc_data_platform.hc_lerobot.recording_time import (
+    nearest_index as source_nearest_index,
 )
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
@@ -36,8 +43,8 @@ GENERATED = {
 def _number(value, path, *, dtype=None):
     parts = path.split(".")
     if len(parts) == 2 and parts[0] in {"position", "velocity", "effort"} and not parts[1].isdigit():
-        from .joint_normalization import HAND_GRIPPER_FIELDS, resolve_hand_gripper_field
-        from .mcap_selection import joint_values
+        from ..joint_normalization import HAND_GRIPPER_FIELDS, resolve_hand_gripper_field
+        from ..mcap_selection import joint_values
 
         names = list(get_field(value, "name", []))
         axis = parts[1]
@@ -98,9 +105,9 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
     from hc_data_platform.capture_schemes.models import OutputContract
     from hc_data_platform.capture_schemes.schema import native_topic
 
-    from .mcap_contracts import HAND_COMMAND_FEATURES, JointEditRules
-    from .mcap_native import _prepare, decoded, prepare, replay_source_stamp
-    from .mcap_selection import empty_hand_position, ros_type, select_mcap
+    from ..mcap_contracts import HAND_COMMAND_FEATURES, JointEditRules
+    from ..mcap_native import _prepare, decoded, prepare, replay_source_stamp
+    from ..mcap_selection import empty_hand_position, ros_type, select_mcap
 
     path, destination = Path(path), Path(destination)
     output = OutputContract.model_validate(cfg.semantic_output)
@@ -124,7 +131,11 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
         selection = select_mcap(path, selected, cfg, progress, source_inventory=source_inventory, source_sha256=source_sha256,
                                 preserve_depth_profiles=replay, record_replay=replay)
         path = selected
-    from .physical_joint_replay import RecordedJointFields, physical_message_identity, physical_topics
+    from ..replay.physical_joints import (
+        RecordedJointFields,
+        physical_message_identity,
+        physical_topics,
+    )
 
     sensors_cfg = physical_topics(cfg, selection["source_topics"] if selection else {}) if use_physical_raw else cfg
     raw_joints = RecordedJointFields(sensors_cfg) if use_physical_raw else None
@@ -236,7 +247,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
                 else:
                     stamp = dependencies.get((channel.topic, message.log_time, message.sequence), message.log_time)
             elif names and cfg.normalization:
-                from .joint_normalization import capture_time
+                from ..joint_normalization import capture_time
 
                 value = decoded(schema, channel, message, decoder)
                 stamp = capture_time(value, message)
@@ -408,7 +419,7 @@ def prepare_semantic(path, destination, cfg, progress=lambda: None, *, cli=None,
                     for name, times in source_times.items()
                 }
             if cfg.normalization and not replay:
-                from .joint_normalization import nearest_index
+                from ..joint_normalization import nearest_index
 
                 selected = {
                     name: nearest_index(times, stamp, JOINT_MATCH_NS if name in {"observation.state", "action"} else 150_000_000)

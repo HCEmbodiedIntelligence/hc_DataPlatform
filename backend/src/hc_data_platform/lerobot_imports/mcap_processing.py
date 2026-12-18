@@ -33,17 +33,22 @@ from hc_data_platform.core.errors import problem
 from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.core.structured_logging import log_event
 from hc_data_platform.data_formats.depth_evidence import VerifiedDepthFrames
-from hc_data_platform.hc_lerobot.recording_time import DEFAULT_TRAINING_ALIGNMENT, LEROBOT_RECORD_REPLAY, PHYSICAL_REPLAY_VERSIONS, REPLAY_VERSIONS
+from hc_data_platform.hc_lerobot.recording_time import (
+    DEFAULT_TRAINING_ALIGNMENT,
+    LEROBOT_RECORD_REPLAY,
+    PHYSICAL_REPLAY_VERSIONS,
+    REPLAY_VERSIONS,
+)
 from hc_data_platform.ingest.models import utc_now
 from hc_data_platform.quality.processing_errors import recording_preparation_error
 from hc_data_platform.quality.recording_diagnostics import preparation_problem
 from hc_data_platform.security.audit import canonical_hash
 
 from .configuration import connections, validate_target
+from .mcap.workspace import mcap_workspace
 from .mcap_original import ORIGINAL_PATH, original_key, replay_asset
 from .mcap_reference import materialize, read_receipt
 from .mcap_source_cache import copy_registered_input
-from .mcap_workspace import mcap_workspace
 from .robot_eligibility import import_robots
 
 
@@ -846,7 +851,9 @@ def process_file(handler, event, checkpoint):
                     freeze_selection(provenance, prefix)
                     intermediate_objects = None
                     if intermediate:
-                        from hc_data_platform.continuous_recordings.lerobot_intermediate import materialize_lerobot_intermediate
+                        from hc_data_platform.continuous_recordings.lerobot_intermediate import (
+                            materialize_lerobot_intermediate,
+                        )
 
                         provenance["sampling_evidence"] = (
                             "native-cli-device-read-times/1" if native_timing is not None else "direct-mcap/1"
@@ -864,7 +871,10 @@ def process_file(handler, event, checkpoint):
                         "videos/" + c["camera_id"] + ".mp4": c["camera_id"]
                         for c in config["cameras"]
                     }
-                    from hc_data_platform.episode_store.selected_cache import RETENTION, SELECTED_PATH
+                    from hc_data_platform.episode_store.selected_cache import (
+                        RETENTION,
+                        SELECTED_PATH,
+                    )
 
                     rebuildable = ((provenance.get("selected_mcap") or {}).get("retention") == RETENTION
                                    and provenance.get("training_timeline") not in {"x1-lerobot-record-replay/v1", "x1-lerobot-record-replay/v2"})

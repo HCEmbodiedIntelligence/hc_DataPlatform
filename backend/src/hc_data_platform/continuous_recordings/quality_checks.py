@@ -33,4 +33,6 @@ RECORDING_CHECKS = {
     "MCAP_CAMERA_SOURCE_TIMING_RISK": "相机采集时间缺失或与训练时刻的偏差超过提示阈值",
     "MCAP_CAMERA_FRAME_UNAVAILABLE": "相机画面缺失或超过有效时限",
     "CAPTURE_ROWS_MASKED": "存在已标记为无效的采集行",
+    "HC_TASK_RAW_JOINT_COVERAGE": "原始 MCAP 关节动作覆盖异常或不完整",
+    "QC_ACTION_JUMP": "发布关节动作相邻帧跳变超出阈值",
 }

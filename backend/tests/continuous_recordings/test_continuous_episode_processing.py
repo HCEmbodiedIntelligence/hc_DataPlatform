@@ -355,7 +355,7 @@ def test_real_qc_rejects_video_time_base_mismatch(tmp_path: Path) -> None:
     reason="FFmpeg runtime is unavailable",
 )
 def test_full_episode_reuses_identical_video_and_sensor_evidence(tmp_path, monkeypatch):
-    from hc_data_platform.continuous_recordings.quality_reuse import matching_recording_report
+    from hc_data_platform.continuous_recordings.pipeline.helpers import matching_recording_report
     from hc_data_platform.security.audit import canonical_hash
 
     processor, request = video_qc_inputs(tmp_path, 90_000)
@@ -552,7 +552,8 @@ def test_pinned_registration_retry_cannot_create_a_new_package(planned, expected
     from unittest.mock import Mock
 
     from hc_data_platform.continuous_recordings.processing import (
-        ContinuousEpisodeProcessingError, ContinuousEpisodeProcessingService,
+        ContinuousEpisodeProcessingError,
+        ContinuousEpisodeProcessingService,
     )
 
     packages = Mock()

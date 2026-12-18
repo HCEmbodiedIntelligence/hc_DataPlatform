@@ -14,9 +14,9 @@ from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
 from hc_data_platform.core.config import get_settings
 from hc_data_platform.core.errors import problem
 
-from .batch_report_analysis import failure_items
 from .batch_report_xlsx import write_workbook
 from .configuration import connections
+from .reports.analysis import failure_items
 
 
 def report_error(*, status, code, title):

@@ -11,8 +11,8 @@ from hc_data_platform.continuous_recordings.topic_video import VERSION, restore
 from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
 from hc_data_platform.storage.oss_zip import is_member
 
+from .mcap.workspace import mcap_workspace
 from .mcap_reference import materialize, receipt_key
-from .mcap_workspace import mcap_workspace
 
 OPTIONAL_FILES = {"correction.json", "intervention-session.json", "takeovers.json"}
 

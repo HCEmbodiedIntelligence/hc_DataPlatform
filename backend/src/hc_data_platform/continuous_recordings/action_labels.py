@@ -1,7 +1,7 @@
 """Project missing-action training labels inside the frozen episode window."""
+import json
 from dataclasses import replace
 from itertools import groupby
-import json
 
 from hc_data_platform.episode_store.models import canonical
 
@@ -37,9 +37,10 @@ def window_messages(messages, start, end, cfg):
 
 
 def terminal_messages(messages, cfg):
-    from hc_data_platform.capture_schemes.schema import native_topic
     from hc_data_platform.capture_schemes.models import OutputContract
-    from .mcap_semantic import _cast
+    from hc_data_platform.capture_schemes.schema import native_topic
+
+    from .mcap.semantic import _cast
 
     data = {c.topic: m.data for _, c, m in messages}
     if "/action" not in data:
@@ -108,6 +109,7 @@ def left_action_axes(snapshot):
 def aligned_left_action(snapshot, topics):
     """Bind names once, then copy from the observation selected for each output row."""
     import numpy as np
+
     from hc_data_platform.data_formats.feature_names import feature_names
 
     logical = {target: name for name, target in feature_names(sorted(topics)).items()}

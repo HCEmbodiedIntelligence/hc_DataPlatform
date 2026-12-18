@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 
 from hc_data_platform.storage.local_cache import local_cache_for
 
-from .derived_cache import DerivedCache
-from .previews import prepare_recording_previews, preview_key, read_preview
+from ..derived_cache import DerivedCache
+from ..previews import prepare_recording_previews, preview_key, read_preview
 
 
 @contextmanager
@@ -91,7 +91,7 @@ def cache_original_video(storage, upload, asset, assets, connections=None):
             from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
 
             with TemporaryDirectory(prefix="recording-playback-") as root:
-                from .previews import _download
+                from ..previews import _download
 
                 path = Path(root) / "media.mp4"
                 if connections and storage.head(asset.object_key) is None:

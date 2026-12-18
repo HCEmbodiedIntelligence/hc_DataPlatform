@@ -218,7 +218,7 @@ def test_raw_qc_finds_gap_between_state_frames_even_if_projected_rows_have_compl
 ):
     from types import SimpleNamespace
 
-    from hc_data_platform.continuous_recordings.motion_source_timing import RawTaskTiming
+    from hc_data_platform.continuous_recordings.replay.motion_timing import RawTaskTiming
 
     path = tmp_path / "pause.mcap"
     cfg, snapshot, _ = specimen(path, pause=True)

@@ -1,12 +1,13 @@
 """Camera phase, synchronization requirements and missing frames are distinct."""
-from copy import deepcopy
 import json
+from copy import deepcopy
+
 import pytest
 
 from hc_data_platform.continuous_recordings.openarm_raw.alignment import Aligner
-from hc_data_platform.continuous_recordings.openarm_raw.models import Sample
 from hc_data_platform.continuous_recordings.openarm_raw.config import validate
-from tests.continuous_recordings.test_exposure_association import example, BASE, GRID
+from hc_data_platform.continuous_recordings.openarm_raw.models import Sample
+from tests.continuous_recordings.test_exposure_association import BASE, GRID, example
 
 
 def cameras(skew=6_000_000):
@@ -63,7 +64,7 @@ def test_invalid_policy_values_are_rejected(key,value):
 
 
 def test_fixed_rate_export_preserves_real_time_and_keeps_a_missing_frame_invalid():
-    from hc_data_platform.continuous_recordings.openarm_raw.export_timeline import export_rows
+    from hc_data_platform.continuous_recordings.openarm_raw.prepare import export_rows
     from hc_data_platform.continuous_recordings.openarm_raw.primary_timeline import frame_identity
     cfg, cache = cameras()
     origin = GRID+500_000
@@ -85,8 +86,13 @@ def test_fixed_rate_export_preserves_real_time_and_keeps_a_missing_frame_invalid
 
 @pytest.mark.parametrize('next_seq,dt_ns', [(12, 33_344_000), (13, 66_666_666)])
 def test_recorder_primary_identity_and_next_frame_are_required_for_derived_actions(next_seq, dt_ns):
-    from hc_data_platform.continuous_recordings.openarm_raw.recorded_actions import apply_recorded_targets
-    from hc_data_platform.continuous_recordings.openarm_raw.primary_timeline import frame_identity, PRIMARY_ACTION_POLICY
+    from hc_data_platform.continuous_recordings.openarm_raw.primary_timeline import (
+        PRIMARY_ACTION_POLICY,
+        frame_identity,
+    )
+    from hc_data_platform.continuous_recordings.openarm_raw.recorded_actions import (
+        apply_recorded_targets,
+    )
     cfg, cache = cameras()
     stamp = GRID+500_000
     # No real action source: an optional recorder target may resolve only its action error.

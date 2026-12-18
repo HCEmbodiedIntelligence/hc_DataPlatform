@@ -1,8 +1,7 @@
 """Consume optional recorder targets, preserving actual commands and all other QC."""
-from copy import deepcopy
 import json
-from pathlib import Path
 import sqlite3
+from pathlib import Path
 
 import pytest
 

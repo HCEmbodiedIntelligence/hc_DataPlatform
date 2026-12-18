@@ -197,7 +197,7 @@ def test_retained_original_rgb_does_not_replace_preview_frame_bindings(tmp_path)
 def test_robot_config_profile_accepts_new_layout_without_changing_legacy_profile():
     from copy import deepcopy
 
-    from hc_data_platform.continuous_recordings.openarm_raw.profile import validate_capture_config
+    from hc_data_platform.continuous_recordings.openarm_raw.config import validate_capture_config
 
     cfg = json.loads((FIXTURE / "session.json").read_text())["config"]
     cfg["capture"]["profile"]["profile_version"] = "robot-config-v1"

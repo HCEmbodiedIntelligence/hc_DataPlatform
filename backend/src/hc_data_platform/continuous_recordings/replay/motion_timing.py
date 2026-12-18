@@ -14,7 +14,7 @@ from hc_data_platform.quality.models import (
 )
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
-from .mcap_native import decoded
+from ..mcap_native import decoded
 
 
 def _clock(stamps):
@@ -37,7 +37,7 @@ class RawTaskTiming:
     def __init__(self, original, frozen, start=None, end=None, *, numeric=False):
         import json
 
-        from .mcap_contracts import McapProcessingConfig
+        from ..mcap_contracts import McapProcessingConfig
 
         self.logs = {topic: array("q") for topic in (STATE, COMMAND, GRIPS)}
         self.headers = {topic: array("q") for topic in self.logs}

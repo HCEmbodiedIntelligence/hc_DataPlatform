@@ -32,7 +32,7 @@ def physical_topics(cfg, aliases):
 
 
 def physical_message_identity(topic, message, value, *, message_index, topic_index, source_ns, clock):
-    from .joint_normalization import capture_time
+    from ..joint_normalization import capture_time
 
     try:
         header_ns = capture_time(value, message, verify_domain=False)

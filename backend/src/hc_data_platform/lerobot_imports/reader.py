@@ -129,7 +129,7 @@ def read_episode(
     )
     data_file = local_file(root, relative)
     table = pq.read_table(data_file, filters=[("episode_index", "=", index)])
-    from .postprocessing import (
+    from .sources.postprocessing import (
         apply_lerobot_postprocessing,
         has_generate_action,
         nonfinite_allowed_columns,

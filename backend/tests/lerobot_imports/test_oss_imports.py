@@ -180,7 +180,11 @@ def test_selected_zip_recording_registers_its_video_bundle(monkeypatch):
     from contextlib import contextmanager
     from zipfile import ZipFile
 
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.lerobot_imports.mcap_processing import mcap_document
     from hc_data_platform.storage.oss_zip import OssZipSources
 
@@ -494,7 +498,7 @@ def test_zip_rejects_unsafe_paths_without_writes(path):
 
 
 def test_zip_limits_and_corrupt_content(monkeypatch):
-    from hc_data_platform.lerobot_imports import oss_archive
+    from hc_data_platform.lerobot_imports.oss import archive as oss_archive
 
     bucket, storage, _ = setup({"capture.zip": zip_bytes({"a.mcap": b"x" * 4000})})
     monkeypatch.setattr(oss_archive, "MAX_ARCHIVE_BYTES", 1000)
@@ -536,7 +540,7 @@ def test_zip_rejects_unsafe_or_damaged_entries(invalid, monkeypatch):
     import stat
     import zipfile
 
-    from hc_data_platform.lerobot_imports import oss_archive
+    from hc_data_platform.lerobot_imports.oss import archive as oss_archive
 
     stream = BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
@@ -604,6 +608,7 @@ def test_batch_registers_raw_without_temporal_or_reading_the_mcap(monkeypatch):
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
     from hc_data_platform.ingest import upload_batches
     from hc_data_platform.lerobot_imports import oss_registration
     from hc_data_platform.lerobot_imports.router import router

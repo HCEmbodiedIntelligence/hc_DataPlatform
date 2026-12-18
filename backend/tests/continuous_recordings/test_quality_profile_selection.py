@@ -1,7 +1,10 @@
 """QC is compiled from the selected immutable scheme, never a project-level match."""
 import copy
+
 import pytest
+
 from hc_data_platform.capture_schemes.quality import from_snapshot
+from hc_data_platform.quality.models import DEFAULT_INGEST_QUALITY_ENGINE_VERSION
 
 
 def snapshot(policy=None):
@@ -35,7 +38,7 @@ def test_each_scheme_rule_group_changes_execution_identity(field,value):
     first = from_snapshot(snapshot(), {'/observation/state','/action'}, 30)
     changed = from_snapshot(snapshot({field:value}), {'/observation/state','/action'}, 30)
     assert first.profile_id != changed.profile_id
-    assert changed.engine_version == 'be06-qc/5'
+    assert changed.engine_version == DEFAULT_INGEST_QUALITY_ENGINE_VERSION
 
 
 def test_changing_selected_fields_cannot_reuse_previous_rules():

@@ -131,6 +131,7 @@ def test_explicit_robot_mapping_can_select_nonstandard_topic_names():
 
 def test_frame_alignment_uses_memory_then_spills_and_keeps_first_duplicate(tmp_path):
     import numpy as np
+
     from hc_data_platform.continuous_recordings.mcap_native import AlignedCameraFrames
 
     pixels = np.full((32, 32), 37, dtype=np.uint16)
@@ -185,7 +186,7 @@ def test_preserved_slice_contains_last_exposure_after_datetime_truncation(tmp_pa
 
 def test_replay_starts_at_first_complete_observation_and_does_not_borrow_future_actions(tmp_path):
     from mcap_ros2.writer import Writer as RosWriter
-    from hc_data_platform.capture_schemes.schema import native_topic
+
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
 
     raw = tmp_path / "source.mcap"
@@ -218,9 +219,10 @@ def test_replay_starts_at_first_complete_observation_and_does_not_borrow_future_
 
 @pytest.mark.parametrize("has_depth", [True, False])
 def test_replay_discovers_physical_depth_and_audits_camera_gaps(tmp_path, has_depth):
+    import pyarrow.parquet as pq
+
     from hc_data_platform.continuous_recordings.mcap_native import depth_contract
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
-    import pyarrow.parquet as pq
 
     profile = depth_contract("16UC1", 0.001)
     # The capture mapping only names RGB. The depth contract comes from the wire.
@@ -257,9 +259,13 @@ def test_openarm_replay_keeps_physical_depth_and_exact_cold_selection(tmp_path):
 
     from hc_data_platform.continuous_recordings.mcap_native import depth_contract
     from hc_data_platform.data_formats.depth_evidence import file_hash
-    from hc_data_platform.episode_store.selected_cache import freeze_selection, materialize_selected, selected_reference
+    from hc_data_platform.episode_store.selected_cache import (
+        freeze_selection,
+        materialize_selected,
+        selected_reference,
+    )
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
-    from tests.publishing.test_hc_logical_grip_projection import archive, ORIGIN
+    from tests.publishing.test_hc_logical_grip_projection import ORIGIN, archive
 
     rgb = tmp_path / "rgb.mcap"
     archive(rgb, with_camera=True)
@@ -359,9 +365,11 @@ def test_replay_preserves_untrusted_camera_header_and_selects_last_arrival_tie(t
 def test_replay_normalized_window_ignores_late_unselected_topic_and_preloaded_inventory(tmp_path, physical):
     from hc_data_platform.continuous_recordings.joint_normalization import JOINTS
     from hc_data_platform.data_formats.depth_evidence import file_hash
-    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
+    from hc_data_platform.hc_lerobot.recording_time import (
+        LEROBOT_RECORD_REPLAY,
+        LEROBOT_RECORD_REPLAY_V1,
+    )
     from tests.capture_schemes.test_mcap_v4 import config, fixture
-    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V1
 
     alignment = LEROBOT_RECORD_REPLAY if physical else LEROBOT_RECORD_REPLAY_V1
     original = fixture(tmp_path / "fixture.mcap", [(100, list(JOINTS)), (195, list(JOINTS if physical else JOINTS[:14]))])
@@ -425,6 +433,7 @@ def test_replay_motion_registered_and_cold_paths_match(tmp_path, backend):
 @pytest.mark.parametrize("paired", [True, False])
 def test_official_cache_and_strict_source_age_select_identical_camera_inputs(tmp_path, paired):
     import hashlib
+
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
 
     start = 5_000_000_000
@@ -483,7 +492,11 @@ def test_official_cache_and_strict_source_age_select_identical_camera_inputs(tmp
 
 
 def test_replay_v1_and_v2_rounding_and_slice_boundaries_are_frozen():
-    from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V1, replay_grid
+    from hc_data_platform.hc_lerobot.recording_time import (
+        LEROBOT_RECORD_REPLAY,
+        LEROBOT_RECORD_REPLAY_V1,
+        replay_grid,
+    )
 
     assert list(replay_grid([0],66_666_666,30,LEROBOT_RECORD_REPLAY_V1)) == [0,33_333_333,66_666_666]
     assert list(replay_grid([0],66_666_666,30,LEROBOT_RECORD_REPLAY)) == [0,33_333_333]
@@ -492,6 +505,7 @@ def test_replay_v1_and_v2_rounding_and_slice_boundaries_are_frozen():
 
 def test_replay_v3_aligns_on_source_timestamps_deterministically(tmp_path):
     import hashlib
+
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
 
     start = 1_700_000_000_000_000_000
@@ -572,11 +586,16 @@ def test_replay_v3_aligns_on_source_timestamps_deterministically(tmp_path):
 
 def test_x1_replay_v3_prepare_and_rebuild(tmp_path):
     from types import SimpleNamespace
+
     from hc_data_platform.continuous_recordings.mcap_native import depth_contract
     from hc_data_platform.data_formats.depth_evidence import file_hash
-    from hc_data_platform.episode_store.selected_cache import freeze_selection, materialize_selected, selected_reference
+    from hc_data_platform.episode_store.selected_cache import (
+        freeze_selection,
+        materialize_selected,
+        selected_reference,
+    )
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
-    from tests.publishing.test_hc_logical_grip_projection import archive, ORIGIN
+    from tests.publishing.test_hc_logical_grip_projection import ORIGIN, archive
 
     rgb = tmp_path / "rgb.mcap"
     archive(rgb, with_camera=True)
@@ -775,6 +794,7 @@ def test_depth_evidence_ignores_constant_ros2_zero_sequence(tmp_path):
     )
     _, evidence = prepare(raw, target, cfg, preserve_source=True, training_alignment=LEROBOT_RECORD_REPLAY_V3)
     import pyarrow.parquet as pq
+
     from hc_data_platform.episode_store.validation import validate_depth
 
     ev_dir = next((target / "hc/depth").glob("*"))
