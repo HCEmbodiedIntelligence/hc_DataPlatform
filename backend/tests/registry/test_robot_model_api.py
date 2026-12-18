@@ -160,9 +160,16 @@ def test_explicit_organization_client_uses_verified_registry_project_without_ui_
 
     @app.middleware("http")
     async def bind_production_scope(request: Request, call_next: Any) -> Any:
-        token = bind_request_context(
-            _request_context(request, request_id="registry-router-test", auth=current["value"])
-        )
+        try:
+            token = bind_request_context(
+                _request_context(
+                    request, request_id="registry-router-test", auth=current["value"]
+                )
+            )
+        except ProblemException as exc:
+            return JSONResponse(
+                exc.problem.model_dump(mode="json"), status_code=exc.problem.status
+            )
         try:
             return await call_next(request)
         finally:
