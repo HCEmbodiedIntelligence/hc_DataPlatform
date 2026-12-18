@@ -15,9 +15,9 @@ from hc_data_platform.episode_store.collection_export import DATA_TEMPLATE
 from .capture_plan import LEROBOT_GENERATED_FEATURES, validate_lerobot_info
 from .features import features_for
 from .inputs import Progress
+from .internal.training_stats import DEFAULT_QUANTILES, aggregate_stats, compute_episode_stats
 from .recording_time import CAMERA_MAX_AGE_NS
 from .reference import encode_episode_mp4, prepare_mcap
-from .training_stats import DEFAULT_QUANTILES, aggregate_stats, compute_episode_stats
 
 
 def write_json(path, value):

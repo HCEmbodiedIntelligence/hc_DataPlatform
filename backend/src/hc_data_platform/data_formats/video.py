@@ -16,9 +16,13 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from .errors import format_error
+from hc_data_platform.core.errors import ProblemException, problem
 
 _UNSET: Any = object()
+
+
+def format_error(code: str, detail: str) -> ProblemException:
+    return problem(status=409, code=code, title="Export source is incomplete", detail=detail)
 _DEFAULT_TIMING_HOOK: Callable[[str], AbstractContextManager[Any]] | None = None
 _TIMING_HOOK: ContextVar[Any] = ContextVar("data_formats_timing_hook", default=_UNSET)
 

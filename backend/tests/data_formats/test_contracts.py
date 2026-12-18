@@ -72,8 +72,8 @@ def test_legacy_helpers_are_the_same_codec_implementations() -> None:
 def test_uint16_mm_histogram_matches_every_reference_field_and_quantile():
     import numpy as np
 
+    from hc_data_platform.data_formats.depth_evidence import millimetre_evidence
     from hc_data_platform.data_formats.holobrain_depth import DEFAULT_PROFILE, quantize
-    from hc_data_platform.data_formats.uint16_depth import millimetre_evidence
 
     rng = np.random.default_rng(6)
     for raw in (np.arange(65536, dtype=np.uint16).reshape(256,256),

@@ -1,7 +1,6 @@
 """Index live RGB compressed messages without decoding or retaining camera payloads."""
-from io import BytesIO
-
 import struct
+from io import BytesIO
 
 
 class Reader:
