@@ -103,23 +103,35 @@ backend/src/hc_data_platform/
 |   +-- mcap/               # MCAP 导出源与上传命名
 |   `-- media/              # 迁移 RGB 与深度伪彩生成
 +-- ingest/                 # 采集任务、分片直传、Raw 清单提交和离线导入 CLI
+|   `-- internal/           # 入库持久化与会话提交辅助
 +-- lance_catalog/          # Lance Schema、逻辑版本、Rollout 血缘和稳定 Step 读取
+|   `-- internal/           # 内存与 PostgreSQL 目录适配器
 +-- lerobot_imports/        # LeRobot 原生导入会话、批处理与诊断报告
 |   +-- mcap/               # MCAP 转码与导入处理
 |   +-- oss/                # OSS 上传/批量导入调度
 |   +-- reports/            # 导入与核验报告生成
 |   `-- sources/            # 原生/ROS 2 源包解析
 +-- aligned_media/          # 接入期逐相机固定 30 Hz H.264 MP4、发布收据和直接授权
+|   `-- internal/           # 对齐媒体生命周期与行映射内部辅助
 +-- platform_ops/           # 平台运维、实例目录、只读备份目录（backup_catalog.py）、维护与发布管理
-|                           # （路由拆分为 router.py、router_support.py、router_config.py、router_maintenance.py）
+|   `-- internal/           # 维护与备份目录模型及 PostgreSQL 适配器
 +-- publishing/             # 冻结审核快照并导出 Lance/LeRobot V3 发布版本
 +-- quality/                # 频率、丢帧、图像/点云等规则驱动的数据质量评估
+|   `-- internal/           # 规则集、图像/流检测器、策略与重分类
 +-- registry/               # 采集方案与数据资产注册表读取
 |   `-- internal/           # 注册表内部查询与装配辅助
 +-- robot_ingest/           # 机器人端接入、凭据、连接与桥接
 |   `-- internal/           # 机器人接入内部辅助实现
 +-- security/               # JWT、Scope/RLS、工作单元、幂等、审计、账号恢复与通知
+|   `-- internal/           # 内存/PostgreSQL 仓储、治理与子路由拆分模块
++-- storage/                # 容量盘点、本地缓存、OSS 访问与生命周期治理
+|   +-- cache/              # 缓存溢出保护与录制预览重建资格
+|   +-- catalog/            # 盘点目录与组合容量读取
+|   +-- cleanup/            # 目录清理记录、治理执行与幂等持久化
+|   +-- oss/                # OSS 可读路径与布局辅助
+|   `-- usage/              # 任务存储用量读取、模型与报告
 +-- verification/           # 流式 MCAP 结构、索引、CRC、Topic 和解码探针校验
+|   `-- internal/           # MCAP 记录与摘要校验内部辅助
 `-- workflow/               # 异步 Job API、管线编排、Temporal Workflow/Activity 和 Worker
                             # （含 activity_ports/activity_runtime/bundle_staging/publication_activities、
                             #   temporal_support/continuous_workflows 与 ingest_projection）
@@ -173,7 +185,7 @@ frontend/src/
 +-- app/                     # 应用装配：环境、Provider、路由、外壳和主题
 |   +-- providers/           # Query、Toast、Scope、UI 和错误边界
 |   +-- router/              # 路由聚合、懒加载和权限守卫
-|   +-- shell/               # 顶栏、导航和 Scope 切换
+|   +-- shell/               # 顶栏、导航和 Scope 切换（components/、context/、navigation/）
 |   `-- theme/               # 设计 Token、Ant Design 主题和全局样式
 +-- entities/                # 跨业务复用的领域实体、状态和类型规则
 +-- features/                # 按业务域组织的 API、规则、状态机和局部 UI
@@ -203,9 +215,11 @@ frontend/src/features/
 +-- dashboard/               # 工作台指标、覆盖率、趋势和待办
 +-- data-governance/         # 数据治理流程阶段、状态和工作台视图模型
 +-- datasets/                # 数据集、版本、Episode、审核和删除预检
+|   +-- api/                 # 数据集 API（含 logical/、releases/、schemas/）
 |   `-- components/          # 数据集业务内复用组件
 +-- ingest/                  # 数据源、上传会话和校验流程
 |   +-- connectors/          # 接入连接器定义和凭据边界
+|   +-- detail/              # 上传详情视图与媒体诊断
 |   `-- upload/              # 浏览器 OSS 分片上传运行时
 +-- lifecycle/               # 存储生命周期策略、模拟、执行和恢复
 +-- robot-models/            # 机器人模型、版本、资产上传和发布
@@ -289,10 +303,12 @@ frontend/src/shared/
 +-- telemetry/               # 遥测记录和敏感信息脱敏
 `-- ui/                      # 跨页面公共 UI
     +-- actions/             # 危险操作确认
-    +-- data/                # DataTable 和游标分页
-    +-- forms/               # RHF/Zod 表单适配与文件选择
-    +-- layout/              # 页面骨架、Header、筛选栏和 Drawer
-    `-- state/               # 页面状态、StatusTag、MetricCard 与 domain-error-state.ts
+    +-- data/                # DataTable、CopyableId 和游标分页
+    +-- feedback/            # 全局 Toast 通知 Provider
+    +-- forms/               # RHF/Zod 表单适配、TimeRangeFilter 与文件选择
+    +-- layout/              # 页面骨架、DetailTabs、筛选栏和 Drawer
+    +-- overlays/            # ConfirmDialog 与焦点捕获辅助
+    `-- state/               # 页面状态、Error/Forbidden/Empty/Skeleton、StatusTag 与 MetricCard
 ```
 
 ## 11. 放置代码的快速判断
