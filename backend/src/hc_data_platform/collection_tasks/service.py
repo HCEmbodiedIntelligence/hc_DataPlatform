@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import math
-
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 from uuid import UUID, uuid5
 
+from hc_data_platform.capture_schemes.references import SetTaskPlan
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
 from hc_data_platform.core.pagination import CursorCodec
@@ -23,6 +24,7 @@ from .models import (
     CollectionTaskAcceptanceSummary,
     CollectionTaskAttainment,
     CollectionTaskAttainmentStatus,
+    CollectionTaskPackage,
     CollectionTaskPackageList,
     CollectionTaskPage,
     CollectionTaskProgress,
@@ -40,11 +42,109 @@ from .models import (
     dataset_id_for_collection_task,
     utc_now,
 )
-from .ports import CollectionTaskRepositoryPort
 from .repository import InMemoryCollectionTaskRepository, task_not_found
 
 _TASK_ID_NAMESPACE = UUID("e076395c-8aa8-44cd-87e0-10e9b25a910d")
 _CURSOR_VERSION = 1
+
+
+class CollectionTaskRepositoryPort(Protocol):
+    def is_dataset_assignable(
+        self, organization_id: str, project_id: str, dataset_id: str
+    ) -> bool: ...
+
+    def has_received_packages(
+        self, organization_id: str, project_id: str, collection_task_id: str
+    ) -> bool: ...
+
+    def create(
+        self, task: CollectionTaskRecord, *, capture_plan: SetTaskPlan | None = None
+    ) -> CollectionTaskRecord: ...
+
+    def list(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        status: CollectionTaskStatus | None,
+        limit: int,
+        after: tuple[datetime, str] | None,
+        q: str | None = None,
+        notes: str | None = None,
+    ) -> tuple[tuple[CollectionTaskRecord, ...], bool]: ...
+
+    def get(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+    ) -> CollectionTaskRecord | None: ...
+
+    def update(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        expected_version: int,
+        changes: dict[str, object],
+    ) -> CollectionTaskRecord: ...
+
+    def close(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        expected_version: int,
+    ) -> CollectionTaskRecord: ...
+
+    def cancel(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        expected_version: int,
+    ) -> CollectionTaskRecord: ...
+
+    def reopen(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        expected_version: int,
+    ) -> CollectionTaskRecord: ...
+
+    def captures(
+        self, organization_id: str, project_id: str, region_code: str, task_id: str | None = None
+    ) -> tuple: ...
+
+    def progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        region_code: str,
+    ) -> ProgressFacts: ...
+
+    def batch_progress(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_ids: tuple[str, ...],
+        region_code: str,
+    ) -> dict[str, tuple[CollectionTaskRecord, ProgressFacts]]: ...
+
+    def packages(
+        self,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        region_code: str,
+        assigned_dataset_id: str,
+    ) -> tuple[CollectionTaskPackage, ...]: ...
 
 
 @dataclass(frozen=True, slots=True)

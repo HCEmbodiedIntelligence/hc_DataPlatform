@@ -58,7 +58,6 @@ from .models import (
     ProjectCapacitySummary,
     UpdateLifecyclePolicy,
 )
-from .ports import StorageRepository
 from .repository import InMemoryStorageRepository
 from .task_usage_models import ProjectTaskStorage, TaskStorageFilePage, UsageCategory
 
@@ -118,6 +117,98 @@ def _not_found(resource: str) -> Exception:
         detail="The requested scoped resource does not exist.",
     )
 
+
+
+class StorageRepository(Protocol):
+    def replace_inventory_snapshot(
+        self,
+        *,
+        snapshot: CapacitySnapshot,
+        facts: Sequence[CapacityInventoryFact],
+    ) -> None: ...
+
+    def capacity_summary(self, *, project_id: str, snapshot_id: str) -> CapacitySnapshot | None: ...
+
+    def inventory_details_expired(self, *, project_id: str, snapshot_id: str) -> bool: ...
+
+    def latest_snapshot_id(self, *, project_id: str) -> str | None: ...
+
+    def list_capacity_history(
+        self,
+        *,
+        project_id: str,
+        window_start: datetime | None,
+        window_end: datetime | None,
+        limit: int,
+    ) -> tuple[CapacityHistoryPoint, ...]: ...
+
+    def inventory_facts(
+        self,
+        *,
+        project_id: str,
+        snapshot_id: str,
+    ) -> tuple[CapacityInventoryFact, ...]: ...
+
+    def inventory_duplicate_rows_ignored(
+        self,
+        *,
+        project_id: str,
+        snapshot_id: str,
+    ) -> int: ...
+
+    def list_inventory(
+        self,
+        *,
+        project_id: str,
+        snapshot_id: str,
+        anchor_instance_id: str | None,
+        before: bool,
+        limit: int,
+    ) -> tuple[CapacityInventoryFact, ...]: ...
+
+    def get_policy(self, *, project_id: str, policy_id: str) -> LifecyclePolicy | None: ...
+
+    def list_policies(
+        self,
+        *,
+        project_id: str,
+        anchor_policy_id: str | None,
+        before: bool,
+        limit: int,
+        q: str | None = None,
+        state: LifecyclePolicyState | None = None,
+        object_role: ObjectRole | None = None,
+    ) -> tuple[LifecyclePolicy, ...]: ...
+
+    def all_policies(self, *, project_id: str) -> tuple[LifecyclePolicy, ...]: ...
+
+    def save_policy(
+        self,
+        policy: LifecyclePolicy,
+        *,
+        expected_version: int | None,
+        audit_event: LifecycleAuditEvent,
+    ) -> LifecyclePolicy: ...
+
+    def delete_policy(
+        self,
+        *,
+        project_id: str,
+        policy_id: str,
+        expected_version: int,
+        audit_event: LifecycleAuditEvent,
+    ) -> None: ...
+
+    def append_audit(self, event: LifecycleAuditEvent) -> None: ...
+
+    def list_audit(
+        self,
+        *,
+        project_id: str,
+        anchor_audit_id: str | None,
+        before: bool,
+        limit: int,
+    ) -> tuple[LifecycleAuditEvent, ...]: ...
 
 
 class PersistentExportStore(Protocol):
@@ -583,6 +674,47 @@ class StorageGovernanceService:
             ),
         )
 
+    def _set_policy_state(
+        self,
+        *,
+        project_id: str,
+        policy_id: str,
+        actor: AuthContext,
+        if_match: str,
+        idempotency_key: str,
+        request_id: str,
+        target_state: LifecyclePolicyState,
+        action_name: str,
+        check_conflict: bool = False,
+    ) -> PolicyMutationResult:
+        def transition(current: LifecyclePolicy, version: ResourceVersion) -> LifecyclePolicy:
+            if current.state is target_state:
+                return current
+            candidate = LifecyclePolicy.model_validate(
+                {
+                    **current.model_dump(),
+                    "state": target_state,
+                    "version": version.value,
+                    "etag": version.etag,
+                    "updated_at": self._clock(),
+                }
+            )
+            if check_conflict:
+                self._require_no_enabled_conflict(candidate)
+            return candidate
+
+        return self._change_policy(
+            project_id=project_id,
+            policy_id=policy_id,
+            actor=actor,
+            idempotency_key=idempotency_key,
+            request_id=request_id,
+            action_name=action_name,
+            payload={"if_match": if_match},
+            if_match=if_match,
+            transform=transition,
+        )
+
     def enable_policy(
         self,
         *,
@@ -593,31 +725,16 @@ class StorageGovernanceService:
         idempotency_key: str,
         request_id: str,
     ) -> PolicyMutationResult:
-        def enable(current: LifecyclePolicy, version: ResourceVersion) -> LifecyclePolicy:
-            if current.state is LifecyclePolicyState.ENABLED:
-                return current
-            candidate = LifecyclePolicy.model_validate(
-                {
-                    **current.model_dump(),
-                    "state": LifecyclePolicyState.ENABLED,
-                    "version": version.value,
-                    "etag": version.etag,
-                    "updated_at": self._clock(),
-                }
-            )
-            self._require_no_enabled_conflict(candidate)
-            return candidate
-
-        return self._change_policy(
+        return self._set_policy_state(
             project_id=project_id,
             policy_id=policy_id,
             actor=actor,
+            if_match=if_match,
             idempotency_key=idempotency_key,
             request_id=request_id,
+            target_state=LifecyclePolicyState.ENABLED,
             action_name="storage.lifecycle_policy.enabled",
-            payload={"if_match": if_match},
-            if_match=if_match,
-            transform=enable,
+            check_conflict=True,
         )
 
     def pause_policy(
@@ -630,29 +747,15 @@ class StorageGovernanceService:
         idempotency_key: str,
         request_id: str,
     ) -> PolicyMutationResult:
-        def pause(current: LifecyclePolicy, version: ResourceVersion) -> LifecyclePolicy:
-            if current.state is LifecyclePolicyState.PAUSED:
-                return current
-            return LifecyclePolicy.model_validate(
-                {
-                    **current.model_dump(),
-                    "state": LifecyclePolicyState.PAUSED,
-                    "version": version.value,
-                    "etag": version.etag,
-                    "updated_at": self._clock(),
-                }
-            )
-
-        return self._change_policy(
+        return self._set_policy_state(
             project_id=project_id,
             policy_id=policy_id,
             actor=actor,
+            if_match=if_match,
             idempotency_key=idempotency_key,
             request_id=request_id,
+            target_state=LifecyclePolicyState.PAUSED,
             action_name="storage.lifecycle_policy.paused",
-            payload={"if_match": if_match},
-            if_match=if_match,
-            transform=pause,
         )
 
     def delete_policy(
@@ -977,18 +1080,8 @@ class StorageGovernanceService:
         }
 
         if scope is not None and connections is not None:
-            stats["qc_failed"] = self._estimate_qc_failed(
-                connections, scope, policies["qc_failed"], now
-            )
-            stats["retired_episodes"] = self._estimate_retired_episodes(
-                connections, scope, policies["retired_episodes"], now
-            )
-            stats["processing"] = self._estimate_processing_cache(
-                connections, scope, policies["processing"], now
-            )
-            stats["superseded_batches"] = self._estimate_superseded_batches(
-                connections, scope, policies["superseded_batches"], now
-            )
+            for kind in ("qc_failed", "retired_episodes", "processing", "superseded_batches"):
+                stats[kind] = self._estimate_sql_cache(kind, connections, scope, policies[kind], now)
 
         if scope is not None and storage is not None:
             stats["preview_and_deliveries"] = self._estimate_local_cache_kinds(
@@ -1216,20 +1309,9 @@ class StorageGovernanceService:
             return matches[0]
         return None
 
-    @staticmethod
-    def _estimate_qc_failed(
-        connections: Any,
-        scope: tuple[str, str, str | None],
-        policy: LifecyclePolicy | None,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        if policy is None or scope[2] is None:
-            return (0, 0, 0)
-        cutoff = now - timedelta(days=policy.minimum_age_days)
-        try:
-            with connections() as db:
-                row = db.execute(
-                    """
+    _SQL_CACHE_ESTIMATE_SPECS: dict[str, tuple[str, int, bool]] = {
+        "qc_failed": (
+            """
                     SELECT COUNT(DISTINCT r.recording_id),
                            COALESCE(
                                SUM(COALESCE((m.source_document ->> 'size')::bigint, 0)),
@@ -1244,32 +1326,11 @@ class StorageGovernanceService:
                        AND r.status = 'QC_FAILED'
                        AND r.updated_at <= %s
                     """,
-                    (*scope, cutoff),
-                ).fetchone()
-            if row is None:
-                return (0, 0, 0)
-            items = int(row[0] or 0)
-            total_bytes = int(row[1] or 0)
-            return (max(0, total_bytes), items, items)
-        except Exception:
-            logger.debug("qc_failed cache estimate skipped", exc_info=True)
-            return (0, 0, 0)
-
-    @staticmethod
-    def _estimate_retired_episodes(
-        connections: Any,
-        scope: tuple[str, str, str | None],
-        policy: LifecyclePolicy | None,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        if policy is None or scope[2] is None:
-            return (0, 0, 0)
-        grace_days = max(1, int(policy.minimum_age_days))
-        cutoff = now - timedelta(days=grace_days)
-        try:
-            with connections() as db:
-                row = db.execute(
-                    """
+            0,
+            True,
+        ),
+        "retired_episodes": (
+            """
                     SELECT COUNT(*),
                            COALESCE(
                                SUM(
@@ -1288,31 +1349,11 @@ class StorageGovernanceService:
                        AND r.region_code = %s
                        AND r.retired_at <= %s
                     """,
-                    (*scope, cutoff),
-                ).fetchone()
-            if row is None:
-                return (0, 0, 0)
-            items = int(row[0] or 0)
-            total_bytes = int(row[1] or 0)
-            return (max(0, total_bytes), items, items)
-        except Exception:
-            logger.debug("retired_episodes cache estimate skipped", exc_info=True)
-            return (0, 0, 0)
-
-    @staticmethod
-    def _estimate_processing_cache(
-        connections: Any,
-        scope: tuple[str, str, str | None],
-        policy: LifecyclePolicy | None,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        if policy is None or scope[2] is None:
-            return (0, 0, 0)
-        cutoff = now - timedelta(days=policy.minimum_age_days)
-        try:
-            with connections() as db:
-                row = db.execute(
-                    """
+            1,
+            True,
+        ),
+        "processing": (
+            """
                     SELECT COUNT(*),
                            COALESCE(SUM(a.size_bytes), 0)
                       FROM ingest.recording_upload_assets AS a
@@ -1335,31 +1376,11 @@ class StorageGovernanceService:
                                 = (a.organization_id, a.project_id, a.region_code, a.object_key)
                        )
                     """,
-                    (*scope, cutoff),
-                ).fetchone()
-            if row is None:
-                return (0, 0, 0)
-            objects = int(row[0] or 0)
-            total_bytes = int(row[1] or 0)
-            return (max(0, total_bytes), objects, objects)
-        except Exception:
-            logger.debug("processing cache estimate skipped", exc_info=True)
-            return (0, 0, 0)
-
-    @staticmethod
-    def _estimate_superseded_batches(
-        connections: Any,
-        scope: tuple[str, str, str | None],
-        policy: LifecyclePolicy | None,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        if policy is None or scope[2] is None:
-            return (0, 0, 0)
-        cutoff = now - timedelta(days=policy.minimum_age_days)
-        try:
-            with connections() as db:
-                row = db.execute(
-                    """
+            0,
+            True,
+        ),
+        "superseded_batches": (
+            """
                     WITH members AS (
                         SELECT m.*,
                                first_value(m.processing_id) OVER (
@@ -1381,14 +1402,34 @@ class StorageGovernanceService:
                      WHERE processing_id <> latest_processing_id
                        AND updated_at <= %s
                     """,
-                    (*scope, cutoff),
-                ).fetchone()
+            0,
+            False,
+        ),
+    }
+
+    @classmethod
+    def _estimate_sql_cache(
+        cls,
+        kind: str,
+        connections: Any,
+        scope: tuple[str, str, str | None],
+        policy: LifecyclePolicy | None,
+        now: datetime,
+    ) -> tuple[int, int, int]:
+        if policy is None or scope[2] is None:
+            return (0, 0, 0)
+        sql, min_age, has_bytes = cls._SQL_CACHE_ESTIMATE_SPECS[kind]
+        cutoff = now - timedelta(days=max(min_age, int(policy.minimum_age_days)))
+        try:
+            with connections() as db:
+                row = db.execute(sql, (*scope, cutoff)).fetchone()
             if row is None:
                 return (0, 0, 0)
-            items = int(row[0] or 0)
-            return (0, items, items)
+            count = int(row[0] or 0)
+            total_bytes = max(0, int(row[1] or 0)) if has_bytes else 0
+            return (total_bytes, count, count)
         except Exception:
-            logger.debug("superseded_batches cache estimate skipped", exc_info=True)
+            logger.debug("%s cache estimate skipped", kind, exc_info=True)
             return (0, 0, 0)
 
     @staticmethod
