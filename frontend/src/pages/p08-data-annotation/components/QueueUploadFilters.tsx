@@ -1,6 +1,8 @@
 import { Select } from "antd";
 import { useMemo } from "react";
-import type { RuntimeAnnotationTask } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTask,
+} from "../../../features/annotation/runtime/contracts";
 import { uploadBatchDay } from "../../../features/annotation/runtime/task-order";
 
 export function QueueUploadFilters({

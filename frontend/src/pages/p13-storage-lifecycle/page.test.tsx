@@ -10,7 +10,8 @@ import type {
 } from "../../features/lifecycle/api";
 import { createDomainError } from "../../shared/api/domain-error";
 import { cachePolicies } from "./cache-policies";
-import { CacheCleanupSection, LifecyclePolicyTable, LifecycleProtectionSummary } from "./page";
+import { CacheCleanupSection } from "./components/CacheCleanupSection";
+import { LifecyclePolicyTable, LifecycleProtectionSummary } from "./components/LifecyclePolicyTable";
 import { storageLifecycleQueryCodec, updateLifecycleSearch } from "./query-codec";
 
 type LifecyclePolicy = components["schemas"]["LifecyclePolicy"];

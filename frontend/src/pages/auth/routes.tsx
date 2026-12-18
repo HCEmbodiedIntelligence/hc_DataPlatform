@@ -4,38 +4,38 @@ export const authRoutes: RouteObject[] = [
   {
     path: "/auth/login",
     lazy: async () => ({
-      Component: (await import("./LoginRoute")).LoginRoute,
+      Component: (await import("./routes/LoginRoute")).LoginRoute,
     }),
   },
   {
     path: "/auth/register",
     lazy: async () => ({
-      Component: (await import("./RegisterRoute")).RegisterRoute,
+      Component: (await import("./routes/RegisterRoute")).RegisterRoute,
     }),
   },
   {
     path: "/auth/recover-password",
     lazy: async () => ({
-      Component: (await import("./PasswordRecoveryRoutes"))
+      Component: (await import("./routes/PasswordRecoveryRoutes"))
         .PasswordRecoveryRequestRoute,
     }),
   },
   {
     path: "/auth/reset-password",
     lazy: async () => ({
-      Component: (await import("./PasswordRecoveryRoutes")).PasswordResetRoute,
+      Component: (await import("./routes/PasswordRecoveryRoutes")).PasswordResetRoute,
     }),
   },
   {
     path: "/auth/registered",
     lazy: async () => ({
-      Component: (await import("./RegisteredRoute")).RegisteredRoute,
+      Component: (await import("./routes/RegisteredRoute")).RegisteredRoute,
     }),
   },
   {
     path: "/auth/session-expired",
     lazy: async () => ({
-      Component: (await import("./SessionExpiredRoute")).SessionExpiredRoute,
+      Component: (await import("./routes/SessionExpiredRoute")).SessionExpiredRoute,
     }),
   },
 ];
@@ -47,7 +47,7 @@ if (
   authRoutes.push({
     path: "/__visual__/e01",
     lazy: async () => ({
-      Component: (await import("./VisualFixtureRoute")).VisualFixtureRoute,
+      Component: (await import("./routes/VisualFixtureRoute")).VisualFixtureRoute,
     }),
   });
 }

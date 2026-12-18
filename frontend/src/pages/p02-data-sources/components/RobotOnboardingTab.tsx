@@ -1,5 +1,5 @@
 import { RobotDeletionDialog } from "../../../features/robots/RobotDeletionDialog";
-import { RobotSchemeAssociations } from "../../../features/capture-schemes/RobotSchemeAssociations";
+import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/RobotSchemeAssociations";
 import { useScopedDeleteRobot } from "../../../features/robots/api/hooks";
 import { ConnectionLink } from "../../../features/robot-ingest/ConnectionLink";
 import {

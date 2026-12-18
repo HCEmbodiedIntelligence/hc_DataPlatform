@@ -1,5 +1,5 @@
 import { recordingPreviewPath } from "../../shared/routing/navigation-routes";
-import { captureProblemLabels } from "../capture-schemes/presentation";
+import { captureProblemLabels } from "../capture-schemes/model/presentation";
 import { Alert, Card, Space, Spin, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";

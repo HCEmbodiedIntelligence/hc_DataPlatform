@@ -16,10 +16,12 @@ import { EpisodePicker, type Episode } from "./EpisodePicker";
 import styles from "./styles.module.css";
 import { Link } from "react-router-dom";
 import { annotationRoutes } from "../../features/annotation/routing";
+import type {
+  RuntimeAnnotationTask,
+} from "../../features/annotation/runtime/contracts";
 import {
   claimRuntimeAnnotationTask,
   getRuntimeAnnotationTask,
-  type RuntimeAnnotationTask,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
 import {
   annotationTaskListKey,

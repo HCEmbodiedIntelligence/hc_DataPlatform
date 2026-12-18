@@ -1,10 +1,8 @@
 import type { components } from "../../../shared/api/generated/platform";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import type {
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationBundle, RuntimeAnnotationScope, RuntimeAnnotationTask,
+} from "../../../features/annotation/runtime/contracts";
 
 export function installAnnotationSession(scope: RuntimeAnnotationScope) {
   useShellStore

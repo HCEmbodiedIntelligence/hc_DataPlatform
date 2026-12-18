@@ -19,19 +19,19 @@ import {
   type ContinuousRecording,
   type RecordingGateway,
   type RecordingScope,
-} from "./api";
-import { formatDuration } from "./model";
+} from "./model/api";
+import { formatDuration } from "./model/model";
 import {
   recordingFileName,
   recordingRobotName,
   recordingSearchValues,
   recordingTaskNumber,
-} from "./presentation";
-import { recordingQualityLabel } from "./quality";
+} from "./model/presentation";
+import { recordingQualityLabel } from "./model/quality";
 import {
   progressLocation,
   RecordingIngestProgress,
-} from "./RecordingIngestProgress";
+} from "./components/RecordingIngestProgress";
 import {
   durationOf,
   pageError,
@@ -41,7 +41,7 @@ import {
   recordingRowActionLabel,
   statusTag,
   useRecordingScope,
-} from "./recording-helpers";
+} from "./model/recording-helpers";
 import styles from "./styles.module.css";
 
 const PAGE_SIZE = 10;

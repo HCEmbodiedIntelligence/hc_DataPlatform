@@ -1,4 +1,6 @@
-import { stepToTimelineNs } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import {
+  stepToTimelineNs,
+} from "../../../features/annotation/runtime/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request } from "../../../shared/api/http-client";
 import { useShellStore } from "../../../shared/scope/shell-store";

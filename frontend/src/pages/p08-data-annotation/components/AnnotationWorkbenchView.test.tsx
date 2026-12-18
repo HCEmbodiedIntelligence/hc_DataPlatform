@@ -32,10 +32,8 @@ import { AnnotationWorkbenchView } from "./AnnotationWorkbenchView";
 import type { AnnotationWorkbenchPermissions } from "./AnnotationWorkbenchView";
 import type { DataIssueReportInput } from "./AnnotationWorkbenchView";
 import type {
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationTag,
-  RuntimeReviewDecision,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationBundle, RuntimeAnnotationTag, RuntimeReviewDecision,
+} from "../../../features/annotation/runtime/contracts";
 import type { TagReviewCheckResult } from "../model/tag-validation";
 import {
   createVisualAnnotationBundle,

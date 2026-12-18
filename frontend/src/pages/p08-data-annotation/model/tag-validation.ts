@@ -1,9 +1,6 @@
 import type {
-  RuntimeAnnotationTag,
-  RuntimeAnnotationTask,
-  RuntimeReviewCheckKind,
-  RuntimeTagSchemaVersion,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationTag, RuntimeAnnotationTask, RuntimeReviewCheckKind, RuntimeTagSchemaVersion,
+} from "../../../features/annotation/runtime/contracts";
 
 export interface TagSchemaTreeRow {
   readonly node: RuntimeTagSchemaVersion["document"]["nodes"][number];

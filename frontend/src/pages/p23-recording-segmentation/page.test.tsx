@@ -22,7 +22,7 @@ import type {
   RecordingVideoSourceEnvelope,
   SaveSliceDraftCommand,
   SliceRevisionEnvelope,
-} from "./api";
+} from "./model/api";
 import RecordingSegmentationPageEntry from "./page";
 
 expect.extend(matchers);

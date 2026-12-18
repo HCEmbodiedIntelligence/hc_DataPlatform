@@ -7,10 +7,11 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef } from "react";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationTask,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
-import { annotationTaskStatusLabel } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationTask,
+} from "../../../features/annotation/runtime/contracts";
+import {
+  annotationTaskStatusLabel,
+} from "../../../features/annotation/runtime/contracts";
 import type { AnnotationQueueSearch } from "../../../features/annotation/query-codec";
 import { withinTimeRange } from "../../../shared/lib/time-range";
 import { collectionIdForTaskNumber, compareAnnotationTasks, matchesQueueUploadBatch } from "../../../features/annotation/runtime/task-order";

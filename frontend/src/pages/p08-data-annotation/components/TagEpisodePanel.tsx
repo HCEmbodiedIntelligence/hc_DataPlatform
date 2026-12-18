@@ -9,9 +9,8 @@ import {
   type TagEpisodeRequest,
 } from "../model/tag-episodes";
 import type {
-  RuntimeAnnotationHistory,
-  RuntimeAnnotationScope,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationHistory, RuntimeAnnotationScope,
+} from "../../../features/annotation/runtime/contracts";
 import styles from "../workbench.module.css";
 
 const phases = {

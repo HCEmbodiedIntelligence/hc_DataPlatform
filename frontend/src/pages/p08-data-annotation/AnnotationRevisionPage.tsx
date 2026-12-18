@@ -12,13 +12,14 @@ import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import {
   annotationTaskStatusLabel,
-  listRuntimeAnnotationRevisionThreads,
   runtimeAnnotationScopeFromShell,
+} from "../../features/annotation/runtime/contracts";
+import {
+  listRuntimeAnnotationRevisionThreads,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
 import type {
-  RuntimeAnnotationRevisionThread,
-  RuntimeAnnotationScope,
-} from "../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationRevisionThread, RuntimeAnnotationScope,
+} from "../../features/annotation/runtime/contracts";
 import { annotationRoutes } from "../../features/annotation/routing";
 import "./p08.css";
 

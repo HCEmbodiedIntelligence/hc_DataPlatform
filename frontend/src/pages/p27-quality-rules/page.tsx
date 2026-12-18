@@ -1,13 +1,13 @@
 import { Alert, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { useQualityRules } from "../../features/capture-schemes/api";
-import { captureError } from "../../features/capture-schemes/presentation";
+import { useQualityRules } from "../../features/capture-schemes/model/api";
+import { captureError } from "../../features/capture-schemes/model/presentation";
 import {
   parameterLabel,
   parameterScale,
   type Values,
-} from "../../features/capture-schemes/QualityParameters";
+} from "../../features/capture-schemes/components/QualityParameters";
 import { qualityFindingText } from "../../shared/lib/quality-presentation";
 import { useCurrentOrganizationId } from "../../shared/scope/current-organization";
 import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities";

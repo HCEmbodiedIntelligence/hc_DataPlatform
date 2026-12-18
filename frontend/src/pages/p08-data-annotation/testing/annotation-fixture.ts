@@ -1,14 +1,7 @@
 import type { components } from "../../../shared/api/generated/platform";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationDraft,
-  RuntimeAnnotationHistory,
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTag,
-  RuntimeAnnotationTask,
-  RuntimeTagSchemaVersion,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationBundle, RuntimeAnnotationDraft, RuntimeAnnotationHistory, RuntimeAnnotationScope, RuntimeAnnotationTag, RuntimeAnnotationTask, RuntimeTagSchemaVersion,
+} from "../../../features/annotation/runtime/contracts";
 
 export const visualAnnotationScope: RuntimeAnnotationScope = {
   organizationId: "visual-org",

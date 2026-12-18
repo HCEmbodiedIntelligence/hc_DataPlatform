@@ -16,7 +16,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnnotationNavigator } from "./components/AnnotationNavigator";
 import { AnnotationTaskPage, TagReviewTaskPage } from "./AnnotationTaskPage";
 import type { AnnotationWorkbenchView } from "./components/AnnotationWorkbenchView";
-import type { RuntimeAnnotationBundle } from "../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationBundle,
+} from "../../features/annotation/runtime/contracts";
 import { createDomainError } from "../../shared/api/domain-error";
 import { annotationTaskListKey, taskQueryKey } from "../../features/annotation/runtime/task-preload";
 import {

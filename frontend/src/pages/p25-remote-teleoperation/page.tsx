@@ -1,4 +1,4 @@
-import { CapturePanel } from "./CapturePanel";
+import { CapturePanel } from "./components/CapturePanel";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Card, Empty, Flex, Spin, Tag, Typography } from "antd";
 import { RefreshCw } from "lucide-react";
@@ -9,14 +9,14 @@ import {
 import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { PageHeader } from "../../shared/ui/layout";
-import { connectRobot, onlineRobots, type OnlineRobot } from "./connection";
-import type { DeviceStatus } from "./vr-view";
+import { connectRobot, onlineRobots, type OnlineRobot } from "./runtime/connection";
+import type { DeviceStatus } from "./pico/vr-view";
 import styles from "./styles.module.css";
 
-import { WorkstationCard } from "./WorkstationCard";
-import { workstationGrant, type LocalState } from "./workstation";
-import type { VideoDiagnostics } from "./pico-video";
-import type { OperatorControls } from "./desktop-session";
+import { WorkstationCard } from "./components/WorkstationCard";
+import { workstationGrant, type LocalState } from "./runtime/workstation";
+import type { VideoDiagnostics } from "./pico/pico-video";
+import type { OperatorControls } from "./runtime/desktop-session";
 
 const idle: DeviceStatus = { video: false, control: false, inputs: [] };
 

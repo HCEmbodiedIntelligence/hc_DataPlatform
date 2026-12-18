@@ -3,7 +3,7 @@ import {
   draftKey,
   readDraft,
   saveDraft,
-} from "../../features/capture-schemes/navigation";
+} from "../../features/capture-schemes/model/navigation";
 import {
   keepPreviousData,
   useMutation,
@@ -12,7 +12,7 @@ import {
   useQueryClient,
   type Query,
 } from "@tanstack/react-query";
-import { Alert, Button, Input, Modal, Select, Space, Typography } from "antd";
+import { Alert, Button, Input, Select, Space, Typography } from "antd";
 import { Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -48,100 +48,26 @@ import {
 } from "./query-codec";
 import styles from "./styles.module.css";
 
+import {
+  domainErrorRequestId,
+  pageStateForDomainError,
+} from "../../shared/ui/state/domain-error-state";
+import { TaskLifecycleModal } from "./components/TaskLifecycleModal";
+import {
+  matchesCurrentWindow,
+  newIdempotencyKey,
+  problemDescription,
+  type LifecycleAction,
+  type LifecycleRequest,
+  type LifecycleTarget,
+  type SaveRequest,
+} from "./model/task-page-helpers";
+
 const pageSize = 20;
-
-interface SaveRequest {
-  readonly mode: "create" | "edit";
-  readonly command: CreateCollectionTask;
-  readonly taskId?: string;
-  readonly etag?: string;
-  readonly idempotencyKey?: string;
-}
-
-type LifecycleAction = "close" | "cancel" | "reopen" | "delete";
-
-interface LifecycleTarget {
-  readonly task: CollectionTask;
-  readonly action: LifecycleAction;
-}
-
-interface LifecycleRequest extends LifecycleTarget {}
 
 export interface CollectionTaskPageProps {
   readonly gateway?: CollectionTaskGateway;
   readonly capabilityOverride?: "manage" | "read-only";
-}
-
-function errorState(error: unknown): PageStateKind {
-  if (!isDomainError(error)) return "contract-mismatch";
-  switch (error.code) {
-    case "FORBIDDEN":
-    case "UNAUTHENTICATED":
-      return "forbidden";
-    case "NOT_FOUND":
-      return "not-found";
-    case "GONE":
-      return "gone";
-    case "VERSION_CONFLICT":
-    case "PRECONDITION_FAILED":
-      return "conflict";
-    case "RATE_LIMITED":
-      return "rate-limited";
-    case "NETWORK_ERROR":
-      return "offline";
-    case "CONTRACT_MISMATCH":
-      return "contract-mismatch";
-    default:
-      return "error";
-  }
-}
-
-function requestId(error: unknown): string | null {
-  return isDomainError(error) ? error.requestId : null;
-}
-
-function problemDescription(error: unknown, fallback: string) {
-  if (!isDomainError(error)) return fallback;
-  return (
-    <Space orientation="vertical" size={4}>
-      <span>{error.message}</span>
-      {error.problemCode ? (
-        <Typography.Text code translate="no">
-          问题代码：{error.problemCode}
-        </Typography.Text>
-      ) : null}
-      <span>
-        {error.retryable ? "服务端允许重试。" : "请先核对作用域或资源状态。"}
-      </span>
-    </Space>
-  );
-}
-
-function newIdempotencyKey(prefix: "create" | LifecycleAction): string {
-  const identifier =
-    globalThis.crypto?.randomUUID?.() ??
-    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `${prefix}-${identifier}`;
-}
-
-function matchesCurrentWindow(
-  task: CollectionTask,
-  search: CollectionTaskSearch,
-): boolean {
-  const query = search.query.toLocaleLowerCase("zh-CN");
-  const notes = search.notes.toLocaleLowerCase("zh-CN");
-  const identityMatches =
-    !query ||
-    task.name.toLocaleLowerCase("zh-CN").includes(query) ||
-    task.task_code.toLocaleLowerCase("zh-CN").includes(query);
-  const notesMatch =
-    !notes ||
-    [
-      task.description,
-      task.collection_description,
-      ...Object.values(task.upload_day_notes ?? {}),
-    ].some((note) => note?.toLocaleLowerCase("zh-CN").includes(notes));
-  return identityMatches && notesMatch;
 }
 
 export function CollectionTaskPage({
@@ -693,7 +619,7 @@ export function CollectionTaskPage({
             : list.isPending
               ? "loading"
               : list.error && list.data === undefined
-                ? errorState(list.error)
+                ? pageStateForDomainError(list.error, "contract-mismatch")
                 : "ready";
 
   const table = (
@@ -818,7 +744,7 @@ export function CollectionTaskPage({
               label="采集任务列表"
               layout="list"
               onRetry={() => void list.refetch()}
-              requestId={requestId(list.error)}
+              requestId={domainErrorRequestId(list.error)}
               state="partial"
               description={problemDescription(
                 list.error,
@@ -872,7 +798,7 @@ export function CollectionTaskPage({
         label="采集任务"
         layout="list"
         onRetry={list.error ? () => void list.refetch() : undefined}
-        requestId={requestId(list.error)}
+        requestId={domainErrorRequestId(list.error)}
         state={authorizationState}
         description={
           list.error
@@ -975,108 +901,25 @@ export function CollectionTaskPage({
         />
       ) : null}
 
-      <Modal
-        cancelText="取消"
-        closable={!lifecycleTask.isPending}
-        keyboard={!lifecycleTask.isPending}
-        mask={{ closable: false }}
-        okButtonProps={{
-          danger: lifecycleAction !== "reopen",
-          disabled: lifecycleTask.isPending,
-          loading: lifecycleTask.isPending,
-        }}
-        okText={
-          lifecycleTask.isPending
-            ? lifecycleAction === "delete"
-              ? "正在删除…"
-              : lifecycleAction === "close"
-                ? "正在关闭…"
-                : lifecycleAction === "cancel"
-                  ? "正在取消…"
-                  : "正在重新开启…"
-            : lifecycleTask.error &&
-                isDomainError(lifecycleTask.error) &&
-                (lifecycleTask.error.code === "VERSION_CONFLICT" ||
-                  lifecycleTask.error.code === "PRECONDITION_FAILED")
-              ? lifecycleAction === "delete"
-                ? "重新加载并删除"
-                : `重新加载并${lifecycleAction === "reopen" ? "开启" : lifecycleAction === "cancel" ? "取消" : "关闭"}`
-              : lifecycleConfirm
-        }
-        open={lifecycleTarget !== null}
-        title={lifecycleTitle}
+      <TaskLifecycleModal
+        lifecycleTarget={lifecycleTarget}
+        lifecycleAction={lifecycleAction}
+        lifecycleTitle={lifecycleTitle}
+        lifecycleConfirm={lifecycleConfirm}
+        isPending={lifecycleTask.isPending}
+        error={lifecycleTask.error}
         onCancel={() => {
           if (lifecycleTask.isPending) return;
           setLifecycleTarget(null);
           lifecycleAttempt.current = null;
           window.setTimeout(() => returnFocusRef.current?.focus(), 0);
         }}
-        onOk={() => {
-          if (!lifecycleTarget || lifecycleSubmitLock.current) return;
+        onConfirm={(target) => {
+          if (lifecycleSubmitLock.current) return;
           lifecycleSubmitLock.current = true;
-          lifecycleTask.mutate(lifecycleTarget);
+          lifecycleTask.mutate(target);
         }}
-      >
-        {lifecycleTarget ? (
-          <Space orientation="vertical" size="middle">
-            <p className={styles.closeIdentity}>
-              <strong>{lifecycleTarget.task.name}</strong>
-              <code translate="no">{lifecycleTarget.task.task_code}</code>
-            </p>
-            <p>
-              {lifecycleAction === "delete"
-                ? "将永久删除该任务及专属数据集中的原始文件、视频、切片、质检结果和标注。此操作无法恢复；其他任务和机器人配置会保留。清理中断时可重试删除。"
-                : lifecycleAction === "close"
-                  ? "关闭后将不再接受新的数据包关联，历史数据仍可查询；有权限成员可重新开启。"
-                  : lifecycleAction === "cancel"
-                    ? "取消后将不再接受新的数据包关联；任务不会被删除，历史数据与审计记录仍会保留。"
-                    : "重新开启不会修改已关联的数据包、质量事实或目标。"}
-            </p>
-            {lifecycleTask.error ? (
-              <Alert
-                role="alert"
-                showIcon
-                title={
-                  isDomainError(lifecycleTask.error) &&
-                  lifecycleTask.error.code === "RATE_LIMITED"
-                    ? "请求频率受限"
-                    : lifecycleAction === "delete"
-                      ? "任务删除未完成"
-                      : "任务状态未更新"
-                }
-                description={
-                  <Space orientation="vertical" size={4}>
-                    <span>
-                      {isDomainError(lifecycleTask.error)
-                        ? lifecycleTask.error.message
-                        : "请稍后重试。"}
-                    </span>
-                    {requestId(lifecycleTask.error) ? (
-                      <Typography.Text code translate="no">
-                        请求 ID：{requestId(lifecycleTask.error)}
-                      </Typography.Text>
-                    ) : null}
-                    {isDomainError(lifecycleTask.error) &&
-                    lifecycleTask.error.problemCode ? (
-                      <Typography.Text code translate="no">
-                        问题代码：{lifecycleTask.error.problemCode}
-                      </Typography.Text>
-                    ) : null}
-                    {isDomainError(lifecycleTask.error) ? (
-                      <span>
-                        {lifecycleTask.error.retryable
-                          ? "服务端允许重试。"
-                          : "请先重新加载任务事实。"}
-                      </span>
-                    ) : null}
-                  </Space>
-                }
-                type="error"
-              />
-            ) : null}
-          </Space>
-        ) : null}
-      </Modal>
+      />
     </div>
   );
 }

@@ -1,7 +1,9 @@
 import { withinTimeRange, type TimeRange } from "../../../shared/lib/time-range";
 import type { AnnotationQueueSort } from "../query-codec";
 import { readableFallback } from "../../../shared/lib/resource-labels";
-import type { RuntimeAnnotationTask } from "./runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTask,
+} from "./contracts";
 
 const labelOrder = new Intl.Collator("zh-CN", { numeric: true });
 const idOrder = new Intl.Collator("en", { numeric: true });

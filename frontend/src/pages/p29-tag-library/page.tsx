@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import {
   useCreateLibraryTag,
   useLibraryTags,
-} from "../../features/capture-schemes/api";
-import { captureError } from "../../features/capture-schemes/presentation";
+} from "../../features/capture-schemes/model/api";
+import { captureError } from "../../features/capture-schemes/model/presentation";
 import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities";
 import { useCurrentOrganizationId } from "../../shared/scope/current-organization";
 import { StandardPageScaffold } from "../../shared/ui";

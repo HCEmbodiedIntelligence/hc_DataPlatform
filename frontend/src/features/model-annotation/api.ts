@@ -4,7 +4,7 @@ import { useShellStore } from "../../shared/scope/shell-store";
 import {
   runtimeAnnotationScopeFromShell,
   type RuntimeAnnotationScope,
-} from "../annotation/runtime/runtime-annotation-adapter";
+} from "../annotation/runtime/contracts";
 
 export type ModelScope = RuntimeAnnotationScope;
 export type Guide = components["schemas"]["Guide"];

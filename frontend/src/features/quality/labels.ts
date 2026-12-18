@@ -1,4 +1,4 @@
-import { captureProblemLabels } from "../capture-schemes/presentation";
+import { captureProblemLabels } from "../capture-schemes/model/presentation";
 export const qualityRuleLabels: Record<string, string> = {
   QC_REQUIRED_TOPIC_MISSING: "必需通道",
   QC_TIMESTAMP_DUPLICATE: "重复时间戳",

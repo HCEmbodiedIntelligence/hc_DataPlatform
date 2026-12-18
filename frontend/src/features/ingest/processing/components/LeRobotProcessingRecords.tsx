@@ -1,7 +1,7 @@
 import {
   annotationStatusLabel,
   captureProblemLabels,
-} from "../../../capture-schemes/presentation";
+} from "../../../capture-schemes/model/presentation";
 import { ResourceLabel } from "../../../../shared/lib/resource-labels";
 import {
   useMutation,

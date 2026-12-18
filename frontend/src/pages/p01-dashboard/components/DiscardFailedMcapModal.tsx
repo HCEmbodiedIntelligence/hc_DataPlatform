@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Alert, Modal } from "antd";
 import { useRef } from "react";
-import { captureError } from "../../../features/capture-schemes/presentation";
+import { captureError } from "../../../features/capture-schemes/model/presentation";
 import type { DashboardScope } from "../../../features/dashboard/types";
 import { nativeRoot } from "../../../features/ingest/processing/lerobot-processing";
 import { request } from "../../../shared/api/http-client";

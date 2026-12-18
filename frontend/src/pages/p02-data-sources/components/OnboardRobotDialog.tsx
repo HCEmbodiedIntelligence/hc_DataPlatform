@@ -11,13 +11,13 @@ import {
 } from "antd";
 import { useEffect, useState } from "react";
 import { useOrganizationCapabilities } from "../../../shared/auth/use-capabilities";
-import { RobotSchemeAssociations } from "../../../features/capture-schemes/RobotSchemeAssociations";
+import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/RobotSchemeAssociations";
 import {
   draftKey,
   readDraft,
   saveDraft,
   clearDraft,
-} from "../../../features/capture-schemes/navigation";
+} from "../../../features/capture-schemes/model/navigation";
 import type { IngestScope } from "../../../entities/data-source";
 import { createMutationIntentKey } from "../../../features/ingest/mutation-machine";
 import { useScopedRobots } from "../../../features/robots/api/hooks";

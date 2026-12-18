@@ -2,9 +2,8 @@ import { z } from "zod";
 import type { components } from "../../../shared/api/generated/platform";
 import { request } from "../../../shared/api/http-client";
 import type {
-  RuntimeAnnotationRevision,
-  RuntimeAnnotationScope,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationRevision, RuntimeAnnotationScope,
+} from "../../../features/annotation/runtime/contracts";
 
 export type RevisionFile = components["schemas"]["AnnotationRevisionFile"];
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);

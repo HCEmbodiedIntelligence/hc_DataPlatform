@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useShellStore } from "../../shared/scope/shell-store";
-import type { ContinuousRecording, RecordingGateway } from "./api";
+import type { ContinuousRecording, RecordingGateway } from "./model/api";
 import { RecordingListPage } from "./RecordingListPage";
 
 const scope = {

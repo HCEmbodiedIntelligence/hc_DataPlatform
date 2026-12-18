@@ -17,7 +17,9 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { AnnotationQueuePage, TagReviewQueuePage } from "./AnnotationQueuePage";
 import { annotationQueueQueryCodec } from "../../features/annotation/query-codec";
 import type { AnnotationQueueStage } from "../../features/annotation/query-codec";
-import type { RuntimeAnnotationTask } from "../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTask,
+} from "../../features/annotation/runtime/contracts";
 
 const { grantedCapabilities, listTasksMock, claimTaskMock, reopenTaskMock } = vi.hoisted(
   () => ({

@@ -2,9 +2,12 @@ import type { QueryClient } from "@tanstack/react-query";
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
 import { authorizeLogicalRobotAssets, loadLogicalRobotScene } from "../../datasets/api/logical-robot-scene";
 import { preloadAuthorizedModel } from "../../viewer/model/authorized-model-cache";
+import type {
+  RuntimeAnnotationScope, RuntimeAnnotationTask, RuntimeAnnotationBundle, AnnotationWorkbenchMode,
+} from "./contracts";
 import {
-  listRuntimeAnnotationTasks, loadRuntimeAnnotationBundle,
-  type RuntimeAnnotationScope, type RuntimeAnnotationTask, type RuntimeAnnotationBundle, type AnnotationWorkbenchMode,
+  listRuntimeAnnotationTasks,
+  loadRuntimeAnnotationBundle,
 } from "./runtime-annotation-adapter";
 
 export function annotationTaskListKey(scope: RuntimeAnnotationScope, revision: string) {

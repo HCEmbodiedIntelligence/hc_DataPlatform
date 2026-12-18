@@ -26,15 +26,16 @@ import {
 } from "lucide-react";
 import type { PlaybackClock } from "../../../features/viewer";
 import {
-  resolveOriginalRevision,
-  resolveReviewRevision,
   stepToTimelineNs,
   timelineNsToStep,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+} from "../../../features/annotation/runtime/contracts";
+import {
+  resolveOriginalRevision,
+  resolveReviewRevision,
+} from "../../../features/annotation/runtime/workbench-adapter";
 import type {
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationTag,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationBundle, RuntimeAnnotationTag,
+} from "../../../features/annotation/runtime/contracts";
 import { buildTagSchemaIndex } from "../model/tag-validation";
 import {
   reconcileTagHierarchy,

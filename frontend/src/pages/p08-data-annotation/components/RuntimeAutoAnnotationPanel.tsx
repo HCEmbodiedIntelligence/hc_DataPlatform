@@ -21,10 +21,8 @@ import {
   retryRuntimeAutoAnnotationJob,
 } from "../../../features/annotation/runtime/runtime-annotation-adapter";
 import type {
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-  RuntimeAutoAnnotationJob,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationScope, RuntimeAnnotationTask, RuntimeAutoAnnotationJob,
+} from "../../../features/annotation/runtime/contracts";
 import styles from "../workbench.module.css";
 
 type PendingAction = "start" | "cancel" | "retry" | "apply" | null;

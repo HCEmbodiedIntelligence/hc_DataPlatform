@@ -3,12 +3,12 @@ import { useState } from "react";
 import {
   useAddQualityRule,
   type EngineRule,
-} from "../../features/capture-schemes/api";
-import { captureError } from "../../features/capture-schemes/presentation";
+} from "../../features/capture-schemes/model/api";
+import { captureError } from "../../features/capture-schemes/model/presentation";
 import {
   QualityParameters,
   type Values,
-} from "../../features/capture-schemes/QualityParameters";
+} from "../../features/capture-schemes/components/QualityParameters";
 import { qualityFindingText } from "../../shared/lib/quality-presentation";
 
 export function AddRuleDialog({

@@ -6,7 +6,7 @@ import { fetchLogicalSamples } from "../../../features/datasets/api/logical-data
 import {
   stepToTimelineNs,
   type RuntimeAnnotationBundle,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+} from "../../../features/annotation/runtime/contracts";
 import type { DataIssueReportInput } from "./AnnotationWorkbenchView";
 import {
   errorMessage,

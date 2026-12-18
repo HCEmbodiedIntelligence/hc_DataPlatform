@@ -10,9 +10,8 @@ import {
 } from "./AnnotationNavigator";
 import { createVisualAnnotationBundle } from "../testing/annotation-fixture";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationTask,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationTask,
+} from "../../../features/annotation/runtime/contracts";
 
 afterEach(cleanup);
 

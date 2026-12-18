@@ -10,20 +10,20 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { connectRobot, onlineRobots } from "./connection";
+import { connectRobot, onlineRobots } from "./runtime/connection";
 import { Component } from "./page";
 import {
   PairingRequired,
   readWorkstation,
   type LocalState,
-} from "./workstation";
+} from "./runtime/workstation";
 
-vi.mock("./connection", () => ({
+vi.mock("./runtime/connection", () => ({
   connectRobot: vi.fn(),
   onlineRobots: vi.fn(),
 }));
-vi.mock("./workstation", async (original) => ({
-  ...(await original<typeof import("./workstation")>()),
+vi.mock("./runtime/workstation", async (original) => ({
+  ...(await original<typeof import("./runtime/workstation")>()),
   readWorkstation: vi.fn(),
 }));
 

@@ -26,11 +26,8 @@ import {
   Wrench,
 } from "lucide-react";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationTag,
-  RuntimeReviewDecision,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationBundle, RuntimeAnnotationTag, RuntimeReviewDecision,
+} from "../../../features/annotation/runtime/contracts";
 import { buildTagSchemaIndex } from "../model/tag-validation";
 import styles from "../workbench.module.css";
 import { memo } from "react";

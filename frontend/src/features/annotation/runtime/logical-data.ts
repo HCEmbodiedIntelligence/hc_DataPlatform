@@ -13,9 +13,8 @@ import {
 import { adaptLogicalViewerStreams } from "../../datasets/episodes/logical-viewer";
 import type { StreamDescriptor } from "../../viewer";
 import type {
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-} from "./runtime-annotation-adapter";
+  RuntimeAnnotationScope, RuntimeAnnotationTask,
+} from "./contracts";
 
 const annotationSnapshotWire = logicalSnapshotWire.extend({
   task_id: z.string().min(1),

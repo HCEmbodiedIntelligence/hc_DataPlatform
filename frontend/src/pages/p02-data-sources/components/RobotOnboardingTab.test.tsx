@@ -94,7 +94,7 @@ vi.mock("./OnboardRobotDialog", () => ({ OnboardRobotDialog: () => null }));
 vi.mock("./RobotIdentityConsole", () => ({ RobotIdentityConsole: () => null }));
 // This test isolates onboarding filters and addresses. The shared configuration
 // editor's requests and publication flow are covered by browser acceptance.
-vi.mock("../../../features/capture-schemes/RobotSchemeAssociations", () => ({
+vi.mock("../../../features/capture-schemes/components/RobotSchemeAssociations", () => ({
   RobotSchemeAssociations: () => <div>配置编辑器测试标记</div>,
 }));
 function Location() {

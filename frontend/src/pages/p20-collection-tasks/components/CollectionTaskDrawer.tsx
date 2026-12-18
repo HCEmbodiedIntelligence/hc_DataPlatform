@@ -33,19 +33,19 @@ import type {
 } from "../../../features/collection-tasks/api";
 import styles from "../styles.module.css";
 import type { CollectionTaskScope } from "../../../features/collection-tasks/api";
-import type { SetTaskPlan } from "../../../features/capture-schemes/contracts";
+import type { SetTaskPlan } from "../../../features/capture-schemes/model/contracts";
 import {
   TaskPlanSelector,
   type TaskPlanSelection,
-} from "../../../features/capture-schemes/TaskPlanSelector";
+} from "../../../features/capture-schemes/components/TaskPlanSelector";
 import {
   clearDraft,
   draftKey,
   readDraft,
   saveDraft,
-} from "../../../features/capture-schemes/navigation";
-import { captureError } from "../../../features/capture-schemes/presentation";
-import { TaskPlanManager, type TaskPlanForm } from "../../../features/capture-schemes/TaskPlanManager";
+} from "../../../features/capture-schemes/model/navigation";
+import { captureError } from "../../../features/capture-schemes/model/presentation";
+import { TaskPlanManager, type TaskPlanForm } from "../../../features/capture-schemes/components/TaskPlanManager";
 
 interface TaskFormValues {
   name: string;

@@ -4,7 +4,9 @@ import {
   removeIntervalTag,
   updateIntervalTag,
 } from "./tag-editing";
-import type { RuntimeAnnotationTag } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTag,
+} from "../../../features/annotation/runtime/contracts";
 import {
   createVisualAnnotationBundle,
   visualTag,

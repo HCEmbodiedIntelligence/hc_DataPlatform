@@ -1,6 +1,6 @@
 import { Alert, Button, Descriptions, Space, Spin, Table } from "antd";
 import { lazy, Suspense, useState } from "react";
-import { captureProblemLabels } from "../../../features/capture-schemes/presentation";
+import { captureProblemLabels } from "../../../features/capture-schemes/model/presentation";
 import { findingLabel, findingMeasurement } from "../../../features/quality/RecordingQualityReview";
 import { RecordingProcessingDetails } from "../../../features/quality/RecordingProcessingDetails";
 import type {

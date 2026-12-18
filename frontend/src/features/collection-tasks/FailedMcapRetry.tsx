@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Radio, Space, Table } from "antd";
 import { useRef, useState } from "react";
 import { request } from "../../shared/api/http-client";
 import { nativeRoot } from "../ingest/processing/lerobot-processing";
-import { captureError } from "../capture-schemes/presentation";
+import { captureError } from "../capture-schemes/model/presentation";
 import type { CollectionTaskScope } from "./api";
 
 interface FailedFile {

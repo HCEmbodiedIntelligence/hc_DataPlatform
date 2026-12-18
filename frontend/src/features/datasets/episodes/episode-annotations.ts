@@ -3,7 +3,9 @@ import { request } from "../../../shared/api/http-client";
 import type { Scope } from "../../../shared/scope/model";
 import { episodeDataReferenceWireSchema } from "../api/episode-package-wire";
 import { sameAnnotationDataRef } from "../../annotation/runtime/annotation-package";
-import { stepToTimelineNs } from "../../annotation/runtime/runtime-annotation-adapter";
+import {
+  stepToTimelineNs,
+} from "../../annotation/runtime/contracts";
 import { buildTagTimelineTracks } from "../../annotation/runtime/tag-timeline";
 import { episodeEndpoint, type EpisodeOverview } from "./episode-detail";
 

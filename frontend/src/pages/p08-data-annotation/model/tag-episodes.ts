@@ -7,9 +7,8 @@ import type { components } from "../../../shared/api/generated/platform";
 import { request } from "../../../shared/api/http-client";
 import { sameAnnotationDataRef } from "../../../features/annotation/runtime/annotation-package";
 import type {
-  RuntimeAnnotationHistory,
-  RuntimeAnnotationScope,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationHistory, RuntimeAnnotationScope,
+} from "../../../features/annotation/runtime/contracts";
 
 export type TagEpisodeRequest = components["schemas"]["RequestTagEpisode"];
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);

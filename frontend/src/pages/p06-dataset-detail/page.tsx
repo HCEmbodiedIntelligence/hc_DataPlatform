@@ -6,8 +6,8 @@ import {
 import { useIngestScope } from "../../features/ingest/use-ingest-scope";
 import { LeRobotProcessingRecords } from "../../features/ingest/processing/components/LeRobotProcessingRecords";
 import { CaptureProgressPanel } from "../../features/collection-tasks/CaptureProgressPanel";
-import { Alert, Button, Card, Input, Modal, Tabs, Typography } from "antd";
-import { Eye, RefreshCw, X } from "lucide-react";
+import { Alert, Button, Card, Tabs, Typography } from "antd";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -31,7 +31,6 @@ import {
   useVersionEpisodesQuery,
 } from "../../features/datasets/api";
 import { routes, type DatasetDetailTab } from "../../features/datasets/model/routing";
-import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import {
@@ -41,12 +40,12 @@ import {
 import {
   DetailPageScaffold,
   CopyableId,
+  domainErrorRequestId,
   EntityDrawer,
-  FilterToolbar,
   PageState,
+  pageStateForDomainError,
   StatusTag,
   MetricCard,
-  type PageStateKind,
 } from "../../shared/ui";
 import {
   DatasetCursorPager,
@@ -58,12 +57,18 @@ import datasetDetailQueryCodec, {
   type DatasetDetailSearch,
 } from "./model/query-codec";
 import {
-  episodeInclusionLabel,
   episodeReviewPresentation,
   episodeSuccessPresentation,
 } from "../../features/datasets/episodes/episode-presentation";
 import styles from "./styles.module.css";
 import { CollectionReleaseDialog } from "./components/CollectionReleaseDialog";
+import {
+  EpisodeFilters,
+  SourceFilters,
+  VersionFilters,
+} from "./components/DatasetFilterBars";
+import { EpisodeInspector } from "./components/EpisodeInspector";
+import { ManualPublishModal } from "./components/ManualPublishModal";
 import { workingCollectionId } from "../../features/datasets/api/collection-releases";
 
 const invalidDataset = "dataset_invalid" as DatasetId;
@@ -75,373 +80,6 @@ const tabs: readonly { id: DatasetDetailTab; label: string }[] = [
   { id: "sources", label: "来源" },
   { id: "capacity", label: "容量" },
 ];
-
-function pageStateForError(error: unknown): PageStateKind {
-  if (!isDomainError(error)) return "error";
-  switch (error.code) {
-    case "FORBIDDEN":
-    case "UNAUTHENTICATED":
-      return "forbidden";
-    case "NOT_FOUND":
-      return "not-found";
-    case "GONE":
-      return "gone";
-    case "VERSION_CONFLICT":
-    case "PRECONDITION_FAILED":
-      return "conflict";
-    case "RATE_LIMITED":
-      return "rate-limited";
-    case "NETWORK_ERROR":
-      return "offline";
-    case "CONTRACT_MISMATCH":
-      return "contract-mismatch";
-    default:
-      return "error";
-  }
-}
-
-function requestId(error: unknown): string | null {
-  return isDomainError(error) ? error.requestId : null;
-}
-
-function VersionFilters({
-  search,
-  onApply,
-}: Readonly<{
-  search: DatasetDetailSearch;
-  onApply: (changes: Partial<DatasetDetailSearch>) => void;
-}>) {
-  const [draft, setDraft] = useState(() => ({
-    q: search.q ?? "",
-    kind: search.versionKind ?? "",
-    status: search.versionStatus ?? "",
-    sort: search.sort ?? "created-desc",
-    limit: search.limit,
-  }));
-  useEffect(() => {
-    setDraft({
-      q: search.q ?? "",
-      kind: search.versionKind ?? "",
-      status: search.versionStatus ?? "",
-      sort: search.sort ?? "created-desc",
-      limit: search.limit,
-    });
-  }, [
-    search.limit,
-    search.q,
-    search.sort,
-    search.versionKind,
-    search.versionStatus,
-  ]);
-  return (
-    <FilterToolbar
-      label="版本筛选"
-      onApply={() =>
-        onApply({
-          q: draft.q.trim() || undefined,
-          versionKind: (draft.kind ||
-            undefined) as DatasetDetailSearch["versionKind"],
-          versionStatus: (draft.status ||
-            undefined) as DatasetDetailSearch["versionStatus"],
-          sort: draft.sort,
-          limit: draft.limit,
-        })
-      }
-      onReset={() =>
-        onApply({
-          q: undefined,
-          versionKind: undefined,
-          versionStatus: undefined,
-          sort: "created-desc",
-          limit: 20,
-        })
-      }
-    >
-      <label className={styles.filterField}>
-        搜索
-        <input
-          placeholder="搜索 Episode 或文件名"
-          value={draft.q}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, q: event.target.value }))
-          }
-        />
-      </label>
-      <label className={styles.filterField}>
-        类型
-        <select
-          value={draft.kind}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, kind: event.target.value }))
-          }
-        >
-          <option value="">全部</option>
-          <option value="raw">原始数据</option>
-          <option value="cleaned">已清洗</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        状态
-        <select
-          value={draft.status}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, status: event.target.value }))
-          }
-        >
-          <option value="">全部</option>
-          <option value="reviewing">待复核</option>
-          <option value="returned">已退回</option>
-          <option value="ready">可导出/已就绪</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        排序
-        <select
-          value={draft.sort}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, sort: event.target.value }))
-          }
-        >
-          <option value="created-desc">最近创建</option>
-          <option value="created-asc">最早创建</option>
-          <option value="version-desc">版本降序</option>
-          <option value="version-asc">版本升序</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        每页
-        <select
-          value={draft.limit}
-          onChange={(event) =>
-            setDraft((value) => ({
-              ...value,
-              limit: Number(event.target.value) as 10 | 20 | 50,
-            }))
-          }
-        >
-          <option value="10">10</option>
-          <option value="20">20</option>
-          <option value="50">50</option>
-        </select>
-      </label>
-    </FilterToolbar>
-  );
-}
-
-function EpisodeFilters({
-  search,
-  onApply,
-}: Readonly<{
-  search: DatasetDetailSearch;
-  onApply: (changes: Partial<DatasetDetailSearch>) => void;
-}>) {
-  const taskLabel = useResourceLabel({
-    kind: "collection_task",
-    id: search.collectionTaskId ?? "",
-  });
-  const [draft, setDraft] = useState(() => ({
-    q: search.q ?? "",
-    task: search.collectionTaskId ?? search.task ?? "",
-    success: search.successState ?? "",
-    sort: search.sort ?? "ordinal-asc",
-    limit: search.limit,
-  }));
-  useEffect(
-    () =>
-      setDraft({
-        q: search.q ?? "",
-        task: search.collectionTaskId ?? search.task ?? "",
-        success: search.successState ?? "",
-        sort: search.sort ?? "ordinal-asc",
-        limit: search.limit,
-      }),
-    [
-      search.collectionTaskId,
-      search.limit,
-      search.q,
-      search.sort,
-      search.successState,
-      search.task,
-    ],
-  );
-  return (
-    <FilterToolbar
-      label="Episode 筛选"
-      onApply={() =>
-        onApply({
-          q: draft.q.trim() || undefined,
-          task: search.collectionTaskId
-            ? undefined
-            : draft.task.trim() || undefined,
-          successState: (draft.success ||
-            undefined) as DatasetDetailSearch["successState"],
-          sort: draft.sort,
-          limit: draft.limit,
-        })
-      }
-      onReset={() =>
-        onApply({
-          q: undefined,
-          task: undefined,
-          successState: undefined,
-          sort: "ordinal-asc",
-          limit: 20,
-        })
-      }
-    >
-      <label className={styles.filterField}>
-        搜索
-        <input
-          placeholder="搜索来源文件名"
-          value={draft.q}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, q: event.target.value }))
-          }
-        />
-      </label>
-      <label className={styles.filterField}>
-        任务
-        <input
-          placeholder="输入任务编号或 ID"
-          readOnly={Boolean(search.collectionTaskId)}
-          title={
-            search.collectionTaskId ? "此任务范围由入口 URL 锁定" : undefined
-          }
-          value={
-            search.collectionTaskId
-              ? (taskLabel.data?.label ?? "—")
-              : draft.task
-          }
-          onChange={(event) =>
-            search.collectionTaskId
-              ? undefined
-              : setDraft((value) => ({ ...value, task: event.target.value }))
-          }
-        />
-      </label>
-      <label className={styles.filterField}>
-        成功状态
-        <select
-          value={draft.success}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, success: event.target.value }))
-          }
-        >
-          <option value="">全部</option>
-          <option value="succeeded">成功</option>
-          <option value="failed">失败</option>
-          <option value="unknown">未知</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        排序
-        <select
-          value={draft.sort}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, sort: event.target.value }))
-          }
-        >
-          <option value="ordinal-asc">采集序号</option>
-          <option value="started-desc">最近开始</option>
-          <option value="started-asc">最早开始</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        每页
-        <select
-          value={draft.limit}
-          onChange={(event) =>
-            setDraft((value) => ({
-              ...value,
-              limit: Number(event.target.value) as 10 | 20 | 50,
-            }))
-          }
-        >
-          <option value="10">10</option>
-          <option value="20">20</option>
-          <option value="50">50</option>
-        </select>
-      </label>
-    </FilterToolbar>
-  );
-}
-
-function SourceFilters({
-  search,
-  onApply,
-}: Readonly<{
-  search: DatasetDetailSearch;
-  onApply: (changes: Partial<DatasetDetailSearch>) => void;
-}>) {
-  const [draft, setDraft] = useState(() => ({
-    q: search.q ?? "",
-    sort: search.sort ?? "registered-desc",
-    limit: search.limit,
-  }));
-  useEffect(
-    () =>
-      setDraft({
-        q: search.q ?? "",
-        sort: search.sort ?? "registered-desc",
-        limit: search.limit,
-      }),
-    [search.limit, search.q, search.sort],
-  );
-  return (
-    <FilterToolbar
-      label="来源筛选"
-      onApply={() =>
-        onApply({
-          q: draft.q.trim() || undefined,
-          sort: draft.sort,
-          limit: draft.limit,
-        })
-      }
-      onReset={() =>
-        onApply({ q: undefined, sort: "registered-desc", limit: 20 })
-      }
-    >
-      <label className={styles.filterField}>
-        搜索
-        <input
-          value={draft.q}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, q: event.target.value }))
-          }
-        />
-      </label>
-      <label className={styles.filterField}>
-        排序
-        <select
-          value={draft.sort}
-          onChange={(event) =>
-            setDraft((value) => ({ ...value, sort: event.target.value }))
-          }
-        >
-          <option value="registered-desc">最近注册</option>
-          <option value="registered-asc">最早注册</option>
-          <option value="source-name-asc">来源名称</option>
-        </select>
-      </label>
-      <label className={styles.filterField}>
-        每页
-        <select
-          value={draft.limit}
-          onChange={(event) =>
-            setDraft((value) => ({
-              ...value,
-              limit: Number(event.target.value) as 10 | 20 | 50,
-            }))
-          }
-        >
-          <option value="10">10</option>
-          <option value="20">20</option>
-          <option value="50">50</option>
-        </select>
-      </label>
-    </FilterToolbar>
-  );
-}
 
 export function DatasetDetailPage() {
   const rawScope = useIngestScope();
@@ -607,8 +245,8 @@ export function DatasetDetailPage() {
     return (
       <div className={styles.page} data-page-id="P06">
         <PageState
-          state={pageStateForError(bootstrap.error)}
-          requestId={requestId(bootstrap.error)}
+          state={pageStateForDomainError(bootstrap.error)}
+          requestId={domainErrorRequestId(bootstrap.error)}
           onRetry={() => void bootstrap.refetch()}
         />
       </div>
@@ -802,8 +440,8 @@ export function DatasetDetailPage() {
             <PageState state="loading" label="版本列表" />
           ) : versions.isError ? (
             <PageState
-              state={pageStateForError(versions.error)}
-              requestId={requestId(versions.error)}
+              state={pageStateForDomainError(versions.error)}
+              requestId={domainErrorRequestId(versions.error)}
               onRetry={() => void versions.refetch()}
             />
           ) : versions.data.items.length === 0 ? (
@@ -865,8 +503,8 @@ export function DatasetDetailPage() {
                   <PageState state="loading" label="Episode 列表" />
                 ) : episodes.isError ? (
                   <PageState
-                    state={pageStateForError(episodes.error)}
-                    requestId={requestId(episodes.error)}
+                    state={pageStateForDomainError(episodes.error)}
+                    requestId={domainErrorRequestId(episodes.error)}
                     onRetry={() => void episodes.refetch()}
                   />
                 ) : episodes.data.items.length === 0 ? (
@@ -925,8 +563,8 @@ export function DatasetDetailPage() {
         <PageState state="loading" label="来源证据" />
       ) : sources.isError ? (
         <PageState
-          state={pageStateForError(sources.error)}
-          requestId={requestId(sources.error)}
+          state={pageStateForDomainError(sources.error)}
+          requestId={domainErrorRequestId(sources.error)}
           onRetry={() => void sources.refetch()}
         />
       ) : (
@@ -958,8 +596,8 @@ export function DatasetDetailPage() {
       <PageState state="loading" label="容量事实" />
     ) : capacity.isError ? (
       <PageState
-        state={pageStateForError(capacity.error)}
-        requestId={requestId(capacity.error)}
+        state={pageStateForDomainError(capacity.error)}
+        requestId={domainErrorRequestId(capacity.error)}
         onRetry={() => void capacity.refetch()}
       />
     ) : (
@@ -1214,25 +852,26 @@ export function DatasetDetailPage() {
           }}
         />
       ) : null}
-      <Modal
-        title="手动发布数据集版本"
+      <ManualPublishModal
         open={
           publishOpen &&
           !collectionId &&
           capabilities.has("dataset_version.publish")
         }
-        okText="发布并定版"
-        cancelText="取消"
-        confirmLoading={publishVersion.isPending}
-        okButtonProps={{
-          disabled: !publicationVersion.trim() || !baseLanceVersion,
-        }}
+        workingVersionId={workingVersionId}
+        publicationVersion={publicationVersion}
+        baseLanceVersion={baseLanceVersion}
+        isPending={publishVersion.isPending}
+        isError={publishVersion.isError}
+        error={publishVersion.error}
+        onChangeVersion={setPublicationVersion}
+        onResetError={() => publishVersion.reset()}
         onCancel={() => {
           if (publishVersion.isPending) return;
           setPublishContext(null);
           publishVersion.reset();
         }}
-        onOk={() => {
+        onConfirm={() => {
           if (!baseLanceVersion || !publicationVersion.trim()) return;
           void publishVersion
             .mutateAsync({
@@ -1247,131 +886,7 @@ export function DatasetDetailPage() {
             })
             .catch(() => undefined);
         }}
-      >
-        <Typography.Paragraph>
-          发布会冻结当前工作快照 <code>{workingVersionId ?? "—"}</code>{" "}
-          及其已审核 Episode 版本；不会复制底层 Lance
-          数据，也不以质检结果生成版本号。
-        </Typography.Paragraph>
-        <label className={styles.filterField}>
-          版本名称
-          <Input
-            autoFocus
-            maxLength={64}
-            placeholder="例如 v1.0.0"
-            value={publicationVersion}
-            onChange={(event) => {
-              setPublicationVersion(event.target.value);
-              if (publishVersion.isError) publishVersion.reset();
-            }}
-          />
-        </label>
-        {publishVersion.isError ? (
-          <Alert
-            type="error"
-            showIcon
-            message="发布失败"
-            description={
-              publishVersion.error instanceof Error
-                ? publishVersion.error.message
-                : "请检查发布条件后重试。"
-            }
-          />
-        ) : null}
-      </Modal>
-    </div>
-  );
-}
-
-function EpisodeInspector({
-  episode,
-  onClose,
-  onOpenViewer,
-}: Readonly<{
-  episode: EpisodeListItemVm;
-  onClose: () => void;
-  onOpenViewer: (episode: EpisodeListItemVm) => void;
-}>) {
-  const success = episodeSuccessPresentation(episode.successState);
-  const review = episodeReviewPresentation(
-    episode.reviewStatus,
-    episode.reviewFindingCount,
-  );
-  return (
-    <div className={styles.drawerBody}>
-      <header className={styles.inspectorHero}>
-        <span className={styles.episodeOrdinal}>#{episode.ordinal + 1}</span>
-        <div>
-          <span>选中 Episode</span>
-          <Typography.Title level={3}>
-            Episode #{episode.ordinal + 1}
-          </Typography.Title>
-        </div>
-        <Button
-          className={styles.inspectorCloseButton}
-          type="text"
-          icon={<X aria-hidden="true" size={18} />}
-          aria-label="关闭 Episode 详情"
-          onClick={onClose}
-        />
-      </header>
-      <section
-        className={styles.inspectorStatusGrid}
-        aria-label="Episode 有效性状态"
-      >
-        <div>
-          <span>处理结果</span>
-          <StatusTag
-            status={episode.successState}
-            label={success.label}
-            tone={success.tone}
-            known={success.known}
-          />
-        </div>
-        <div>
-          <span>复核结果</span>
-          <StatusTag
-            status={episode.reviewStatus}
-            label={review.label}
-            tone={review.tone}
-            known={review.known}
-          />
-        </div>
-      </section>
-      <dl>
-        <dt>任务</dt>
-        <dd>
-          <ResourceLabel kind="collection_task" id={episode.task} />
-        </dd>
-        <dt>机器人</dt>
-        <dd>
-          {episode.robotId ? (
-            <ResourceLabel kind="robot" id={episode.robotId} />
-          ) : (
-            "未绑定"
-          )}
-        </dd>
-        <dt>存储区域</dt>
-        <dd>{episode.storageRegionCode ?? "未知"}</dd>
-        <dt>版本纳入</dt>
-        <dd>{episodeInclusionLabel(episode.included)}</dd>
-      </dl>
-      <details>
-        <summary>技术信息</summary>
-        <CopyableId value={episode.episodeId} label="Episode ID" />
-        <CopyableId value={episode.selectedRevisionId} label="Revision ID" />
-        <CopyableId value={episode.versionId} label="Version ID" />
-      </details>
-      <div className={styles.drawerActions}>
-        <Button
-          type="primary"
-          icon={<Eye size={16} />}
-          block
-          onClick={() => onOpenViewer(episode)}
-        >
-          打开只读 Viewer
-        </Button>
-      </div>
+      />
     </div>
   );
 }

@@ -19,17 +19,15 @@ import { createDomainError } from "../../../shared/api/domain-error";
 import { request } from "../../../shared/api/http-client";
 import { parseWire } from "../../../shared/api/validate";
 import type {
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-} from "./runtime-annotation-adapter";
+  RuntimeAnnotationBundle, RuntimeAnnotationScope, RuntimeAnnotationTask,
+} from "./contracts";
 
 export { buildJointFrameSource as buildRuntimeJointFrameSource } from "../../viewer";
 import {
   normalizeStepRateHz,
   stepToTimelineNs,
   timelineNsToStep,
-} from "./runtime-annotation-adapter";
+} from "./contracts";
 
 const decimalNsWireSchema = z.string().regex(/^(0|[1-9][0-9]*)$/u);
 const safeStepWireSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

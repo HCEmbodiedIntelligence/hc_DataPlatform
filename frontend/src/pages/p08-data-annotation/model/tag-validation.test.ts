@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildTagSchemaIndex, evaluateAnnotationTags } from "./tag-validation";
 import type {
-  RuntimeAnnotationTag,
-  RuntimeTagSchemaVersion,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationTag, RuntimeTagSchemaVersion,
+} from "../../../features/annotation/runtime/contracts";
 import {
   createVisualAnnotationBundle,
   visualSchema,

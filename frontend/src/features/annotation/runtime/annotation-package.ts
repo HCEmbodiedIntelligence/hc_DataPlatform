@@ -4,10 +4,8 @@ import { request } from "../../../shared/api/http-client";
 import { parseWire } from "../../../shared/api/validate";
 import { datasetDataError } from "../../datasets/episodes/errors";
 import type {
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-  RuntimeManifestDiscovery,
-} from "./runtime-annotation-adapter";
+  RuntimeAnnotationScope, RuntimeAnnotationTask, RuntimeManifestDiscovery,
+} from "./contracts";
 
 type Ref = z.infer<typeof episodeDataReferenceWireSchema>;
 type Binding = {

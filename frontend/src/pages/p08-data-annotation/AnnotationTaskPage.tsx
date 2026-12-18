@@ -24,22 +24,21 @@ import { AnnotationRevisionFilesPanel } from "./components/AnnotationRevisionFil
 import { AnnotationDeliveryPanel } from "./components/AnnotationDeliveryPanel";
 import { TagEpisodePanel } from "./components/TagEpisodePanel";
 import {
-  createRuntimeAnnotationCommands,
   normalizeEpisodeOutcome,
   createClientMutationId,
-  refreshRuntimeAnnotationBundle,
+  runtimeAnnotationScopeFromShell,
+} from "../../features/annotation/runtime/contracts";
+import {
   resolveReviewRevision,
   resolveReviewSubmission,
-  runtimeAnnotationScopeFromShell,
+} from "../../features/annotation/runtime/workbench-adapter";
+import {
+  createRuntimeAnnotationCommands,
+  refreshRuntimeAnnotationBundle,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTag,
-  RuntimeEpisodeOutcome,
-  RuntimeReviewDecision,
-} from "../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationBundle, RuntimeAnnotationScope, RuntimeAnnotationTag, RuntimeEpisodeOutcome, RuntimeReviewDecision,
+} from "../../features/annotation/runtime/contracts";
 import {
   clearTagDraftRecovery,
   loadAnnotationDraftRecovery,

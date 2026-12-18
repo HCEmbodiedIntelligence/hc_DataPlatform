@@ -7,7 +7,9 @@ import type {
   ViewerPanelRenderContext,
 } from "../../../features/viewer";
 import { AnnotationWorkbenchView } from "../components/AnnotationWorkbenchView";
-import type { RuntimeAnnotationTag } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTag,
+} from "../../../features/annotation/runtime/contracts";
 import {
   createVisualAnnotationBundle,
   visualAnnotationScope,

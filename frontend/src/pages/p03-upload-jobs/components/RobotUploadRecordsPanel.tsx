@@ -1,4 +1,4 @@
-import { annotationStatusLabel } from "../../../features/capture-schemes/presentation";
+import { annotationStatusLabel } from "../../../features/capture-schemes/model/presentation";
 import { Alert, Button, Empty, Spin, Table, Tag, Typography } from "antd";
 import type { IngestScope } from "../../../entities/data-source";
 import { useRobotUploadEpisodes } from "../../../features/robot-ingest/api";

@@ -35,27 +35,27 @@ import {
   captureApi,
   useCaptureMutation,
   useCaptureQuery,
-} from "../../features/capture-schemes/api";
+} from "../../features/capture-schemes/model/api";
 import {
   documentSchema,
   type SchemeDetail,
   type SchemeSummary,
-} from "../../features/capture-schemes/contracts";
-import { SchemeEditor } from "../../features/capture-schemes/SchemeEditor";
-import { DefinitionFields } from "../../features/capture-schemes/DefinitionFields";
+} from "../../features/capture-schemes/model/contracts";
+import { SchemeEditor } from "../../features/capture-schemes/components/SchemeEditor";
+import { DefinitionFields } from "../../features/capture-schemes/components/DefinitionFields";
 import {
   Differences,
   EvidenceView,
-} from "../../features/capture-schemes/EvidenceView";
+} from "../../features/capture-schemes/components/EvidenceView";
 import {
   captureError,
   dataSummary,
   structureDiff,
-} from "../../features/capture-schemes/presentation";
+} from "../../features/capture-schemes/model/presentation";
 import {
   safeReturnTo,
   schemeLibraryPath,
-} from "../../features/capture-schemes/navigation";
+} from "../../features/capture-schemes/model/navigation";
 import { createMutationIntentKey } from "../../features/ingest/mutation-machine";
 import styles from "./styles.module.css";
 

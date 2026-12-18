@@ -23,7 +23,9 @@ import {
   createVisualAnnotationBundle,
   visualAnnotationScope,
 } from "../testing/annotation-fixture";
-import type { RuntimeAutoAnnotationJob } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAutoAnnotationJob,
+} from "../../../features/annotation/runtime/contracts";
 
 vi.mock("../../../features/annotation/runtime/runtime-annotation-adapter", () => ({
   applyRuntimeAutoAnnotationJob: vi.fn(),

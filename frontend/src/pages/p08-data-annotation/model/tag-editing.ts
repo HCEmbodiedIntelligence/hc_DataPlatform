@@ -1,4 +1,6 @@
-import type { RuntimeAnnotationTag } from "../../../features/annotation/runtime/runtime-annotation-adapter";
+import type {
+  RuntimeAnnotationTag,
+} from "../../../features/annotation/runtime/contracts";
 
 type IntervalRange = Pick<RuntimeAnnotationTag, "start_step" | "end_step"> &
   Partial<Pick<RuntimeAnnotationTag, "annotation_id">>;

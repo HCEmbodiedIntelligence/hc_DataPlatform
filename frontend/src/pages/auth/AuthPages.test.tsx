@@ -25,12 +25,12 @@ import {
   resetRuntimeConfigForTests,
 } from "../../shared/config/runtime";
 import { useShellStore } from "../../shared/scope/shell-store";
-import { LoginRoute } from "./LoginRoute";
+import { LoginRoute } from "./routes/LoginRoute";
 import {
   PasswordRecoveryRequestRoute,
   PasswordResetRoute,
-} from "./PasswordRecoveryRoutes";
-import { RegisterRoute } from "./RegisterRoute";
+} from "./routes/PasswordRecoveryRoutes";
+import { RegisterRoute } from "./routes/RegisterRoute";
 
 function LocationProbe() {
   const location = useLocation();

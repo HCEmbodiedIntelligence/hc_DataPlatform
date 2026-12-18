@@ -2,9 +2,8 @@ import { saveFileFromClick } from "../../../shared/lib/save-file";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
-  RuntimeAnnotationHistory,
-  RuntimeAnnotationScope,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationHistory, RuntimeAnnotationScope,
+} from "../../../features/annotation/runtime/contracts";
 import {
   downloadRevisionFile,
   loadRevisionFile,

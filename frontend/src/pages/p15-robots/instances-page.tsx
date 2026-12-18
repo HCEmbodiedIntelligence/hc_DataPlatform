@@ -2,16 +2,11 @@ import { RobotDeletionDialog } from "../../features/robots/RobotDeletionDialog";
 import {
   Alert,
   Button,
-  Descriptions,
   Dropdown,
   Flex,
   Input,
-  Modal,
   Select,
-  Space,
   Table,
-  Tabs,
-  Tag,
 } from "antd";
 import {
   Bot,
@@ -27,8 +22,6 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { RobotSchemeAssociations } from "../../features/capture-schemes/RobotSchemeAssociations";
-import { CameraCalibrationEditor } from "../../features/robots/CameraCalibrationEditor";
 import type { Robot, RobotLifecycle } from "../../entities/robot";
 import {
   useScopedBindRobotModelVersion,
@@ -38,65 +31,28 @@ import {
   useScopedCreateRobot,
   useScopedDeleteRobot,
   useScopedRobotBootstrap,
+  useScopedRobotBootstraps,
   useScopedRobots,
   useScopedTransitionRobotLifecycle,
   useScopedUpdateRobot,
 } from "../../features/robots/api/hooks";
-import { useScopedRobotBootstraps } from "../../features/robots/api/hooks";
 import { useCurrentOrganizationId } from "../../shared/scope/current-organization";
 import { createMutationIntentKey } from "../../features/ingest/mutation-machine";
-import { isDomainError } from "../../shared/api/domain-error";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
 import {
-  EntityDrawer,
   PageState,
   StandardPageScaffold,
   StatusTag,
 } from "../../shared/ui";
 import styles from "./instances-styles.module.css";
-
-const lifecycleLabels: Readonly<Record<RobotLifecycle, string>> = {
-  DRAFT: "草稿",
-  ACTIVE: "已启用",
-  MAINTENANCE: "维护中",
-  DISABLED: "已停用",
-  RETIRED: "已退役",
-  UNKNOWN: "未知",
-};
-
-const lifecycleTransitions: Readonly<
-  Record<
-    RobotLifecycle,
-    readonly Exclude<RobotLifecycle, "DRAFT" | "UNKNOWN">[]
-  >
-> = {
-  DRAFT: ["ACTIVE", "RETIRED"],
-  ACTIVE: ["MAINTENANCE", "DISABLED", "RETIRED"],
-  MAINTENANCE: ["ACTIVE", "DISABLED", "RETIRED"],
-  DISABLED: ["ACTIVE", "RETIRED"],
-  RETIRED: [],
-  UNKNOWN: [],
-};
-
-function operationError(error: unknown): string | null {
-  if (!error) return null;
-  if (isDomainError(error)) {
-    const message =
-      error.problemCode === "ROBOT_SERIAL_CONFLICT"
-        ? "该序列号已对应另一台机器人，请查看并关联已有实例。"
-        : error.message;
-    return error.requestId ? `${message} 请求 ID：${error.requestId}` : message;
-  }
-  return error instanceof Error ? error.message : "操作未完成，请稍后重试。";
-}
-
-function modelLabel(
-  versionId: string | null,
-  versions: ReadonlyMap<string, string>,
-): string {
-  if (!versionId) return "未绑定";
-  return versions.get(versionId) ?? versionId;
-}
+import { RobotInstanceDrawer } from "./components/RobotInstanceDrawer";
+import { RobotInstanceModals } from "./components/RobotInstanceModals";
+import {
+  lifecycleLabels,
+  lifecycleTransitions,
+  modelLabel,
+  operationError,
+} from "./components/robot-instance-helpers";
 
 export function Component() {
   const organizationId = useCurrentOrganizationId();
@@ -645,256 +601,65 @@ export function Component() {
         }
       />
 
-      <EntityDrawer
+      <RobotInstanceDrawer
         open={selectedId !== null}
-        title={selected?.displayName ?? "机器人实例详情"}
         loading={detail.isPending}
-        width="min(1060px, 96vw)"
+        isError={detail.isError}
+        selected={selected}
+        section={params.get("section") ?? ""}
+        organizationId={organizationId}
+        canManage={canManage}
+        canBindModel={canBindModel}
+        versionLabels={versionLabels}
         onClose={closeDetail}
-      >
-        {detail.isError ? (
-          <PageState
-            state="error"
-            label="机器人实例详情"
-            onRetry={() => void detail.refetch()}
-          />
-        ) : selected ? (
-          <Space orientation="vertical" size="middle" className={styles.detail}>
-            {!["processing", "camera"].includes(
-              params.get("section") ?? "",
-            ) && (
-              <div className={styles.detailHero}>
-                <span className={styles.detailAvatar} aria-hidden="true">
-                  <Bot size={24} />
-                </span>
-                <div>
-                  <strong>{selected.displayName}</strong>
-                  <span>序列号 {selected.serialNo}</span>
-                </div>
-                <StatusTag
-                  status={selected.lifecycle}
-                  label={lifecycleLabels[selected.lifecycle]}
-                  known={selected.lifecycle !== "UNKNOWN"}
-                  tone={selected.lifecycle === "ACTIVE" ? "success" : "warning"}
-                />
-              </div>
-            )}
-            <Tabs
-              activeKey={
-                params.get("section") === "processing"
-                  ? "processing"
-                  : params.get("section") === "camera"
-                    ? "camera"
-                    : "overview"
-              }
-              onChange={(section) => {
-                const next = new URLSearchParams(params);
-                next.set("robot", selected.id);
-                next.set("section", section);
-                setParams(next);
-              }}
-              items={[
-                {
-                  key: "overview",
-                  label: "概览",
-                  children: (
-                    <>
-                      <Descriptions
-                        size="small"
-                        column={1}
-                        className={styles.descriptions}
-                      >
-                        <Descriptions.Item label="实例 ID">
-                          {selected.id}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="连接状态">
-                          {selected.connectivity.state}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="绑定模型">
-                          {modelLabel(
-                            selected.effectiveModelBinding
-                              ?.robotModelVersionId ?? null,
-                            versionLabels,
-                          )}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="上传格式">
-                          <Tag>按每次上传识别</Tag>
-                        </Descriptions.Item>
-                      </Descriptions>
-                      <div className={styles.detailSection}>
-                        <span className={styles.sectionLabel}>实例操作</span>
-                        <Flex gap={8} wrap>
-                          <Button href="/ingest/sources?sourceType=ROBOT">
-                            数据源与上传身份
-                          </Button>
-                          {canManage ? (
-                            <Button
-                              icon={<Pencil size={15} aria-hidden="true" />}
-                              onClick={() => {
-                                setRenameTargetId(selected.id);
-                                setRenameValue(selected.displayName);
-                                updateRobot.reset();
-                                setRenameOpen(true);
-                              }}
-                            >
-                              编辑名称
-                            </Button>
-                          ) : null}
-                          {canManage &&
-                          lifecycleTransitions[selected.lifecycle].length >
-                            0 ? (
-                            <Button onClick={() => setLifecycleOpen(true)}>
-                              变更生命周期
-                            </Button>
-                          ) : null}
-                          {canManage && canBindModel ? (
-                            <Button
-                              onClick={() => {
-                                setBindTargetId(selected.id);
-                                setBindVersion("");
-                                bindModel.reset();
-                                setBindOpen(true);
-                              }}
-                            >
-                              重新绑定模型
-                            </Button>
-                          ) : null}
-                        </Flex>
-                      </div>
-                      {canManage ? (
-                        <div className={styles.dangerZone}>
-                          <div>
-                            <strong>删除机器人实例</strong>
-                            <span>
-                              模型绑定会一并移除；存在业务数据时系统会阻止删除。
-                            </span>
-                          </div>
-                          <Button
-                            danger
-                            icon={<Trash2 size={15} aria-hidden="true" />}
-                            onClick={() => openDelete(selected.id)}
-                          >
-                            删除实例
-                          </Button>
-                        </div>
-                      ) : null}
-                    </>
-                  ),
-                },
-                {
-                  key: "processing",
-                  label: "采集方案",
-                  children: organizationId && (
-                    <RobotSchemeAssociations
-                      key={organizationId + selected.id}
-                      organizationId={organizationId}
-                      robotId={selected.id}
-                      canManage={canManage}
-                      modelVersionId={
-                        selected.effectiveModelBinding?.robotModelVersionId
-                      }
-                    />
-                  ),
-                },
-                {
-                  key: "camera",
-                  label: "相机标定",
-                  children: organizationId && (
-                    <CameraCalibrationEditor
-                      key={organizationId + selected.id}
-                      organizationId={organizationId}
-                      robotId={selected.id}
-                      canManage={canManage}
-                    />
-                  ),
-                },
-              ]}
-            />
-          </Space>
-        ) : null}
-      </EntityDrawer>
-
-      <Modal
-        open={createOpen}
-        title="新建机器人实例"
-        okText={existingSerial ? "查看已有实例" : "创建并绑定模型"}
-        cancelText="取消"
-        confirmLoading={createPending}
-        okButtonProps={{
-          disabled:
-            !existingSerial &&
-            (!createName.trim() || !createSerial.trim() || !createModelVersion),
+        onRetry={() => void detail.refetch()}
+        onSelectSection={(robotId, nextSection) => {
+          const next = new URLSearchParams(params);
+          next.set("robot", robotId);
+          next.set("section", nextSection);
+          setParams(next);
         }}
-        onCancel={closeCreate}
-        onOk={() => void submitCreate()}
-      >
-        <div className={styles.form}>
-          {createFlowError ? (
-            <Alert type="error" showIcon title={createFlowError} />
-          ) : null}
-          <Alert
-            type="info"
-            showIcon
-            title="一个实例对应一台真实机器人"
-            description="实例只绑定机器人模型，不绑定 LeRobot、MCAP 等数据格式；格式在每次上传时识别。"
-          />
-          <label>
-            <span>实例名称</span>
-            <Input
-              value={createName}
-              onChange={(event) => setCreateName(event.target.value)}
-            />
-          </label>
-          <label>
-            <span>真实机器人序列号</span>
-            <Input
-              value={createSerial}
-              onChange={(event) => setCreateSerial(event.target.value)}
-            />
-          </label>
-          {existingSerial ? (
-            <Alert
-              type="warning"
-              showIcon
-              title={`序列号已对应实例“${existingSerial.displayName}”`}
-              description="不会重复创建；确认后打开已有实例。"
-            />
-          ) : null}
-          <label>
-            <span>机器人模型</span>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              value={createModelVersion || undefined}
-              placeholder="请选择已发布模型"
-              options={publishedModelOptions}
-              onChange={setCreateModelVersion}
-            />
-          </label>
-          {publishedModelOptions.length === 0 ? (
-            <Alert
-              type="warning"
-              showIcon
-              title="暂无已发布机器人模型"
-              action={
-                <Button href="/settings/robot-models">管理机器人模型</Button>
-              }
-            />
-          ) : null}
-        </div>
-      </Modal>
+        onOpenRename={(robot) => {
+          setRenameTargetId(robot.id);
+          setRenameValue(robot.displayName);
+          updateRobot.reset();
+          setRenameOpen(true);
+        }}
+        onOpenLifecycle={() => setLifecycleOpen(true)}
+        onOpenBind={(robot) => {
+          setBindTargetId(robot.id);
+          setBindVersion("");
+          bindModel.reset();
+          setBindOpen(true);
+        }}
+        onOpenDelete={openDelete}
+      />
 
-      <Modal
-        open={renameOpen}
-        zIndex={1100}
-        title="编辑实例名称"
-        okText="保存"
-        confirmLoading={updateRobot.isPending}
-        onCancel={() => {
+      <RobotInstanceModals
+        selected={selected}
+        publishedModelOptions={publishedModelOptions}
+        createOpen={createOpen}
+        createName={createName}
+        createSerial={createSerial}
+        createModelVersion={createModelVersion}
+        existingSerial={existingSerial}
+        createPending={createPending}
+        createFlowError={createFlowError}
+        onChangeCreateName={setCreateName}
+        onChangeCreateSerial={setCreateSerial}
+        onChangeCreateModelVersion={setCreateModelVersion}
+        onCloseCreate={closeCreate}
+        onSubmitCreate={() => void submitCreate()}
+        renameOpen={renameOpen}
+        renameValue={renameValue}
+        renamePending={updateRobot.isPending}
+        renameError={updateRobot.error}
+        onChangeRenameValue={setRenameValue}
+        onCancelRename={() => {
           setRenameOpen(false);
           setRenameTargetId(null);
         }}
-        onOk={() =>
+        onConfirmRename={() =>
           renameTarget &&
           updateRobot.mutate(
             {
@@ -906,34 +671,20 @@ export function Component() {
               onSuccess: () => {
                 setRenameOpen(false);
                 setRenameTargetId(null);
+                void detail.refetch();
               },
             },
           )
         }
-        okButtonProps={{ disabled: !renameTarget || !renameValue.trim() }}
-      >
-        {updateRobot.error ? (
-          <Alert
-            type="error"
-            showIcon
-            title={operationError(updateRobot.error)}
-          />
-        ) : null}
-        <Input
-          aria-label="实例名称"
-          value={renameValue}
-          onChange={(event) => setRenameValue(event.target.value)}
-        />
-      </Modal>
-
-      <Modal
-        open={lifecycleOpen}
-        zIndex={1100}
-        title="变更机器人生命周期"
-        okText="确认变更"
-        confirmLoading={transitionRobot.isPending}
-        onCancel={() => setLifecycleOpen(false)}
-        onOk={() =>
+        lifecycleOpen={lifecycleOpen}
+        lifecycleTarget={lifecycleTarget}
+        lifecycleReason={lifecycleReason}
+        lifecyclePending={transitionRobot.isPending}
+        lifecycleError={transitionRobot.error}
+        onChangeLifecycleTarget={setLifecycleTarget}
+        onChangeLifecycleReason={setLifecycleReason}
+        onCancelLifecycle={() => setLifecycleOpen(false)}
+        onConfirmLifecycle={() =>
           selected &&
           lifecycleTarget &&
           transitionRobot.mutate(
@@ -952,51 +703,17 @@ export function Component() {
             },
           )
         }
-        okButtonProps={{
-          disabled: !lifecycleTarget || !lifecycleReason.trim(),
-        }}
-      >
-        <div className={styles.form}>
-          {transitionRobot.error ? (
-            <Alert
-              type="error"
-              showIcon
-              title={operationError(transitionRobot.error)}
-            />
-          ) : null}
-          <label>
-            <span>目标状态</span>
-            <Select
-              value={lifecycleTarget || undefined}
-              options={(selected
-                ? lifecycleTransitions[selected.lifecycle]
-                : []
-              ).map((value) => ({ value, label: lifecycleLabels[value] }))}
-              onChange={setLifecycleTarget}
-            />
-          </label>
-          <label>
-            <span>变更原因</span>
-            <Input.TextArea
-              rows={3}
-              value={lifecycleReason}
-              onChange={(event) => setLifecycleReason(event.target.value)}
-            />
-          </label>
-        </div>
-      </Modal>
-
-      <Modal
-        open={bindOpen}
-        zIndex={1100}
-        title="重新绑定机器人模型"
-        okText="绑定"
-        confirmLoading={bindModel.isPending}
-        onCancel={() => {
+        bindOpen={bindOpen}
+        bindTarget={bindTarget}
+        bindVersion={bindVersion}
+        bindPending={bindModel.isPending}
+        bindError={bindModel.error}
+        onChangeBindVersion={setBindVersion}
+        onCancelBind={() => {
           setBindOpen(false);
           setBindTargetId(null);
         }}
-        onOk={() =>
+        onConfirmBind={() =>
           bindTarget &&
           bindVersion &&
           bindModel.mutate(
@@ -1016,29 +733,7 @@ export function Component() {
             },
           )
         }
-        okButtonProps={{ disabled: !bindTarget || !bindVersion }}
-      >
-        <div className={styles.form}>
-          {bindModel.error ? (
-            <Alert
-              type="error"
-              showIcon
-              title={operationError(bindModel.error)}
-            />
-          ) : null}
-          <label>
-            <span>已发布模型</span>
-            <Select
-              showSearch
-              optionFilterProp="label"
-              value={bindVersion || undefined}
-              options={publishedModelOptions}
-              onChange={setBindVersion}
-            />
-          </label>
-        </div>
-      </Modal>
-
+      />
       {deleteTarget && organizationId && (
         <RobotDeletionDialog
           key={organizationId + deleteTarget.id}

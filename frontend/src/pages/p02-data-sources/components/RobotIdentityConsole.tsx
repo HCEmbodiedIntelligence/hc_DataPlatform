@@ -1,4 +1,4 @@
-import { captureProblemLabels } from "../../../features/capture-schemes/presentation";
+import { captureProblemLabels } from "../../../features/capture-schemes/model/presentation";
 import { Alert, Button, Empty, Flex, Skeleton, Tag, Typography } from "antd";
 import { Bot, KeyRound, Trash2, UploadCloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

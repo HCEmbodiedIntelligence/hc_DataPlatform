@@ -3,12 +3,10 @@ import type { ManualIssueType } from "../../../entities/manual-issue";
 import {
   createClientMutationId,
   normalizeStepRateHz,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+} from "../../../features/annotation/runtime/contracts";
 import type {
-  RuntimeAnnotationBundle,
-  RuntimeAnnotationTag,
-  RuntimeReviewDecision,
-} from "../../../features/annotation/runtime/runtime-annotation-adapter";
+  RuntimeAnnotationBundle, RuntimeAnnotationTag, RuntimeReviewDecision,
+} from "../../../features/annotation/runtime/contracts";
 import { buildTagSchemaIndex } from "./tag-validation";
 import { findIntervalParent } from "./tag-editing";
 import type { TagReviewCheckResult } from "./tag-validation";

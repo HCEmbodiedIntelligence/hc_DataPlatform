@@ -6,9 +6,8 @@ import type { components } from "../../../shared/api/generated/platform";
 import { request } from "../../../shared/api/http-client";
 import { sameAnnotationDataRef } from "./annotation-package";
 import type {
-  RuntimeAnnotationHistory,
-  RuntimeAnnotationScope,
-} from "./runtime-annotation-adapter";
+  RuntimeAnnotationHistory, RuntimeAnnotationScope,
+} from "./contracts";
 
 export type DeliveryRequest =
   components["schemas"]["RequestAnnotationDelivery"];

@@ -28,7 +28,7 @@ export type {
   StandardPageScaffoldProps,
   WorkbenchScaffoldProps,
 } from './layout';
-export { MetricCard, PAGE_STATE_KINDS, PageState, StatusTag } from './state';
+export { MetricCard, PAGE_STATE_KINDS, PageState, StatusTag, domainErrorRequestId, pageStateForDomainError } from './state';
 export type {
   MetricCardProps,
   MetricState,

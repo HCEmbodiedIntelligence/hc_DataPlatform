@@ -13,8 +13,14 @@ import {
 } from "../../../shared/config/runtime";
 import { createPlaybackClock } from "../../../features/viewer";
 import {
-  applyRuntimeAutoAnnotationJob,
+  runtimeAnnotationScopeFromShell,
+} from "../../../features/annotation/runtime/contracts";
+import {
   buildRuntimeWorkbenchAdapter,
+  resolveReviewSubmission,
+} from "../../../features/annotation/runtime/workbench-adapter";
+import {
+  applyRuntimeAutoAnnotationJob,
   claimRuntimeAnnotationTask,
   createRuntimeAutoAnnotationJob,
   listRuntimeAnnotationRevisionThreads,
@@ -23,8 +29,6 @@ import {
   refreshRuntimeAnnotationBundle,
   restoreRuntimeAnnotationRevision,
   reopenRuntimeAnnotationTask,
-  resolveReviewSubmission,
-  runtimeAnnotationScopeFromShell,
   saveRuntimeAnnotationDraft,
 } from "../../../features/annotation/runtime/runtime-annotation-adapter";
 import {

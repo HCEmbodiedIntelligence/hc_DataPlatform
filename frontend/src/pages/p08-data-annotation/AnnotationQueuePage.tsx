@@ -36,16 +36,16 @@ import { AnnotationPageState } from "../../features/annotation";
 import { WorkflowQueuePage } from "../../shared/ui/workflow/WorkflowQueuePage";
 import {
   annotationTaskStatusLabel,
+  runtimeAnnotationScopeFromShell,
+} from "../../features/annotation/runtime/contracts";
+import {
   claimRuntimeAnnotationTask,
   listRuntimeAnnotationTasks,
   reopenRuntimeAnnotationTask,
-  runtimeAnnotationScopeFromShell,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
 import type {
-  AnnotationWorkbenchMode,
-  RuntimeAnnotationScope,
-  RuntimeAnnotationTask,
-} from "../../features/annotation/runtime/runtime-annotation-adapter";
+  AnnotationWorkbenchMode, RuntimeAnnotationScope, RuntimeAnnotationTask,
+} from "../../features/annotation/runtime/contracts";
 import {
   annotationQueueQueryCodec,
   type AnnotationQueueStage,

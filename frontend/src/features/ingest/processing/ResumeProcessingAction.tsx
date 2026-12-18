@@ -1,7 +1,7 @@
 import {
   captureProblemLabels,
   captureError,
-} from "../../capture-schemes/presentation";
+} from "../../capture-schemes/model/presentation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Space } from "antd";
 import { useEffect } from "react";
