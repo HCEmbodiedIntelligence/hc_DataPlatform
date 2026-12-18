@@ -48,7 +48,7 @@ def collection_views(selection, parent, checkpoint, modalities, processor):
             yield (view,)
 
 
-def write_member(
+def _write_member(
     root,
     index,
     offset,
@@ -70,15 +70,18 @@ def write_member(
     clean_dataset=False,
     cast_float64_to_float32=False,
     source_selected=None,
+    selected_info_fn=None,
+    copy_member_fn=None,
 ):
-    from ..collection_export import copy_member, selected_info
+    if selected_info_fn is None or copy_member_fn is None:
+        raise ValueError("selected_info_fn and copy_member_fn are required")
 
     parent = selection.package
     data = parent.receipt.data
     source_info, depth, excluded_columns = (
         source_selected
         if source_selected is not None
-        else selected_info(
+        else selected_info_fn(
             parent,
             modalities,
             preserve_committed=preserve_committed,
@@ -100,7 +103,7 @@ def write_member(
                 continue
             if any(entry.path.startswith(depth_paths[d]["evidence_path"] + "/") for d in excluded):
                 continue
-            copy_member(root, view, entry, f"{attachment}/{entry.path}", checkpoint)
+            copy_member_fn(root, view, entry, f"{attachment}/{entry.path}", checkpoint)
         for name, document in (("parent_manifest", parent.manifest), ("parent_commit", parent.receipt)):
             write_json(root, f"{attachment}/{name}.json", document.model_dump(mode="json"))
     with view.file("meta/tasks.parquet") as path:
@@ -241,7 +244,7 @@ def write_member(
             video_key=feature, chunk_index=index // 1000, file_index=index % 1000
         )
         entry = members[original]
-        copy_member(root, view, entry, relative, checkpoint)
+        copy_member_fn(root, view, entry, relative, checkpoint)
         media_info = local_info["features"][feature].get("info", {})
         weight = media_info.get("hc.stats_valid_pixels", seen)
         if feature in source_stats:

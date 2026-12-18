@@ -26,13 +26,13 @@ from .exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROC
 from .exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
 from .exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
 from .internal.collection_export_member import (
+    _write_member,
+)
+from .internal.collection_export_member import (
     collection_views as collection_views,
 )
 from .internal.collection_export_member import (
     uses_selected_views as uses_selected_views,
-)
-from .internal.collection_export_member import (
-    write_member as write_member,
 )
 from .internal.collection_export_models import (
     ANNOTATION_FEATURES as ANNOTATION_FEATURES,
@@ -80,9 +80,6 @@ from .internal.collection_export_models import (
     pooled_stats as pooled_stats,
 )
 from .internal.collection_export_models import (
-    preflight as preflight,
-)
-from .internal.collection_export_models import (
     prepared as prepared,
 )
 from .models import FileEntry, canonical, digest
@@ -119,6 +116,8 @@ def write_collection(
         strip_hc_columns=strip_hc_columns,
         strip_diagnostic_columns=strip_diagnostic_columns,
         cast_float64_to_float32=cast_float64_to_float32,
+        assert_scope_fn=assert_scope,
+        selected_info_fn=selected_info,
     )
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -442,3 +441,78 @@ def copy_member(root, view, entry, relative, checkpoint):
             output.write(block)
     if written != entry.size or checksum.hexdigest() != entry.sha256:
         raise ValueError("copied collection member differs from its frozen inventory")
+
+
+def preflight(
+    selections,
+    modalities,
+    *,
+    processor_version=None,
+    preserve_committed=False,
+    strip_hc_columns=False,
+    strip_diagnostic_columns=False,
+    cast_float64_to_float32=False,
+    preselected=None,
+):
+    sources, tasks, metadata, _ = _preflight_details(
+        selections,
+        modalities,
+        processor_version=processor_version,
+        preserve_committed=preserve_committed,
+        strip_hc_columns=strip_hc_columns,
+        strip_diagnostic_columns=strip_diagnostic_columns,
+        cast_float64_to_float32=cast_float64_to_float32,
+        preselected=preselected,
+        assert_scope_fn=assert_scope,
+        selected_info_fn=selected_info,
+    )
+    return sources, tasks, metadata
+
+
+def write_member(
+    root,
+    index,
+    offset,
+    subtask_offset,
+    selection,
+    view,
+    modalities,
+    tasks,
+    info,
+    numeric,
+    videos,
+    mapping,
+    annotated,
+    checkpoint,
+    preserve_committed,
+    strip_hc_columns=False,
+    *,
+    strip_diagnostic_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
+    source_selected=None,
+):
+    return _write_member(
+        root,
+        index,
+        offset,
+        subtask_offset,
+        selection,
+        view,
+        modalities,
+        tasks,
+        info,
+        numeric,
+        videos,
+        mapping,
+        annotated,
+        checkpoint,
+        preserve_committed,
+        strip_hc_columns,
+        strip_diagnostic_columns=strip_diagnostic_columns,
+        clean_dataset=clean_dataset,
+        cast_float64_to_float32=cast_float64_to_float32,
+        source_selected=source_selected,
+        selected_info_fn=selected_info,
+        copy_member_fn=copy_member,
+    )

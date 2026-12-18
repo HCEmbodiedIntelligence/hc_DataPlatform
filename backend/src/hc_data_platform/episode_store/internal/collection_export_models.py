@@ -25,6 +25,7 @@ from ..exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PRO
 from ..exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
 from ..exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
 from ..models import FileEntry
+from ..scope import assert_scope
 
 PROCESSOR = "hc-lerobot-collection/1"
 DATA_TEMPLATE = "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
@@ -215,8 +216,12 @@ def _preflight_details(
     strip_diagnostic_columns=False,
     cast_float64_to_float32=False,
     preselected=None,
+    assert_scope_fn=None,
+    selected_info_fn=None,
 ):
-    from .. import collection_export as _collection_export
+    scope_checker = assert_scope if assert_scope_fn is None else assert_scope_fn
+    if selected_info_fn is None:
+        raise ValueError("selected_info_fn is required")
 
     if modalities not in {"rgb", "rgbd"} or not 1 <= len(selections) <= 10000:
         raise ValueError("collection requires 1..10000 Episodes and explicit rgb/rgbd selection")
@@ -229,12 +234,12 @@ def _preflight_details(
     if processor_version not in {None, PROCESSOR, NORMALIZED_PROCESSOR, SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
         raise ValueError("unsupported collection processor")
     for selection in sources:
-        _collection_export.assert_scope(selection.package.receipt.data.identity)
+        scope_checker(selection.package.receipt.data.identity)
     preselected = preselected or {}
     selected = [
         preselected[id(s.package)]
         if id(s.package) in preselected
-        else _collection_export.selected_info(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns, strip_diagnostic_columns=strip_diagnostic_columns, cast_float64_to_float32=cast_float64_to_float32)
+        else selected_info_fn(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns, strip_diagnostic_columns=strip_diagnostic_columns, cast_float64_to_float32=cast_float64_to_float32)
         for s in sources
     ]
     infos = [item[0] for item in selected]
@@ -298,28 +303,6 @@ def _preflight_details(
     return sources, sorted(tasks), CollectionMetadata(infos[0], processor_version, normalization), selected_by_source
 
 
-def preflight(
-    selections,
-    modalities,
-    *,
-    processor_version=None,
-    preserve_committed=False,
-    strip_hc_columns=False,
-    strip_diagnostic_columns=False,
-    cast_float64_to_float32=False,
-    preselected=None,
-):
-    sources, tasks, metadata, _ = _preflight_details(
-        selections,
-        modalities,
-        processor_version=processor_version,
-        preserve_committed=preserve_committed,
-        strip_hc_columns=strip_hc_columns,
-        strip_diagnostic_columns=strip_diagnostic_columns,
-        cast_float64_to_float32=cast_float64_to_float32,
-        preselected=preselected,
-    )
-    return sources, tasks, metadata
 
 
 
