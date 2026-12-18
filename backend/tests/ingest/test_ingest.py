@@ -162,7 +162,7 @@ def test_upload_session_listing_uses_scope_bound_cursor_pagination() -> None:
 
 
 def test_upload_acknowledgement_retry_preserves_a_persisted_legacy_workflow(monkeypatch):
-    from hc_data_platform.ingest import service as module
+    from hc_data_platform.ingest.internal import session_commit as module
     from hc_data_platform.workflow.models import ingest_rollout_workflow_id
 
     body = b"legacy-upload-retry"

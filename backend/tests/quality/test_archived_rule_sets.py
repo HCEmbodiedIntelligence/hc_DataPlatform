@@ -11,7 +11,7 @@ from hc_data_platform.capabilities.registry import ImplementationUnavailable
 from hc_data_platform.quality import QualityCode, QualityEngine
 from hc_data_platform.quality import evidence as evidence_module
 from hc_data_platform.quality.evidence import QcEvaluation
-from hc_data_platform.quality.rule_sets import (
+from hc_data_platform.quality.internal.rule_sets import (
     ARCHIVED_RULE_SETS,
     BASE_RULE_CODES,
     EVIDENCE_VERSION,

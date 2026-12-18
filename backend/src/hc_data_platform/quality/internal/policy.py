@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from .models import (
+from ..models import (
     CURRENT_QUALITY_ENGINE_VERSION,
     FindingSeverity,
     QcFinding,

@@ -7,8 +7,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .adapters import McapSdkChunkDecompressor
-    from .engine import McapVerifier
+    from .engine import McapSdkChunkDecompressor, McapVerifier
     from .models import (
         ChannelInventoryV1,
         RawVerificationReportV1,
@@ -60,7 +59,7 @@ __all__ = [
 ]
 
 _EXPORTS = {
-    "McapSdkChunkDecompressor": (".adapters", "McapSdkChunkDecompressor"),
+    "McapSdkChunkDecompressor": (".engine", "McapSdkChunkDecompressor"),
     "McapVerifier": (".engine", "McapVerifier"),
     "ChannelInventoryV1": (".models", "ChannelInventoryV1"),
     "RawVerificationReportV1": (".models", "RawVerificationReportV1"),

@@ -15,9 +15,9 @@ from hc_data_platform.core.context import (
 )
 from hc_data_platform.core.dbapi import psycopg_connection_factory
 
-from .models import CURRENT_QUALITY_ENGINE_VERSION, QcReportV1, QualityProfileV1
+from ..models import CURRENT_QUALITY_ENGINE_VERSION, QcReportV1, QualityProfileV1
+from ..postgres import PostgresQualityRepository
 from .policy import LEGACY_QUALITY_ENGINE_VERSION, reclassify_report
-from .postgres import PostgresQualityRepository
 
 
 def reclassify_scope(

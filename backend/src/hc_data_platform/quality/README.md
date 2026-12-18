@@ -42,7 +42,7 @@
 曾被风险阻断的原生上传可随后通过原有“重试处理”入口继续处理。
 
 ```bash
-python -m hc_data_platform.quality.reclassify \
+python -m hc_data_platform.quality.internal.reclassify \
   --organization-id ORG --project-id PROJECT --region-code REGION
 ```
 

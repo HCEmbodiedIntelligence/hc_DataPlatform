@@ -14,8 +14,8 @@ from hc_data_platform.quality import (
     QualityProfileV1,
     QualityStatus,
 )
+from hc_data_platform.quality.internal.policy import reclassify_report
 from hc_data_platform.quality.models import QualityStreamObservationV1
-from hc_data_platform.quality.policy import reclassify_report
 
 from .test_quality import _input, _timestamps
 

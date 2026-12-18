@@ -1,25 +1,24 @@
-"""PostgreSQL implementation of the resumable ingest persistence port."""
+"""PostgreSQL ingest persistence adapter preserving transactional constraints."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, cast
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import UUID
 
-from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
-from hc_data_platform.core.events import DomainEventEnvelope
-from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.security.psycopg import PsycopgIdempotencyStore
 
+from .internal.postgres_commits import (
+    _constraint_name,
+    _has_sqlstate,
+    _PostgresIngestCommitMixin,
+)
 from .models import (
     CollectionJob,
-    IngestTriggerStatus,
     IngestWorkflowLocator,
     ManifestPreflightResultV1,
-    RawMediaAccessAuditEvent,
     RawObjectCommittedV1,
     Rollout,
     UploadObject,
@@ -29,7 +28,7 @@ from .models import (
 from .persistence import source_recording_duplicate
 
 
-class PostgresIngestPersistence:
+class PostgresIngestPersistence(_PostgresIngestCommitMixin):
     def __init__(self, connection_factory: Callable[[], Any]) -> None:
         self._connection_factory = connection_factory
         self.idempotency_store = PsycopgIdempotencyStore(
@@ -54,9 +53,8 @@ class PostgresIngestPersistence:
         upload_object: UploadObject,
         preflight: ManifestPreflightResultV1,
     ) -> UploadSession:
-        connection = self._connection_factory()
         try:
-            with connection.cursor() as cursor:
+            with self._db() as (connection, cursor):
                 self._upsert_job(cursor, job)
                 self._upsert_rollout(cursor, rollout)
                 cursor.execute(
@@ -110,7 +108,6 @@ class PostgresIngestPersistence:
             connection.commit()
             return cast(UploadSession, persisted)
         except Exception as exc:
-            connection.rollback()
             if (
                 rollout.source_fingerprint is not None
                 and _constraint_name(exc) == "rollouts_project_source_fingerprint_uidx"
@@ -128,8 +125,6 @@ class PostgresIngestPersistence:
                     detail="The package, rollout, sequence, and object identities are unique.",
                 ) from exc
             raise
-        finally:
-            connection.close()
 
     def get_collection_job(self, project_id: str, collection_job_id: str) -> CollectionJob | None:
         return self._get_model(
@@ -273,29 +268,25 @@ class PostgresIngestPersistence:
             clauses.append("(updated_at, session_id) < (%s, %s::uuid)")
             params.extend(after)
         params.append(limit)
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"""
-                    SELECT session_id, project_id, region_code, rollout_id, data_package_id,
-                           object_key, source_type, multipart_upload_id,
-                           expected_sha256, expected_size, expected_crc64,
-                           manifest_fingerprint, status, etag, failure_code,
-                           created_at, updated_at, completed_at
-                    FROM ingest.upload_sessions
-                    WHERE {" AND ".join(clauses)}
-                    ORDER BY updated_at DESC, session_id DESC
-                    LIMIT %s
-                    """,
-                    tuple(params),
-                )
-                return [
-                    cast(UploadSession, self._model(cursor, row, UploadSession))
-                    for row in cursor.fetchall()
-                ]
-        finally:
-            connection.close()
+        with self._db() as (connection, cursor):
+            cursor.execute(
+                f"""
+                SELECT session_id, project_id, region_code, rollout_id, data_package_id,
+                       object_key, source_type, multipart_upload_id,
+                       expected_sha256, expected_size, expected_crc64,
+                       manifest_fingerprint, status, etag, failure_code,
+                       created_at, updated_at, completed_at
+                FROM ingest.upload_sessions
+                WHERE {" AND ".join(clauses)}
+                ORDER BY updated_at DESC, session_id DESC
+                LIMIT %s
+                """,
+                tuple(params),
+            )
+            return [
+                cast(UploadSession, self._model(cursor, row, UploadSession))
+                for row in cursor.fetchall()
+            ]
 
     def save_session(self, session: UploadSession) -> None:
         def save(cursor: Any) -> None:
@@ -347,24 +338,20 @@ class PostgresIngestPersistence:
         self._write(lambda cursor: self._upsert_upload_object(cursor, upload_object))
 
     def list_parts(self, session_id: str) -> list[UploadPart]:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT session_id, project_id, region_code, part_number, status,
-                           etag, size, crc64, retry_count, failure_code,
-                           authorization_expires_at, updated_at
-                    FROM ingest.upload_parts WHERE session_id = %s ORDER BY part_number
-                    """,
-                    (session_id,),
-                )
-                return [
-                    cast(UploadPart, self._model(cursor, row, UploadPart))
-                    for row in cursor.fetchall()
-                ]
-        finally:
-            connection.close()
+        with self._db() as (connection, cursor):
+            cursor.execute(
+                """
+                SELECT session_id, project_id, region_code, part_number, status,
+                       etag, size, crc64, retry_count, failure_code,
+                       authorization_expires_at, updated_at
+                FROM ingest.upload_parts WHERE session_id = %s ORDER BY part_number
+                """,
+                (session_id,),
+            )
+            return [
+                cast(UploadPart, self._model(cursor, row, UploadPart))
+                for row in cursor.fetchall()
+            ]
 
     def save_part(self, part: UploadPart) -> None:
         def save(cursor: Any) -> None:
@@ -410,20 +397,16 @@ class PostgresIngestPersistence:
         self._write(lambda cursor: self._upsert_manifest_preflight(cursor, session_id, result))
 
     def get_manifest_preflight(self, session_id: str) -> ManifestPreflightResultV1 | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT preflight_json
-                    FROM ingest.manifest_discoveries WHERE session_id = %s
-                    """,
-                    (session_id,),
-                )
-                row = cursor.fetchone()
-                return None if row is None else ManifestPreflightResultV1.model_validate(row[0])
-        finally:
-            connection.close()
+        with self._db() as (connection, cursor):
+            cursor.execute(
+                """
+                SELECT preflight_json
+                FROM ingest.manifest_discoveries WHERE session_id = %s
+                """,
+                (session_id,),
+            )
+            row = cursor.fetchone()
+            return None if row is None else ManifestPreflightResultV1.model_validate(row[0])
 
     def get_committed(self, project_id: str, rollout_id: str) -> RawObjectCommittedV1 | None:
         return self._get_model(
@@ -490,635 +473,27 @@ class PostgresIngestPersistence:
 
         self._write(save)
 
-    def commit_raw_and_stage_workflow(
-        self,
-        *,
-        session: UploadSession,
-        event: RawObjectCommittedV1,
-        workflow: IngestWorkflowLocator,
-        actor_id: str,
-        request_id: str,
-    ) -> IngestWorkflowLocator:
-        """Commit Raw state, trigger, outbox, and audit in one database transaction."""
-
-        envelope = DomainEventEnvelope(
-            event_id=workflow.event_id,
-            event_type="ingest.workflow.requested.v1",
-            aggregate_type="upload_session",
-            aggregate_id=session.session_id,
-            organization_id=current_request_context().organization_id,
-            project_id=session.project_id,
-            region_code=session.region_code,
-            trace_id=request_id,
-            payload={
-                "session_id": session.session_id,
-                "rollout_id": session.rollout_id,
-                "data_package_id": session.data_package_id,
-                "workflow_id": workflow.workflow_id,
-            },
-        )
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT status FROM ingest.upload_sessions
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                    FOR UPDATE
-                    """,
-                    (session.session_id, session.project_id, session.region_code),
-                )
-                if cursor.fetchone() is None:
-                    raise problem(
-                        status=404,
-                        code="UPLOAD_SESSION_NOT_FOUND",
-                        title="Upload session not found",
-                        detail="The upload session does not exist in this scope.",
-                    )
-                cursor.execute(
-                    """
-                    INSERT INTO ingest.rollout_objects (
-                        project_id, region_code, rollout_id, data_package_id,
-                        object_key, manifest_key, source_sha256, crc64,
-                        file_size, status, committed_at
-                    )
-                    SELECT %s, %s, %s, %s, %s, %s, %s,
-                           expected_crc64, %s, 'COMMITTED', %s
-                    FROM ingest.upload_sessions
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                    ON CONFLICT (project_id, rollout_id) DO NOTHING
-                    """,
-                    (
-                        event.project_id,
-                        event.region_code,
-                        event.rollout_id,
-                        event.data_package_id,
-                        event.object_key,
-                        event.manifest_key,
-                        event.sha256,
-                        event.file_size,
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                    ),
-                )
-                cursor.execute(
-                    """
-                    SELECT data_package_id, object_key, manifest_key, source_sha256
-                    FROM ingest.rollout_objects
-                    WHERE project_id = %s AND region_code = %s AND rollout_id = %s
-                    """,
-                    (event.project_id, event.region_code, event.rollout_id),
-                )
-                raw = cursor.fetchone()
-                if raw is None or tuple(map(str, raw)) != (
-                    event.data_package_id,
-                    event.object_key,
-                    event.manifest_key,
-                    event.sha256,
-                ):
-                    raise problem(
-                        status=409,
-                        code="ROLLOUT_CONTENT_CONFLICT",
-                        title="Rollout content conflict",
-                        detail="The committed rollout object is immutable.",
-                    )
-                cursor.execute(
-                    """
-                    UPDATE ingest.upload_objects
-                    SET actual_size = %s, actual_sha256 = %s,
-                        status = 'COMMITTED', updated_at = %s
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                      AND rollout_id = %s AND object_key = %s
-                    """,
-                    (
-                        event.file_size,
-                        event.sha256,
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                        session.object_key,
-                    ),
-                )
-                self._require_write(cursor, "upload object")
-                cursor.execute(
-                    """
-                    UPDATE ingest.upload_sessions
-                    SET status = 'RAW_COMMITTED', updated_at = %s
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                      AND rollout_id = %s AND data_package_id = %s
-                    """,
-                    (
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                        session.data_package_id,
-                    ),
-                )
-                self._require_write(cursor, "upload session")
-                cursor.execute(
-                    """
-                    UPDATE ingest.rollouts
-                    SET status = 'RAW_COMMITTED', updated_at = %s
-                    WHERE project_id = %s AND region_code = %s AND rollout_id = %s
-                    """,
-                    (
-                        event.committed_at,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                    ),
-                )
-                self._require_write(cursor, "rollout")
-                cursor.execute(
-                    """
-                    INSERT INTO ingest.workflow_triggers (
-                        session_id, project_id, region_code, rollout_id, event_id,
-                        workflow_id, status, attempts, last_error_code,
-                        created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 0, NULL, %s, %s)
-                    ON CONFLICT (session_id) DO NOTHING
-                    """,
-                    (
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                        workflow.event_id,
-                        workflow.workflow_id,
-                        workflow.updated_at,
-                        workflow.updated_at,
-                    ),
-                )
-                cursor.execute(
-                    """
-                    SELECT event_id, workflow_id, status, attempts,
-                           last_error_code, updated_at
-                    FROM ingest.workflow_triggers
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                    """,
-                    (session.session_id, session.project_id, session.region_code),
-                )
-                trigger_raw = cursor.fetchone()
-                if trigger_raw is None:
-                    raise RuntimeError("PostgreSQL did not return the ingest workflow trigger")
-                trigger = self._trigger_model(cursor, trigger_raw)
-                if (
-                    trigger.event_id != workflow.event_id
-                    or trigger.workflow_id != workflow.workflow_id
-                ):
-                    raise problem(
-                        status=409,
-                        code="INGEST_TRIGGER_IDENTITY_CONFLICT",
-                        title="Ingest trigger identity conflict",
-                        detail="This upload already identifies another workflow trigger.",
-                    )
-                cursor.execute(
-                    """
-                    INSERT INTO core.outbox_events (
-                        event_id, project_id, region_code, event_type, envelope,
-                        occurred_at, published_at, publish_attempts, available_at
-                    ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, NULL, 0, clock_timestamp())
-                    ON CONFLICT (event_id) DO NOTHING
-                    """,
-                    (
-                        envelope.event_id,
-                        envelope.project_id,
-                        envelope.region_code,
-                        envelope.event_type,
-                        envelope.model_dump_json(exclude_none=True),
-                        envelope.occurred_at,
-                    ),
-                )
-                audit_id = str(uuid5(NAMESPACE_URL, f"{workflow.event_id}:staged"))
-                safe_after = {
-                    "status": "RAW_COMMITTED",
-                    "workflow_id": workflow.workflow_id,
-                }
-                cursor.execute(
-                    """
-                    INSERT INTO core.audit_events (
-                        audit_id, project_id, region_code, actor_id, action,
-                        resource_type, resource_id, request_id, before_hash,
-                        after_hash, details, occurred_at
-                    ) VALUES (%s, %s, %s, %s, 'ingest.workflow.staged',
-                              'upload_session', %s, %s, NULL, %s, %s::jsonb, %s)
-                    ON CONFLICT (audit_id) DO NOTHING
-                    """,
-                    (
-                        audit_id,
-                        session.project_id,
-                        session.region_code,
-                        actor_id,
-                        session.session_id,
-                        request_id,
-                        canonical_hash(safe_after),
-                        json.dumps({"workflow_id": workflow.workflow_id}),
-                        envelope.occurred_at,
-                    ),
-                )
-            connection.commit()
-            return trigger
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
-
-    def commit_raw_without_workflow(
-        self,
-        *,
-        session: UploadSession,
-        event: RawObjectCommittedV1,
-        actor_id: str,
-        request_id: str,
-    ) -> None:
-        """Commit a continuous recording without dispatching the episode workflow."""
-
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT status FROM ingest.upload_sessions
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                    FOR UPDATE
-                    """,
-                    (session.session_id, session.project_id, session.region_code),
-                )
-                if cursor.fetchone() is None:
-                    raise problem(
-                        status=404,
-                        code="UPLOAD_SESSION_NOT_FOUND",
-                        title="Upload session not found",
-                        detail="The upload session does not exist in this scope.",
-                    )
-                cursor.execute(
-                    """
-                    INSERT INTO ingest.rollout_objects (
-                        project_id, region_code, rollout_id, data_package_id,
-                        object_key, manifest_key, source_sha256, crc64,
-                        file_size, status, committed_at
-                    )
-                    SELECT %s, %s, %s, %s, %s, %s, %s,
-                           expected_crc64, %s, 'COMMITTED', %s
-                    FROM ingest.upload_sessions
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                    ON CONFLICT (project_id, rollout_id) DO NOTHING
-                    """,
-                    (
-                        event.project_id,
-                        event.region_code,
-                        event.rollout_id,
-                        event.data_package_id,
-                        event.object_key,
-                        event.manifest_key,
-                        event.sha256,
-                        event.file_size,
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                    ),
-                )
-                cursor.execute(
-                    """
-                    SELECT data_package_id, object_key, manifest_key, source_sha256
-                    FROM ingest.rollout_objects
-                    WHERE project_id = %s AND region_code = %s AND rollout_id = %s
-                    """,
-                    (event.project_id, event.region_code, event.rollout_id),
-                )
-                raw = cursor.fetchone()
-                if raw is None or tuple(map(str, raw)) != (
-                    event.data_package_id,
-                    event.object_key,
-                    event.manifest_key,
-                    event.sha256,
-                ):
-                    raise problem(
-                        status=409,
-                        code="ROLLOUT_CONTENT_CONFLICT",
-                        title="Rollout content conflict",
-                        detail="The committed rollout object is immutable.",
-                    )
-                cursor.execute(
-                    """
-                    UPDATE ingest.upload_objects
-                    SET actual_size = %s, actual_sha256 = %s,
-                        status = 'COMMITTED', updated_at = %s
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                      AND rollout_id = %s AND object_key = %s
-                    """,
-                    (
-                        event.file_size,
-                        event.sha256,
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                        session.object_key,
-                    ),
-                )
-                self._require_write(cursor, "upload object")
-                cursor.execute(
-                    """
-                    UPDATE ingest.upload_sessions
-                    SET status = 'RAW_COMMITTED', updated_at = %s
-                    WHERE session_id = %s AND project_id = %s AND region_code = %s
-                      AND rollout_id = %s AND data_package_id = %s
-                    """,
-                    (
-                        event.committed_at,
-                        session.session_id,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                        session.data_package_id,
-                    ),
-                )
-                self._require_write(cursor, "upload session")
-                cursor.execute(
-                    """
-                    UPDATE ingest.rollouts
-                    SET status = 'RAW_COMMITTED', updated_at = %s
-                    WHERE project_id = %s AND region_code = %s AND rollout_id = %s
-                    """,
-                    (
-                        event.committed_at,
-                        session.project_id,
-                        session.region_code,
-                        session.rollout_id,
-                    ),
-                )
-                self._require_write(cursor, "rollout")
-                audit_id = str(
-                    uuid5(NAMESPACE_URL, f"{session.session_id}:continuous-raw-committed")
-                )
-                safe_after = {
-                    "status": "RAW_COMMITTED",
-                    "processing_mode": "CONTINUOUS_RECORDING",
-                    "recording_id": event.continuous_recording_id,
-                }
-                cursor.execute(
-                    """
-                    INSERT INTO core.audit_events (
-                        audit_id, project_id, region_code, actor_id, action,
-                        resource_type, resource_id, request_id, before_hash,
-                        after_hash, details, occurred_at
-                    ) VALUES (%s, %s, %s, %s, 'ingest.continuous_recording.raw_committed',
-                              'upload_session', %s, %s, NULL, %s, %s::jsonb, %s)
-                    ON CONFLICT (audit_id) DO NOTHING
-                    """,
-                    (
-                        audit_id,
-                        session.project_id,
-                        session.region_code,
-                        actor_id,
-                        session.session_id,
-                        request_id,
-                        canonical_hash(safe_after),
-                        json.dumps(safe_after),
-                        event.committed_at,
-                    ),
-                )
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
 
     def get_workflow_trigger(self, session_id: str) -> IngestWorkflowLocator | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT event_id, workflow_id, status, attempts,
-                           last_error_code, updated_at
-                    FROM ingest.workflow_triggers WHERE session_id = %s
-                    """,
-                    (session_id,),
-                )
-                raw = cursor.fetchone()
-                return None if raw is None else self._trigger_model(cursor, raw)
-        finally:
-            connection.close()
-
-    def record_raw_media_access(self, event: RawMediaAccessAuditEvent) -> None:
-        def insert(cursor: Any) -> None:
+        with self._db() as (connection, cursor):
             cursor.execute(
                 """
-                INSERT INTO core.audit_events (
-                    audit_id, project_id, region_code, actor_id, action, resource_type,
-                    resource_id, request_id, before_hash, after_hash, details, occurred_at
-                ) VALUES (
-                    %s, %s, %s, %s, 'raw.media.access_authorized',
-                    'RAW_MEDIA', %s, %s, NULL, NULL, %s::jsonb, %s
-                )
+                SELECT event_id, workflow_id, status, attempts,
+                       last_error_code, updated_at
+                FROM ingest.workflow_triggers WHERE session_id = %s
                 """,
-                (
-                    str(uuid4()),
-                    event.project_id,
-                    event.region_code,
-                    event.actor_id,
-                    event.rollout_id,
-                    event.request_id,
-                    json.dumps(
-                        {
-                            "byte_length": event.byte_length,
-                            "format": "MCAP",
-                            "outcome": "AUTHORIZED",
-                            "session_id": event.session_id,
-                        },
-                        sort_keys=True,
-                    ),
-                    event.occurred_at,
-                ),
+                (session_id,),
             )
-            self._require_write(cursor, "raw media access audit")
+            raw = cursor.fetchone()
+            return None if raw is None else self._trigger_model(cursor, raw)
 
-        self._write(insert)
-
-    def _upsert_job(self, cursor: Any, job: CollectionJob) -> None:
-        cursor.execute(
-            """
-            INSERT INTO ingest.collection_jobs (
-                project_id, region_code, task_id, collection_job_id, robot_id,
-                status, created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (project_id, collection_job_id) DO UPDATE SET
-                status = EXCLUDED.status, updated_at = EXCLUDED.updated_at
-            WHERE ingest.collection_jobs.region_code = EXCLUDED.region_code
-              AND ingest.collection_jobs.task_id = EXCLUDED.task_id
-              AND ingest.collection_jobs.robot_id = EXCLUDED.robot_id
-            """,
-            (
-                job.project_id,
-                job.region_code,
-                job.task_id,
-                job.collection_job_id,
-                job.robot_id,
-                job.status.value,
-                job.created_at,
-                job.updated_at,
-            ),
-        )
-        self._require_write(cursor, "collection job")
-
-    def _upsert_rollout(self, cursor: Any, rollout: Rollout) -> None:
-        cursor.execute(
-            """
-            INSERT INTO ingest.rollouts (
-                project_id, region_code, collection_job_id, rollout_id,
-                collection_session_id, recording_request_id, data_package_id,
-                pico_instance_id, sequence_no, robot_id, source_sha256,
-                source_fingerprint, status, created_at, updated_at
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-            )
-            ON CONFLICT (project_id, data_package_id) DO UPDATE SET
-                status = EXCLUDED.status, updated_at = EXCLUDED.updated_at
-            WHERE ingest.rollouts.region_code = EXCLUDED.region_code
-              AND ingest.rollouts.collection_job_id = EXCLUDED.collection_job_id
-              AND ingest.rollouts.rollout_id = EXCLUDED.rollout_id
-              AND ingest.rollouts.collection_session_id = EXCLUDED.collection_session_id
-              AND ingest.rollouts.recording_request_id = EXCLUDED.recording_request_id
-              AND ingest.rollouts.pico_instance_id IS NOT DISTINCT FROM EXCLUDED.pico_instance_id
-              AND ingest.rollouts.sequence_no = EXCLUDED.sequence_no
-              AND ingest.rollouts.robot_id = EXCLUDED.robot_id
-              AND ingest.rollouts.source_sha256 = EXCLUDED.source_sha256
-              AND ingest.rollouts.source_fingerprint IS NOT DISTINCT FROM
-                  EXCLUDED.source_fingerprint
-            """,
-            (
-                rollout.project_id,
-                rollout.region_code,
-                rollout.collection_job_id,
-                rollout.rollout_id,
-                rollout.collection_session_id,
-                rollout.recording_request_id,
-                rollout.data_package_id,
-                rollout.pico_instance_id,
-                rollout.sequence_no,
-                rollout.robot_id,
-                rollout.source_sha256,
-                rollout.source_fingerprint,
-                rollout.status.value,
-                rollout.created_at,
-                rollout.updated_at,
-            ),
-        )
-        self._require_write(cursor, "rollout")
-
-    def _upsert_upload_object(self, cursor: Any, item: UploadObject) -> None:
-        cursor.execute(
-            """
-            INSERT INTO ingest.upload_objects (
-                object_id, session_id, project_id, region_code, rollout_id, object_key,
-                expected_size, expected_sha256, expected_crc64, actual_size,
-                actual_crc64, actual_sha256, etag, status, created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (session_id) DO UPDATE SET
-                actual_size = EXCLUDED.actual_size,
-                actual_crc64 = EXCLUDED.actual_crc64,
-                actual_sha256 = EXCLUDED.actual_sha256,
-                etag = EXCLUDED.etag,
-                status = EXCLUDED.status,
-                updated_at = EXCLUDED.updated_at
-            WHERE ingest.upload_objects.project_id = EXCLUDED.project_id
-              AND ingest.upload_objects.region_code = EXCLUDED.region_code
-              AND ingest.upload_objects.rollout_id = EXCLUDED.rollout_id
-              AND ingest.upload_objects.object_key = EXCLUDED.object_key
-            """,
-            (
-                item.object_id,
-                item.session_id,
-                item.project_id,
-                item.region_code,
-                item.rollout_id,
-                item.object_key,
-                item.expected_size,
-                item.expected_sha256,
-                item.expected_crc64,
-                item.actual_size,
-                item.actual_crc64,
-                item.actual_sha256,
-                item.etag,
-                item.status.value,
-                item.created_at,
-                item.updated_at,
-            ),
-        )
-        self._require_write(cursor, "upload object")
-
-    @staticmethod
-    def _session_values(session: UploadSession) -> tuple[object, ...]:
-        return (
-            session.session_id,
-            session.project_id,
-            session.region_code,
-            session.rollout_id,
-            session.data_package_id,
-            session.object_key,
-            session.source_type.value,
-            session.multipart_upload_id,
-            session.expected_sha256,
-            session.expected_size,
-            session.expected_crc64,
-            session.manifest_fingerprint,
-            session.status.value,
-            session.etag,
-            session.failure_code,
-            session.created_at,
-            session.updated_at,
-            session.completed_at,
-        )
-
-    @staticmethod
-    def _upsert_manifest_preflight(
-        cursor: Any,
-        session_id: str,
-        result: ManifestPreflightResultV1,
-    ) -> None:
-        cursor.execute(
-            """
-            INSERT INTO ingest.manifest_discoveries (
-                session_id, project_id, region_code, data_package_id,
-                manifest_fingerprint, preflight_json, created_at
-            )
-            SELECT %s, s.project_id, s.region_code, s.data_package_id,
-                   %s, %s::jsonb, now()
-            FROM ingest.upload_sessions s WHERE s.session_id = %s
-            ON CONFLICT (session_id) DO UPDATE SET
-                preflight_json = EXCLUDED.preflight_json
-            WHERE ingest.manifest_discoveries.manifest_fingerprint =
-                  EXCLUDED.manifest_fingerprint
-            """,
-            (
-                session_id,
-                result.manifest_fingerprint,
-                result.model_dump_json(),
-                session_id,
-            ),
-        )
-        PostgresIngestPersistence._require_write(cursor, "manifest discovery")
 
     def _write(self, operation: Callable[[Any], None]) -> None:
-        connection = self._connection_factory()
         try:
-            with connection.cursor() as cursor:
+            with self._db() as (connection, cursor):
                 operation(cursor)
             connection.commit()
         except Exception as exc:
-            connection.rollback()
             if _has_sqlstate(exc, "23505"):
                 raise problem(
                     status=409,
@@ -1127,8 +502,6 @@ class PostgresIngestPersistence:
                     detail="The immutable ingest identity is already owned by another resource.",
                 ) from exc
             raise
-        finally:
-            connection.close()
 
     def _get_model(
         self,
@@ -1136,13 +509,9 @@ class PostgresIngestPersistence:
         params: tuple[object, ...],
         model: Any,
     ) -> Any | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(query, params)
-                return self._model(cursor, cursor.fetchone(), model)
-        finally:
-            connection.close()
+        with self._db() as (connection, cursor):
+            cursor.execute(query, params)
+            return self._model(cursor, cursor.fetchone(), model)
 
     @staticmethod
     def _model(cursor: Any, row: Sequence[object] | None, model: Any) -> Any | None:
@@ -1152,13 +521,6 @@ class PostgresIngestPersistence:
         values = [str(value) if isinstance(value, UUID) else value for value in row]
         return model.model_validate(dict(zip(names, values, strict=True)))
 
-    @staticmethod
-    def _trigger_model(cursor: Any, row: Sequence[object]) -> IngestWorkflowLocator:
-        names = [str(item.name) for item in cursor.description]
-        values = [str(value) if isinstance(value, UUID) else value for value in row]
-        data = dict(zip(names, values, strict=True))
-        data["status"] = IngestTriggerStatus(str(data["status"]))
-        return IngestWorkflowLocator.model_validate(data)
 
     @staticmethod
     def _require_write(cursor: Any, resource: str) -> None:
@@ -1170,24 +532,3 @@ class PostgresIngestPersistence:
                 detail=f"The immutable identity fields of this {resource} cannot be changed.",
             )
 
-
-def _has_sqlstate(error: BaseException, expected: str) -> bool:
-    current: BaseException | None = error
-    while current is not None:
-        if getattr(current, "sqlstate", None) == expected:
-            return True
-        cause = current.__cause__
-        current = cause if isinstance(cause, BaseException) else None
-    return False
-
-
-def _constraint_name(error: BaseException) -> str | None:
-    current: BaseException | None = error
-    while current is not None:
-        diagnostic = getattr(current, "diag", None)
-        constraint = getattr(diagnostic, "constraint_name", None)
-        if isinstance(constraint, str):
-            return constraint
-        cause = current.__cause__
-        current = cause if isinstance(cause, BaseException) else None
-    return None

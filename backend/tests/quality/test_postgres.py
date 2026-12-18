@@ -37,8 +37,8 @@ from hc_data_platform.quality import (
     QualityProfileV1,
     QualityStatus,
 )
+from hc_data_platform.quality.internal.reclassify import reclassify_scope
 from hc_data_platform.quality.postgres import PostgresQualityRepository
-from hc_data_platform.quality.reclassify import reclassify_scope
 
 from .test_quality import _input
 
