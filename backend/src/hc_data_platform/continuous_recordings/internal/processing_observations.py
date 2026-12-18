@@ -1,0 +1,505 @@
+"""Observation and video-window quality checks for ContinuousEpisodeProcessingService."""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+from collections.abc import Iterator
+from contextlib import suppress
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from hc_data_platform.core.ingest_timing import span, timed
+from hc_data_platform.quality.models import (
+    QualityStreamObservationV1,
+)
+from hc_data_platform.verification.ports import DecoderProbe
+from hc_data_platform.workflow.models import (
+    ContinuousEpisodeWorkflowInput,
+)
+
+from ..asset_models import (
+    RecordingAssetRole,
+)
+from ..pipeline.helpers import (
+    _MAX_SENSOR_MESSAGES,
+    _assets_for_role,
+    _datetime_ns,
+    _episode_messages,
+    _episode_sensor_timestamp,
+    _looks_like_jpeg_message,
+    _rate_matches,
+)
+from ..pipeline.helpers import (
+    CatalogFragmentAdapterPort as CatalogFragmentAdapterPort,
+)
+from ..pipeline.helpers import (
+    ContinuousDatasetProjectionPort as ContinuousDatasetProjectionPort,
+)
+from ..pipeline.helpers import (
+    ContinuousEpisodeProcessingError as ContinuousEpisodeProcessingError,
+)
+from ..pipeline.helpers import (
+    ContinuousEpisodeVersionConflict as ContinuousEpisodeVersionConflict,
+)
+from ..pipeline.helpers import (
+    FragmentWriterFactoryPort as FragmentWriterFactoryPort,
+)
+from ..pipeline.resolver import (
+    PostgresContinuousEpisodeManifestDiscovery as PostgresContinuousEpisodeManifestDiscovery,
+)
+from ..pipeline.resolver import (
+    PostgresContinuousEpisodeWorkflowInputResolver as PostgresContinuousEpisodeWorkflowInputResolver,
+)
+
+
+class _ContinuousProcessingObservationsMixin:
+    _decoder_probe: DecoderProbe
+    _ffmpeg: str
+    _timeout: float
+
+    def _openarm_numeric_quality(self, request, localized, findings, capture_quality=None):
+        """Evaluate the actual recorded vectors as well as MCAP timing and video."""
+        from hc_data_platform.quality.models import ActionObservation, JointObservation
+
+        if request.recording_config.recorder_version not in {
+            "openarm-session/v2",
+            "native-mcap-recording/1",
+            "native-mcap-recording/2",
+            "native-mcap-recording/3",
+            "native-mcap-recording/4",
+        }:
+            return (), ()
+        configured = {s.topic: s for s in request.recording_config.sensors}
+        joints, actions = [], []
+        layouts = {}
+        # The report keeps the sorted list; membership per message needs a set.
+        invalid_offsets = (
+            frozenset(capture_quality["invalid_offsets_ns"]) if capture_quality else frozenset()
+        )
+        lower, upper = (
+            _datetime_ns(request.projection.started_at),
+            _datetime_ns(request.projection.ended_at),
+        )
+        for asset in _assets_for_role(request.assets, RecordingAssetRole.SENSOR_DATA):
+            for count, (_, channel, message) in enumerate(
+                _episode_messages(localized[asset.asset_id], request), start=1
+            ):
+                if count > _MAX_SENSOR_MESSAGES:
+                    raise ContinuousEpisodeProcessingError(
+                        "sensor MCAP exceeds the bounded message limit"
+                    )
+                topic = str(channel.topic)
+                if topic not in {"/action", "/observation/state"} or topic not in configured:
+                    continue
+                timestamp = _episode_sensor_timestamp(
+                    int(message.log_time), configured[topic].timestamp_mode, request
+                )
+                if timestamp is None:
+                    continue
+                if not lower <= timestamp < upper:
+                    continue
+                try:
+                    body = json.loads(message.data)
+                    names, units, values = body["names"], body["units"], body["values"]
+                    declaration = ((getattr(request, "capture_snapshot", None) or {}).get("output", {})
+                                   .get("features", {}).get("action" if topic == "/action" else "observation.state", {}))
+                    required_axes = declaration.get("required_axes")
+                    axis_valid = body.get("validity")
+                    optional_gaps = (
+                        required_axes is not None and isinstance(axis_valid, list) and isinstance(values, list)
+                        and len(values) == len(names) == len(axis_valid)
+                        and any(v is None for v in values)
+                        and all(v is None and name not in required_axes and valid is False
+                                or type(v) in (int, float) and math.isfinite(v)
+                                for name, v, valid in zip(names, values, axis_valid, strict=True))
+                    )
+                    masked_missing = bool(
+                        capture_quality
+                        and int(message.log_time) in invalid_offsets
+                        and isinstance(values, list)
+                        and any(v is None for v in values)
+                        and all(
+                            v is None or (type(v) in (int, float) and math.isfinite(v))
+                            for v in values
+                        )
+                    )
+                    if (
+                        not isinstance(values, list)
+                        or not 1 <= len(values) <= 256
+                        or len(names) != len(values)
+                        or len(units) != len(values)
+                        or len(set(names)) != len(names)
+                        or any(not isinstance(n, str) or not n for n in names + units)
+                        or (
+                            not masked_missing and not optional_gaps
+                            and any(
+                                type(v) not in (int, float) or not math.isfinite(v) for v in values
+                            )
+                        )
+                    ):
+                        raise ValueError("invalid vector layout")
+                    layout = (tuple(names), tuple(units))
+                    if layouts.setdefault(topic, layout) != layout:
+                        raise ValueError("vector layout changed")
+                    if masked_missing:
+                        continue
+                    if topic == "/action":
+                        actions.append(
+                            # The action QC delta excludes every masked axis on either side.
+                            ActionObservation(timestamp_ns=timestamp, values=tuple(0.0 if v is None else v for v in values),
+                                              validity=axis_valid)
+                        )
+                    else:
+                        joints.append(
+                            JointObservation(
+                                timestamp_ns=timestamp,
+                                positions={name: v for name, v in zip(names, values, strict=True) if v is not None},
+                            )
+                        )
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    findings.add("OPENARM_CAPTURE_VECTOR_INVALID")
+        if getattr(request, "capture_snapshot", None):
+            expected = request.capture_snapshot["output"]["features"]
+            for topic, name in (("/observation/state", "observation.state"), ("/action", "action")):
+                declaration = expected.get(name)
+                if declaration and layouts.get(topic) != (
+                    tuple(declaration["names"]),
+                    tuple(declaration["units"]),
+                ):
+                    findings.add("CAPTURE_STRUCTURE_MISMATCH")
+        elif layouts.get("/action") != layouts.get("/observation/state"):
+            findings.add("OPENARM_CAPTURE_VECTOR_LAYOUT_MISMATCH")
+        if not joints or not actions:
+            findings.add("OPENARM_CAPTURE_VECTOR_LAYOUT_MISMATCH")
+        return tuple(joints), tuple(actions)
+
+
+    def _sensor_quality_observations(
+        self,
+        path: Path,
+        request: ContinuousEpisodeWorkflowInput,
+        *,
+        findings: set[str],
+        counter: list[int],
+        tolerate_declared_gaps: bool = False,
+    ) -> Iterator[QualityStreamObservationV1]:
+        configured = {sensor.topic: sensor for sensor in request.recording_config.sensors}
+        seen: set[str] = set()
+        try:
+            for count, (schema, channel, message) in enumerate(_episode_messages(path, request), start=1):
+                if count > _MAX_SENSOR_MESSAGES:
+                    raise ContinuousEpisodeProcessingError(
+                        "sensor MCAP exceeds the bounded message limit"
+                    )
+                topic = str(channel.topic)
+                if topic not in configured:
+                    findings.add("SENSOR_TOPIC_INVENTORY_MISMATCH")
+                    continue
+                seen.add(topic)
+                if _looks_like_jpeg_message(channel, message.data):
+                    findings.add("SENSOR_MCAP_CONTAINS_JPEG")
+                if schema is None or not self._decoder.supports(
+                    channel.message_encoding, schema.encoding
+                ):
+                    findings.add("SENSOR_DECODER_UNAVAILABLE")
+                else:
+                    try:
+                        self._decoder.probe(
+                            message_encoding=channel.message_encoding,
+                            schema_encoding=schema.encoding,
+                            schema_name=schema.name,
+                            schema_data=schema.data,
+                            message_data=message.data,
+                        )
+                    except Exception:
+                        findings.add("SENSOR_DECODE_FAILED")
+                timestamp = _episode_sensor_timestamp(
+                    int(message.log_time), configured[topic].timestamp_mode, request
+                )
+                if timestamp is None:
+                    continue
+                if (
+                    _datetime_ns(request.projection.started_at)
+                    <= timestamp
+                    < _datetime_ns(request.projection.ended_at)
+                ):
+                    if (
+                        request.recording_config.recorder_version
+                        in {
+                            "openarm-session/v2",
+                            "native-mcap-recording/1",
+                            "native-mcap-recording/2",
+                        }
+                        and topic == "/openarm/capture_validity"
+                    ):
+                        try:
+                            validity = json.loads(message.data)
+                            if validity.get("valid") is not True and not tolerate_declared_gaps:
+                                findings.add("OPENARM_CAPTURE_FRAME_INVALID")
+                        except (ValueError, TypeError, AttributeError):
+                            findings.add("OPENARM_CAPTURE_VALIDITY_INVALID")
+                    counter[0] += 1
+                    yield QualityStreamObservationV1(
+                        topic=topic,
+                        timestamp_ns=timestamp,
+                        is_camera=False,
+                    )
+        except Exception as exc:
+            if isinstance(exc, ContinuousEpisodeProcessingError):
+                raise
+            findings.add("SENSOR_MCAP_INVALID")
+        required = {sensor.topic for sensor in request.recording_config.sensors if sensor.required}
+        if not required.issubset(seen):
+            findings.add("SENSOR_REQUIRED_TOPIC_MISSING")
+
+
+    def _video_quality_observations(
+        self,
+        path: Path,
+        *,
+        request: ContinuousEpisodeWorkflowInput,
+        camera: Any,
+        findings: set[str],
+        preserved=None,
+    ) -> Iterator[QualityStreamObservationV1]:
+        frame_inventory = path.with_name(f"{path.name}.frames.csv")
+        try:
+            with span("QC_HEADER_PROBE"):
+                probe = subprocess.run(
+                    [
+                        self._ffprobe,
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-show_entries",
+                        "stream=codec_name,width,height,avg_frame_rate,time_base,start_time,duration",
+                        "-of",
+                        "json",
+                        str(path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=min(self._timeout, 600),
+                )
+            payload = json.loads(probe.stdout)
+            streams = payload.get("streams")
+            if not isinstance(streams, list) or len(streams) != 1:
+                raise ValueError("ffprobe inventory is incomplete")
+            stream = streams[0]
+            if str(stream.get("codec_name", "")).lower() != camera.codec.lower():
+                findings.add("VIDEO_CODEC_MISMATCH")
+            if not _rate_matches(str(stream.get("avg_frame_rate", "")), camera.fps):
+                findings.add("VIDEO_FPS_MISMATCH")
+            if str(stream.get("time_base", "")) != (
+                f"{camera.time_base_numerator}/{camera.time_base_denominator}"
+            ):
+                findings.add("VIDEO_TIME_BASE_MISMATCH")
+            if camera.width is not None and int(stream.get("width", 0)) != camera.width:
+                findings.add("VIDEO_WIDTH_MISMATCH")
+            if camera.height is not None and int(stream.get("height", 0)) != camera.height:
+                findings.add("VIDEO_HEIGHT_MISMATCH")
+            if preserved is not None:
+                origin = _datetime_ns(request.projection.started_at) - request.start_offset_ns
+                if preserved:
+                    yield from self._preserved_video_observations(
+                        path, camera, preserved, origin, findings
+                    )
+                return
+            clip_start_ns = request.start_offset_ns - camera.capture_start_offset_ns
+            clip_end_ns = request.end_offset_ns - camera.capture_start_offset_ns
+            duration_ns = round(float(stream.get("duration") or 0) * 1_000_000_000)
+            if clip_start_ns < 0 or clip_end_ns > duration_ns:
+                findings.add("VIDEO_EPISODE_WINDOW_MISSING")
+            self._decode_video_window(path, clip_start_ns, clip_end_ns)
+            with span("QC_FRAME_PROBE"), frame_inventory.open("w", encoding="utf-8") as inventory:
+                subprocess.run(
+                    [
+                        self._ffprobe,
+                        "-v",
+                        "error",
+                        "-select_streams",
+                        "v:0",
+                        "-read_intervals",
+                        (
+                            f"{max(0, clip_start_ns) / 1_000_000_000:.9f}%"
+                            f"{max(0, clip_end_ns) / 1_000_000_000:.9f}"
+                        ),
+                        "-show_entries",
+                        "frame=best_effort_timestamp_time",
+                        "-of",
+                        "csv=p=0",
+                        str(path),
+                    ],
+                    check=True,
+                    stdout=inventory,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=min(self._timeout, 600),
+                )
+            capture_start_ns = _datetime_ns(request.projection.started_at) - request.start_offset_ns
+            previous = -1
+            observed = 0
+            with frame_inventory.open("r", encoding="utf-8") as inventory:
+                for line in inventory:
+                    # FFprobe appends an empty CSV side-data column to some keyframes
+                    # (for example ``0.000000,``). The requested timestamp is always
+                    # the first column, so retain frame zero instead of treating it as
+                    # a missing PTS.
+                    # FFprobe CSV may put a side-data separator on its own blank
+                    # line. It is not a frame with missing timestamps.
+                    if not line.strip():
+                        continue
+                    raw_timestamp = line.strip().split(",", maxsplit=1)[0]
+                    if not raw_timestamp or raw_timestamp == "N/A":
+                        findings.add("VIDEO_PTS_MISSING")
+                        continue
+                    pts_ns = round(float(raw_timestamp) * 1_000_000_000)
+                    if pts_ns <= previous:
+                        findings.add("VIDEO_PTS_NOT_STRICT")
+                    previous = pts_ns
+                    in_window = clip_start_ns <= pts_ns < clip_end_ns
+                    timestamp_ns = capture_start_ns + camera.capture_start_offset_ns + pts_ns
+                    if request.recording_config.recorder_version in {
+                        "openarm-session/v2",
+                        "native-mcap-recording/1",
+                        "native-mcap-recording/2",
+                    }:
+                        from ..openarm_grid import frame_at, frame_time
+
+                        frame = frame_at(
+                            pts_ns + camera.capture_start_offset_ns,
+                            request.alignment_profile.frequency_hz,
+                        )
+                        first, last = (
+                            frame_at(
+                                request.start_offset_ns, request.alignment_profile.frequency_hz
+                            ),
+                            frame_at(request.end_offset_ns, request.alignment_profile.frequency_hz),
+                        )
+                        in_window = first <= frame < last
+                        timestamp_ns = _datetime_ns(request.projection.started_at) + frame_time(
+                            frame - first, request.alignment_profile.frequency_hz
+                        )
+                    if in_window:
+                        observed += 1
+                        yield QualityStreamObservationV1(
+                            topic=camera.modality_key,
+                            timestamp_ns=timestamp_ns,
+                            is_camera=True,
+                            corrupt=False,
+                        )
+            if not observed:
+                findings.add("VIDEO_EPISODE_HAS_NO_FRAMES")
+        except FileNotFoundError as exc:
+            raise ContinuousEpisodeProcessingError(
+                "FFmpeg/FFprobe is unavailable for continuous Episode QC"
+            ) from exc
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, TypeError):
+            findings.add("VIDEO_DECODE_FAILED")
+        finally:
+            with suppress(OSError):
+                frame_inventory.unlink()
+
+
+    @staticmethod
+    def _preserved_video_observations(path, camera, frames, origin, findings):
+        """Decode the CFR media indices selected by the recording's acquisition-time trace."""
+        import av
+
+        from hc_data_platform.data_formats.holobrain_depth import parallel_decode
+        from hc_data_platform.quality.image_metrics import analyze_rgb_array
+
+        is_depth = camera.modality_key.endswith("_depth") or camera.camera_id.endswith("_depth")
+        fps = Fraction(str(camera.fps))
+        first = frames[0][0]
+        matched = 0
+        prev_gray = None
+        with span("QC_VIDEO_DECODE"), av.open(str(path)) as container:
+            video = container.streams.video[0]
+            parallel_decode(video)
+            if first:
+                container.seek(int(first / fps / video.time_base), stream=video)
+            for decoded in container.decode(video):
+                if decoded.pts is None:
+                    findings.add("VIDEO_PTS_MISSING")
+                    return
+                media_time = decoded.pts * decoded.time_base
+                index = round(media_time * fps)
+                if abs(media_time - index / fps) > decoded.time_base / 2:
+                    findings.add("VIDEO_PTS_NOT_STRICT")
+                    return
+                if index < first and matched == 0:
+                    continue  # A seek may land on a preceding keyframe.
+                expected, offset = frames[matched]
+                if index != expected:
+                    findings.add("VIDEO_EPISODE_WINDOW_MISSING")
+                    return
+                if decoded.is_corrupt:
+                    findings.add("VIDEO_DECODE_FAILED")
+                    yield QualityStreamObservationV1(
+                        topic=camera.modality_key, timestamp_ns=origin + offset,
+                        is_camera=True, corrupt=True,
+                    )
+                    return
+                visual_kwargs = {}
+                if not is_depth:
+                    rgb = decoded.reformat(
+                        width=min(decoded.width, 64),
+                        height=min(decoded.height, 64),
+                        format="rgb24",
+                    ).to_ndarray()
+                    visual = analyze_rgb_array(rgb, prev_gray=prev_gray)
+                    prev_gray = visual.gray_small
+                    visual_kwargs = {
+                        "luma_mean": visual.luma_mean,
+                        "fingerprint": visual.fingerprint,
+                        "roi_luma_mean": visual.roi_luma_mean,
+                        "overexposed_pixel_ratio": visual.overexposed_pixel_ratio,
+                        "underexposed_pixel_ratio": visual.underexposed_pixel_ratio,
+                        "blur_score": visual.blur_score,
+                        "solid_color_ratio": visual.solid_color_ratio,
+                        "motion_score": visual.motion_score,
+                    }
+                yield QualityStreamObservationV1(
+                    topic=camera.modality_key, timestamp_ns=origin + offset,
+                    is_camera=True, corrupt=False, **visual_kwargs,
+                )
+                matched += 1
+                if matched == len(frames):
+                    return
+        findings.add("VIDEO_EPISODE_WINDOW_MISSING")
+
+
+    @timed("QC_VIDEO_DECODE")
+    def _decode_video_window(self, path: Path, start_ns: int, end_ns: int) -> None:
+        if start_ns < 0 or end_ns <= start_ns:
+            raise ValueError("video Episode window is invalid")
+        subprocess.run(
+            [
+                self._ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{start_ns / 1_000_000_000:.9f}",
+                "-i",
+                str(path),
+                "-t",
+                f"{(end_ns - start_ns) / 1_000_000_000:.9f}",
+                "-map",
+                "0:v:0",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=self._timeout,
+        )
+

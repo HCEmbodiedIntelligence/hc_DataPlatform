@@ -19,16 +19,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.parse
-import urllib.request
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, BinaryIO, cast
-from xml.etree import ElementTree
+from typing import cast
 
-from mcap.reader import make_reader
 from mcap.writer import CompressionType, Writer
 from PIL import Image
 
@@ -110,261 +104,124 @@ from hc_data_platform.data_formats.lerobot_g1 import (
 from hc_data_platform.data_formats.lerobot_g1 import (
     load_episode_data as load_episode_data,
 )
-from hc_data_platform.data_formats.lerobot_g1 import (
-    read_source,
+
+from .internal.g1_constants import (
+    ACTION_SCHEMA as ACTION_SCHEMA,
 )
-from hc_data_platform.ingest.manifest import parse_manifest_bytes
-from hc_data_platform.object_storage.checksums import crc64_ecma
-from hc_data_platform.verification.engine import McapVerifier
-from hc_data_platform.verification.models import VerificationStatus
-from hc_data_platform.verification.ports import RegisteredDecoderProbe
-
-DEFAULT_REPOSITORY = "unitreerobotics/G1_WBT_Dex1_Put_Clothes_into_Washing_Machine"
-DEFAULT_REVISION = "6d698e2641cc4bb765cd738835fe3a4ecc0fe2c7"
-DEFAULT_SOURCE_LICENSE = "Apache-2.0"
-DEFAULT_CAPTURE_START = datetime(2026, 4, 16, tzinfo=timezone.utc)
-
-ROBOT_REPOSITORY = "unitreerobotics/unitree_ros"
-ROBOT_REVISION = "4ddbf6df0aa5bf8c8789d3edfa83e5e3ca45fe48"
-ROBOT_SOURCE_ROOT = "robots/g1_description"
-ROBOT_URDF_NAME = "g1_29dof_mode_15_with_dex1_1.urdf"
-ROBOT_CONFIG_NAME = "robot.config.json"
-ROBOT_OUTPUT_DIRECTORY = "unitree_g1_mode15_dex1"
-
-RAW_FILE_NAME = "recording.mcap"
-RECORDING_CONFIG_FILE_NAME = "recording-config.json"
-MANIFEST_FILE_NAME = "rollout_manifest.json"
-RECORDER_VERSION = "hf-unitree-g1-mcap/1.0.0"
-
-
-@dataclass(frozen=True)
-class ConversionRequest:
-    project_id: str
-    collection_task_id: str
-    episode_index: int
-    repository: str
-    requested_revision: str
-    resolved_revision: str
-    robot_id: str
-    output_root: Path
-    capture_start: datetime
-
-
-class _LocalFileStorage:
-    def open_reader(self, object_key: str) -> BinaryIO:
-        return Path(object_key).open("rb")
-
-
-def _json_bytes(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-
-def _parse_datetime(value: str) -> datetime:
-    normalized = value.strip().replace("Z", "+00:00")
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("capture start must be ISO-8601") from exc
-    if parsed.tzinfo is None:
-        raise argparse.ArgumentTypeError("capture start must include a timezone")
-    return parsed.astimezone(timezone.utc)
-
-
-def _request_json(url: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"User-Agent": "hc-data-platform/1.0"})
-    try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            decoded = json.load(response)
-    except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"failed to read {url}") from exc
-    if not isinstance(decoded, dict):
-        raise RuntimeError(f"expected a JSON object from {url}")
-    return cast(dict[str, Any], decoded)
-
-
-def _resolved_revision(repository: str, revision: str) -> str:
-    if len(revision) == 40 and all(char in "0123456789abcdefABCDEF" for char in revision):
-        return revision.lower()
-    encoded_repo = urllib.parse.quote(repository, safe="/")
-    encoded_revision = urllib.parse.quote(revision, safe="")
-    payload = _request_json(
-        f"https://huggingface.co/api/datasets/{encoded_repo}/revision/{encoded_revision}"
-    )
-    value = payload.get("sha")
-    if not isinstance(value, str) or len(value) != 40:
-        raise RuntimeError("Hugging Face did not return an immutable revision")
-    return value
-
-
-def _hf_url(repository: str, revision: str, relative_path: str) -> str:
-    path = urllib.parse.quote(relative_path, safe="/")
-    rev = urllib.parse.quote(revision, safe="")
-    return f"https://huggingface.co/datasets/{repository}/resolve/{rev}/{path}"
-
-
-def _remote_size(url: str) -> int | None:
-    request = urllib.request.Request(
-        url,
-        method="HEAD",
-        headers={"User-Agent": "hc-data-platform/1.0"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=120) as response:
-            value = response.headers.get("Content-Length") or response.headers.get("X-Linked-Size")
-    except (OSError, urllib.error.URLError) as exc:
-        raise RuntimeError(f"failed to inspect {url}") from exc
-    return int(value) if value else None
-
-
-def _download_file(url: str, destination: Path) -> Path:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    total_size: int | None = None
-    try:
-        total_size = _remote_size(url)
-    except RuntimeError:
-        if destination.is_file():
-            return destination
-    if destination.is_file() and (total_size is None or destination.stat().st_size == total_size):
-        return destination
-    partial = destination.with_suffix(destination.suffix + ".part")
-    if destination.exists():
-        os.replace(destination, partial)
-    for attempt in range(1, 9):
-        offset = partial.stat().st_size if partial.exists() else 0
-        headers = {"User-Agent": "hc-data-platform/1.0"}
-        if offset:
-            headers["Range"] = f"bytes={offset}-"
-        request = urllib.request.Request(url, headers=headers)
-        try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                append = offset > 0 and getattr(response, "status", None) == 206
-                mode = "ab" if append else "wb"
-                copied = offset if append else 0
-                print(
-                    f"download {destination.name} (attempt {attempt}/8)",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                with partial.open(mode) as output:
-                    while chunk := response.read(1024 * 1024):
-                        output.write(chunk)
-                        copied += len(chunk)
-                        if total_size:
-                            print(
-                                f"\r  {copied / 1024**2:.1f} / "
-                                f"{total_size / 1024**2:.1f} MiB "
-                                f"({min(100, copied * 100 // total_size)}%)",
-                                end="",
-                                file=sys.stderr,
-                                flush=True,
-                            )
-                if total_size:
-                    print(file=sys.stderr)
-        except (OSError, urllib.error.URLError) as exc:
-            if attempt == 8:
-                raise RuntimeError(f"failed to download {url}") from exc
-            continue
-        copied = partial.stat().st_size
-        if total_size is None or copied == total_size:
-            os.replace(partial, destination)
-            return destination
-    raise RuntimeError(f"download remained incomplete: {destination}")
-
-
-def _source_file(
-    *,
-    repository: str,
-    revision: str,
-    root: Path,
-    relative_path: str,
-    local_source: bool,
-) -> Path:
-    candidate = (root / relative_path).resolve()
-    try:
-        candidate.relative_to(root.resolve())
-    except ValueError as exc:
-        raise RuntimeError(f"unsafe LeRobot source path: {relative_path}") from exc
-    if local_source:
-        if not candidate.is_file():
-            raise RuntimeError(f"local LeRobot source file is missing: {candidate}")
-        return candidate
-    return _download_file(_hf_url(repository, revision, relative_path), candidate)
-
-
-def acquire_source(
-    *,
-    repository: str,
-    revision: str,
-    episode_index: int,
-    cache_root: Path,
-    source_root: Path | None = None,
-) -> SourceLayout:
-    root = (
-        source_root.expanduser().resolve()
-        if source_root is not None
-        else cache_root / repository.replace("/", "--") / revision
-    )
-
-    def localize(relative_path: str) -> Path:
-        return _source_file(
-            repository=repository,
-            revision=revision,
-            root=root,
-            relative_path=relative_path,
-            local_source=source_root is not None,
-        )
-
-    return read_source(
-        episode_index,
-        localize,
-        metadata_files=(
-            sorted((root / "meta/episodes").glob("chunk-*/*.parquet"))
-            if source_root is not None
-            else None
-        ),
-    )
-
-
-def prune_source_cache(layout: SourceLayout, cache_root: Path) -> None:
-    """Remove only source files used by one successfully converted episode.
-
-    LeRobot video files are substantially larger than the resulting MCAP package.  This
-    opt-in cleanup keeps bulk conversion bounded on a workstation while retaining shared
-    metadata and the final validated upload package.  Every deletion target is resolved
-    and required to remain below the explicitly selected cache root.
-    """
-
-    resolved_root = cache_root.resolve()
-    files = {layout.data_file, *(video.file for video in layout.videos.values())}
-    parents: set[Path] = set()
-    for source in files:
-        resolved = source.resolve()
-        try:
-            resolved.relative_to(resolved_root)
-        except ValueError as exc:
-            raise RuntimeError(f"refusing to prune outside cache root: {resolved}") from exc
-        if resolved.is_file():
-            resolved.unlink()
-        parents.add(resolved.parent)
-
-    for parent in sorted(parents, key=lambda value: len(value.parts), reverse=True):
-        current = parent
-        while current != resolved_root:
-            try:
-                current.relative_to(resolved_root)
-            except ValueError as exc:
-                raise RuntimeError(f"refusing to prune outside cache root: {current}") from exc
-            try:
-                current.rmdir()
-            except OSError:
-                break
-            current = current.parent
+from .internal.g1_constants import (
+    CAMERA_SCHEMA as CAMERA_SCHEMA,
+)
+from .internal.g1_constants import (
+    DEFAULT_CAPTURE_START as DEFAULT_CAPTURE_START,
+)
+from .internal.g1_constants import (
+    DEFAULT_REPOSITORY as DEFAULT_REPOSITORY,
+)
+from .internal.g1_constants import (
+    DEFAULT_REVISION as DEFAULT_REVISION,
+)
+from .internal.g1_constants import (
+    DEFAULT_SOURCE_LICENSE as DEFAULT_SOURCE_LICENSE,
+)
+from .internal.g1_constants import (
+    JOINT_SCHEMA as JOINT_SCHEMA,
+)
+from .internal.g1_constants import (
+    MANIFEST_FILE_NAME as MANIFEST_FILE_NAME,
+)
+from .internal.g1_constants import (
+    POSE_SCHEMA as POSE_SCHEMA,
+)
+from .internal.g1_constants import (
+    RAW_FILE_NAME as RAW_FILE_NAME,
+)
+from .internal.g1_constants import (
+    RECORDER_VERSION as RECORDER_VERSION,
+)
+from .internal.g1_constants import (
+    RECORDING_CONFIG_FILE_NAME as RECORDING_CONFIG_FILE_NAME,
+)
+from .internal.g1_constants import (
+    ROBOT_CONFIG_NAME as ROBOT_CONFIG_NAME,
+)
+from .internal.g1_constants import (
+    ROBOT_OUTPUT_DIRECTORY as ROBOT_OUTPUT_DIRECTORY,
+)
+from .internal.g1_constants import (
+    ROBOT_REPOSITORY as ROBOT_REPOSITORY,
+)
+from .internal.g1_constants import (
+    ROBOT_REVISION as ROBOT_REVISION,
+)
+from .internal.g1_constants import (
+    ROBOT_SOURCE_ROOT as ROBOT_SOURCE_ROOT,
+)
+from .internal.g1_constants import (
+    ROBOT_URDF_NAME as ROBOT_URDF_NAME,
+)
+from .internal.g1_constants import (
+    SOURCE_SCHEMA as SOURCE_SCHEMA,
+)
+from .internal.g1_constants import (
+    ConversionRequest as ConversionRequest,
+)
+from .internal.g1_constants import (
+    _json_bytes as _json_bytes,
+)
+from .internal.g1_constants import (
+    _LocalFileStorage as _LocalFileStorage,
+)
+from .internal.g1_constants import (
+    _parse_datetime as _parse_datetime,
+)
+from .internal.g1_package import (
+    _file_checksums as _file_checksums,
+)
+from .internal.g1_package import (
+    _identity as _identity,
+)
+from .internal.g1_package import (
+    build_manifest as build_manifest,
+)
+from .internal.g1_package import (
+    build_recording_config as build_recording_config,
+)
+from .internal.g1_package import (
+    validate_package as validate_package,
+)
+from .internal.g1_source import (
+    _download_file as _download_file,
+)
+from .internal.g1_source import (
+    _hf_url as _hf_url,
+)
+from .internal.g1_source import (
+    _raw_github_url as _raw_github_url,
+)
+from .internal.g1_source import (
+    _remote_size as _remote_size,
+)
+from .internal.g1_source import (
+    _request_json as _request_json,
+)
+from .internal.g1_source import (
+    _resolved_revision as _resolved_revision,
+)
+from .internal.g1_source import (
+    _robot_configuration as _robot_configuration,
+)
+from .internal.g1_source import (
+    _source_file as _source_file,
+)
+from .internal.g1_source import (
+    acquire_robot_model_assets as acquire_robot_model_assets,
+)
+from .internal.g1_source import (
+    acquire_source as acquire_source,
+)
+from .internal.g1_source import (
+    prune_source_cache as prune_source_cache,
+)
 
 
 def _extract_frames(video: VideoSlice, *, frame_count: int, destination: Path) -> tuple[Path, ...]:
@@ -403,6 +260,7 @@ def _extract_frames(video: VideoSlice, *, frame_count: int, destination: Path) -
     return frames
 
 
+
 def extract_camera_frames(
     layout: SourceLayout, episode: EpisodeData, temporary: Path
 ) -> dict[str, tuple[Path, ...]]:
@@ -415,83 +273,6 @@ def extract_camera_frames(
         )
     return frames
 
-
-CAMERA_SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["data_base64", "encoding", "height", "jpeg_sha256", "width"],
-    "properties": {
-        "data_base64": {"type": "string", "contentEncoding": "base64"},
-        "encoding": {"const": "jpeg"},
-        "height": {"type": "integer", "minimum": 1},
-        "jpeg_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "width": {"type": "integer", "minimum": 1},
-    },
-}
-JOINT_SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["names", "positions"],
-    "properties": {
-        "names": {"type": "array", "items": {"type": "string"}},
-        "positions": {"type": "array", "items": {"type": "number"}},
-    },
-}
-ACTION_SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["names", "values"],
-    "properties": {
-        "names": {"type": "array", "items": {"type": "string"}},
-        "values": {"type": "array", "items": {"type": "number"}},
-    },
-}
-POSE_SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["orientation_wxyz", "position_xyz"],
-    "properties": {
-        "position_xyz": {
-            "type": "array",
-            "minItems": 3,
-            "maxItems": 3,
-            "items": {"type": "number"},
-        },
-        "orientation_wxyz": {
-            "type": "array",
-            "minItems": 4,
-            "maxItems": 4,
-            "items": {"type": "number"},
-        },
-    },
-}
-SOURCE_SCHEMA = {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "additionalProperties": False,
-    "required": [
-        "episode_index",
-        "license",
-        "nominal_frequency_hz",
-        "repository",
-        "resolved_revision",
-        "source_format",
-        "task_index",
-    ],
-    "properties": {
-        "episode_index": {"type": "integer", "minimum": 0},
-        "license": {"type": "string"},
-        "nominal_frequency_hz": {"type": "number", "exclusiveMinimum": 0},
-        "repository": {"type": "string"},
-        "resolved_revision": {"type": "string"},
-        "source_format": {"type": "string"},
-        "task_index": {"type": "integer", "minimum": 0},
-    },
-}
 
 
 def _camera_message(frame: Path) -> bytes:
@@ -510,6 +291,7 @@ def _camera_message(frame: Path) -> bytes:
             "width": width,
         }
     )
+
 
 
 def _register_channels(writer: Writer) -> dict[str, int]:
@@ -544,6 +326,7 @@ def _register_channels(writer: Writer) -> dict[str, int]:
         channels[topic] = writer.register_channel(topic, "json", pose_schema)
     channels[SOURCE_TOPIC] = writer.register_channel(SOURCE_TOPIC, "json", source_schema)
     return channels
+
 
 
 def write_mcap(
@@ -657,279 +440,6 @@ def write_mcap(
         writer.finish()
 
 
-def _file_checksums(path: Path) -> tuple[int, str, int]:
-    digest = hashlib.sha256()
-    crc64 = 0
-    size = 0
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            size += len(chunk)
-            digest.update(chunk)
-            crc64 = crc64_ecma(chunk, crc64)
-    return size, digest.hexdigest(), crc64
-
-
-def _identity(request: ConversionRequest) -> dict[str, str]:
-    seed = (
-        f"{request.project_id}|{request.collection_task_id}|{request.repository}|"
-        f"{request.resolved_revision}|{request.episode_index}|{request.robot_id}|"
-        f"{RECORDER_VERSION}"
-    )
-    digest = hashlib.sha256(seed.encode()).hexdigest()[:16]
-    return {
-        "collection_job_id": f"hf-g1-job-{digest}",
-        "rollout_id": f"hf-g1-ep-{request.episode_index:06d}-{digest}",
-        "collection_session_id": f"hf-g1-session-{digest}",
-        "recording_request_id": f"hf-g1-request-{digest}",
-        "data_package_id": f"hf-g1-package-{request.episode_index:06d}-{digest}",
-    }
-
-
-def build_recording_config(
-    *, request: ConversionRequest, episode: EpisodeData, layout: SourceLayout
-) -> dict[str, object]:
-    intervals = [
-        right - left
-        for left, right in zip(
-            episode.relative_timestamps_ns,
-            episode.relative_timestamps_ns[1:],
-            strict=False,
-        )
-    ]
-    median = (
-        sorted(intervals)[len(intervals) // 2] if intervals else round(1_000_000_000 / episode.fps)
-    )
-    features = layout.info.get("features", {})
-    cameras: list[dict[str, object]] = []
-    for camera in CAMERAS:
-        feature = features.get(camera.feature_key, {}) if isinstance(features, dict) else {}
-        source_video = feature.get("info", {}) if isinstance(feature, dict) else {}
-        video = layout.videos[camera.feature_key]
-        cameras.append(
-            {
-                "camera_id": camera.camera_id,
-                "source_feature": camera.feature_key,
-                "source_path": video.source_relative_path,
-                "source_time_window_seconds": {
-                    "from": video.from_timestamp,
-                    "to": video.to_timestamp,
-                },
-                "source_video": source_video,
-                "output_topic": camera.topic,
-            }
-        )
-    return {
-        "schema_version": "hc-recording-config/v1",
-        "source": {
-            "repository": request.repository,
-            "requested_revision": request.requested_revision,
-            "resolved_revision": request.resolved_revision,
-            "episode_index": request.episode_index,
-            "data_path": layout.data_relative_path,
-            "episode_metadata": layout.episode_metadata,
-        },
-        "clock": {
-            "basis": "source_episode_timestamps",
-            "nominal_frequency_hz": episode.fps,
-            "frame_count": episode.frame_count,
-            "start_offset_ns": episode.relative_timestamps_ns[0],
-            "last_sample_offset_ns": episode.relative_timestamps_ns[-1],
-            "observed_interval_ns": {
-                "minimum": min(intervals) if intervals else median,
-                "median": median,
-                "maximum": max(intervals) if intervals else median,
-            },
-            "absolute_time": {
-                "source_status": "NOT_PRESENT_IN_DATASET",
-                "platform_anchor_utc": request.capture_start.isoformat(),
-                "platform_anchor_purpose": "deterministic MCAP time window only",
-            },
-        },
-        "streams": {
-            "cameras": cameras,
-            "root_pose": {
-                "source_feature": "observation.state.robot_q_current[0:7]",
-                "output_topic": BASE_POSE_TOPIC,
-                "layout": ["x", "y", "z", "qw", "qx", "qy", "qz"],
-            },
-            "joint_state": {
-                "source_feature": "observation.state.robot_q_current[7:36]",
-                "output_topic": JOINT_TOPIC,
-                "joint_names": list(G1_JOINT_NAMES),
-                "order_source": "unitreerobotics/unitree_sdk2 JointIndex",
-                "observed_range_radians": {
-                    name: {
-                        "minimum": min(row[index] for row in episode.joints),
-                        "maximum": max(row[index] for row in episode.joints),
-                    }
-                    for index, name in enumerate(G1_JOINT_NAMES)
-                },
-                "value_policy": "SOURCE_TELEMETRY_UNCLAMPED",
-            },
-            "dex1_raw": {
-                "source_feature": "observation.state.hand_state[0:2]",
-                "output_topic": GRIPPER_STATE_TOPIC,
-                "source_units": "controller units; 5.5 open to 0.0 closed",
-                "observed_range": {
-                    name: {
-                        "minimum": min(row[index] for row in episode.hand_states_raw),
-                        "maximum": max(row[index] for row in episode.hand_states_raw),
-                    }
-                    for index, name in enumerate(DEX1_RAW_NAMES)
-                },
-                "urdf_drive_status": "PRESERVED_UNSCALED_NOT_DRIVING_URDF",
-            },
-            "joint_target": {
-                "source_feature": "action.robot_q_desired[7:36]",
-                "output_topic": ACTION_TOPIC,
-            },
-        },
-        "robot_model": {
-            "manufacturer": "Unitree Robotics",
-            "source_repository": ROBOT_REPOSITORY,
-            "source_revision": ROBOT_REVISION,
-            "entry_urdf": ROBOT_URDF_NAME,
-            "dataset_robot_type": layout.info.get("robot_type"),
-            "status": "OFFICIAL_MATCHING_G1_MODE15_DEX1_DESCRIPTION",
-        },
-        "source_metadata": layout.info,
-    }
-
-
-def build_manifest(
-    *,
-    request: ConversionRequest,
-    episode: EpisodeData,
-    raw_file: Path,
-    config_file: Path,
-) -> dict[str, object]:
-    size, sha256, crc64 = _file_checksums(raw_file)
-    config_size, config_sha256, config_crc64 = _file_checksums(config_file)
-    period_ns = round(1_000_000_000 / episode.fps)
-    end = request.capture_start + timedelta(
-        microseconds=(episode.relative_timestamps_ns[-1] + period_ns) / 1000
-    )
-    schemas = {
-        **{camera.topic: "hc.camera.JpegEnvelope" for camera in CAMERAS},
-        ACTION_TOPIC: "hc.robot.Action",
-        BASE_POSE_TOPIC: "hc.robot.Pose",
-        BASE_TARGET_TOPIC: "hc.robot.Pose",
-        END_EFFECTOR_ACTION_TOPIC: "hc.robot.Action",
-        END_EFFECTOR_STATE_TOPIC: "hc.robot.Action",
-        GRIPPER_COMMAND_TOPIC: "hc.robot.Action",
-        GRIPPER_STATE_TOPIC: "hc.robot.Action",
-        JOINT_TOPIC: "hc.robot.JointState",
-        SOURCE_TOPIC: "hc.source.HuggingFace",
-        STATE_TOPIC: "hc.robot.JointState",
-    }
-    return {
-        "schema_version": 1,
-        "project_id": request.project_id,
-        "task_id": request.collection_task_id,
-        **_identity(request),
-        "pico_instance_id": "hf-lerobot-importer",
-        "sequence_no": request.episode_index + 1,
-        "robot_id": request.robot_id,
-        "start_time": request.capture_start.isoformat().replace("+00:00", "Z"),
-        "end_time": end.isoformat().replace("+00:00", "Z"),
-        "cameras": [
-            {
-                "camera_id": camera.camera_id,
-                "topic": camera.topic,
-                "frame_id": camera.frame_id,
-                "encoding": "jpeg",
-            }
-            for camera in CAMERAS
-        ],
-        "topics": [
-            {
-                "name": topic,
-                "required": topic in REQUIRED_TOPICS,
-                "message_encoding": "json",
-                "schema_name": schemas[topic],
-            }
-            for topic in ACTUAL_TOPICS
-        ],
-        "expected_topics": list(REQUIRED_TOPICS),
-        "actual_topics": list(ACTUAL_TOPICS),
-        "files": [
-            {
-                "path": RAW_FILE_NAME,
-                "size": size,
-                "sha256": sha256,
-                "crc64": str(crc64),
-                "media_type": "application/x-mcap",
-                "role": "RAW_MCAP",
-            },
-            {
-                "path": RECORDING_CONFIG_FILE_NAME,
-                "size": config_size,
-                "sha256": config_sha256,
-                "crc64": str(config_crc64),
-                "media_type": "application/json",
-                "role": "AUXILIARY",
-            },
-        ],
-        "file_size": size,
-        "sha256": sha256,
-        "crc64": str(crc64),
-        "compression": "zstd",
-        "recorder_version": RECORDER_VERSION,
-        "source_recording": {
-            "kind": "HUGGING_FACE_EPISODE",
-            "repository": request.repository,
-            "resolved_revision": request.resolved_revision,
-            "episode_index": request.episode_index,
-        },
-    }
-
-
-def validate_package(package: Path) -> None:
-    manifest_path = package / MANIFEST_FILE_NAME
-    raw_file = package / RAW_FILE_NAME
-    config_file = package / RECORDING_CONFIG_FILE_NAME
-    preflight = parse_manifest_bytes(manifest_path.read_bytes())
-    manifest = preflight.manifest
-    if _file_checksums(raw_file) != (
-        manifest.file_size,
-        manifest.sha256,
-        manifest.crc64,
-    ):
-        raise RuntimeError("generated MCAP does not match Manifest checksums")
-    auxiliary = next(
-        (item for item in manifest.files if item.path == RECORDING_CONFIG_FILE_NAME),
-        None,
-    )
-    if auxiliary is None or _file_checksums(config_file) != (
-        auxiliary.size,
-        auxiliary.sha256,
-        auxiliary.crc64,
-    ):
-        raise RuntimeError("recording configuration does not match Manifest")
-
-    def decode_json(_schema: bytes, message: bytes) -> object:
-        return json.loads(message)
-
-    report = McapVerifier(
-        _LocalFileStorage(),
-        decoder=RegisteredDecoderProbe({("json", "jsonschema"): decode_json}),
-    ).verify(
-        rollout_id=manifest.rollout_id,
-        object_key=str(raw_file),
-        source_sha256=manifest.sha256,
-        required_topics=set(manifest.expected_topics),
-        known_optional_topics=set(manifest.actual_topics) - set(manifest.expected_topics),
-    )
-    if report.status is not VerificationStatus.VERIFIED:
-        codes = ", ".join(item.code.value for item in report.findings)
-        raise RuntimeError(f"generated MCAP failed platform verification: {codes}")
-    with raw_file.open("rb") as stream:
-        observed = {
-            channel.topic for _schema, channel, _message in make_reader(stream).iter_messages()
-        }
-    if observed != set(manifest.actual_topics):
-        raise RuntimeError("generated MCAP topic inventory differs from Manifest")
-
 
 def write_package(
     *,
@@ -983,128 +493,6 @@ def write_package(
         raise
     return package
 
-
-def _raw_github_url(relative_path: str) -> str:
-    encoded = "/".join(urllib.parse.quote(part, safe="") for part in relative_path.split("/"))
-    return f"https://raw.githubusercontent.com/{ROBOT_REPOSITORY}/{ROBOT_REVISION}/{encoded}"
-
-
-def _robot_configuration(actuated_joints: tuple[str, ...]) -> dict[str, object]:
-    body = [
-        {
-            "source_joint_name": name,
-            "target_joint_name": name,
-            "direction": "SAME",
-        }
-        for name in G1_JOINT_NAMES
-    ]
-    unmapped = [
-        {
-            "source_joint_name": f"unmapped_no_calibration/{name}",
-            "target_joint_name": name,
-            "direction": "SAME",
-        }
-        for name in DEX1_URDF_JOINTS
-    ]
-    expected = set(G1_JOINT_NAMES) | set(DEX1_URDF_JOINTS)
-    if set(actuated_joints) != expected:
-        raise RuntimeError("official Unitree URDF actuated joints changed at the pinned revision")
-    return {
-        "format": "hc-robot-description/v1",
-        "robot": {
-            "id": "unitree-g1-mode15-dex1",
-            "display_name": "Unitree G1 Mode 15 + Dex1-1",
-            "serial_no": "HF-UNITREE-G1-WBT-OPEN-DATA",
-        },
-        "urdf": {"entry": ROBOT_URDF_NAME, "name": "g1_29dof_mode_15"},
-        "joint_mapping": [*body, *unmapped],
-        "mapping_provenance": {
-            "body_joint_order": {
-                "source": "unitreerobotics/unitree_sdk2 JointIndex",
-                "dataset_slice": "observation.state.robot_q_current[7:36]",
-                "status": "EXACT_29_JOINT_MAPPING",
-            },
-            "dex1": {
-                "dataset_slice": "observation.state.hand_state[0:2]",
-                "source_range": "5.5 open to 0.0 closed in controller units",
-                "urdf_joints": list(DEX1_URDF_JOINTS),
-                "status": "UNMAPPED_NO_PUBLISHED_CONTROLLER_TO_METRE_CALIBRATION",
-                "note": (
-                    "The four placeholder source names are intentionally absent from MCAP; "
-                    "the official Dex1 geometry remains at its URDF rest position."
-                ),
-            },
-        },
-        "source": {
-            "dataset_repository": DEFAULT_REPOSITORY,
-            "dataset_revision": DEFAULT_REVISION,
-            "robot_repository": ROBOT_REPOSITORY,
-            "robot_revision": ROBOT_REVISION,
-        },
-    }
-
-
-def acquire_robot_model_assets(*, cache_root: Path, output_root: Path) -> Path:
-    destination = output_root / "_robot_model" / ROBOT_OUTPUT_DIRECTORY
-    config_path = destination / ROBOT_CONFIG_NAME
-    urdf_path = destination / ROBOT_URDF_NAME
-    if destination.exists():
-        if not config_path.is_file() or not urdf_path.is_file():
-            raise RuntimeError(f"incomplete robot model directory: {destination}")
-        return destination
-    cache = cache_root / "robot-model" / ROBOT_REVISION / ROBOT_OUTPUT_DIRECTORY
-    cached_urdf = _download_file(
-        _raw_github_url(f"{ROBOT_SOURCE_ROOT}/{ROBOT_URDF_NAME}"),
-        cache / ROBOT_URDF_NAME,
-    )
-    root = ElementTree.parse(cached_urdf).getroot()
-    if root.tag != "robot":
-        raise RuntimeError("official Unitree model is not a URDF robot document")
-    mesh_references = sorted(
-        {mesh.attrib["filename"] for mesh in root.findall(".//mesh") if "filename" in mesh.attrib}
-    )
-    for reference in mesh_references:
-        relative = Path(reference)
-        if relative.is_absolute() or ".." in relative.parts:
-            raise RuntimeError(f"unsafe official URDF mesh reference: {reference}")
-        _download_file(_raw_github_url(f"{ROBOT_SOURCE_ROOT}/{reference}"), cache / relative)
-    license_file = _download_file(_raw_github_url("LICENSE"), cache / "UNITREE_LICENSE.txt")
-    actuated = tuple(
-        joint.attrib["name"]
-        for joint in root.findall("joint")
-        if joint.attrib.get("type", "fixed").lower() != "fixed"
-    )
-    staging_parent = output_root / "_robot_model"
-    staging_parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".unitree-g1-", dir=staging_parent))
-    try:
-        shutil.copy2(cached_urdf, staging / ROBOT_URDF_NAME)
-        for reference in mesh_references:
-            source = cache / reference
-            target = staging / reference
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-        shutil.copy2(license_file, staging / license_file.name)
-        config_path_in_staging = staging / ROBOT_CONFIG_NAME
-        config_path_in_staging.write_text(
-            json.dumps(_robot_configuration(actuated), ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        (staging / "MODEL_PROVENANCE.md").write_text(
-            "# Unitree G1 model provenance\n\n"
-            f"- Official repository: `{ROBOT_REPOSITORY}`\n"
-            f"- Pinned revision: `{ROBOT_REVISION}`\n"
-            f"- Entry URDF: `{ROBOT_SOURCE_ROOT}/{ROBOT_URDF_NAME}`\n"
-            "- URDF and mesh bytes are unmodified.\n"
-            "- The HC JSON file only records import identity and joint mappings.\n"
-            "- Dex1 raw controller values are not converted to prismatic metres.\n",
-            encoding="utf-8",
-        )
-        os.replace(staging, destination)
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    return destination
 
 
 def _convert_episode(
@@ -1162,6 +550,7 @@ def _convert_episode(
     return package
 
 
+
 def convert(args: argparse.Namespace) -> tuple[Path, ...]:
     repository = cast(str, args.repository)
     requested_revision = cast(str, args.revision)
@@ -1197,6 +586,7 @@ def convert(args: argparse.Namespace) -> tuple[Path, ...]:
         )
         for index in indexes
     )
+
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1236,6 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1253,5 +644,5 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

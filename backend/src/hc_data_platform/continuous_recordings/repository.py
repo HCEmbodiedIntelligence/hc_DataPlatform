@@ -1,22 +1,33 @@
+"""PostgreSQL repository and contract re-exports for continuous recordings."""
+
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from threading import RLock
-from typing import Any, Protocol
+from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from hc_data_platform.continuous_recordings.current_qc import CURRENT_EPISODE_QC
-from hc_data_platform.core.errors import problem
-from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.security.audit import canonical_hash
-from hc_data_platform.workflow.models import continuous_episode_workflow_id
 
 from .asset_models import EpisodeProcessing, EpisodeProcessingStatus, RetryEpisodeCommand
+from .internal.repository_contracts import (
+    ContinuousRecordingRepository as ContinuousRecordingRepository,
+)
+from .internal.repository_contracts import (
+    _episode_dispatch_event,
+    _episode_status_conflict,
+    _identity_conflict,
+    _not_found,
+    _scope_values,
+    _version_conflict,
+)
+from .internal.repository_memory import (
+    InMemoryContinuousRecordingRepository as InMemoryContinuousRecordingRepository,
+)
+from .internal.repository_postgres_reads import _PostgresContinuousRecordingReadMixin
 from .models import (
     ContinuousRecording,
     EpisodeSlice,
-    RecordingQualityEvidence,
     RecordingScope,
     RecordingSliceRevision,
     RecordingStatus,
@@ -29,377 +40,15 @@ from .quality import (
     quality_request,
     save_quality_state,
 )
-from .retry import prepare_retry, retry_event_id, retry_postgres
+from .retry import retry_postgres
 
 
-class ContinuousRecordingRepository(Protocol):
-    def quality_evidence(
-        self, recording: ContinuousRecording
-    ) -> RecordingQualityEvidence | None: ...
+class PostgresContinuousRecordingRepository(_PostgresContinuousRecordingReadMixin):
+    """Durable PostgreSQL adapter under request-selected row-level security."""
 
-    def discard_quality(self, scope, recording_id, report_sha256, actor) -> ContinuousRecording: ...
+    def __init__(self, connection_factory: Callable[[], Any]) -> None:
+        self._connection_factory = connection_factory
 
-    def retry_quality(self, scope: RecordingScope, recording_id: str, request_id: str
-                      ) -> ContinuousRecording: ...
-
-    def retry_episode(
-        self,
-        scope: RecordingScope,
-        recording_id: str,
-        episode_id: str,
-        command: RetryEpisodeCommand,
-        *,
-        actor_id: str,
-        request_id: str,
-        discard: bool = False,
-    ) -> EpisodeProcessing: ...
-
-    def create(
-        self, recording: ContinuousRecording, *, actor_id: str, request_id: str
-    ) -> ContinuousRecording: ...
-
-    def get(self, scope: RecordingScope, recording_id: str) -> ContinuousRecording | None: ...
-
-    def get_by_upload_session(
-        self, scope: RecordingScope, upload_session_id: str
-    ) -> ContinuousRecording | None: ...
-
-    def list(self, scope: RecordingScope) -> tuple[ContinuousRecording, ...]: ...
-
-    def present(
-        self, items: tuple[ContinuousRecording, ...]
-    ) -> tuple[ContinuousRecording, ...]: ...
-
-    def list_presented(
-        self,
-        scope: RecordingScope,
-        *,
-        allowed_tasks: frozenset[str] | None = None,
-        status: RecordingStatus | None = None,
-        collection_task_id: str | None = None,
-        q: str | None = None,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> tuple[tuple[ContinuousRecording, ...], int]: ...
-
-    def get_revision(
-        self, scope: RecordingScope, recording_id: str, revision: int
-    ) -> RecordingSliceRevision | None: ...
-
-    def reusable_slices(self, recording, storage): ...
-
-    def reuse_slices(self, scope, recording_id, storage, if_match, *, actor_id, request_id): ...
-
-    def save_revision(
-        self,
-        *,
-        recording: ContinuousRecording,
-        revision: RecordingSliceRevision,
-        expected_version: int,
-        actor_id: str,
-        request_id: str,
-    ) -> ContinuousRecording: ...
-
-    def list_episode_qc(self, scope: RecordingScope, recording_id: str) -> tuple: ...
-
-    def list_episode_processing(
-        self, scope: RecordingScope, recording_id: str
-    ) -> tuple[EpisodeProcessing, ...]: ...
-
-    def get_episode_processing(
-        self, scope: RecordingScope, recording_id: str, episode_id: str
-    ) -> EpisodeProcessing | None: ...
-
-    def save_episode_processing(
-        self,
-        episode: EpisodeProcessing,
-        *,
-        expected_status: EpisodeProcessingStatus,
-    ) -> EpisodeProcessing: ...
-
-
-class InMemoryContinuousRecordingRepository:
-    def quality_evidence(self, recording):
-        return None
-
-    def discard_quality(self, scope, recording_id, report_sha256, actor):
-        with self._lock:
-            key = _recording_key(scope, recording_id)
-            if key not in self._recordings:
-                raise _not_found()
-            result = discard_failed_recording(self._recordings[key], report_sha256, actor)
-            self._recordings[key] = result
-            return result
-
-    def retry_quality(self, scope, recording_id, request_id):
-        with self._lock:
-            key = _recording_key(scope, recording_id)
-            current = self._recordings.get(key)
-            if current is None:
-                raise _not_found()
-            _, requested = quality_request(current, request_id)
-            if requested.event_id in self.outbox_events:
-                return current
-            updated, event = prepare_quality_retry(current, request_id)
-            self._recordings[key] = updated
-            if event:
-                self.outbox_events[event.event_id] = event
-            return updated
-
-    def present(self, items: tuple[ContinuousRecording, ...]) -> tuple[ContinuousRecording, ...]:
-        return items
-
-    def retry_episode(
-        self,
-        scope: RecordingScope,
-        recording_id: str,
-        episode_id: str,
-        command: RetryEpisodeCommand,
-        *,
-        actor_id: str,
-        request_id: str,
-        discard: bool = False,
-    ) -> EpisodeProcessing:
-        del actor_id, request_id
-        key = (*_recording_key(scope, recording_id), episode_id)
-        event_id = retry_event_id(scope, recording_id, episode_id, command.request_id)
-        with self._lock:
-            previous = self._episode_processing.get(key)
-            if previous is None:
-                raise _not_found()
-            replay = self._episode_decisions.get(event_id)
-            if replay:
-                if replay != (command, discard):
-                    raise problem(
-                        status=409,
-                        code="EPISODE_RETRY_REQUEST_REUSED",
-                        title="请求编号已使用",
-                        detail="请刷新处理结果后重试。",
-                    )
-                return previous
-            episode, event = prepare_retry(previous, command, discard=discard)
-            self._episode_processing[key] = episode
-            self._episode_decisions[event_id] = (command, discard)
-            if not discard:
-                self.outbox_events[event_id] = event
-            return episode
-
-    def __init__(self) -> None:
-        self._recordings: dict[tuple[str, str, str, str], ContinuousRecording] = {}
-        self._by_upload: dict[tuple[str, str, str, str], str] = {}
-        self._revisions: dict[tuple[str, str, str, str, int], RecordingSliceRevision] = {}
-        self._episode_processing: dict[tuple[str, str, str, str, str], EpisodeProcessing] = {}
-        self.outbox_events: dict[str, DomainEventEnvelope] = {}
-        self._episode_decisions: dict[str, tuple[RetryEpisodeCommand, bool]] = {}
-        self._lock = RLock()
-
-    def create(
-        self, recording: ContinuousRecording, *, actor_id: str, request_id: str
-    ) -> ContinuousRecording:
-        del actor_id, request_id
-        key = _recording_key(recording.scope, recording.recording_id)
-        upload_key = _upload_key(
-            recording.scope,
-            str(recording.upload_session_id or recording.recording_upload_id),
-        )
-        with self._lock:
-            existing = self._recordings.get(key)
-            upload_owner = self._by_upload.get(upload_key)
-            if existing is not None:
-                if existing != recording:
-                    raise _identity_conflict()
-                return existing
-            if upload_owner is not None and upload_owner != recording.recording_id:
-                raise _identity_conflict()
-            if recording.status is RecordingStatus.PENDING_QC:
-                recording, event = quality_request(recording)
-                self.outbox_events[event.event_id] = event
-            self._recordings[key] = recording
-            self._by_upload[upload_key] = recording.recording_id
-            return recording
-
-    def get(self, scope: RecordingScope, recording_id: str) -> ContinuousRecording | None:
-        with self._lock:
-            return self._recordings.get(_recording_key(scope, recording_id))
-
-    def get_by_upload_session(
-        self, scope: RecordingScope, upload_session_id: str
-    ) -> ContinuousRecording | None:
-        with self._lock:
-            recording_id = self._by_upload.get(_upload_key(scope, upload_session_id))
-            return (
-                None
-                if recording_id is None
-                else self._recordings[_recording_key(scope, recording_id)]
-            )
-
-    def list(self, scope: RecordingScope) -> tuple[ContinuousRecording, ...]:
-        with self._lock:
-            values = [item for item in self._recordings.values() if item.scope == scope]
-        return tuple(
-            sorted(
-                values,
-                key=lambda item: (item.created_at, item.recording_id),
-                reverse=True,
-            )
-        )
-
-    def list_presented(
-        self,
-        scope: RecordingScope,
-        *,
-        allowed_tasks: frozenset[str] | None = None,
-        status: RecordingStatus | None = None,
-        collection_task_id: str | None = None,
-        q: str | None = None,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> tuple[tuple[ContinuousRecording, ...], int]:
-        if allowed_tasks is not None and not allowed_tasks:
-            return (), 0
-        items = self.list(scope)
-        if allowed_tasks is not None:
-            items = tuple(item for item in items if item.collection_task_id in allowed_tasks)
-        if status is not None:
-            items = tuple(item for item in items if item.status == status)
-        if collection_task_id is not None:
-            items = tuple(item for item in items if item.collection_task_id == collection_task_id)
-        needle = q.strip().lower() if q else ""
-        if needle:
-            items = tuple(
-                item
-                for item in items
-                if any(
-                    needle in value.lower()
-                    for value in (
-                        item.recording_id,
-                        item.rollout_id,
-                        item.data_package_id,
-                        item.collection_task_id,
-                        item.robot_id,
-                        item.file_name,
-                        item.source_file_name,
-                        item.robot_name,
-                        item.task_code,
-                    )
-                    if value
-                )
-            )
-        total = len(items)
-        end = None if limit is None else offset + limit
-        return self.present(items[offset:end]), total
-
-    def get_revision(
-        self, scope: RecordingScope, recording_id: str, revision: int
-    ) -> RecordingSliceRevision | None:
-        with self._lock:
-            return self._revisions.get((*_recording_key(scope, recording_id), revision))
-
-    def reusable_slices(self, recording, storage):
-        # Raw processing generations are persisted by the MCAP worker.
-        return None
-
-    def reuse_slices(self, scope, recording_id, storage, if_match, *, actor_id, request_id):
-        return None
-
-    def save_revision(
-        self,
-        *,
-        recording: ContinuousRecording,
-        revision: RecordingSliceRevision,
-        expected_version: int,
-        actor_id: str,
-        request_id: str,
-    ) -> ContinuousRecording:
-        del actor_id, request_id
-        key = _recording_key(recording.scope, recording.recording_id)
-        revision_key = (*key, revision.revision)
-        with self._lock:
-            current = self._recordings.get(key)
-            if current is None:
-                raise _not_found()
-            if current.current_revision != expected_version:
-                raise _version_conflict(current.etag)
-            if revision_key in self._revisions:
-                raise _version_conflict(current.etag)
-            self._revisions[revision_key] = revision
-            if revision.status is SliceRevisionStatus.FINALIZED:
-                for episode in revision.slices:
-                    event = _episode_dispatch_event(episode, revision.created_at)
-                    processing = EpisodeProcessing(
-                        scope=episode.scope,
-                        recording_id=episode.recording_id,
-                        episode_id=episode.episode_id,
-                        finalized_revision=episode.revision,
-                        start_offset_ns=episode.start_offset_ns,
-                        end_offset_ns=episode.end_offset_ns,
-                        workflow_id=str(event.payload["workflow_id"]),
-                        event_id=event.event_id,
-                        created_at=revision.created_at,
-                        updated_at=revision.created_at,
-                    )
-                    self._episode_processing[(*key, episode.episode_id)] = processing
-                    self.outbox_events[event.event_id] = event
-            self._recordings[key] = recording
-            return recording
-
-    def list_episode_qc(self, scope: RecordingScope, recording_id: str) -> tuple:
-        return ()
-
-    def list_episode_processing(
-        self, scope: RecordingScope, recording_id: str
-    ) -> tuple[EpisodeProcessing, ...]:
-        prefix = _recording_key(scope, recording_id)
-        with self._lock:
-            values = [item for key, item in self._episode_processing.items() if key[:4] == prefix]
-        return tuple(sorted(values, key=lambda item: (item.start_offset_ns, item.episode_id)))
-
-    def save_episode_processing(
-        self,
-        episode: EpisodeProcessing,
-        *,
-        expected_status: EpisodeProcessingStatus,
-    ) -> EpisodeProcessing:
-        key = (*_recording_key(episode.scope, episode.recording_id), episode.episode_id)
-        episode = EpisodeProcessing.model_validate(episode.model_dump())
-        with self._lock:
-            current = self._episode_processing.get(key)
-            if current is None:
-                raise _not_found()
-            if current.status is not expected_status or current.workflow_id != episode.workflow_id:
-                raise _episode_status_conflict(current.status)
-            self._episode_processing[key] = episode
-            return episode
-
-    def get_episode_processing(
-        self, scope: RecordingScope, recording_id: str, episode_id: str
-    ) -> EpisodeProcessing | None:
-        with self._lock:
-            return self._episode_processing.get((*_recording_key(scope, recording_id), episode_id))
-
-
-class PostgresContinuousRecordingRepository:
-    def quality_evidence(self, recording):
-        with self._connection_factory() as db, db.cursor() as cursor:
-            cursor.execute(
-                """SELECT report_document FROM ingest.recording_quality_reports
-                   WHERE (organization_id, project_id, region_code, recording_id, report_id)
-                       = (%s, %s, %s, %s, %s)""",
-                (
-                    *_scope_values(recording.scope),
-                    recording.recording_id,
-                    recording.quality_summary.report_id,
-                ),
-            )
-            row = cursor.fetchone()
-        if row is None:
-            return None
-        document = row[0]
-        return RecordingQualityEvidence(
-            duplicate_of_recording_id=document.get("duplicate_of_recording_id"),
-            original_mcap_sha256=document.get("original_mcap_sha256"),
-            findings=[f for f in document["quality_report"]["findings"] if f["severity"] != "info"],
-        )
 
     def discard_quality(self, scope, recording_id, report_sha256, actor):
         connection = self._connection_factory()
@@ -414,6 +63,7 @@ class PostgresContinuousRecordingRepository:
             return updated
         finally:
             connection.close()
+
 
     def retry_quality(self, scope, recording_id, request_id):
         connection = self._connection_factory()
@@ -442,10 +92,6 @@ class PostgresContinuousRecordingRepository:
         finally:
             connection.close()
 
-    def present(self, items: tuple[ContinuousRecording, ...]) -> tuple[ContinuousRecording, ...]:
-        from .presentation import present_recordings
-
-        return present_recordings(self._connection_factory, items)
 
     def retry_episode(
         self,
@@ -469,8 +115,6 @@ class PostgresContinuousRecordingRepository:
             discard=discard,
         )
 
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
-        self._connection_factory = connection_factory
 
     def create(
         self, recording: ContinuousRecording, *, actor_id: str, request_id: str
@@ -538,215 +182,6 @@ class PostgresContinuousRecordingRepository:
         finally:
             connection.close()
 
-    def get(self, scope: RecordingScope, recording_id: str) -> ContinuousRecording | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                return self._get_locked(cursor, scope, recording_id, for_update=False)
-        finally:
-            connection.close()
-
-    def get_by_upload_session(
-        self, scope: RecordingScope, upload_session_id: str
-    ) -> ContinuousRecording | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT recording_document FROM ingest.continuous_recordings
-                    WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                      AND upload_session_id = %s AND superseded_by_processing_id IS NULL
-                    """,
-                    (*_scope_values(scope), upload_session_id),
-                )
-                row = cursor.fetchone()
-                return None if row is None else ContinuousRecording.model_validate(row[0])
-        finally:
-            connection.close()
-
-    def _query_recording_page(
-        self,
-        cursor: Any,
-        scope: RecordingScope,
-        *,
-        allowed_tasks: frozenset[str] | None = None,
-        status: RecordingStatus | None = None,
-        collection_task_id: str | None = None,
-        q: str | None = None,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> tuple[tuple[ContinuousRecording, ...], int]:
-        if allowed_tasks is not None and not allowed_tasks:
-            return (), 0
-        clauses = [
-            "r.organization_id = %s",
-            "r.project_id = %s",
-            "r.region_code = %s",
-            "r.superseded_by_processing_id IS NULL",
-        ]
-        params: list[object] = [*_scope_values(scope)]
-        if allowed_tasks is not None:
-            clauses.append("r.collection_task_id = ANY(%s)")
-            params.append(sorted(allowed_tasks))
-        if status is not None:
-            clauses.append("r.status = %s")
-            params.append(status.value)
-        if collection_task_id is not None:
-            clauses.append("r.collection_task_id = %s")
-            params.append(collection_task_id)
-        needle = q.strip() if q else ""
-        if needle:
-            escaped = (
-                needle.replace("!", "!!")
-                .replace("%", "!%")
-                .replace("_", "!_")
-            )
-            like = f"%{escaped}%"
-            clauses.append(
-                """(
-                    r.recording_id ILIKE %s ESCAPE '!'
-                    OR r.rollout_id ILIKE %s ESCAPE '!'
-                    OR r.data_package_id ILIKE %s ESCAPE '!'
-                    OR r.collection_task_id ILIKE %s ESCAPE '!'
-                    OR r.robot_id ILIKE %s ESCAPE '!'
-                    OR EXISTS (
-                        SELECT 1 FROM collection_tasks.collection_tasks t
-                        WHERE t.organization_id = r.organization_id
-                          AND t.project_id = r.project_id
-                          AND t.collection_task_id = r.collection_task_id
-                          AND t.upload_region_code = r.region_code
-                          AND (
-                              t.task_code ILIKE %s ESCAPE '!'
-                              OR t.name ILIKE %s ESCAPE '!'
-                          )
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM robotics.robot_assets robot
-                        WHERE robot.organization_id = r.organization_id
-                          AND robot.robot_id = r.robot_id
-                          AND robot.display_name ILIKE %s ESCAPE '!'
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM ingest.mcap_processing_files m
-                        WHERE m.organization_id = r.organization_id
-                          AND m.project_id = r.project_id
-                          AND m.region_code = r.region_code
-                          AND m.recording_id = r.recording_id
-                          AND m.source_path ILIKE %s ESCAPE '!'
-                    )
-                    OR EXISTS (
-                        SELECT 1 FROM ingest.recording_upload_assets a
-                        WHERE a.organization_id = r.organization_id
-                          AND a.project_id = r.project_id
-                          AND a.region_code = r.region_code
-                          AND a.upload_id = r.recording_upload_id
-                          AND lower(a.asset_path) LIKE '%%.mcap'
-                          AND a.asset_path ILIKE %s ESCAPE '!'
-                    )
-                )"""
-            )
-            params.extend([like] * 10)
-        where_sql = " AND ".join(clauses)
-        page_sql = f"""
-            SELECT r.recording_document, COUNT(*) OVER() AS total_count
-            FROM ingest.continuous_recordings r
-            WHERE {where_sql}
-            ORDER BY r.created_at DESC, r.recording_id DESC
-        """
-        page_params = list(params)
-        if limit is not None:
-            page_sql += "\n            LIMIT %s"
-            page_params.append(limit)
-        if offset > 0:
-            page_sql += "\n            OFFSET %s"
-            page_params.append(offset)
-        cursor.execute(page_sql, tuple(page_params))
-        rows = cursor.fetchall()
-        page_items = tuple(ContinuousRecording.model_validate(row[0]) for row in rows)
-        if rows:
-            total = int(rows[0][1])
-        elif offset == 0:
-            total = 0
-        else:
-            cursor.execute(
-                f"SELECT COUNT(*) FROM ingest.continuous_recordings r WHERE {where_sql}",
-                tuple(params),
-            )
-            count_row = cursor.fetchone()
-            total = int(count_row[0]) if count_row else 0
-        return page_items, total
-
-    def list(self, scope: RecordingScope) -> tuple[ContinuousRecording, ...]:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                items, _ = self._query_recording_page(cursor, scope)
-                return items
-        finally:
-            connection.close()
-
-    def list_presented(
-        self,
-        scope: RecordingScope,
-        *,
-        allowed_tasks: frozenset[str] | None = None,
-        status: RecordingStatus | None = None,
-        collection_task_id: str | None = None,
-        q: str | None = None,
-        limit: int | None = None,
-        offset: int = 0,
-    ) -> tuple[tuple[ContinuousRecording, ...], int]:
-        from .presentation import present_recordings
-
-        if allowed_tasks is not None and not allowed_tasks:
-            return (), 0
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                page_items, total = self._query_recording_page(
-                    cursor,
-                    scope,
-                    allowed_tasks=allowed_tasks,
-                    status=status,
-                    collection_task_id=collection_task_id,
-                    q=q,
-                    limit=limit,
-                    offset=offset,
-                )
-                if not page_items:
-                    return (), total
-                return (
-                    present_recordings(self._connection_factory, page_items, cursor=cursor),
-                    total,
-                )
-        finally:
-            connection.close()
-
-    def get_revision(
-        self, scope: RecordingScope, recording_id: str, revision: int
-    ) -> RecordingSliceRevision | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT revision_document FROM ingest.recording_slice_revisions
-                    WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                      AND recording_id = %s AND revision = %s
-                    """,
-                    (*_scope_values(scope), recording_id, revision),
-                )
-                row = cursor.fetchone()
-                return None if row is None else RecordingSliceRevision.model_validate(row[0])
-        finally:
-            connection.close()
-
-    def reusable_slices(self, recording, storage):
-        from .slice_reuse import previous_confirmed
-
-        with self._connection_factory() as db, db.cursor() as cursor:
-            return previous_confirmed(cursor, recording, storage)
 
     def reuse_slices(self, scope, recording_id, storage, if_match, *, actor_id, request_id):
         from .slice_reuse import finalize_previous
@@ -769,6 +204,7 @@ class PostgresContinuousRecordingRepository:
             return finalize_previous(
                 cursor, current, storage=storage, actor_id=actor_id, request_id=request_id
             )
+
 
     def save_revision(
         self,
@@ -802,6 +238,7 @@ class PostgresContinuousRecordingRepository:
             raise
         finally:
             connection.close()
+
 
     @classmethod
     def write_revision(
@@ -867,75 +304,6 @@ class PostgresContinuousRecordingRepository:
             ),
         )
 
-    def list_episode_qc(self, scope: RecordingScope, recording_id: str) -> tuple:
-        from .asset_models import RecordingEpisodeQc
-
-        with self._connection_factory() as db, db.cursor() as cursor:
-            cursor.execute(
-                """SELECT q.report_id, q.report_document
-                FROM ingest.recording_episode_processing p
-                JOIN """ + CURRENT_EPISODE_QC + """ q ON TRUE
-                WHERE p.organization_id=%s AND p.project_id=%s AND p.region_code=%s
-                  AND p.recording_id=%s ORDER BY p.start_offset_ns,p.episode_id""",
-                (*_scope_values(scope), recording_id),
-            )
-            return tuple(
-                RecordingEpisodeQc(
-                    episode_id=doc["episode_id"],
-                    report_id=report_id,
-                    status=doc["status"],
-                    finding_codes=doc.get("finding_codes", ()),
-                    quality_report=doc["quality_report"],
-                    rules=doc.get("rule_evidence", {}).get("rules", ()),
-                )
-                for report_id, doc in cursor.fetchall()
-            )
-
-    def list_episode_processing(
-        self, scope: RecordingScope, recording_id: str
-    ) -> tuple[EpisodeProcessing, ...]:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT p.episode_document, e.last_error_code
-                    FROM ingest.recording_episode_processing p
-                    LEFT JOIN core.outbox_events e
-                      ON e.organization_id=p.organization_id AND e.project_id=p.project_id
-                     AND e.region_code=p.region_code AND e.event_id=p.event_id
-                     AND e.published_at IS NULL AND p.status='PENDING_QC'
-                    WHERE p.organization_id = %s AND p.project_id = %s AND p.region_code = %s
-                      AND p.recording_id = %s
-                    ORDER BY p.start_offset_ns, p.episode_id
-                    """,
-                    (*_scope_values(scope), recording_id),
-                )
-                return tuple(
-                    EpisodeProcessing.model_validate({**row[0], "dispatch_error_code": row[1]})
-                    for row in cursor.fetchall()
-                )
-        finally:
-            connection.close()
-
-    def get_episode_processing(
-        self, scope: RecordingScope, recording_id: str, episode_id: str
-    ) -> EpisodeProcessing | None:
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT episode_document FROM ingest.recording_episode_processing
-                    WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                      AND recording_id = %s AND episode_id = %s
-                    """,
-                    (*_scope_values(scope), recording_id, episode_id),
-                )
-                row = cursor.fetchone()
-                return None if row is None else EpisodeProcessing.model_validate(row[0])
-        finally:
-            connection.close()
 
     def save_episode_processing(
         self,
@@ -1007,6 +375,7 @@ class PostgresContinuousRecordingRepository:
         finally:
             connection.close()
 
+
     @staticmethod
     def _insert_episode(cursor: Any, episode: EpisodeSlice) -> None:
         cursor.execute(
@@ -1030,6 +399,7 @@ class PostgresContinuousRecordingRepository:
                 episode.model_dump_json(),
             ),
         )
+
 
     @staticmethod
     def _insert_episode_processing(cursor: Any, episode: EpisodeSlice, created_at: object) -> None:
@@ -1122,6 +492,7 @@ class PostgresContinuousRecordingRepository:
             ),
         )
 
+
     @staticmethod
     def _get_locked(
         cursor: Any,
@@ -1141,6 +512,7 @@ class PostgresContinuousRecordingRepository:
         )
         row = cursor.fetchone()
         return None if row is None else ContinuousRecording.model_validate(row[0])
+
 
     @staticmethod
     def _append_audit(
@@ -1189,17 +561,6 @@ class PostgresContinuousRecordingRepository:
         )
 
 
-def _scope_values(scope: RecordingScope) -> tuple[str, str, str]:
-    return scope.organization_id, scope.project_id, scope.region_code
-
-
-def _recording_key(scope: RecordingScope, recording_id: str) -> tuple[str, str, str, str]:
-    return (*_scope_values(scope), recording_id)
-
-
-def _upload_key(scope: RecordingScope, upload_session_id: str) -> tuple[str, str, str, str]:
-    return (*_scope_values(scope), upload_session_id)
-
 
 def _recording_values(recording: ContinuousRecording) -> tuple[object, ...]:
     return (
@@ -1228,84 +589,3 @@ def _recording_values(recording: ContinuousRecording) -> tuple[object, ...]:
         recording.updated_at,
     )
 
-
-def _episode_dispatch_event(
-    episode: EpisodeSlice,
-    occurred_at: object,
-) -> DomainEventEnvelope:
-    resource_id = f"{episode.recording_id}/{episode.episode_id}"
-    stable_workflow_id = continuous_episode_workflow_id(
-        episode.scope.organization_id,
-        episode.scope.project_id,
-        episode.scope.region_code,
-        episode.recording_id,
-        episode.episode_id,
-    )
-    event_id = uuid5(
-        NAMESPACE_URL,
-        ":".join(
-            (
-                "continuous-recording-episode-workflow/v1",
-                episode.scope.organization_id,
-                episode.scope.project_id,
-                episode.scope.region_code,
-                episode.recording_id,
-                episode.episode_id,
-                str(episode.revision),
-            )
-        ),
-    )
-    return DomainEventEnvelope(
-        event_id=str(event_id),
-        event_type="continuous-recording.episode.workflow.requested.v1",
-        aggregate_type="continuous_recording_episode",
-        aggregate_id=resource_id,
-        organization_id=episode.scope.organization_id,
-        project_id=episode.scope.project_id,
-        region_code=episode.scope.region_code,
-        occurred_at=occurred_at,
-        payload={
-            "workflow_id": stable_workflow_id,
-            "recording_id": episode.recording_id,
-            "episode_id": episode.episode_id,
-            "finalized_revision": episode.revision,
-        },
-    )
-
-
-def _identity_conflict() -> Exception:
-    return problem(
-        status=409,
-        code="CONTINUOUS_RECORDING_IDENTITY_CONFLICT",
-        title="Continuous recording identity conflict",
-        detail="The upload or recording id already identifies different immutable facts.",
-    )
-
-
-def _not_found() -> Exception:
-    return problem(
-        status=404,
-        code="CONTINUOUS_RECORDING_NOT_FOUND",
-        title="Continuous recording not found",
-        detail="The continuous recording does not exist in this scope.",
-    )
-
-
-def _version_conflict(etag: str) -> Exception:
-    return problem(
-        status=412,
-        code="CONTINUOUS_RECORDING_VERSION_MISMATCH",
-        title="Continuous recording changed",
-        detail="Reload the recording before saving another slice revision.",
-        details={"expected": etag},
-    )
-
-
-def _episode_status_conflict(status: EpisodeProcessingStatus) -> Exception:
-    return problem(
-        status=409,
-        code="EPISODE_PROCESSING_STATUS_CONFLICT",
-        title="Episode processing status changed",
-        detail="Reload the Episode before advancing its QC/alignment state.",
-        details={"current_status": status.value},
-    )

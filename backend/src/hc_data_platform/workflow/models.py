@@ -1,3 +1,5 @@
+"""Immutable typed contracts for Temporal workflows and activities."""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -10,35 +12,15 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SerializerFunctionWrapHandler,
-    model_serializer,
     model_validator,
 )
 
 from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactV1,
-    AlignedMediaGenerationRequestV1,
     AlignmentStagingArtifactV1,
-    EncodedAlignedMediaV1,
 )
 from hc_data_platform.alignment.models import (
     AlignedFragmentManifestV1 as StagedFragmentManifestV1,
-)
-from hc_data_platform.alignment.models import AlignmentInputV1, AlignmentProfileV1
-from hc_data_platform.annotation.models import (
-    AnnotationOperation,
-    AnnotationRevision,
-    AnnotationTaskKind,
-    AutoAnnotationSamplingReference,
-    TagSchemaStatus,
-    TagSchemaVersion,
-)
-from hc_data_platform.capabilities.registry import VERSION_PATTERN
-from hc_data_platform.continuous_recordings.asset_models import (
-    EpisodeProcessing,
-    EpisodeProcessingStatus,
-    RecordingAssetRole,
-    RecordingConfigurationV1,
 )
 from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
 from hc_data_platform.episode_store.bundle_plan import EpisodeBundlePlan
@@ -48,23 +30,135 @@ from hc_data_platform.episode_store.catalog_models import (
     validate_commit_pair,
 )
 from hc_data_platform.episode_store.mcap_plan import McapEpisodePlan
-from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.episode_store.native_plan import NativeEpisodePlan
-from hc_data_platform.episode_store.recording_plan import RecordingEpisodePlan
 from hc_data_platform.ingest.models import ManifestPreflightResultV1
 from hc_data_platform.lance_catalog.models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifestV1,
 )
 from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1, StepRecord
-from hc_data_platform.lerobot_imports.orchestration import LeRobotEpisodeSourceRefV1
-from hc_data_platform.publishing.models import (
-    ExportFormatKey,
-    ExportResultV1,
-    PublishDatasetRequestV1,
-    PublishedDatasetManifestV1,
-)
 from hc_data_platform.quality.models import QcReportV1, QualityInputV1, QualityProfileV1
 from hc_data_platform.verification.models import RawVerificationReportV1
+
+from .internal.base_models import (
+    AlignmentActivityInput as AlignmentActivityInput,
+)
+from .internal.base_models import (
+    FrameSelectionManifestRefV1 as FrameSelectionManifestRefV1,
+)
+from .internal.base_models import (
+    IngestProjectionSourceV1 as IngestProjectionSourceV1,
+)
+from .internal.base_models import (
+    ProjectionMaterializationV1 as ProjectionMaterializationV1,
+)
+from .internal.continuous_models import (
+    AutomaticAnnotationActivityInput as AutomaticAnnotationActivityInput,
+)
+from .internal.continuous_models import (
+    AutomaticAnnotationActivityOutput as AutomaticAnnotationActivityOutput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeAlignmentActivityOutput as ContinuousEpisodeAlignmentActivityOutput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeAssetV1 as ContinuousEpisodeAssetV1,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeBundleCommitActivityInput as ContinuousEpisodeBundleCommitActivityInput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeProjectionSourceV1 as ContinuousEpisodeProjectionSourceV1,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeQcActivityOutput as ContinuousEpisodeQcActivityOutput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeStateActivityInput as ContinuousEpisodeStateActivityInput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeStateActivityOutput as ContinuousEpisodeStateActivityOutput,
+)
+from .internal.continuous_models import (
+    ContinuousEpisodeWorkflowInput as ContinuousEpisodeWorkflowInput,
+)
+from .internal.publication_models import (
+    AlignedMediaActivityInput as AlignedMediaActivityInput,
+)
+from .internal.publication_models import (
+    AlignedMediaActivityOutput as AlignedMediaActivityOutput,
+)
+from .internal.publication_models import (
+    AlignedMediaCleanupActivityInput as AlignedMediaCleanupActivityInput,
+)
+from .internal.publication_models import (
+    AlignedMediaCleanupActivityOutput as AlignedMediaCleanupActivityOutput,
+)
+from .internal.publication_models import (
+    AlignmentStagingCleanupActivityInput as AlignmentStagingCleanupActivityInput,
+)
+from .internal.publication_models import (
+    AlignmentStagingCleanupActivityOutput as AlignmentStagingCleanupActivityOutput,
+)
+from .internal.publication_models import (
+    AnnotationReviewPreparationWorkflowInput as AnnotationReviewPreparationWorkflowInput,
+)
+from .internal.publication_models import (
+    CatalogReconciliationActivityInput as CatalogReconciliationActivityInput,
+)
+from .internal.publication_models import (
+    CatalogReconciliationActivityOutput as CatalogReconciliationActivityOutput,
+)
+from .internal.publication_models import (
+    CatalogReconciliationWorkflowInput as CatalogReconciliationWorkflowInput,
+)
+from .internal.publication_models import (
+    ExportActivityInput as ExportActivityInput,
+)
+from .internal.publication_models import (
+    ExportActivityOutput as ExportActivityOutput,
+)
+from .internal.publication_models import (
+    ExportArtifactVerificationActivityInput as ExportArtifactVerificationActivityInput,
+)
+from .internal.publication_models import (
+    ExportArtifactVerificationActivityOutput as ExportArtifactVerificationActivityOutput,
+)
+from .internal.publication_models import (
+    ExportImplementationInput as ExportImplementationInput,
+)
+from .internal.publication_models import (
+    ExportPreflightActivityInput as ExportPreflightActivityInput,
+)
+from .internal.publication_models import (
+    ExportPreflightActivityOutput as ExportPreflightActivityOutput,
+)
+from .internal.publication_models import (
+    ExportWorkflowInput as ExportWorkflowInput,
+)
+from .internal.publication_models import (
+    PreparedAlignedMediaV1 as PreparedAlignedMediaV1,
+)
+from .internal.publication_models import (
+    PreparedBundleCommitActivityInput as PreparedBundleCommitActivityInput,
+)
+from .internal.publication_models import (
+    PublishActivityInput as PublishActivityInput,
+)
+from .internal.publication_models import (
+    PublishActivityOutput as PublishActivityOutput,
+)
+from .internal.publication_models import (
+    PublishDatasetWorkflowInput as PublishDatasetWorkflowInput,
+)
+from .internal.publication_models import (
+    PublishReconciliationActivityInput as PublishReconciliationActivityInput,
+)
+from .internal.publication_models import (
+    PublishReconciliationActivityOutput as PublishReconciliationActivityOutput,
+)
+from .internal.publication_models import (
+    PublishReconciliationWorkflowInput as PublishReconciliationWorkflowInput,
+)
 
 
 class JobStatus(str, Enum):
@@ -75,6 +169,7 @@ class JobStatus(str, Enum):
     QUALITY_RISK = "QUALITY_RISK"
     QUALITY_REJECTED = "QUALITY_REJECTED"
     CANCELLED = "CANCELLED"
+
 
 
 TERMINAL_JOB_STATUSES = frozenset(
@@ -88,12 +183,14 @@ TERMINAL_JOB_STATUSES = frozenset(
 )
 
 
+
 class QualityOutcome(str, Enum):
     """Compatibility outcome used by the dependency-free reference workflow."""
 
     PASS = "PASS"
     RISK = "RISK"
     REJECT = "REJECT"
+
 
 
 class WorkflowKind(str, Enum):
@@ -105,6 +202,7 @@ class WorkflowKind(str, Enum):
     CATALOG_RECONCILIATION = "catalog-reconciliation"
     PUBLISH_RECONCILIATION = "publish-reconciliation"
     ANNOTATION_REVIEW_PREPARATION = "annotation-review-preparation"
+
 
 
 class JobRecord(BaseModel):
@@ -128,9 +226,11 @@ class JobRecord(BaseModel):
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+
 class JobListV1(BaseModel):
     items: tuple[JobRecord, ...]
     total: int = Field(ge=0)
+
 
 
 class WorkflowJobPersistenceActivityInput(BaseModel):
@@ -143,11 +243,13 @@ class WorkflowJobPersistenceActivityInput(BaseModel):
     job: JobRecord
 
 
+
 def _workflow_part(value: str | Enum) -> str:
     raw = value.value if isinstance(value, Enum) else value
     if not isinstance(raw, str) or not raw:
         raise ValueError("workflow identity parts must be non-empty strings")
     return quote(raw, safe="-._~")
+
 
 
 def workflow_id(
@@ -168,6 +270,7 @@ def workflow_id(
     )
 
 
+
 def continuous_episode_workflow_id(
     organization_id: str, project_id: str, region_code: str, recording_id: str, episode_id: str
 ) -> str:
@@ -180,6 +283,7 @@ def continuous_episode_workflow_id(
         _workflow_part(part)
     resource = hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
     return workflow_id(WorkflowKind.CONTINUOUS_EPISODE, project_id, resource, version="v2")
+
 
 
 def ingest_rollout_workflow_id(
@@ -196,11 +300,13 @@ def ingest_rollout_workflow_id(
     return workflow_id(WorkflowKind.INGEST_ROLLOUT, project_id, resource, version="v2")
 
 
+
 def parse_workflow_id(value: str) -> tuple[str, str, str, str]:
     parts = value.split(":")
     if len(parts) != 4 or any(not part for part in parts):
         raise ValueError("workflow ID must contain kind, version, project, and resource")
     return tuple(unquote(part) for part in parts)  # type: ignore[return-value]
+
 
 
 class VerificationActivityInput(BaseModel):
@@ -216,10 +322,12 @@ class VerificationActivityInput(BaseModel):
     known_optional_topics: frozenset[str] = frozenset()
 
 
+
 class VerificationActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     report: RawVerificationReportV1
+
 
 
 class ManifestActivityInput(BaseModel):
@@ -234,74 +342,12 @@ class ManifestActivityInput(BaseModel):
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+
 class ManifestActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     preflight: ManifestPreflightResultV1
 
-
-class FrameSelectionManifestRefV1(BaseModel):
-    """Small immutable reference; candidate frames never enter Temporal history."""
-
-    model_config = ConfigDict(frozen=True)
-
-    object_key: str = Field(min_length=1, max_length=2048)
-    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    size_bytes: int = Field(ge=1)
-    sampling_version: str = Field(default="adaptive-2fps-v1", min_length=1)
-    source_frame_count: int = Field(ge=0)
-    selected_group_count: int = Field(ge=0)
-    camera_set: tuple[str, ...] = ()
-
-
-class ProjectionMaterializationV1(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    object_key: str = Field(min_length=1, max_length=2048)
-    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    size_bytes: int = Field(ge=1)
-    projection_version: str = Field(default="arrow-projection-v1", min_length=1)
-    created_at: datetime
-    expires_at: datetime
-    frame_selection: FrameSelectionManifestRefV1
-
-    @model_validator(mode="after")
-    def validate_expiry(self) -> ProjectionMaterializationV1:
-        if self.expires_at <= self.created_at:
-            raise ValueError("projection materialization must expire after creation")
-        return self
-
-
-class IngestProjectionSourceV1(BaseModel):
-    """Compact immutable locator resolved inside Worker activities.
-
-    Raw observations never cross the Temporal history boundary.  Activities use
-    this locator to reload and validate the committed MCAP before evaluating QC or
-    writing aligned fragments.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    rollout_id: str = Field(min_length=1)
-    data_package_id: str = Field(min_length=1)
-    object_key: str = Field(min_length=1, max_length=2048)
-    manifest_key: str = Field(min_length=1, max_length=2048)
-    manifest_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    materialization: ProjectionMaterializationV1 | None = None
-    lerobot: LeRobotEpisodeSourceRefV1 | None = None
-    capture_snapshot: dict[str, Any] | None = None
-
-    @model_serializer(mode="wrap")
-    def serialize_capture(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        document: dict[str, Any] = handler(self)
-        if self.capture_snapshot is None:
-            document.pop("capture_snapshot", None)
-        return document
 
 
 class ProjectionMaterializationActivityInput(BaseModel):
@@ -310,10 +356,12 @@ class ProjectionMaterializationActivityInput(BaseModel):
     source: IngestProjectionSourceV1
 
 
+
 class ProjectionMaterializationActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     source: IngestProjectionSourceV1
+
 
 
 class ProjectionCleanupActivityInput(BaseModel):
@@ -322,10 +370,12 @@ class ProjectionCleanupActivityInput(BaseModel):
     source: IngestProjectionSourceV1
 
 
+
 class ProjectionCleanupActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     deleted: bool = True
+
 
 
 class QualityActivityInput(BaseModel):
@@ -355,34 +405,12 @@ class QualityActivityInput(BaseModel):
         return self
 
 
+
 class QualityActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     report: QcReportV1
 
-
-class AlignmentActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    dataset_id: str = Field(min_length=1)
-    schema_snapshot_id: str = Field(min_length=1)
-    data: AlignmentInputV1 | None = None
-    source: IngestProjectionSourceV1 | None = None
-    profile: AlignmentProfileV1
-    storage_format: Literal["lance", "lerobot_v3"] = "lance"
-
-    @model_validator(mode="after")
-    def exactly_one_data_source(self) -> AlignmentActivityInput:
-        if (self.data is None) == (self.source is None):
-            raise ValueError("alignment input requires exactly one of data or source")
-        if self.source is not None and (
-            self.project_id != self.source.project_id or self.region_code != self.source.region_code
-        ):
-            raise ValueError("alignment source scope must match the activity scope")
-        return self
 
 
 class CatalogFragmentPayloadV1(BaseModel):
@@ -392,6 +420,7 @@ class CatalogFragmentPayloadV1(BaseModel):
 
     manifest: CatalogFragmentManifestV1
     steps: tuple[StepRecord, ...]
+
 
 
 class AlignmentActivityOutput(BaseModel):
@@ -434,6 +463,7 @@ class AlignmentActivityOutput(BaseModel):
         return self
 
 
+
 class IngestSourceProcessingActivityInput(BaseModel):
     """One worker-local Raw download used for verification, QC, and alignment."""
 
@@ -460,6 +490,7 @@ class IngestSourceProcessingActivityInput(BaseModel):
         return self
 
 
+
 class IngestSourceProcessingActivityOutput(BaseModel):
     """Bounded results only; raw samples and temporary files never enter history."""
 
@@ -469,6 +500,7 @@ class IngestSourceProcessingActivityOutput(BaseModel):
     quality: QualityActivityOutput | None = None
     alignment: AlignmentActivityOutput | None = None
     frame_selection: FrameSelectionManifestRefV1 | None = None
+
 
 
 class AlignedBundleCommitActivityInput(BaseModel):
@@ -498,6 +530,7 @@ class AlignedBundleCommitActivityInput(BaseModel):
         return self
 
 
+
 class AlignedBundleCommitActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -517,202 +550,12 @@ class AlignedBundleCommitActivityOutput(BaseModel):
         return self
 
 
-class ContinuousEpisodeAssetV1(BaseModel):
-    """Immutable raw object receipt carried in the internal Temporal input."""
-
-    model_config = ConfigDict(frozen=True)
-
-    asset_id: str = Field(min_length=1)
-    relative_path: str | None = None
-    role: RecordingAssetRole
-    camera_id: str | None = Field(default=None, min_length=1)
-    modality_key: str | None = Field(default=None, min_length=1, max_length=512)
-    media_type: str = Field(min_length=1, max_length=255)
-    object_key: str = Field(min_length=1, max_length=2048)
-    size_bytes: int = Field(ge=1)
-    content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class ContinuousEpisodeProjectionSourceV1(BaseModel):
-    """Product projection facts for one soft-sliced recording Episode."""
-
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    recording_id: str = Field(min_length=1)
-    recording_upload_id: str = Field(min_length=1)
-    episode_id: str = Field(min_length=1)
-    rollout_id: str = Field(min_length=1)
-    data_package_id: str = Field(min_length=1)
-    collection_task_id: str = Field(min_length=1)
-    robot_id: str = Field(min_length=1)
-    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    manifest_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    source_size_bytes: int = Field(ge=1)
-    started_at: datetime
-    ended_at: datetime
-    camera_modality_keys: tuple[str, ...] = Field(max_length=128)
-
-
-class ContinuousEpisodeWorkflowInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    projection: ContinuousEpisodeProjectionSourceV1
-    dataset_id: str = Field(min_length=1)
-    schema_snapshot_id: str = Field(min_length=1)
-    recording_config: RecordingConfigurationV1
-    resume_data_version_id: str | None = Field(default=None, pattern=r"^dv_[0-9a-f]{64}$")
-    capture_snapshot: dict[str, Any] | None = None
-    capture_validation: dict[str, Any] | None = None
-    task_labels: tuple[str, ...] | None = Field(default=None, max_length=100)
-
-    @model_serializer(mode="wrap")
-    def serialize_capture(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        document: dict[str, Any] = handler(self)
-        for key in ("capture_snapshot", "capture_validation", "task_labels", "resume_data_version_id"):
-            if document.get(key) is None:
-                document.pop(key, None)
-        return document
-
-    assets: tuple[ContinuousEpisodeAssetV1, ...] = Field(min_length=2, max_length=4096)
-    quality_profile: QualityProfileV1
-    alignment_profile: AlignmentProfileV1
-    start_offset_ns: int = Field(ge=0)
-    end_offset_ns: int = Field(gt=0)
-    expected_dataset_version: int | None = Field(default=None, ge=1)
-    storage_format: Literal["lance", "lerobot_v3"] = "lance"
-    media_task_queue: str = Field(default="hc-media-pipeline", min_length=1, max_length=255)
-
-    @model_validator(mode="after")
-    def validate_lineage(self) -> ContinuousEpisodeWorkflowInput:
-        projection = self.projection
-        if self.resume_data_version_id and self.storage_format != "lerobot_v3":
-            raise ValueError("only an Episode package can resume dataset registration")
-        if (self.storage_format == "lance") != (self.expected_dataset_version is not None):
-            raise ValueError("only historical continuous workflows reserve a Lance version")
-        if self.storage_format == "lerobot_v3" and (
-            any(item.relative_path is None for item in self.assets)
-            or len({item.relative_path for item in self.assets}) != len(self.assets)
-        ):
-            raise ValueError("recording package requires the complete named asset inventory")
-        if self.end_offset_ns <= self.start_offset_ns:
-            raise ValueError("continuous Episode requires a non-empty source window")
-        camera_assets = [item for item in self.assets if item.role is RecordingAssetRole.RAW_VIDEO]
-        sensor_assets = [
-            item for item in self.assets if item.role is RecordingAssetRole.SENSOR_DATA
-        ]
-        config_assets = [
-            item for item in self.assets if item.role is RecordingAssetRole.RECORDING_CONFIG
-        ]
-        configured = {
-            camera.camera_id: camera.modality_key for camera in self.recording_config.cameras
-        }
-        observed = {item.camera_id: item.modality_key for item in camera_assets}
-        if observed != configured:
-            raise ValueError("continuous Episode video assets do not match recording config")
-        if not sensor_assets or len(config_assets) != 1:
-            raise ValueError("continuous Episode requires sensor and config assets")
-        if set(projection.camera_modality_keys) != set(configured.values()):
-            raise ValueError("projection camera keys do not match recording config")
-        from hc_data_platform.capture_schemes.schema import recording_modalities
-        expected_modalities = recording_modalities(
-            self.recording_config, self.capture_snapshot, (self.capture_validation or {}).get("training_alignment")
-        )
-        if self.quality_profile.required_topics != expected_modalities:
-            raise ValueError("quality profile must exactly match configured Episode modalities")
-        if self.alignment_profile.required_modalities != expected_modalities:
-            raise ValueError("alignment profile must exactly match configured Episode modalities")
-        expected_fps = self.quality_profile.default_timing.target_frequency_hz
-        if self.alignment_profile.frequency_hz != expected_fps:
-            raise ValueError("continuous Episode alignment differs from its frozen frequency")
-        return self
-
-
-class ContinuousEpisodeStateActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    recording_id: str = Field(min_length=1)
-    episode_id: str = Field(min_length=1)
-    expected_workflow_id: str | None = None
-    expected_status: EpisodeProcessingStatus
-    new_status: EpisodeProcessingStatus
-    qc_report_id: str | None = Field(default=None, min_length=1, max_length=256)
-    alignment_attempt_id: str | None = Field(default=None, min_length=1, max_length=256)
-    dataset_id: str | None = Field(default=None, min_length=1, max_length=128)
-    dataset_episode_id: str | None = Field(default=None, min_length=1, max_length=128)
-    dataset_version: int | None = Field(default=None, ge=1)
-    lance_version: int | None = Field(default=None, ge=1)
-    data_ref: DataVersionRef | None = None
-    collection_version_id: str | None = Field(default=None, min_length=1, max_length=256)
-    annotation_task_id: str | None = Field(default=None, min_length=1, max_length=128)
-    aligned_media_camera_count: int | None = Field(default=None, ge=0, le=128)
-    failure_code: str | None = Field(default=None, pattern=r"^[A-Z0-9_]+$")
-    failure_stage: str | None = Field(default=None, min_length=1, max_length=128)
-
-
-class ContinuousEpisodeStateActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    episode: EpisodeProcessing
-
-
-class ContinuousEpisodeQcActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    report_id: str = Field(min_length=1, max_length=256)
-    status: Literal["PASS", "REJECT"]
-    finding_codes: tuple[str, ...] = ()
-    inspected_video_count: int = Field(ge=0, le=128)
-    inspected_sensor_message_count: int = Field(ge=0)
-
-
-class ContinuousEpisodeAlignmentActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    alignment: AlignmentActivityInput
-    staged_manifest: StagedFragmentManifestV1
-    alignment_staging: AlignmentStagingArtifactV1
-    expected_dataset_version: int | None = Field(default=None, ge=1)
-    package_plan: RecordingEpisodePlan | None = None
-
-
-class ContinuousEpisodeBundleCommitActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    workflow_input: ContinuousEpisodeWorkflowInput
-    alignment: AlignmentActivityInput
-    staged_manifest: StagedFragmentManifestV1
-    alignment_staging: AlignmentStagingArtifactV1
-    expected_dataset_version: int | None = Field(default=None, ge=1)
-    package_plan: RecordingEpisodePlan | None = None
-    expected_camera_ids: tuple[str, ...] = Field(max_length=128)
-    media_artifacts: tuple[AlignedMediaArtifactV1, ...] = Field(default=(), max_length=128)
-
-    @model_validator(mode="after")
-    def continuous_storage_commit(self):
-        if self.package_plan is None:
-            if self.expected_dataset_version is None or not self.media_artifacts:
-                raise ValueError("historical continuous commit requires version and media receipts")
-        else:
-            if self.expected_dataset_version is not None or self.media_artifacts:
-                raise ValueError("recording package cannot use legacy version/media reservations")
-            if set(self.expected_camera_ids) != set(self.package_plan.feature_mapping):
-                raise ValueError("recording package must cover every configured camera")
-            self.package_plan.validate_recording_bundle(
-                self.workflow_input, self.alignment, self.staged_manifest, self.alignment_staging
-            )
-        return self
-
 
 class CatalogCommitActivityInput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     fragment: CatalogFragmentPayloadV1
+
 
 
 class CatalogCommitActivityOutput(BaseModel):
@@ -726,229 +569,6 @@ class CatalogCommitActivityOutput(BaseModel):
         validate_commit_pair(self.version, self.derived_ready)
         return self
 
-
-class AutomaticAnnotationActivityInput(BaseModel):
-    """Immutable Lance hand-off used only by the ingest workflow."""
-
-    model_config = ConfigDict(frozen=True)
-
-    # Optional only so an activity already scheduled by a pre-018 workflow can
-    # still be decoded during a rolling deployment. New workflows always carry
-    # the verified organization scope and the activity rejects a missing value.
-    organization_id: str | None = Field(default=None, min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    rollout_id: str = Field(min_length=1)
-    dataset_id: str = Field(min_length=1)
-    dataset_version: int = Field(ge=1)
-    lance_version: int | None = Field(ge=1)
-    data_ref: DataVersionRef | None = None
-    dataset_schema_snapshot_id: str = Field(min_length=1)
-    base_step_count: int = Field(gt=0)
-    source_workflow_id: str = Field(min_length=1)
-    task_kind: AnnotationTaskKind = AnnotationTaskKind.TAGGING
-    frame_selection: AutoAnnotationSamplingReference | None = None
-    allow_unconfigured: bool = False
-    has_recorded_takeovers: bool = False
-    task_labels: tuple[str, ...] = Field(default=(), max_length=100)
-
-    @model_validator(mode="after")
-    def annotation_binding_matches(self) -> AutomaticAnnotationActivityInput:
-        if (self.lance_version is None) == (self.data_ref is None):
-            raise ValueError("automatic annotation requires exactly one data binding")
-        if self.data_ref is not None:
-            identity = self.data_ref.identity
-            if (
-                self.organization_id,
-                self.project_id,
-                self.region_code,
-                self.dataset_id,
-                self.rollout_id,
-            ) != (
-                identity.organization_id,
-                identity.project_id,
-                identity.region_code,
-                identity.dataset_id,
-                identity.rollout_id,
-            ) or (self.dataset_schema_snapshot_id, self.base_step_count) != (
-                self.data_ref.schema_snapshot_id,
-                self.data_ref.frame_count,
-            ):
-                raise ValueError("automatic annotation activity differs from its Episode binding")
-        return self
-
-
-class AutomaticAnnotationActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    task_id: str | None = Field(default=None, min_length=1)
-    status: Literal["CREATED", "PENDING_CONFIGURATION", "FAILED"] = "CREATED"
-
-
-class AlignedMediaActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    request: AlignedMediaGenerationRequestV1
-
-
-class AlignedMediaActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    artifact: AlignedMediaArtifactV1
-
-
-class PreparedAlignedMediaV1(BaseModel):
-    """Private, version-independent media receipt shared across worker processes."""
-
-    model_config = ConfigDict(frozen=True)
-    input: AlignedMediaActivityInput
-    encoded: EncodedAlignedMediaV1
-    object_key: str | None = None
-    content_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    size_bytes: int = Field(default=0, ge=0)
-
-    @model_validator(mode="after")
-    def validate_receipt(self) -> PreparedAlignedMediaV1:
-        if self.encoded.original_source is None and (
-            not self.object_key or not self.content_sha256 or self.size_bytes < 1
-        ):
-            raise ValueError("prepared media requires a complete staging receipt")
-        return self
-
-
-class PreparedBundleCommitActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    alignment: AlignmentActivityInput
-    staged_manifest: StagedFragmentManifestV1
-    alignment_staging: AlignmentStagingArtifactV1
-    expected_camera_ids: tuple[str, ...]
-    prepared_media: tuple[PreparedAlignedMediaV1, ...]
-
-
-class AlignedMediaCleanupActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    artifacts: tuple[AlignedMediaArtifactV1, ...] = Field(min_length=1)
-
-
-class AlignedMediaCleanupActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    deleted_bytes: int = Field(ge=0)
-
-
-class AlignmentStagingCleanupActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    organization_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    staging: AlignmentStagingArtifactV1
-    prepared_media: tuple[PreparedAlignedMediaV1, ...] = ()
-
-
-class AlignmentStagingCleanupActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    deleted: bool = True
-
-
-class PublishActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    request: PublishDatasetRequestV1
-
-
-class PublishActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    manifest: PublishedDatasetManifestV1
-
-
-class ExportImplementationInput(BaseModel):
-    implementation_version: str | None = Field(default=None, pattern=VERSION_PATTERN)
-
-    @model_serializer(mode="wrap")
-    def omit_unfrozen_legacy_version(
-        self, handler: SerializerFunctionWrapHandler
-    ) -> dict[str, Any]:
-        document: dict[str, Any] = handler(self)
-        if self.implementation_version is None:
-            document.pop("implementation_version", None)
-        return document
-
-
-class ExportActivityInput(ExportImplementationInput):
-    model_config = ConfigDict(frozen=True)
-
-    manifest: PublishedDatasetManifestV1
-    format: ExportFormatKey
-    attempt_id: str = Field(min_length=1)
-
-
-class ExportActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    result: ExportResultV1
-
-
-class ExportPreflightActivityInput(ExportImplementationInput):
-    """Validate immutable source facts before export materialization."""
-
-    model_config = ConfigDict(frozen=True)
-
-    manifest: PublishedDatasetManifestV1
-    format: ExportFormatKey
-
-
-class ExportPreflightActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    row_count: int = Field(ge=0)
-
-
-class ExportArtifactVerificationActivityInput(BaseModel):
-    """Internal-only result used to re-read and verify a promoted artifact."""
-
-    model_config = ConfigDict(frozen=True)
-
-    result: ExportResultV1
-
-
-class ExportArtifactVerificationActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    verified: bool = True
-
-
-class CatalogReconciliationActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    project_id: str = Field(min_length=1)
-    dataset_id: str = Field(min_length=1)
-
-
-class CatalogReconciliationActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    repaired_versions: tuple[DatasetVersionRef, ...] = ()
-
-
-class PublishReconciliationActivityInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    request: PublishDatasetRequestV1
-
-
-class PublishReconciliationActivityOutput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    manifest: PublishedDatasetManifestV1
 
 
 class IngestRolloutWorkflowInput(BaseModel):
@@ -1027,6 +647,7 @@ class IngestRolloutWorkflowInput(BaseModel):
         return self
 
 
+
 class DatasetWriterWorkflowInput(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -1059,61 +680,3 @@ class DatasetWriterWorkflowInput(BaseModel):
                 raise ValueError("package writer workflow differs from its frozen commit target")
         return self
 
-
-class PublishDatasetWorkflowInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    request: PublishDatasetRequestV1
-
-
-class ExportWorkflowInput(ExportImplementationInput):
-    model_config = ConfigDict(frozen=True)
-
-    manifest: PublishedDatasetManifestV1
-    format: ExportFormatKey
-    attempt_id: str = Field(min_length=1)
-    selection: dict[str, Any] | None = None
-
-
-class CatalogReconciliationWorkflowInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    project_id: str = Field(min_length=1)
-    dataset_id: str = Field(min_length=1)
-
-
-class PublishReconciliationWorkflowInput(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    request: PublishDatasetRequestV1
-
-
-class AnnotationReviewPreparationWorkflowInput(BaseModel):
-    """Complete deterministic input for producing one reviewable annotation version."""
-
-    model_config = ConfigDict(frozen=True)
-
-    project_id: str = Field(min_length=1)
-    submitted_by: str = Field(min_length=1)
-    base_step_count: int | None = Field(default=None, gt=0)
-    tag_schema: TagSchemaVersion
-    revision: AnnotationRevision
-    cumulative_operations: tuple[AnnotationOperation, ...]
-
-    @model_validator(mode="after")
-    def fixed_references_match(self) -> AnnotationReviewPreparationWorkflowInput:
-        if self.tag_schema.project_id != self.project_id:
-            raise ValueError("Tag Schema project_id must match workflow project_id")
-        if self.tag_schema.status != TagSchemaStatus.PUBLISHED:
-            raise ValueError("review preparation requires a published Tag Schema")
-        if (
-            self.revision.data_ref is not None
-            and self.revision.data_ref.identity.project_id != self.project_id
-        ):
-            raise ValueError("revision Episode binding must match workflow project_id")
-        if (
-            self.revision.tag_schema_id,
-            self.revision.tag_schema_version,
-        ) != (self.tag_schema.schema_id, self.tag_schema.version):
-            raise ValueError("revision must pin the supplied Tag Schema version")
-        return self
