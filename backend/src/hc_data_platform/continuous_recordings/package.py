@@ -7,7 +7,9 @@ the Episode store; public READY authorization is never used to read input assets
 import json
 import math
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from datetime import datetime
 from fractions import Fraction
 from functools import partial
@@ -743,7 +745,9 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
             .get("configuration", {})
             .get("semantic_output")
         )
-        for feature, descriptor in plan.videos.items():
+        preserve_assoc = bool(plan.metadata.get("quality", {}).get("capture_quality"))
+
+        def _prepare_feature_window(feature, descriptor):
             entries = tuple(
                 FileEntry(
                     path=relative,
@@ -770,15 +774,13 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
             window = plan.windows[feature]
             destination = root / digest(feature)
             if entries:
-                videos[feature] = prepare_depth_window(
+                return feature, prepare_depth_window(
                     media,
                     window,
                     destination,
-                    preserve_association_reference=bool(
-                        plan.metadata.get("quality", {}).get("capture_quality")
-                    ),
+                    preserve_association_reference=preserve_assoc,
                 )
-            elif will_compact:
+            if will_compact:
                 deferred = None
                 fps = Fraction(str(media.feature["info"]["video.fps"]))
                 if window.source_frame(0, fps) == window.first_source_frame:
@@ -806,13 +808,27 @@ def prepared_recording_assets(request, plan, paths, attempt_id):
                                 },
                                 source_frame_indices=window_indices,
                             )
-                videos[feature] = (
+                return feature, (
                     deferred
                     if deferred is not None
                     else prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
                 )
-            else:
-                videos[feature] = prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
+            return feature, prepare_rgb_window(media, window, destination / "rgb.mp4", profile)
+
+        items = list(plan.videos.items())
+        if len(items) <= 1:
+            for feature, descriptor in items:
+                key, prepared = _prepare_feature_window(feature, descriptor)
+                videos[key] = prepared
+        else:
+            with ThreadPoolExecutor(max_workers=min(6, len(items)), thread_name_prefix="pkg-window") as pool:
+                futures = [
+                    pool.submit(copy_context().run, _prepare_feature_window, feature, descriptor)
+                    for feature, descriptor in items
+                ]
+                for future in futures:
+                    key, prepared = future.result()
+                    videos[key] = prepared
         extra = []
         for relative in plan.metadata["source"]["recording_evidence"]:
             output = root / relative

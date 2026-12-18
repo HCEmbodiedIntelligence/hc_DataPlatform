@@ -10,7 +10,9 @@ import math
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -1054,18 +1056,52 @@ class ContinuousEpisodeProcessingService:
                 if raw_timing:
                     yield from raw_timing.observations(request.quality_profile,
                         _datetime_ns(request.projection.started_at), _datetime_ns(request.projection.ended_at))
-                for asset in _assets_for_role(request.assets, RecordingAssetRole.RAW_VIDEO):
-                    camera = config_by_camera.get(asset.camera_id or "")
-                    if camera is None:
-                        findings.add("VIDEO_CAMERA_MISSING_FROM_CONFIG")
-                        continue
-                    yield from self._video_quality_observations(
-                        localized[asset.asset_id],
-                        request=request,
-                        camera=camera,
-                        findings=findings,
-                        preserved=preserved,
-                    )
+                video_assets = _assets_for_role(request.assets, RecordingAssetRole.RAW_VIDEO)
+                if len(video_assets) <= 1:
+                    for asset in video_assets:
+                        camera = config_by_camera.get(asset.camera_id or "")
+                        if camera is None:
+                            findings.add("VIDEO_CAMERA_MISSING_FROM_CONFIG")
+                            continue
+                        yield from self._video_quality_observations(
+                            localized[asset.asset_id],
+                            request=request,
+                            camera=camera,
+                            findings=findings,
+                            preserved=preserved,
+                        )
+                else:
+                    def _inspect_asset(asset, camera):
+                        local_findings: set[str] = set()
+                        obs = list(
+                            self._video_quality_observations(
+                                localized[asset.asset_id],
+                                request=request,
+                                camera=camera,
+                                findings=local_findings,
+                                preserved=preserved,
+                            )
+                        )
+                        return obs, local_findings
+
+                    tasks = []
+                    with ThreadPoolExecutor(
+                        max_workers=min(6, len(video_assets)),
+                        thread_name_prefix="qc-video",
+                    ) as pool:
+                        for asset in video_assets:
+                            camera = config_by_camera.get(asset.camera_id or "")
+                            if camera is None:
+                                tasks.append((None, None))
+                            else:
+                                tasks.append((camera, pool.submit(copy_context().run, _inspect_asset, asset, camera)))
+                        for camera, future in tasks:
+                            if camera is None:
+                                findings.add("VIDEO_CAMERA_MISSING_FROM_CONFIG")
+                                continue
+                            obs, local_findings = future.result()
+                            findings.update(local_findings)
+                            yield from obs
 
             if raw_timing:
                 joints, actions = raw_timing.numeric(_datetime_ns(request.projection.started_at),
@@ -2083,6 +2119,7 @@ class ContinuousEpisodeProcessingService:
         """Decode the CFR media indices selected by the recording's acquisition-time trace."""
         import av
 
+        from hc_data_platform.data_formats.holobrain_depth import parallel_decode
         from hc_data_platform.quality.image_metrics import analyze_rgb_array
 
         is_depth = camera.modality_key.endswith("_depth") or camera.camera_id.endswith("_depth")
@@ -2092,6 +2129,7 @@ class ContinuousEpisodeProcessingService:
         prev_gray = None
         with span("QC_VIDEO_DECODE"), av.open(str(path)) as container:
             video = container.streams.video[0]
+            parallel_decode(video)
             if first:
                 container.seek(int(first / fps / video.time_base), stream=video)
             for decoded in container.decode(video):

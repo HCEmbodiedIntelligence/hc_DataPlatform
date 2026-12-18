@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import threading
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
@@ -56,17 +57,27 @@ class VerifiedDepthFrames:
     def __init__(self, max_bytes=512 * 1024**2):
         self.remaining = max_bytes
         self.frames = {}
+        self._lock = threading.Lock()
 
     def allocate(self, count, shape):
         size = count * int(shape[0]) * int(shape[1]) * 2
-        if size > self.remaining:
-            return None
-        try:
-            frames = np.empty((count, *shape), dtype=np.uint16)
-        except MemoryError:
-            return None
-        self.remaining -= size
-        return frames
+        with self._lock:
+            if size > self.remaining:
+                return None
+            try:
+                frames = np.empty((count, *shape), dtype=np.uint16)
+            except MemoryError:
+                return None
+            self.remaining -= size
+            return frames
+
+    def put(self, key, frames):
+        with self._lock:
+            self.frames[key] = frames
+
+    def pop(self, key, default=None):
+        with self._lock:
+            return self.frames.pop(key, default)
 
 
 class DepthEvidenceVideo:
@@ -350,7 +361,7 @@ class DepthEvidenceVideo:
             raise ValueError("HEVC code losslessness validation failed")
         if cached is not None:
             cached.setflags(write=False)
-            self.preview_frames.frames[self.path] = cached
+            self.preview_frames.put(self.path, cached)
         write_json(
             self.root / "profile.json",
             {

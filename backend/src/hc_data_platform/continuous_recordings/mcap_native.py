@@ -11,6 +11,7 @@ import json
 import sqlite3
 import statistics
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 
 import numpy as np
@@ -703,13 +704,19 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
 
         writers = {}
         media = {}
+        depth_count = sum(1 for c in cameras.values() if c["kind"] == "depth")
+        per_depth_pools = (
+            max(2, depth_encoder_pools // depth_count)
+            if (depth_encoder_pools and depth_count > 1)
+            else depth_encoder_pools
+        )
         for topic, c in cameras.items():
             target = destination / f"videos/{c['id']}.mp4"
             evidence = "hc/depth/" + c["id"].removesuffix("_depth")
             writers[topic] = (
                 DepthEvidenceVideo(
                     target, destination / evidence, cfg.fps, c["shape"], require_source_profile=True, preview_frames=preview_frames,
-                    encoder_pools=depth_encoder_pools,
+                    encoder_pools=per_depth_pools,
                 )
                 if c["kind"] == "depth"
                 else RgbVideoWriter(target, cfg.fps, c["shape"], keyframe_interval=rgb_keyframe_interval)
@@ -752,8 +759,17 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
             if replay:
                 sensor_topics.extend(native_feature_topic(name) for name in SOURCE_TIMING_FEATURES)
             channels = {t: writer.register_channel(t, "json", schema) for t in sensor_topics}
-            depth_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcap-depth")
-            pending_depth = None
+            parallel_cameras = len(cameras) > 1
+            cam_executors = (
+                {
+                    t: ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"mcap-cam-{i}")
+                    for i, t in enumerate(cameras)
+                }
+                if parallel_cameras
+                else {"__depth__": ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcap-depth")}
+            )
+            pending_writes = dict.fromkeys(cameras) if parallel_cameras else {"__depth__": None}
+            body_failed = False
             try:
                 for index in range(count):
                     progress()
@@ -900,9 +916,10 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                         )
                         if c["kind"] == "depth":
                             # Each queued write retains its read-only input frame.
-                            if pending_depth is not None:
-                                pending_depth.result()
-                            pending_depth = depth_executor.submit(
+                            slot = topic if parallel_cameras else "__depth__"
+                            if pending_writes[slot] is not None:
+                                pending_writes[slot].result()
+                            pending_writes[slot] = cam_executors[slot].submit(
                                 writers[topic].write, pixels,
                                 c["profile"]["scale_m_per_unit"] if row else None,
                                 source_id=topic,
@@ -917,6 +934,10 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                                 max_time_error_ns=CAMERA_MAX_AGE_NS if training_alignment in REPLAY_VERSIONS else None,
                                 source_profile=c["profile"] if row else None,
                             )
+                        elif parallel_cameras:
+                            if pending_writes[topic] is not None:
+                                pending_writes[topic].result()
+                            pending_writes[topic] = cam_executors[topic].submit(writers[topic].write, pixels)
                         else:
                             writers[topic].write(pixels)
                         if row:
@@ -960,14 +981,43 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
                         )
                         + b"\n"
                     )
-                if pending_depth is not None:
-                    pending_depth.result()
+                for future in pending_writes.values():
+                    if future is not None:
+                        future.result()
                 writer.finish()
+            except BaseException:
+                body_failed = True
+                raise
             finally:
-                depth_executor.shutdown(wait=True)
+                for executor in cam_executors.values():
+                    executor.shutdown(wait=True)
                 frames.release_memory()
-                for video in writers.values():
-                    video.close()
+                writer_list = list(writers.values())
+                if len(writer_list) <= 1:
+                    for video in writer_list:
+                        try:
+                            video.close()
+                        except BaseException:
+                            if not body_failed:
+                                raise
+                else:
+                    with ThreadPoolExecutor(
+                        max_workers=min(6, len(writer_list)),
+                        thread_name_prefix="mcap-close",
+                    ) as close_pool:
+                        close_futures = [
+                            close_pool.submit(copy_context().run, video.close)
+                            for video in writer_list
+                        ]
+                        first_close_exc = None
+                        for future in close_futures:
+                            try:
+                                future.result()
+                            except BaseException as exc:
+                                if first_close_exc is None:
+                                    first_close_exc = exc
+                        if first_close_exc is not None and not body_failed:
+                            raise first_close_exc
         import av
 
         for c in cameras.values():

@@ -6,7 +6,11 @@ publication, and every grant requires a fresh scoped committed-package lookup.
 
 import errno
 import io
+import os
+import shutil
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
@@ -243,11 +247,105 @@ class EpisodePreviews:
     def prepare_all(self, data):
         package = self.files.open(data.identity, data.data_version_id)
         info = package.document("meta/info.json")
-        return tuple(
-            self.prepare(data, key)
-            for key, item in info["features"].items()
-            if item["dtype"] == "video"
-        )
+        video_keys = [key for key, item in info["features"].items() if item["dtype"] == "video"]
+        if len(video_keys) <= 1:
+            return tuple(self.prepare(data, key) for key in video_keys)
+        with self.repository.writer_lock(data.identity):
+            package = self.files.open(data.identity, data.data_version_id)
+            if package.receipt.data != data:
+                raise PackageConflict("preview input reference is not the committed version")
+            results = {}
+            pending = []
+            for feature in video_keys:
+                source_details = self._source(package, feature)
+                feature_info, camera, entry, source_hash = source_details
+                row = self._row(data, feature)
+                if row and row[0] == "READY":
+                    receipt = self._verified(
+                        package, feature, row, source_hash, source_details=source_details
+                    )
+                    results[feature] = self._prime(package, receipt, feature_info)
+                    continue
+                with self.repository.transaction() as cursor:
+                    cursor.execute(
+                        """INSERT INTO episode_store.media_previews
+                        (organization_id,project_id,region_code,dataset_id,episode_id,data_version_id,
+                         feature,profile_id,source_hash,status)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'PREPARING')
+                        ON CONFLICT
+                            (organization_id,project_id,region_code,data_version_id,feature,profile_id)
+                        DO UPDATE SET status='PREPARING',failure_code=NULL,updated_at=clock_timestamp()
+                        WHERE media_previews.source_hash=EXCLUDED.source_hash
+                          AND media_previews.status != 'READY'""",
+                        (*data.identity.key, data.data_version_id, feature, PROFILE, source_hash),
+                    )
+                    if cursor.rowcount != 1:
+                        raise PackageConflict("preview inputs changed for the same version/profile")
+                pending.append((feature, feature_info, camera, entry, source_hash))
+            if pending:
+                materialized = {}
+                first_exc = None
+                with ThreadPoolExecutor(
+                    max_workers=min(4, len(pending)), thread_name_prefix="ep-preview"
+                ) as pool:
+                    futures = [
+                        (
+                            feature,
+                            source_hash,
+                            feature_info,
+                            pool.submit(
+                                copy_context().run,
+                                self._materialize,
+                                package,
+                                feature,
+                                feature_info,
+                                camera,
+                                entry,
+                                source_hash,
+                            ),
+                        )
+                        for feature, feature_info, camera, entry, source_hash in pending
+                    ]
+                    for feature, source_hash, feature_info, future in futures:
+                        try:
+                            materialized[feature] = (source_hash, feature_info, future.result())
+                        except BaseException as exc:
+                            if first_exc is None:
+                                first_exc = exc
+                if first_exc is not None:
+                    for feature, _feature_info, _camera, _entry, _source_hash in pending:
+                        with suppress(Exception), self.repository.transaction() as cursor:
+                            cursor.execute(
+                                """UPDATE episode_store.media_previews
+                                SET status='FAILED',failure_code=%s,updated_at=clock_timestamp()
+                                WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                                  AND data_version_id=%s AND feature=%s AND profile_id=%s
+                                  AND status='PREPARING'""",
+                                (type(first_exc).__name__, *self._key(data, feature)),
+                            )
+                    raise first_exc
+                for feature, _feature_info, _camera, _entry, _source_hash in pending:
+                    source_hash, feature_info, receipt = materialized[feature]
+                    self._prime(package, receipt, feature_info)
+                    self.checkpoint("objects_verified")
+                    with self.repository.transaction() as cursor:
+                        cursor.execute(
+                            """UPDATE episode_store.media_previews
+                            SET status='READY',receipt=%s::jsonb,updated_at=clock_timestamp()
+                            WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                              AND data_version_id=%s AND feature=%s AND profile_id=%s
+                              AND status='PREPARING' AND source_hash=%s""",
+                            (
+                                canonical(receipt.model_dump(mode="json")).decode(),
+                                *self._key(data, feature),
+                                source_hash,
+                            ),
+                        )
+                        if cursor.rowcount != 1:
+                            raise PackageConflict("preview publication state changed")
+                    self.checkpoint("database_committed")
+                    results[feature] = receipt
+            return tuple(results[key] for key in video_keys)
 
     def prepare(self, data: DataVersionRef, feature: str):
         """Called by processing, never by a GET/authorization request. Retry is idempotent."""
@@ -314,23 +412,45 @@ class EpisodePreviews:
         is_depth = camera.get("info", {}).get("is_depth_map", False)
         depth_min, depth_max = None, None
         with ExitStack() as stack:
-            path = stack.enter_context(package.file(entry.path))
-            source = stack.enter_context(av.open(str(path)))
-            stream = source.streams.video[0]
-            parallel_decode(stream)
-            width, height = stream.width, stream.height
-            if width * height * 3 > 64 * 1024**2:
-                raise ValueError("preview input frame exceeds decode limit")
-            reused = (
-                not is_depth
-                and stream.codec_context.name == "h264"
-                and stream.codec_context.format.name == "yuv420p"
-            )
+            reused = False
+            local_source = None
+            temporary = None
+            if not is_depth:
+                with package.file(entry.path) as cached_path:
+                    with av.open(str(cached_path)) as probe:
+                        probe_stream = probe.streams.video[0]
+                        width, height = probe_stream.width, probe_stream.height
+                        if width * height * 3 > 64 * 1024**2:
+                            raise ValueError("preview input frame exceeds decode limit")
+                        reused = (
+                            probe_stream.codec_context.name == "h264"
+                            and probe_stream.codec_context.format.name == "yuv420p"
+                        )
+                    if not reused:
+                        self.directory.mkdir(parents=True, exist_ok=True)
+                        temporary = stack.enter_context(
+                            TemporaryDirectory(prefix="preview-", dir=self.directory)
+                        )
+                        local_source = Path(temporary) / "source.mp4"
+                        try:
+                            os.link(cached_path, local_source)
+                        except OSError:
+                            shutil.copyfile(cached_path, local_source)
             if reused:
                 output_entry, key = entry, f"{data.package_prefix}/{entry.path}"
             else:
                 masks, profile = None, None
                 if is_depth:
+                    self.directory.mkdir(parents=True, exist_ok=True)
+                    temporary = stack.enter_context(
+                        TemporaryDirectory(prefix="preview-", dir=self.directory)
+                    )
+                    local_source = Path(temporary) / "source.mp4"
+                    with package.file(entry.path) as cached_path:
+                        try:
+                            os.link(cached_path, local_source)
+                        except OSError:
+                            shutil.copyfile(cached_path, local_source)
                     evidence = package.document("hc/modalities.json")["depth"][feature][
                         "evidence_path"
                     ]
@@ -344,15 +464,14 @@ class EpisodePreviews:
                     if profile.sha256 != declaration["profile_sha256"]:
                         raise PackageConflict("preview depth profile checksum mismatch")
                     depth_min, depth_max = profile.depth_min, profile.depth_max
-                    masks = iter(
-                        parquet_rows(
-                            stack.enter_context(package.file(f"{evidence}/validity/flags.parquet"))
-                        )
-                    )
-                self.directory.mkdir(parents=True, exist_ok=True)
-                temporary = stack.enter_context(
-                    TemporaryDirectory(prefix="preview-", dir=self.directory)
-                )
+                    with package.file(f"{evidence}/validity/flags.parquet") as mask_path:
+                        masks = iter(list(parquet_rows(mask_path)))
+                source = stack.enter_context(av.open(str(local_source)))
+                stream = source.streams.video[0]
+                parallel_decode(stream)
+                width, height = stream.width, stream.height
+                if width * height * 3 > 64 * 1024**2:
+                    raise ValueError("preview input frame exceeds decode limit")
                 output = Path(temporary) / "media.mp4"
                 width, height = width + width % 2, height + height % 2
                 self._encode(

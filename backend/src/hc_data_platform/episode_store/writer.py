@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import pickle
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from typing import Any
@@ -415,13 +417,16 @@ def write_episode(
     # Row compaction re-selects and re-inspects every video, replacing these
     # features and statistics, so decoding the unselected media is skipped.
     compacting = bool(capture_masking or invalid_count)
-    for key in sorted(cameras):
-        media = assets.video(source.identity, key)
+    media_by_key = [(key, assets.video(source.identity, key)) for key in sorted(cameras)]
+    rgb_stats_method = metadata.get("rgb_statistics", "legacy")
+
+    def _prepare_camera(key, media):
         relative = VIDEO_PATH.format(video_key=key, chunk_index=0, file_index=0)
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(media.path, path)
         depth_info = media.feature.get("info", {})
+        depth_entry = None
         if depth_info.get("is_depth_map"):
             if media.evidence_root is None or not media.evidence_files:
                 raise ValueError("encoded depth requires frozen profile/masks/source evidence")
@@ -430,7 +435,7 @@ def write_episode(
                 target = root / evidence_path / file.path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(media.evidence_root / file.path, target)
-            depth_paths[key] = {"evidence_path": evidence_path}
+            depth_entry = {"evidence_path": evidence_path}
 
             def valid_masks(mask_path=root / evidence_path / "validity/flags.parquet"):
                 for record in parquet_rows(mask_path):
@@ -463,22 +468,36 @@ def write_episode(
         else:
             feature, statistics = inspect_video(
                 path, frame_count=count, fps=fps,
-                statistics_method=metadata.get("rgb_statistics", "legacy"),
+                statistics_method=rgb_stats_method,
             )
         if feature["shape"] != media.feature["shape"]:
             raise ValueError("prepared media dimensions differ from frozen source")
+        receipt = {
+            "feature": key,
+            "source_sha256": media.sha256,
+            "operation": "byte_copy",
+            "requantized": False,
+            "transcoded": False,
+        }
+        return key, feature, statistics, depth_entry, receipt
+
+    if len(media_by_key) <= 1:
+        prepared_cameras = [_prepare_camera(key, media) for key, media in media_by_key]
+    else:
+        with ThreadPoolExecutor(max_workers=min(6, len(media_by_key)), thread_name_prefix="pkg-write-cam") as pool:
+            futures = [
+                pool.submit(copy_context().run, _prepare_camera, key, media)
+                for key, media in media_by_key
+            ]
+            prepared_cameras = [future.result() for future in futures]
+
+    for key, feature, statistics, depth_entry, receipt in prepared_cameras:
+        if depth_entry is not None:
+            depth_paths[key] = depth_entry
         features[key] = feature
         if statistics:
             stats[key] = statistics
-        media_receipts.append(
-            {
-                "feature": key,
-                "source_sha256": media.sha256,
-                "operation": "byte_copy",
-                "requantized": False,
-                "transcoded": False,
-            }
-        )
+        media_receipts.append(receipt)
         for suffix, value in {
             "chunk_index": 0,
             "file_index": 0,

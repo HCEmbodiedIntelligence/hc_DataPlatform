@@ -7,6 +7,9 @@ can be rehydrated into the local expiring cache from the same committed inputs.
 import hashlib
 import json
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -210,12 +213,70 @@ def _verify_preview_timeline(destination, retained):
         raise ValueError("recording preview changed source timeline")
 
 
-def prepare_recording_previews(storage, upload, assets, progress=lambda: None, *, verified_paths=None, preview_frames=None):
-    """Invoked by the registration Worker, and explicitly for historical recordings."""
+def _build_asset_preview(
+    storage, upload, asset, assets, camera, trace_asset, profile_asset, masks_asset,
+    progress, verified_paths, verified_codes,
+):
     from hc_data_platform.data_formats.depth_evidence import file_hash
 
+    with TemporaryDirectory(prefix="recording-preview-") as directory:
+        root = Path(directory)
+        frames, offsets, frame_count = None, None, None
+        if trace_asset is not None:
+            _download(storage, trace_asset, root / "frames.jsonl", progress, verified_paths)
+            frames = [
+                json.loads(line)
+                for line in (root / "frames.jsonl").read_text().splitlines()
+                if line.strip()
+            ]
+            if [r["source_frame"] for r in frames] != list(range(len(frames))):
+                raise ValueError("recording preview source frame map is not dense")
+            if not any(r["valid"] for r in frames):
+                return
+            offsets = [r["offset_ns"] if r["valid"] else None for r in frames]
+            frame_count = sum(r["valid"] for r in frames)
+        if not is_depth(camera):
+            _download(storage, asset, root / "source.mp4", progress, verified_paths)
+            output = root / "source.mp4"
+            if frames is not None:
+                frame_count = select_preview(
+                    output, root / "selected.mp4", frames, camera.fps, progress
+                )
+                output = root / "selected.mp4"
+        else:
+            # Colorize only the retained rows, directly on the source clock.
+            _prepare_depth_preview(
+                storage, asset, profile_asset, masks_asset, root, camera, progress, verified_paths,
+                verified_codes,
+                offsets=offsets,
+            )
+            output = root / "preview.mp4"
+        progress()
+        key = preview_key(upload, asset, assets)
+        size, sha = output.stat().st_size, file_hash(output)
+        with output.open("rb") as stream:
+            MultipartImmutableWriter(storage).write_immutable(
+                key, stream, size=size, sha256=sha, checkpoint=progress
+            )
+        storage.put_json(
+            key + ".json",
+            {
+                "source_sha256": asset.manifest.sha256,
+                "sha256": sha,
+                "size": size,
+                "frame_count": frame_count,
+                "timestamp_policy": "source_offsets",
+            },
+            if_none_match=True,
+        )
+
+
+def prepare_recording_previews(storage, upload, assets, progress=lambda: None, *, verified_paths=None, preview_frames=None):
+    """Invoked by the registration Worker, and explicitly for historical recordings."""
     by_path = {item.manifest.path: item for item in assets}
     cameras = {camera.camera_id: camera for camera in upload.command.recording_config.cameras}
+    trace_asset = by_path.get("source/frames.jsonl")
+    work_items = []
     for asset in assets:
         if (
             asset.manifest.role != RecordingAssetRole.RAW_VIDEO
@@ -223,7 +284,6 @@ def prepare_recording_previews(storage, upload, assets, progress=lambda: None, *
         ):
             continue
         camera = cameras[asset.manifest.camera_id]
-        trace_asset = by_path.get("source/frames.jsonl")
         if (not is_depth(camera) and trace_asset is None) or read_preview(
             storage, upload, asset, assets
         ):
@@ -235,57 +295,39 @@ def prepare_recording_previews(storage, upload, assets, progress=lambda: None, *
         if is_depth(camera) and (profile_asset is None or masks_asset is None):
             # Never guess physical units or invalid pixels for historical formats.
             continue
-        with TemporaryDirectory(prefix="recording-preview-") as directory:
-            root = Path(directory)
-            frames, offsets, frame_count = None, None, None
-            if trace_asset is not None:
-                _download(storage, trace_asset, root / "frames.jsonl", progress, verified_paths)
-                frames = [
-                    json.loads(line)
-                    for line in (root / "frames.jsonl").read_text().splitlines()
-                    if line.strip()
-                ]
-                if [r["source_frame"] for r in frames] != list(range(len(frames))):
-                    raise ValueError("recording preview source frame map is not dense")
-                if not any(r["valid"] for r in frames):
-                    continue
-                offsets = [r["offset_ns"] if r["valid"] else None for r in frames]
-                frame_count = sum(r["valid"] for r in frames)
-            if not is_depth(camera):
-                _download(storage, asset, root / "source.mp4", progress, verified_paths)
-                output = root / "source.mp4"
-                if frames is not None:
-                    frame_count = select_preview(
-                        output, root / "selected.mp4", frames, camera.fps, progress
-                    )
-                    output = root / "selected.mp4"
-            else:
-                # Colorize only the retained rows, directly on the source clock.
-                _prepare_depth_preview(
-                    storage, asset, profile_asset, masks_asset, root, camera, progress, verified_paths,
-                    preview_frames.frames.pop((verified_paths or {}).get(asset.object_key), None)
-                    if preview_frames is not None else None,
-                    offsets=offsets,
-                )
-                output = root / "preview.mp4"
+        verified_codes = (
+            preview_frames.pop((verified_paths or {}).get(asset.object_key), None)
+            if preview_frames is not None and is_depth(camera)
+            else None
+        )
+        work_items.append((asset, camera, profile_asset, masks_asset, verified_codes))
+    if not work_items:
+        return
+    if len(work_items) == 1:
+        asset, camera, profile_asset, masks_asset, verified_codes = work_items[0]
+        _build_asset_preview(
+            storage, upload, asset, assets, camera, trace_asset, profile_asset, masks_asset,
+            progress, verified_paths, verified_codes,
+        )
+        return
+    progress_lock = threading.Lock()
+
+    def locked_progress():
+        with progress_lock:
             progress()
-            key = preview_key(upload, asset, assets)
-            size, sha = output.stat().st_size, file_hash(output)
-            with output.open("rb") as stream:
-                MultipartImmutableWriter(storage).write_immutable(
-                    key, stream, size=size, sha256=sha, checkpoint=progress
-                )
-            storage.put_json(
-                key + ".json",
-                {
-                    "source_sha256": asset.manifest.sha256,
-                    "sha256": sha,
-                    "size": size,
-                    "frame_count": frame_count,
-                    "timestamp_policy": "source_offsets",
-                },
-                if_none_match=True,
+
+    with ThreadPoolExecutor(max_workers=min(4, len(work_items)), thread_name_prefix="rec-preview") as pool:
+        futures = [
+            pool.submit(
+                copy_context().run,
+                _build_asset_preview,
+                storage, upload, asset, assets, camera, trace_asset, profile_asset, masks_asset,
+                locked_progress, verified_paths, verified_codes,
             )
+            for asset, camera, profile_asset, masks_asset, verified_codes in work_items
+        ]
+        for future in futures:
+            future.result()
 
 
 def _prepare_depth_preview(storage, asset, profile_asset, masks_asset, root, camera, progress, verified_paths=None, verified_codes=None, offsets=None):
