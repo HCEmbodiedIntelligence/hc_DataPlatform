@@ -77,7 +77,7 @@ def test_episode_stream_feeds_quality_and_alignment_without_mcap(tmp_path: Path)
         for camera in source_reader.CAMERAS
     }
     layout = source_reader.SourceLayout(
-        info={},
+        info={"robot_type": "unitree_g1"},
         episode_metadata={},
         data_file=tmp_path / "data.parquet",
         data_relative_path="data.parquet",

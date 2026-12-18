@@ -711,7 +711,7 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
 
     # When reuse_inspected=True (batch path), matching inventory hits the TTL cache without OSS call.
     bucket.objects["root/input/one.mcap"] = b"v1"
-    fresh = inspect_source(storage, "oss://bucket/root/input/")
+    fresh = inspect_source(storage, "oss://bucket/root/input/", scope=SCOPE)
     assert inspect_calls == 3
     commit_cmd = CommitOssImport(
         source_uri="oss://bucket/root/input/",
@@ -726,10 +726,10 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
     assert inspect_calls == 3
 
     # Cached dict is deep-copied so nested mutations never pollute cached entries.
-    cached = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/")
+    cached = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/", scope=SCOPE)
     assert cached is not None
     cached["files"][0]["path"] = "mutated.mcap"
-    cached_again = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/")
+    cached_again = oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/", scope=SCOPE)
     assert cached_again is not None
     assert cached_again["files"][0]["path"] == "one.mcap"
 
@@ -782,4 +782,73 @@ def test_batch_inspect_cache_respects_reuse_flag_deepcopy_and_ttl(monkeypatch):
             inspected=archive_inv,
         )
     assert json.dumps(archive_inv, sort_keys=True) == snapshot_before
+    oss_imports._clear_batch_inspect_cache()
+
+
+def test_oss_inspect_cache_is_isolated_across_scopes_and_processing_mode_is_explicit(monkeypatch):
+    from hc_data_platform.lerobot_imports import oss_imports
+
+    oss_imports._clear_batch_inspect_cache()
+    bucket, storage, service = setup({"one.mcap": b"v1"})
+    inspect_calls = 0
+    orig_inspect = storage.inspect_reference
+
+    def counted_inspect(uri):
+        nonlocal inspect_calls
+        inspect_calls += 1
+        return orig_inspect(uri)
+
+    monkeypatch.setattr(storage, "inspect_reference", counted_inspect)
+    scope_a = {"organization_id": "org-a", "project_id": "proj-a", "region_code": "cn-a"}
+    scope_b = SCOPE
+
+    preview = inspect_source(storage, "oss://bucket/root/input/", scope=scope_a)
+    assert inspect_calls == 1
+    assert (
+        oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/", scope=scope_a)
+        is not None
+    )
+    assert (
+        oss_imports._get_cached_inspect(storage, "oss://bucket/root/input/", scope=scope_b)
+        is None
+    )
+
+    # Committing under scope_b with reuse_inspected=True MUST NOT hit scope_a's cache entry.
+    cmd_b_default = CommitOssImport(
+        source_uri="oss://bucket/root/input/",
+        inventory_sha256=preview["inventory_sha256"],
+        dataset_id="dataset",
+        collection_task_id="task",
+        robot_id="robot",
+    )
+    assert cmd_b_default.processing_mode == oss_imports.OSS_PROCESSING_MODE_STORE_ONLY
+    receipt_store = commit_source(
+        service, auth=AUTH, **scope_b, command=cmd_b_default, reuse_inspected=True
+    )
+    assert inspect_calls == 2
+
+    cmd_b_process = CommitOssImport(
+        source_uri="oss://bucket/root/input/",
+        inventory_sha256=preview["inventory_sha256"],
+        dataset_id="dataset",
+        collection_task_id="task",
+        robot_id="robot",
+        processing_mode=oss_imports.OSS_PROCESSING_MODE_PROCESS,
+    )
+    receipt_process = commit_source(
+        service, auth=AUTH, **scope_b, command=cmd_b_process, reuse_inspected=True
+    )
+    assert inspect_calls == 2
+    assert receipt_store.import_id != receipt_process.import_id
+
+    store_key = next(
+        k for k in bucket.objects if k.endswith(f"/{receipt_store.import_id}/upload-session.json")
+    )
+    process_key = next(
+        k for k in bucket.objects if k.endswith(f"/{receipt_process.import_id}/upload-session.json")
+    )
+    store_session = json.loads(bucket.objects[store_key])
+    process_session = json.loads(bucket.objects[process_key])
+    assert store_session["processing_mode"] == "STORE_ONLY"
+    assert process_session["processing_mode"] == "PROCESS"
     oss_imports._clear_batch_inspect_cache()

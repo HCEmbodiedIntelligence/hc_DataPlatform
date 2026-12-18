@@ -41,7 +41,12 @@ class NativeProfile:
 
 
 def profile_for_info(info: dict[str, Any], *, preserve_features=False) -> NativeProfile:
-    if info.get("robot_type") == "unitree_g1" or not info:
+    if not isinstance(info, dict) or not info:
+        raise ValueError(
+            "LEROBOT_INFO_REQUIRED: meta/info.json must be a non-empty object with explicit "
+            "robot/feature schema"
+        )
+    if info.get("robot_type") == "unitree_g1":
         return NativeProfile(
             "native-g1-v3",
             tuple(g1.CAMERAS),
@@ -164,13 +169,16 @@ def profile_for_info(info: dict[str, Any], *, preserve_features=False) -> Native
 
 
 def quality_profile(profile: NativeProfile, fps: int):
-    from hc_data_platform.quality.models import QualityProfileV1
+    from hc_data_platform.quality.models import (
+        DEFAULT_INGEST_QUALITY_ENGINE_VERSION,
+        QualityProfileV1,
+    )
 
     if profile.legacy_g1:
         return QualityProfileV1(
             profile_id="native-g1-v3-30hz-v1",
             profile_version=5,
-            engine_version="be06-qc/3",
+            engine_version=DEFAULT_INGEST_QUALITY_ENGINE_VERSION,
             required_topics=frozenset(profile.topics),
             default_timing={"target_frequency_hz": 30},
             joint_topic=profile.joint_topic,
@@ -185,7 +193,7 @@ def quality_profile(profile: NativeProfile, fps: int):
     return QualityProfileV1(
         profile_id=profile_id,
         profile_version=1 if profile.profile_id == "native-generic-v3" else 3,
-        engine_version="be06-qc/3",
+        engine_version=DEFAULT_INGEST_QUALITY_ENGINE_VERSION,
         required_topics=frozenset(profile.topics),
         joint_topic=profile.joint_topic,
         action={"topic": profile.action_topic},

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 NANOSECONDS_PER_SECOND = 1_000_000_000
 CURRENT_QUALITY_ENGINE_VERSION = "be06-qc/2"
+DEFAULT_INGEST_QUALITY_ENGINE_VERSION = "be06-qc/6"
 JsonScalar = bool | int | float | str
 
 

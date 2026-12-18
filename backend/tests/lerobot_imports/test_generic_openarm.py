@@ -56,12 +56,29 @@ def test_real_source_to_quality_and_numeric_streams(name, width, cameras):
             np.testing.assert_array_equal(actions, [r["action"] for r in rows])
             np.testing.assert_array_equal(states, [r["observation.state"] for r in rows])
             assert stream.episode.source_episode["source_episode_id"]
+            profile = quality_profile(stream.profile, int(stream.episode.fps))
+            assert profile.engine_version == "be06-qc/6"
             report = QualityEngine().evaluate_stream(
                 stream.quality_input,
                 stream.quality_observations(),
-                quality_profile(stream.profile, int(stream.episode.fps)),
+                profile,
             )
-            assert report.status.value == "PASS", report.findings
+            assert report.engine_version == "be06-qc/6"
+            assert report.has_valid_digest()
+            synthetic_visual_codes = {
+                "QC_SOLID_BACKGROUND_EXCESSIVE",
+                "QC_IMAGE_BLACK",
+                "QC_IMAGE_UNDEREXPOSED",
+            }
+            unexpected = [f for f in report.findings if f.code.value not in synthetic_visual_codes]
+            assert unexpected == [], report.findings
+            assert any(f.code.value == "QC_SOLID_BACKGROUND_EXCESSIVE" for f in report.findings)
+            legacy_report = QualityEngine().evaluate_stream(
+                stream.quality_input,
+                stream.quality_observations(),
+                profile.model_copy(update={"engine_version": "be06-qc/3"}),
+            )
+            assert legacy_report.status.value == "PASS", legacy_report.findings
 
 
 @pytest.mark.parametrize(

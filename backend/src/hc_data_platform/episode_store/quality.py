@@ -9,7 +9,7 @@ from hc_data_platform.quality.evidence import (
     RuleExecution,
     evidence_rule_codes,
 )
-from hc_data_platform.quality.models import QcReportV1
+from hc_data_platform.quality.models import DEFAULT_INGEST_QUALITY_ENGINE_VERSION, QcReportV1
 
 from .errors import PackageConflict
 from .models import DataVersionRef, FrozenModel
@@ -67,7 +67,9 @@ def read_episode_quality(package):
             # Findings are observed historical failures/warnings. Every other
             # rule is unknown, regardless of the report's overall PASS status.
             rules = []
-            known = evidence_rule_codes(report.engine_version if report else "be06-qc/2")
+            known = evidence_rule_codes(
+                report.engine_version if report else DEFAULT_INGEST_QUALITY_ENGINE_VERSION
+            )
             # Retain any recorded finding without inventing execution for rules
             # added after this report's engine was published.
             recorded = {finding.code for finding in report.findings} if report else set()

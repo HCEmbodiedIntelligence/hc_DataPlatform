@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import threading
 import time
 import weakref
@@ -16,12 +17,24 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from hc_data_platform.capture_schemes.ports import unresolved_receipt
+from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.ingest.models import Identifier
 
 from .models import CommitLeRobotImportV1, CreateLeRobotImportV1, LeRobotImportAcceptedV1, lerobot_part_plan
 from .oss_archive import publish_archive, stage_archive
 from .service import _canonical_manifest, read_bounded
+
+
+logger = logging.getLogger(__name__)
+
+OSS_PROCESSING_MODE_STORE_ONLY: Literal["STORE_ONLY"] = "STORE_ONLY"
+OSS_PROCESSING_MODE_PROCESS: Literal["PROCESS"] = "PROCESS"
+OSS_PROCESSING_MODES: tuple[str, ...] = (
+    OSS_PROCESSING_MODE_STORE_ONLY,
+    OSS_PROCESSING_MODE_PROCESS,
+)
+DEFAULT_OSS_PROCESSING_MODE: Literal["STORE_ONLY"] = OSS_PROCESSING_MODE_STORE_ONLY
 
 
 class InspectOssImport(BaseModel):
@@ -35,7 +48,13 @@ class CommitOssImport(InspectOssImport):
     dataset_id: Identifier
     collection_task_id: Identifier
     robot_id: Identifier
-    processing_mode: Literal["STORE_ONLY", "PROCESS"] = "STORE_ONLY"
+    processing_mode: Literal["STORE_ONLY", "PROCESS"] = Field(
+        default=DEFAULT_OSS_PROCESSING_MODE,
+        description=(
+            "STORE_ONLY registers raw OSS object references without dispatching processing; "
+            "PROCESS dispatches QC and alignment processing."
+        ),
+    )
     processing_capability_revision: str | None = None
 
 
@@ -70,8 +89,35 @@ def _cacheable_inventory(inventory: dict[str, Any]) -> bool:
     return "archive" not in inventory or bool(inventory.get("archive_members"))
 
 
-def _batch_inspect_cache_key(storage, source_uri: str) -> tuple[Any, ...]:
-    return (*_storage_cache_scope(storage), source_uri.strip())
+def _normalize_cache_scope(
+    scope: tuple[str, str, str] | dict[str, Any] | None = None,
+) -> tuple[str, str, str] | None:
+    if isinstance(scope, tuple) and len(scope) == 3 and all(scope):
+        return (str(scope[0]), str(scope[1]), str(scope[2]))
+    if isinstance(scope, dict):
+        org, proj, region = (
+            scope.get("organization_id"),
+            scope.get("project_id"),
+            scope.get("region_code"),
+        )
+        if all(isinstance(v, str) and v for v in (org, proj, region)):
+            return (org, proj, region)
+    try:
+        ctx = current_request_context()
+    except RuntimeError:
+        return None
+    if ctx.organization_id and ctx.project_id and ctx.region_code:
+        return (ctx.organization_id, ctx.project_id, ctx.region_code)
+    return None
+
+
+def _batch_inspect_cache_key(
+    storage,
+    source_uri: str,
+    *,
+    scope: tuple[str, str, str] | dict[str, Any] | None = None,
+) -> tuple[Any, ...]:
+    return (*_storage_cache_scope(storage), _normalize_cache_scope(scope), source_uri.strip())
 
 
 def _prune_expired_cache(now: float) -> None:
@@ -81,9 +127,13 @@ def _prune_expired_cache(now: float) -> None:
 
 
 def _get_cached_inspect(
-    storage, source_uri: str, *, expected_sha256: str | None = None
+    storage,
+    source_uri: str,
+    *,
+    expected_sha256: str | None = None,
+    scope: tuple[str, str, str] | dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    key = _batch_inspect_cache_key(storage, source_uri)
+    key = _batch_inspect_cache_key(storage, source_uri, scope=scope)
     now = time.monotonic()
     with _BATCH_INSPECT_CACHE_LOCK:
         _prune_expired_cache(now)
@@ -100,10 +150,16 @@ def _get_cached_inspect(
         return copy.deepcopy(cached_inventory)
 
 
-def _put_cached_inspect(storage, source_uri: str, inventory: dict[str, Any]) -> None:
+def _put_cached_inspect(
+    storage,
+    source_uri: str,
+    inventory: dict[str, Any],
+    *,
+    scope: tuple[str, str, str] | dict[str, Any] | None = None,
+) -> None:
     if not _cacheable_inventory(inventory):
         return
-    key = _batch_inspect_cache_key(storage, source_uri)
+    key = _batch_inspect_cache_key(storage, source_uri, scope=scope)
     now = time.monotonic()
     snapshot = copy.deepcopy(inventory)
     with _BATCH_INSPECT_CACHE_LOCK:
@@ -123,10 +179,15 @@ def _clear_batch_inspect_cache() -> None:
         _BATCH_INSPECT_CACHE.clear()
 
 
-def inspect_source(storage, source_uri: str) -> dict[str, Any]:
+def inspect_source(
+    storage,
+    source_uri: str,
+    *,
+    scope: tuple[str, str, str] | dict[str, Any] | None = None,
+) -> dict[str, Any]:
     with TemporaryDirectory(prefix="oss-inspect-") as directory:
         inventory = _inspect_source(storage, source_uri, Path(directory))
-        _put_cached_inspect(storage, source_uri, inventory)
+        _put_cached_inspect(storage, source_uri, inventory, scope=scope)
         return inventory
 
 
@@ -226,11 +287,14 @@ def _commit_source(
         inventory = copy.deepcopy(inspected)
     elif reuse_inspected:
         inventory = _get_cached_inspect(
-            service.storage, command.source_uri, expected_sha256=command.inventory_sha256
+            service.storage,
+            command.source_uri,
+            expected_sha256=command.inventory_sha256,
+            scope=scope,
         )
         if inventory is None:
             inventory = _inspect_source(service.storage, command.source_uri, directory)
-            _put_cached_inspect(service.storage, command.source_uri, inventory)
+            _put_cached_inspect(service.storage, command.source_uri, inventory, scope=scope)
     else:
         inventory = _inspect_source(service.storage, command.source_uri, directory)
     if inventory["inventory_sha256"] != command.inventory_sha256:
@@ -307,6 +371,7 @@ def _commit_source(
         session = dict(
             schema_version="lerobot-web-upload-session/v1",
             **scope,
+            processing_mode=manifest.processing_mode,
             manifest=canonical,
             capture_snapshot=snapshot,
             assets=[],
@@ -322,6 +387,18 @@ def _commit_source(
         except Exception:
             if service.storage.head(session_key) is None:
                 raise
+    logger.info(
+        "oss_import.commit",
+        extra={
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "region_code": region_code,
+            "import_id": import_id,
+            "source_format": manifest.source_format,
+            "processing_mode": manifest.processing_mode,
+            "reuse_inspected": reuse_inspected,
+        },
+    )
     return service.commit(
         auth=auth, **scope, import_id=import_id, command=CommitLeRobotImportV1(manifest=manifest),
         inspected_files={item["path"]: item for item in inventory["files"]},

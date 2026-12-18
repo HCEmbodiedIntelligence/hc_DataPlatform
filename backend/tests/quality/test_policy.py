@@ -216,3 +216,59 @@ def test_native_import_frequency_threshold(legacy_g1, fps) -> None:
     )
     timing = quality_profile(native, fps).default_timing
     assert timing.minimum_frequency_hz_risk == (27 if legacy_g1 or fps == 30 else fps * 0.95)
+
+
+def test_ingest_quality_engine_default_is_v6_while_archived_versions_stay_readable() -> None:
+    from types import SimpleNamespace
+
+    from hc_data_platform.episode_store.quality import read_episode_quality
+    from hc_data_platform.quality import DEFAULT_INGEST_QUALITY_ENGINE_VERSION
+    from hc_data_platform.quality.boundaries import EXTENDED_QUALITY_ENGINE_VERSION
+    from hc_data_platform.quality.evidence import evidence_rule_codes
+
+    assert DEFAULT_INGEST_QUALITY_ENGINE_VERSION == EXTENDED_QUALITY_ENGINE_VERSION == "be06-qc/6"
+    historical = QualityProfileV1(
+        profile_id="historical-default", required_topics={"/camera/front"}
+    )
+    assert historical.engine_version == "be06-qc/2"
+
+    native = NativeProfile(
+        profile_id="test-native",
+        cameras=(),
+        topics=("/camera/front",),
+        state_names=(),
+        action_names=(),
+        joint_topic="/joint_states",
+        action_topic="/action",
+        legacy_g1=False,
+    )
+    assert quality_profile(native, 30).engine_version == "be06-qc/6"
+    legacy_native = NativeProfile(**{**native.__dict__, "legacy_g1": True})
+    assert quality_profile(legacy_native, 30).engine_version == "be06-qc/6"
+
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+
+    data_ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep-1",
+            rollout_id="r-1",
+        ),
+        data_version_id="dv-1",
+        version=1,
+        content_hash="a" * 64,
+        schema_snapshot_id="schema-1",
+        package_prefix="prefix/ep-1",
+        frame_count=10,
+    )
+    missing_report_package = SimpleNamespace(
+        receipt=SimpleNamespace(data=data_ref),
+        entries=(),
+        document=lambda name: {},
+    )
+    view = read_episode_quality(missing_report_package)
+    assert view.evidence_status == "REPORT_MISSING"
+    assert {r.code for r in view.rules} == evidence_rule_codes("be06-qc/6")

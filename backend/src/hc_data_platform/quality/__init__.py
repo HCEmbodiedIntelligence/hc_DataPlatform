@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .engine import QualityEngine
     from .models import (
+        DEFAULT_INGEST_QUALITY_ENGINE_VERSION,
         ActionObservation,
         ActionQualityProfileV1,
         CompleteStepProfileV1,
@@ -46,6 +47,7 @@ __all__ = [
     "ActionObservation",
     "ActionQualityProfileV1",
     "CompleteStepProfileV1",
+    "DEFAULT_INGEST_QUALITY_ENGINE_VERSION",
     "FakeMetadataSink",
     "FakeQualityProfileStore",
     "FakeReportSink",
@@ -80,6 +82,7 @@ _EXPORTS = {
     "ActionObservation": (".models", "ActionObservation"),
     "ActionQualityProfileV1": (".models", "ActionQualityProfileV1"),
     "CompleteStepProfileV1": (".models", "CompleteStepProfileV1"),
+    "DEFAULT_INGEST_QUALITY_ENGINE_VERSION": (".models", "DEFAULT_INGEST_QUALITY_ENGINE_VERSION"),
     "FindingSeverity": (".models", "FindingSeverity"),
     "ImageObservation": (".models", "ImageObservation"),
     "ImageQualityProfileV1": (".models", "ImageQualityProfileV1"),

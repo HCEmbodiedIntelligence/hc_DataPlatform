@@ -38,3 +38,33 @@ def test_new_public_rgbd_uses_valid_topics_and_reversible_numeric_names():
     old = profile_for_info(info)
     assert old.cameras[0].topic == "observation.images.head"
     assert old.source_timestamp_topic == "source.timestamp_ns"
+
+
+def test_profile_for_info_requires_explicit_non_empty_info_and_uses_v6_quality_engine():
+    import pytest
+
+    from hc_data_platform.lerobot_imports.profiles import quality_profile
+    from hc_data_platform.quality.boundaries import EXTENDED_QUALITY_ENGINE_VERSION
+    from hc_data_platform.quality.models import DEFAULT_INGEST_QUALITY_ENGINE_VERSION
+
+    assert DEFAULT_INGEST_QUALITY_ENGINE_VERSION == EXTENDED_QUALITY_ENGINE_VERSION == "be06-qc/6"
+    for missing in ({}, None):
+        with pytest.raises(ValueError, match="LEROBOT_INFO_REQUIRED"):
+            profile_for_info(missing)  # type: ignore[arg-type]
+
+    g1 = profile_for_info({"robot_type": "unitree_g1"})
+    assert g1.legacy_g1 is True
+    assert g1.profile_id == "native-g1-v3"
+    assert quality_profile(g1, 30).engine_version == "be06-qc/6"
+
+    generic = profile_for_info(
+        {
+            "robot_type": "generic",
+            "fps": 30,
+            "features": {
+                "observation.state": {"dtype": "float32", "shape": [1], "names": ["j0"]},
+                "action": {"dtype": "float32", "shape": [1], "names": ["j0"]},
+            },
+        }
+    )
+    assert quality_profile(generic, 30).engine_version == "be06-qc/6"

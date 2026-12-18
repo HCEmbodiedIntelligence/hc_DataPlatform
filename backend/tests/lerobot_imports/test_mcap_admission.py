@@ -76,3 +76,81 @@ def test_concurrent_duplicate_sees_registration_before_conversion():
         finally:
             first.commit()
         assert future.result(timeout=5) == winner["recording_id"]
+
+
+def test_admission_and_recording_quality_share_unified_lock_key_and_active_lookup(monkeypatch):
+    from hc_data_platform.continuous_recordings import content_duplicates as cd
+
+    monkeypatch.setattr(cd, "sleep", lambda _: None)
+    scope_tuple = ("org-1", "proj-1", "cn-north")
+    sha256 = "e" * 64
+    expected_key = cd.original_mcap_lock_key(scope_tuple, sha256)
+    assert expected_key.startswith("original-mcap-content:")
+
+    class FakeResult:
+        def __init__(self, row):
+            self._row = row
+
+        def fetchone(self):
+            return self._row
+
+    class FakeLockDb:
+        def __init__(self):
+            self.queries = []
+            self.try_calls = 0
+
+        def execute(self, sql, params=()):
+            self.queries.append((sql, params))
+            if "pg_try_advisory_xact_lock" in sql:
+                self.try_calls += 1
+                return FakeResult((self.try_calls >= 2,))
+            if "pg_advisory_xact_lock" in sql:
+                return FakeResult((None,))
+            if "SELECT expected_sha256 FROM ingest.recording_upload_assets" in sql:
+                return FakeResult((sha256,))
+            if "JOIN ingest.continuous_recordings" in sql:
+                return FakeResult(("rec-winner",))
+            return FakeResult(None)
+
+    checkpoints = []
+    admission_db = FakeLockDb()
+    owner = existing_recording(
+        admission_db,
+        scope_tuple,
+        "raw-2",
+        {"path": "b.mcap", "sha256": sha256},
+        lambda: checkpoints.append("tick"),
+    )
+    assert owner == "rec-winner"
+    assert checkpoints == ["tick"]
+    admission_lock_calls = [
+        p for sql, p in admission_db.queries if "pg_try_advisory_xact_lock" in sql
+    ]
+    assert admission_lock_calls == [(expected_key,), (expected_key,)]
+
+    recording_db = FakeLockDb()
+    recording = SimpleNamespace(
+        recording_upload_id="upload-2",
+        recording_id="rec-2",
+        scope=RecordingScope(
+            organization_id="org-1", project_id="proj-1", region_code="cn-north"
+        ),
+    )
+    document = {"status": "PASS", "finding_codes": [], "scan_fingerprint": "fp"}
+    cd.check_original_mcap(recording_db, recording, document)
+    recording_lock_calls = [p for sql, p in recording_db.queries if "pg_advisory_xact_lock" in sql]
+    assert recording_lock_calls == [(expected_key,)]
+    assert document["status"] == "REJECT"
+    assert document["finding_codes"] == ["MCAP_DUPLICATE_RECORDING"]
+    assert document["duplicate_of_recording_id"] == "rec-winner"
+    assert document["original_mcap_sha256"] == sha256
+    assert "scan_fingerprint" not in document
+
+    active_sqls = [
+        sql
+        for sql, _ in admission_db.queries + recording_db.queries
+        if "JOIN ingest.continuous_recordings" in sql
+    ]
+    assert len(active_sqls) == 2
+    assert all("r.superseded_by_processing_id IS NULL" in sql for sql in active_sqls)
+    assert all("d.duplicate_of IS NOT NULL" in sql for sql in active_sqls)
