@@ -88,7 +88,7 @@ backend/src/hc_data_platform/
 +-- capture_schemes/        # 采集方案、模板、关联与校验边界
 |   `-- internal/           # 采集方案内部辅助实现
 +-- continuous_recordings/  # 连续采集录制会话、切片、回放与质量管线
-|   +-- internal/           # 连续采集质量与媒体辅助内部实现
+|   +-- internal/           # MCAP 原生解析、包源、处理辅助与仓储内部实现
 |   +-- mcap/               # 连续录制 MCAP 解析与元数据
 |   +-- media/              # 连续录制视频/帧抽样处理
 |   +-- openarm_raw/        # OpenArm 原生原始包契约与校准
@@ -99,7 +99,7 @@ backend/src/hc_data_platform/
 +-- dataset_registry/       # 数据集列表、详情、版本、标签投影与删除校验
 |   `-- internal/           # 数据集页、标签投影与导入投影内部实现
 +-- episode_store/          # 不可变 Episode 包存储、明细、导出与治理
-|   +-- internal/           # Episode 集合、迁移与仓储内部辅助
+|   +-- internal/           # 集合导出成员与导出模型内部辅助
 |   +-- capture/            # 采集媒体、帧策略与选区校验
 |   +-- detail/             # Episode 详情服务、模型与追溯
 |   +-- exports/            # 已提交/标准化 LeRobot 导出与产出
@@ -112,7 +112,7 @@ backend/src/hc_data_platform/
 +-- lance_catalog/          # Lance Schema、逻辑版本、Rollout 血缘和稳定 Step 读取
 |   `-- internal/           # 内存与 PostgreSQL 目录适配器
 +-- lerobot_imports/        # LeRobot 原生导入会话、批处理与诊断报告
-|   +-- internal/           # 原生管线处理与导入状态内部实现
+|   +-- internal/           # MCAP 丢弃与 Worker 批处理内部辅助
 |   +-- mcap/               # MCAP 转码与导入处理
 |   +-- oss/                # OSS 上传/批量导入调度
 |   +-- reports/            # 导入与核验报告生成
