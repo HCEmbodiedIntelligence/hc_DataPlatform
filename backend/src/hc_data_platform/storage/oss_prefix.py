@@ -143,7 +143,7 @@ class PrefixedOssBucket:
         query_prefix = logical_prefix
         # A directory pasted from the OSS console is already a physical path.
         # Return physical child names so reference imports can address them directly.
-        from .oss_readable import CATEGORIES, MARKER
+        from .oss.readable import CATEGORIES, MARKER
         parts = logical_prefix.split("/")
         physical_listing = bool(
             aliases and MARKER in aliases and len(parts) > 1 and parts[0] in CATEGORIES

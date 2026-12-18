@@ -1,6 +1,7 @@
 """Scoped purge of business records after an administrator confirms retirement."""
 
 from psycopg import sql
+
 from hc_data_platform.collection_tasks.deletion_plan import TABLES as TASK_DATA
 
 # The task-data graph already owns captures, episodes, annotation, publishing

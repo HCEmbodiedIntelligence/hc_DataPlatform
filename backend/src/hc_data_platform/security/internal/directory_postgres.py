@@ -3,8 +3,8 @@
 from secrets import token_hex
 from uuid import uuid4
 
-from .directory_changes import ArchivedScope, unknown_scope
-from .governance import OrganizationEntry, denied
+from ..directory_changes import ArchivedScope, unknown_scope
+from ..governance import OrganizationEntry, denied
 
 
 def lock_directory(cursor, org):
@@ -19,7 +19,7 @@ class PostgresDirectory:
             require_active_directory(c, org, project)
 
     def create_personal_organization(self, auth, command, key, request_id):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         with self._connection_factory() as db, db.cursor() as c:
             c.execute(
@@ -74,7 +74,7 @@ class PostgresDirectory:
             )
 
     def archived_directory(self, auth):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         with self._connection_factory() as db, db.cursor() as c:
             c.execute(
@@ -83,7 +83,7 @@ class PostgresDirectory:
             return [ArchivedScope(**_row(c, row)) for row in c.fetchall()]
 
     def change_directory(self, auth, cmd, key, request_id):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
         from .governance_postgres import manages_org
 
         org, project, op = cmd.organization_id, cmd.project_id, cmd.operation
@@ -166,7 +166,7 @@ class PostgresDirectory:
             )
 
     def _retire_directory(self, c, auth, cmd, name):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         org, project = cmd.organization_id, cmd.project_id
         deleting = cmd.operation == "delete"

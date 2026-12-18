@@ -1,8 +1,10 @@
 import asyncio
 import os
 from uuid import uuid4
+
 import psycopg
 import pytest
+
 from hc_data_platform.core.migrations import apply_migrations
 from hc_data_platform.storage.directory_cleanup import DirectoryCleanup
 
@@ -135,7 +137,7 @@ def test_only_due_scope_can_remove_published_tag_schema():
             VALUES (%s,%s,'QA','DELETED',now())""",
             (first, marker),
         )
-        from hc_data_platform.storage.directory_records import delete_records
+        from hc_data_platform.storage.cleanup.directory_records import delete_records
 
         delete_records(db, first, marker)
         assert not db.execute(

@@ -249,7 +249,7 @@ class PostgresOssPrefixAliases:
             self._invalidate_order_cache()
 
     def physical(self, key, *, create=False):
-        from .oss_readable import MARKER, asset_subfolder, readable_prefixes, scoped_group
+        from .oss.readable import MARKER, asset_subfolder, readable_prefixes, scoped_group
 
         prefixes = readable_prefixes(key)
         known = self._current_known()

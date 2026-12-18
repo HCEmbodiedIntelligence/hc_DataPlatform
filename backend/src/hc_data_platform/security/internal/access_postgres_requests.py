@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from hc_data_platform.core.errors import problem
 
-from .access_models import (
+from ..access_models import (
     AccessAuditEvent,
     AccessRequestStatus,
     AccountAccessOverview,
@@ -22,6 +22,20 @@ from .access_models import (
     CapabilityRequest,
     MembershipRequest,
 )
+from ..access_repository import (
+    DELIVERY_GRANTS,
+    _account_principal_required,
+    _not_found,
+    _transition_conflict,
+    can_approve_delivery,
+    can_manage_project,
+    check_grant_decision,
+    require_independent_approval,
+    require_project_manager,
+    validate_transfer,
+)
+from ..auth import AuthContext
+from ..governance import denied
 from .access_postgres_support import (
     _CAPABILITY_COLUMNS,
     _MEMBERSHIP_COLUMNS,
@@ -36,20 +50,6 @@ from .access_postgres_support import (
     _require_active_organization,
     _row,
 )
-from .access_repository import (
-    DELIVERY_GRANTS,
-    _account_principal_required,
-    _not_found,
-    _transition_conflict,
-    can_approve_delivery,
-    can_manage_project,
-    check_grant_decision,
-    require_independent_approval,
-    require_project_manager,
-    validate_transfer,
-)
-from .auth import AuthContext
-from .governance import denied
 from .governance_postgres import lock_project_enrollment, manages_org
 
 

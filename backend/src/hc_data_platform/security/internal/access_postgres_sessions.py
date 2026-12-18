@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
-from .access_models import (
+from ..access_models import (
     AccountNotification,
     AccountNotificationState,
     AccountPrincipal,
@@ -20,6 +20,13 @@ from .access_models import (
     SessionIssueResult,
     SessionIssueStaleCredentials,
 )
+from ..access_repository import (
+    _bounded_session_retry_after_seconds,
+    _current_session_protected,
+    _not_found,
+    _session_invalid,
+)
+from ..capabilities import CAPABILITY_PLATFORM_ADMIN, ORGANIZATION_ADMIN_PROJECT_CAPABILITIES
 from .access_postgres_support import (
     _NOTIFICATION_COLUMNS,
     _notification,
@@ -27,13 +34,6 @@ from .access_postgres_support import (
     _principal_uuid,
     _row,
 )
-from .access_repository import (
-    _bounded_session_retry_after_seconds,
-    _current_session_protected,
-    _not_found,
-    _session_invalid,
-)
-from .capabilities import CAPABILITY_PLATFORM_ADMIN, ORGANIZATION_ADMIN_PROJECT_CAPABILITIES
 
 
 class _PostgresSessionsMixin(_PostgresAccessBase):

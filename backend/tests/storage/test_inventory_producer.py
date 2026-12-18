@@ -427,7 +427,7 @@ def test_inventory_singleton_task_id_is_stable_and_does_not_expose_scope() -> No
 
 
 def test_package_inventory_sql_includes_retired_episodes_and_cycle_runs_cleanup() -> None:
-    from hc_data_platform.storage.package_inventory import package_inventory_rows
+    from hc_data_platform.storage.catalog.package_inventory import package_inventory_rows
 
     executed: list[tuple[str, tuple[object, ...]]] = []
 

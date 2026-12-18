@@ -27,7 +27,7 @@ from .models import (
     UpdateLifecyclePolicy,
 )
 from .service import StorageGovernanceService
-from .task_usage_models import ProjectTaskStorage, TaskStorageFilePage, UsageCategory
+from .usage.models import ProjectTaskStorage, TaskStorageFilePage, UsageCategory
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/storage", tags=["storage"])
 

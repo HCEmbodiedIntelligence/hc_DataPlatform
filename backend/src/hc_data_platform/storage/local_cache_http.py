@@ -1,7 +1,8 @@
 """Short-lived signed downloads, served by the same platform origin."""
 
 import mimetypes
-from http.client import HTTPSConnection, HTTPException as HTTPClientError
+from http.client import HTTPException as HTTPClientError
+from http.client import HTTPSConnection
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
@@ -13,8 +14,7 @@ from hc_data_platform.core.config import get_settings
 from hc_data_platform.security.http import VerifiedAuth
 
 from .local_cache import CacheError, LocalCacheBucket
-
-from .oss_zip_download import download_member
+from .oss_zip import download_member
 
 router = APIRouter()
 router.add_api_route("/api/v1/oss-archive-member/{token}", download_member, methods=["GET"], include_in_schema=False)

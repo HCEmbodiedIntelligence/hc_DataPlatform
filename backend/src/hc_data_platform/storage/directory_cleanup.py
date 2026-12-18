@@ -8,8 +8,8 @@ from hc_data_platform.collection_tasks.deletion import TaskObjectPurger
 from hc_data_platform.core.dbapi import normalize_postgres_dsn, pooled_psycopg_connect
 from hc_data_platform.core.errors import ProblemException
 
+from .cleanup.directory_records import delete_records
 from .directory_files import ASSETS, collect_files, exclude_shared
-from .directory_records import delete_records
 from .oss_client import OssBotoCompatClient
 
 logger = logging.getLogger(__name__)

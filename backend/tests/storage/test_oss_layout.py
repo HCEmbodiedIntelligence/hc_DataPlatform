@@ -83,7 +83,8 @@ def test_short_layout_retains_full_version_identity_and_package_relative_paths()
 
 def test_derived_lerobot_import_compact_alias_and_readable_category():
     import hashlib
-    from hc_data_platform.storage.oss_readable import CATEGORIES, group_key
+
+    from hc_data_platform.storage.oss.readable import CATEGORIES, group_key
 
     logical = "derived/lerobot-imports/id-org/ds-x1/batch-001/meta/info.json"
     group = "derived/lerobot-imports/id-org/ds-x1/batch-001"
@@ -94,7 +95,7 @@ def test_derived_lerobot_import_compact_alias_and_readable_category():
 
 
 def test_oss_readable_episode_uses_bindings_before_commit_and_background_scope(monkeypatch):
-    from hc_data_platform.storage.oss_readable import describe_group, scoped_group
+    from hc_data_platform.storage.oss.readable import describe_group, scoped_group
 
     class FakeResult:
         def __init__(self, row):
@@ -136,7 +137,7 @@ def test_oss_readable_episode_uses_bindings_before_commit_and_background_scope(m
     assert rendered.startswith("episodes/任务-7-抓取任务/")
 
     monkeypatch.setattr(
-        "hc_data_platform.storage.oss_readable.psycopg_connection_factory",
+        "hc_data_platform.storage.oss.readable.psycopg_connection_factory",
         lambda _dsn: (lambda: fake_db),
     )
     # Background worker context has no project_id, yet scoped episode group resolves without RuntimeError.

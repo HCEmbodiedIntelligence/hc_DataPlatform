@@ -25,8 +25,7 @@ from .inventory import (
 )
 from .location_usage import storage_locations
 from .models import BusinessCapacityCategory, ObjectRole
-from .task_inventory import FileOwner, load_task_inventory
-from .task_usage_models import (
+from .usage.models import (
     USAGE_CATEGORIES,
     ProjectTaskStorage,
     StorageDiskUsage,
@@ -36,6 +35,7 @@ from .task_usage_models import (
     TaskStorageSummary,
     UsageCategory,
 )
+from .usage.task_inventory import FileOwner, load_task_inventory
 
 
 def category_totals(files):
@@ -129,7 +129,7 @@ class TaskStorageUsageReader:
         self._full_bucket_scan = full_bucket_scan
         self.reports = None
         if report_root:
-            from .usage_reports import UsageReports
+            from .usage.reports import UsageReports
             self.reports = UsageReports(report_root, report_namespace, self._scan)
         self.cache = {}
         self.lock = Lock()

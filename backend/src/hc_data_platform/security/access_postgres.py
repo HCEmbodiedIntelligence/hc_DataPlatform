@@ -7,15 +7,6 @@ from typing import Any
 
 from hc_data_platform.core.dbapi import fence_connection_if_bound, normalize_postgres_dsn
 
-from .access_postgres_accounts import _PostgresAccountsMixin
-from .access_postgres_requests import _PostgresRequestsMixin
-from .access_postgres_sessions import _PostgresSessionsMixin
-from .access_postgres_support import (
-    _require_active_organization as _require_active_organization,
-)
-from .access_postgres_support import (
-    _row as _row,
-)
 from .access_repository import (
     DEFAULT_MAX_ACTIVE_SESSIONS,
     DEFAULT_SESSION_ABSOLUTE_TTL_SECONDS,
@@ -23,7 +14,16 @@ from .access_repository import (
     DEFAULT_SESSION_TOUCH_INTERVAL_SECONDS,
     _session_lifecycle_durations,
 )
-from .governance_postgres import PostgresGovernance
+from .internal.access_postgres_accounts import _PostgresAccountsMixin
+from .internal.access_postgres_requests import _PostgresRequestsMixin
+from .internal.access_postgres_sessions import _PostgresSessionsMixin
+from .internal.access_postgres_support import (
+    _require_active_organization as _require_active_organization,
+)
+from .internal.access_postgres_support import (
+    _row as _row,
+)
+from .internal.governance_postgres import PostgresGovernance
 
 
 class PostgresAccessRepository(

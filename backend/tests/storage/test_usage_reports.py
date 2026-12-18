@@ -1,9 +1,9 @@
-from datetime import timezone,datetime
+from datetime import datetime, timezone
 from threading import Event
 
-from hc_data_platform.storage.usage_objects import UsageObjectIndex, logical_name
 from hc_data_platform.storage.inventory import ProviderInventoryObject
-from hc_data_platform.storage.usage_reports import UsageReports
+from hc_data_platform.storage.usage.reports import UsageReports
+from hc_data_platform.storage.usage_objects import UsageObjectIndex, logical_name
 
 from .test_task_usage import request_scope, usage  # noqa: F401
 

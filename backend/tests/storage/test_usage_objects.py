@@ -1,9 +1,8 @@
 import sys
 from types import SimpleNamespace
 
-
 from hc_data_platform.storage import usage_objects
-from hc_data_platform.storage.cache_overflow import CacheOverflow
+from hc_data_platform.storage.cache.overflow import CacheOverflow
 from hc_data_platform.storage.local_cache import CacheRoutingBucket
 
 

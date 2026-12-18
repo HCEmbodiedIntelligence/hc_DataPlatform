@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 from secrets import token_hex
-from .directory_changes import ArchivedScope, unknown_scope
-from .governance import OrganizationEntry, denied
-from .access_models import AccessRequestStatus
+from uuid import uuid4
+
+from ..access_models import AccessRequestStatus
+from ..directory_changes import ArchivedScope, unknown_scope
+from ..governance import OrganizationEntry, denied
 
 
 class MemoryDirectory:

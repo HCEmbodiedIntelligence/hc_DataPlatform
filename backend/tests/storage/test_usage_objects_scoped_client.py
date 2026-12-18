@@ -18,7 +18,7 @@ from hc_data_platform.storage.inventory import (
     S3StorageInventoryProvider,
 )
 from hc_data_platform.storage.organization_storage import OrganizationStorage, ScopedBotoClient
-from hc_data_platform.storage.task_inventory import TaskInventoryLabels
+from hc_data_platform.storage.usage.task_inventory import TaskInventoryLabels
 
 
 def _item(key: str, *, size: int = 1):

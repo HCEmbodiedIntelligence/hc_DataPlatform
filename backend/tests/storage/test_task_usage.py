@@ -14,7 +14,7 @@ from hc_data_platform.storage.inventory import InventoryCatalogEntry, ProviderIn
 from hc_data_platform.storage.models import BusinessCapacityCategory, ObjectRole
 from hc_data_platform.storage.repository import InMemoryStorageRepository
 from hc_data_platform.storage.service import StorageGovernanceService
-from hc_data_platform.storage.task_inventory import FileOwner
+from hc_data_platform.storage.usage.task_inventory import FileOwner
 
 from .test_inventory_producer import OBSERVED_AT, reader
 
@@ -204,7 +204,7 @@ def test_disk_usage_counts_each_device_once(monkeypatch):
 
 def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(monkeypatch, tmp_path):
     from hc_data_platform.episode_store.models import digest
-    from hc_data_platform.storage.task_inventory import TaskInventoryLabels
+    from hc_data_platform.storage.usage.task_inventory import TaskInventoryLabels
 
     rows = {
         "tasks": [
@@ -307,7 +307,7 @@ def test_parts_retired_episodes_and_unassigned_bucket_objects_are_accounted(monk
 def test_task_inventory_and_usage_include_oss_raw_imports_with_locations(monkeypatch, tmp_path):
     from datetime import datetime, timezone
 
-    from hc_data_platform.storage.task_inventory import TaskInventoryLabels
+    from hc_data_platform.storage.usage.task_inventory import TaskInventoryLabels
 
     committed_at = datetime(2026, 11, 18, 8, 30, tzinfo=timezone.utc)
     rows = {

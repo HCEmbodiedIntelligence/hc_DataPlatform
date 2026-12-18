@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from hc_data_platform.core.errors import problem
 
-from .access_models import (
+from ..access_models import (
     AccessRequestStatus,
     AccountAccessRequest,
     AccountNotification,
@@ -24,7 +24,7 @@ from .access_models import (
     CapabilityRequest,
     MembershipRequest,
 )
-from .access_repository import (
+from ..access_repository import (
     _account_principal_required,
     _account_revision_conflict,
     _fingerprint,
@@ -32,12 +32,12 @@ from .access_repository import (
     _not_found,
     _transition_conflict,
 )
-from .admin_accounts import (
+from ..admin_accounts import (
     ManagedAccount,
     recovery_email_hint,
 )
-from .audit import canonical_hash
-from .capabilities import PLATFORM_ADMIN_CAPABILITIES
+from ..audit import canonical_hash
+from ..capabilities import PLATFORM_ADMIN_CAPABILITIES
 
 
 def _row(cursor: Any, raw: object) -> dict[str, object]:
@@ -192,7 +192,7 @@ def _organization_project_not_found() -> Exception:
 
 
 def _require_active_organization(cursor: Any, principal: str, organization: str) -> None:
-    from .access_repository import _organization_membership_required
+    from ..access_repository import _organization_membership_required
 
     cursor.execute("""
         SELECT 1 FROM access_control.organization_memberships

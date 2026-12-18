@@ -1,6 +1,8 @@
 """Scoped administration of organizations and projects."""
 
-from .governance import (
+from hc_data_platform.core.errors import problem
+
+from ..governance import (
     ORGANIZATION_ASSET_PERMISSIONS,
     GovernanceDirectory,
     InboxEntry,
@@ -8,7 +10,6 @@ from .governance import (
     denied,
     missing_member,
 )
-from hc_data_platform.core.errors import problem
 
 
 def manages_org(cursor, auth, org, *, lock=False):
@@ -28,7 +29,7 @@ def manages_org(cursor, auth, org, *, lock=False):
 def require_active_directory(cursor, org, project=None):
     cursor.execute("SELECT 1 WHERE access_control.directory_retired(%s,%s)",(org,project or ""))
     if cursor.fetchone():
-        from .directory_changes import unknown_scope
+        from ..directory_changes import unknown_scope
         raise unknown_scope()
 
 
@@ -56,7 +57,7 @@ from .directory_postgres import PostgresDirectory, lock_directory
 
 class PostgresGovernance(PostgresDirectory):
     def governance_directory(self, auth):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         with self._connection_factory() as db, db.cursor() as c:
             c.execute(
@@ -108,8 +109,8 @@ class PostgresGovernance(PostgresDirectory):
             )
 
     def joinable_projects(self, auth, org, principal=None):
-        from .access_postgres import _require_active_organization, _row
-        from .governance import ProjectEntry
+        from ..governance import ProjectEntry
+        from .access_postgres_support import _require_active_organization, _row
 
         target = principal or auth.subject_id
         if auth.service_identity:
@@ -136,9 +137,10 @@ class PostgresGovernance(PostgresDirectory):
 
     def assign_project_member(self, auth, org, project, principal, key, request_id):
         from uuid import uuid4
-        from .access_models import AccountNotificationKind, AccountNotificationResourceType
-        from .access_postgres import _require_active_organization, _row
-        from .directory_changes import unknown_scope
+
+        from ..access_models import AccountNotificationKind, AccountNotificationResourceType
+        from ..directory_changes import unknown_scope
+        from .access_postgres_support import _require_active_organization, _row
 
         operation = "membership.assign"
         payload = dict(organization_id=org, project_id=project, principal_id=principal)
@@ -236,7 +238,7 @@ class PostgresGovernance(PostgresDirectory):
             self._finish_idempotency(c, auth.subject_id, operation, key, principal)
 
     def governance_members(self, auth, org, project, offset, *, unassigned_only=False):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         with self._connection_factory() as db, db.cursor() as c:
             require_manager(c, auth, org, project)
@@ -259,7 +261,7 @@ class PostgresGovernance(PostgresDirectory):
             return [MemberEntry(**_row(c, r)) for r in c.fetchall()]
 
     def change_administrator(self, auth, principal, cmd, request_id):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         org, project = cmd.organization_id, cmd.project_id
         with self._connection_factory() as db, db.cursor() as c:
@@ -353,7 +355,7 @@ class PostgresGovernance(PostgresDirectory):
             return MemberEntry(principal_id=principal, username=username, administrator=cmd.enabled)
 
     def governance_inbox(self, auth, org, project, offset):
-        from .access_postgres import _row
+        from .access_postgres_support import _row
 
         with self._connection_factory() as db, db.cursor() as c:
             require_manager(c, auth, org, project)
@@ -378,7 +380,7 @@ class PostgresGovernance(PostgresDirectory):
             return [InboxEntry(**_row(c, r)) for r in c.fetchall()]
 
     def create_managed_project(self, auth, cmd, request_id):
-        from .governance import ProjectEntry
+        from ..governance import ProjectEntry
 
         with self._connection_factory() as db, db.cursor() as c:
             lock_directory(c, cmd.organization_id)
@@ -488,8 +490,8 @@ class PostgresGovernance(PostgresDirectory):
             )
 
     def _member_detail(self, c, auth, principal, org, project, *, lock=False):
-        from .access_postgres import _row
-        from .governance import MemberGrant, member_detail, can_revoke_approval
+        from ..governance import MemberGrant, can_revoke_approval, member_detail
+        from .access_postgres_support import _row
 
         require_manager(c, auth, org, project)
         table = "memberships" if project else "organization_memberships"
@@ -577,7 +579,7 @@ class PostgresGovernance(PostgresDirectory):
             return self._member_detail(c, auth, principal, org, project)
 
     def set_member_assignments(self, auth, principal, command, request_id):
-        from .governance import assignment_change
+        from ..governance import assignment_change
 
         org, project = command.organization_id, command.project_id
         with self._connection_factory() as db, db.cursor() as c:

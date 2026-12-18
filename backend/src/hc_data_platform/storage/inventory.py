@@ -19,6 +19,7 @@ from urllib.parse import quote, unquote, urlparse
 from hc_data_platform.aligned_media.models import AlignedMediaObjectV1
 from hc_data_platform.security.audit import canonical_hash
 
+from .catalog.package_inventory import package_inventory_rows
 from .models import (
     BusinessCapacityCategory,
     CapacityInventoryFact,
@@ -26,7 +27,6 @@ from .models import (
     InventoryDisposition,
     ObjectRole,
 )
-from .package_inventory import package_inventory_rows
 from .service import StorageGovernanceService
 
 _UNKNOWN_PROVIDER_OBSERVED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)

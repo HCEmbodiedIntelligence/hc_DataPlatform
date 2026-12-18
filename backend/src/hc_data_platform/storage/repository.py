@@ -296,3 +296,12 @@ class InMemoryStorageRepository:
             events.reverse()
         return tuple(events[:limit])
 
+
+
+def _not_found(resource: str) -> Exception:
+    return problem(
+        status=404,
+        code=f"{resource.upper()}_NOT_FOUND",
+        title=f"{resource.replace('_', ' ').title()} not found",
+        detail="The requested scoped resource does not exist.",
+    )

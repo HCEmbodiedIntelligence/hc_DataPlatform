@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .models import ByteString
+from ..models import ByteString
 
 UsageCategory = Literal["RAW", "EPISODE", "PROCESSING", "ANNOTATION", "EXPORT", "OTHER"]
 USAGE_CATEGORIES: tuple[UsageCategory, ...] = (

@@ -18,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote, urlencode
 
-from .cache_overflow import CacheOverflow, PartStream
+from .cache.overflow import CacheOverflow, PartStream
 
 PREVIEW_CACHE_KINDS = frozenset({"recording-previews", "episode-previews", "episode-deliveries"})
 CACHE_KINDS = PREVIEW_CACHE_KINDS | {"derived-mcap"}
@@ -585,6 +585,7 @@ class CacheRoutingBucket:
 
     def _publish_legacy(self, source, target):
         from contextlib import closing
+
         from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
         from hc_data_platform.object_storage.providers import OssObjectStorage
 

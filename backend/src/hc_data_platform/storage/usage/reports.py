@@ -14,7 +14,8 @@ from time import time
 
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import problem
-from .task_usage_models import ProjectTaskStorage, TaskStorageFile, TaskStorageFilePage
+
+from .models import ProjectTaskStorage, TaskStorageFile, TaskStorageFilePage
 
 log = logging.getLogger(__name__)
 

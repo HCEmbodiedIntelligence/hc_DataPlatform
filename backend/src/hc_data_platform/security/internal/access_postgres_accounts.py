@@ -11,12 +11,24 @@ from uuid import uuid4
 
 from hc_data_platform.core.errors import problem
 
-from .access_models import (
+from ..access_models import (
     AccountCredential,
     AccountPrincipal,
     AccountProfileRecord,
     AccountStatus,
 )
+from ..access_repository import (
+    _account_revision_conflict,
+    _not_found,
+    _session_invalid,
+)
+from ..admin_accounts import (
+    ManagedAccount,
+    ManagedAccountPage,
+    ManagedAccountState,
+    PlatformAccountRole,
+)
+from ..recovery import PasswordRecoveryCredential, PasswordRecoveryTarget
 from .access_postgres_support import (
     _ACCOUNT_PROFILE_COLUMNS,
     _MANAGED_ACCOUNT_COLUMNS,
@@ -26,18 +38,6 @@ from .access_postgres_support import (
     _PostgresAccessBase,
     _row,
 )
-from .access_repository import (
-    _account_revision_conflict,
-    _not_found,
-    _session_invalid,
-)
-from .admin_accounts import (
-    ManagedAccount,
-    ManagedAccountPage,
-    ManagedAccountState,
-    PlatformAccountRole,
-)
-from .recovery import PasswordRecoveryCredential, PasswordRecoveryTarget
 
 
 class _PostgresAccountsMixin(_PostgresAccessBase):

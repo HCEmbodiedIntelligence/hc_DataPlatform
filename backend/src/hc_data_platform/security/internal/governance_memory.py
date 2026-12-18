@@ -1,6 +1,6 @@
 """In-memory implementation of administrative scopes used by the access API."""
 
-from .governance import (
+from ..governance import (
     ORGANIZATION_ASSET_PERMISSIONS,
     GovernanceDirectory,
     InboxEntry,
@@ -8,8 +8,6 @@ from .governance import (
     denied,
     missing_member,
 )
-
-
 from .directory_memory import MemoryDirectory
 
 
@@ -46,9 +44,9 @@ class MemoryGovernance(MemoryDirectory):
             raise denied()
 
     def joinable_projects(self, auth, org, principal=None):
-        from .access_repository import _organization_membership_required
-        from .access_models import AccessRequestStatus
-        from .governance import ProjectEntry
+        from ..access_models import AccessRequestStatus
+        from ..access_repository import _organization_membership_required
+        from ..governance import ProjectEntry
 
         target = principal or auth.subject_id
         with self._lock:
@@ -81,14 +79,15 @@ class MemoryGovernance(MemoryDirectory):
 
     def assign_project_member(self, auth, org, project, principal, key, request_id):
         from uuid import uuid4
-        from .access_models import (
+
+        from ..access_models import (
+            AccessRequestStatus,
             AccountNotificationKind,
             AccountNotificationResourceType,
-            AccessRequestStatus,
             MembershipRequest,
         )
-        from .access_repository import _now, _organization_membership_required
-        from .directory_changes import unknown_scope
+        from ..access_repository import _now, _organization_membership_required
+        from ..directory_changes import unknown_scope
 
         operation = "membership.assign"
         payload = dict(organization_id=org, project_id=project, principal_id=principal)
@@ -279,8 +278,9 @@ class MemoryGovernance(MemoryDirectory):
             ]
 
     def create_managed_project(self, auth, cmd, request_id):
-        from .governance import ProjectEntry
         from hc_data_platform.core.errors import problem
+
+        from ..governance import ProjectEntry
 
         with self._lock:
             self._check_management(auth, cmd.organization_id, None)
@@ -299,8 +299,8 @@ class MemoryGovernance(MemoryDirectory):
             return ProjectEntry(**cmd.model_dump())
 
     def remove_managed_member(self, auth, principal, command, request_id):
-        from .access_models import AccessRequestStatus
-        from .access_repository import _now
+        from ..access_models import AccessRequestStatus
+        from ..access_repository import _now
 
         org, project = command.organization_id, command.project_id
         with self._lock:
@@ -367,9 +367,9 @@ class MemoryGovernance(MemoryDirectory):
             )
 
     def managed_member_detail(self, auth, principal, org, project):
-        from .access_models import AccessRequestStatus
-        from .access_repository import _now
-        from .governance import MemberGrant, member_detail, can_revoke_approval
+        from ..access_models import AccessRequestStatus
+        from ..access_repository import _now
+        from ..governance import MemberGrant, can_revoke_approval, member_detail
 
         with self._lock:
             self._check_management(auth, org, project)
@@ -421,7 +421,7 @@ class MemoryGovernance(MemoryDirectory):
             )
 
     def set_member_assignments(self, auth, principal, command, request_id):
-        from .governance import assignment_change
+        from ..governance import assignment_change
 
         org, project = command.organization_id, command.project_id
         with self._lock:

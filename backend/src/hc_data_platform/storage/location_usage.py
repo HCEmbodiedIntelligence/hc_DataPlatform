@@ -7,7 +7,7 @@ import os
 import stat
 from collections import defaultdict
 
-from .task_usage_models import StorageLocationUsage, StoragePurposeUsage
+from .usage.models import StorageLocationUsage, StoragePurposeUsage
 
 logger = logging.getLogger(__name__)
 

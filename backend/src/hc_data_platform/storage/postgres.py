@@ -6,21 +6,16 @@ import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol, TypeVar, cast
 
-from pydantic import BaseModel
-
-from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.security.audit import canonical_hash
-from hc_data_platform.security.idempotency import (
-    IdempotencyResult,
-    idempotency_conflict,
-    request_fingerprint,
-)
 
+from .cleanup.idempotency_postgres import (
+    PostgresStorageIdempotencyStore as PostgresStorageIdempotencyStore,
+)
 from .models import (
     BusinessCapacityCategory,
     CapacityHistoryPoint,
@@ -173,6 +168,22 @@ class PostgresStorageRepository:
     def __init__(self, connection_factory: ConnectionFactory) -> None:
         self._connection_factory = connection_factory
 
+    @contextmanager
+    def _db(self, *, commit: bool = False) -> Iterator[DbApiCursor]:
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            yield cursor
+            if commit:
+                connection.commit()
+        except Exception:
+            if commit:
+                connection.rollback()
+            raise
+        finally:
+            cursor.close()
+            connection.close()
+
     def replace_inventory_snapshot(
         self,
         *,
@@ -186,9 +197,7 @@ class PostgresStorageRepository:
                 "facts": [unique[key].model_dump(mode="json") for key in sorted(unique)],
             }
         )
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db(commit=True) as cursor:
             from .inventory_retention import lock_inventory
 
             lock_inventory(cursor, snapshot.project_id)
@@ -238,7 +247,6 @@ class PostgresStorageRepository:
                         title="Capacity snapshot is immutable",
                         detail="The snapshot ID was already published with different facts.",
                     )
-                connection.commit()
                 return
 
             for physical_id in sorted(unique):
@@ -272,18 +280,9 @@ class PostgresStorageRepository:
             )
             if getattr(cursor, "rowcount", 1) != 1:
                 raise RuntimeError("capacity snapshot could not be sealed")
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
 
     def capacity_summary(self, *, project_id: str, snapshot_id: str) -> CapacitySnapshot | None:
-        connection = self._connection_factory()
-        try:
-            cursor = connection.cursor()
+        with self._db() as cursor:
             cursor.execute(
                 "SELECT summary FROM storage.inventory_snapshots "
                 "WHERE project_id = %s AND snapshot_id = %s",
@@ -292,13 +291,9 @@ class PostgresStorageRepository:
             raw = cursor.fetchone()
             payload = None if raw is None else _row(cursor, raw)["summary"]
             return None if payload is None else CapacitySnapshot.model_validate(payload)
-        finally:
-            connection.close()
 
     def inventory_details_expired(self, *, project_id: str, snapshot_id: str) -> bool:
-        connection = self._connection_factory()
-        try:
-            cursor = connection.cursor()
+        with self._db() as cursor:
             cursor.execute(
                 "SELECT details_expired_at IS NOT NULL AS expired FROM storage.inventory_snapshots "
                 "WHERE project_id=%s AND snapshot_id=%s",
@@ -306,13 +301,9 @@ class PostgresStorageRepository:
             )
             raw = cursor.fetchone()
             return raw is not None and bool(_row(cursor, raw)["expired"])
-        finally:
-            connection.close()
 
     def latest_snapshot_id(self, *, project_id: str) -> str | None:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 """
                 SELECT snapshot_id
@@ -325,9 +316,7 @@ class PostgresStorageRepository:
             )
             raw = cursor.fetchone()
             return None if raw is None else str(next(iter(_row(cursor, raw).values())))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def list_capacity_history(
         self,
@@ -339,9 +328,7 @@ class PostgresStorageRepository:
     ) -> tuple[CapacityHistoryPoint, ...]:
         """Read one latest immutable snapshot per UTC day without fetching facts."""
 
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 """
                 WITH latest_per_day AS (
@@ -378,9 +365,7 @@ class PostgresStorageRepository:
                 )
                 for row in _rows(cursor, cursor.fetchall())
             )
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def inventory_facts(
         self,
@@ -388,9 +373,7 @@ class PostgresStorageRepository:
         project_id: str,
         snapshot_id: str,
     ) -> tuple[CapacityInventoryFact, ...]:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 f"""
                 SELECT {_FACT_COLUMNS}
@@ -401,9 +384,7 @@ class PostgresStorageRepository:
                 (project_id, snapshot_id),
             )
             return tuple(self._fact(row) for row in _rows(cursor, cursor.fetchall()))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def inventory_duplicate_rows_ignored(
         self,
@@ -411,9 +392,7 @@ class PostgresStorageRepository:
         project_id: str,
         snapshot_id: str,
     ) -> int:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 """
                 SELECT duplicate_inventory_rows_ignored
@@ -426,9 +405,7 @@ class PostgresStorageRepository:
             if raw is None:
                 return 0
             return int(cast(Any, next(iter(_row(cursor, raw).values()))))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def list_inventory(
         self,
@@ -439,9 +416,7 @@ class PostgresStorageRepository:
         before: bool,
         limit: int,
     ) -> tuple[CapacityInventoryFact, ...]:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 f"""
                 SELECT {_FACT_COLUMNS}
@@ -472,14 +447,10 @@ class PostgresStorageRepository:
                 ),
             )
             return tuple(self._fact(row) for row in _rows(cursor, cursor.fetchall()))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def get_policy(self, *, project_id: str, policy_id: str) -> LifecyclePolicy | None:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 f"""
                 SELECT {_POLICY_COLUMNS}
@@ -490,9 +461,7 @@ class PostgresStorageRepository:
             )
             raw = cursor.fetchone()
             return None if raw is None else self._policy(_row(cursor, raw))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def list_policies(
         self,
@@ -515,9 +484,7 @@ class PostgresStorageRepository:
         )
         state_val = None if state is None else state.value
         role_val = None if object_role is None else object_role.value
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             cursor.execute(
                 f"""
                 SELECT {_POLICY_COLUMNS}
@@ -560,9 +527,7 @@ class PostgresStorageRepository:
                 ),
             )
             return tuple(self._policy(row) for row in _rows(cursor, cursor.fetchall()))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     def all_policies(self, *, project_id: str) -> tuple[LifecyclePolicy, ...]:
         return self.list_policies(
@@ -579,70 +544,63 @@ class PostgresStorageRepository:
         expected_version: int | None,
         audit_event: LifecycleAuditEvent,
     ) -> LifecyclePolicy:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
-            if expected_version is None:
-                cursor.execute(
-                    """
-                    INSERT INTO storage.lifecycle_policies (
-                        project_id, policy_id, name, business_category, object_role,
-                        action, minimum_age_days, priority, state, version, etag,
-                        created_at, updated_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    RETURNING policy_id
-                    """,
-                    self._policy_values(policy),
-                )
-            else:
-                cursor.execute(
-                    """
-                    UPDATE storage.lifecycle_policies
-                    SET name = %s,
-                        business_category = %s,
-                        object_role = %s,
-                        action = %s,
-                        minimum_age_days = %s,
-                        priority = %s,
-                        state = %s,
-                        version = %s,
-                        etag = %s,
-                        updated_at = %s
-                    WHERE project_id = %s AND policy_id = %s AND version = %s
-                    RETURNING policy_id
-                    """,
-                    (
-                        policy.name,
-                        policy.business_category.value,
-                        policy.object_role.value,
-                        policy.action.value,
-                        policy.minimum_age_days,
-                        policy.priority,
-                        policy.state.value,
-                        policy.version,
-                        policy.etag,
-                        policy.updated_at,
-                        policy.project_id,
-                        policy.policy_id,
-                        expected_version,
-                    ),
-                )
-            if cursor.fetchone() is None:
-                raise _version_conflict()
-            self._insert_audit(cursor, audit_event)
-            connection.commit()
-            return policy
-        except ProblemException:
-            connection.rollback()
-            raise
-        except Exception as exc:
-            connection.rollback()
-            if getattr(exc, "sqlstate", None) == "23505":
-                raise _unique_conflict() from exc
-            raise
-        finally:
-            cursor.close()
-            connection.close()
+        with self._db(commit=True) as cursor:
+            try:
+                if expected_version is None:
+                    cursor.execute(
+                        """
+                        INSERT INTO storage.lifecycle_policies (
+                            project_id, policy_id, name, business_category, object_role,
+                            action, minimum_age_days, priority, state, version, etag,
+                            created_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING policy_id
+                        """,
+                        self._policy_values(policy),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        UPDATE storage.lifecycle_policies
+                        SET name = %s,
+                            business_category = %s,
+                            object_role = %s,
+                            action = %s,
+                            minimum_age_days = %s,
+                            priority = %s,
+                            state = %s,
+                            version = %s,
+                            etag = %s,
+                            updated_at = %s
+                        WHERE project_id = %s AND policy_id = %s AND version = %s
+                        RETURNING policy_id
+                        """,
+                        (
+                            policy.name,
+                            policy.business_category.value,
+                            policy.object_role.value,
+                            policy.action.value,
+                            policy.minimum_age_days,
+                            policy.priority,
+                            policy.state.value,
+                            policy.version,
+                            policy.etag,
+                            policy.updated_at,
+                            policy.project_id,
+                            policy.policy_id,
+                            expected_version,
+                        ),
+                    )
+                if cursor.fetchone() is None:
+                    raise _version_conflict()
+                self._insert_audit(cursor, audit_event)
+                return policy
+            except ProblemException:
+                raise
+            except Exception as exc:
+                if getattr(exc, "sqlstate", None) == "23505":
+                    raise _unique_conflict() from exc
+                raise
 
     def delete_policy(
         self,
@@ -652,9 +610,7 @@ class PostgresStorageRepository:
         expected_version: int,
         audit_event: LifecycleAuditEvent,
     ) -> None:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db(commit=True) as cursor:
             cursor.execute(
                 """
                 DELETE FROM storage.lifecycle_policies
@@ -666,26 +622,10 @@ class PostgresStorageRepository:
             if cursor.fetchone() is None:
                 raise _version_conflict()
             self._insert_audit(cursor, audit_event)
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
 
     def append_audit(self, event: LifecycleAuditEvent) -> None:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db(commit=True) as cursor:
             self._insert_audit(cursor, event)
-            connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
 
     def list_audit(
         self,
@@ -695,9 +635,7 @@ class PostgresStorageRepository:
         before: bool,
         limit: int,
     ) -> tuple[LifecycleAuditEvent, ...]:
-        connection = self._connection_factory()
-        cursor = connection.cursor()
-        try:
+        with self._db() as cursor:
             direction = "ASC" if before else "DESC"
             comparison = ">" if before else "<"
             cursor.execute(
@@ -709,9 +647,7 @@ class PostgresStorageRepository:
                 (project_id, anchor_audit_id, project_id, anchor_audit_id, limit),
             )
             return tuple(self._audit(row) for row in _rows(cursor, cursor.fetchall()))
-        finally:
-            cursor.close()
-            connection.close()
+
 
     @staticmethod
     def _policy_values(policy: LifecyclePolicy) -> tuple[object, ...]:
@@ -805,160 +741,3 @@ class PostgresStorageRepository:
         )
 
 
-class PostgresStorageIdempotencyStore:
-    """Durable command replay sharing one transaction with policy and audit writes."""
-
-    def __init__(
-        self,
-        base_connection_factory: ConnectionFactory,
-        transaction_factory: StorageTransactionConnectionFactory,
-        *,
-        ttl: timedelta = timedelta(hours=24),
-    ) -> None:
-        if ttl <= timedelta(0):
-            raise ValueError("idempotency TTL must be positive")
-        self._base_connection_factory = base_connection_factory
-        self._transaction_factory = transaction_factory
-        self._ttl = ttl
-
-    def execute(
-        self,
-        *,
-        scope: str,
-        key: str,
-        payload: Any,
-        action: Callable[[], _T],
-    ) -> IdempotencyResult[_T]:
-        if not scope or not key:
-            raise ValueError("idempotency scope and key must not be empty")
-        context = current_request_context()
-        if context.project_id is None:
-            raise problem(
-                status=403,
-                code="IDEMPOTENCY_SCOPE_DENIED",
-                title="Idempotency scope denied",
-                detail="A verified project scope is required for lifecycle commands.",
-            )
-        if context.organization_id is None:
-            raise problem(
-                status=403,
-                code="IDEMPOTENCY_SCOPE_DENIED",
-                title="Idempotency scope denied",
-                detail="A verified organization scope is required for lifecycle commands.",
-            )
-        fingerprint = request_fingerprint(payload)
-        now = datetime.now(timezone.utc)
-        expires_at = now + self._ttl
-        identity = (
-            context.organization_id,
-            context.project_id,
-            context.region_code or "",
-            scope,
-            key,
-        )
-        connection = self._base_connection_factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """
-                INSERT INTO core.idempotency_records (
-                    organization_id, project_id, region_code, scope_key, idempotency_key,
-                    request_fingerprint, response_json, created_at, expires_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, NULL, %s, %s)
-                ON CONFLICT (
-                    organization_id, project_id, region_code, scope_key, idempotency_key
-                )
-                DO NOTHING
-                """,
-                (*identity, fingerprint, now, expires_at),
-            )
-            cursor.execute(
-                """
-                SELECT request_fingerprint, response_json, expires_at
-                FROM core.idempotency_records
-                WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                  AND scope_key = %s AND idempotency_key = %s
-                FOR UPDATE
-                """,
-                identity,
-            )
-            raw = cursor.fetchone()
-            if raw is None:
-                raise problem(
-                    status=403,
-                    code="IDEMPOTENCY_SCOPE_DENIED",
-                    title="Idempotency scope denied",
-                    detail="The command record is outside the selected database scope.",
-                )
-            row = _row(cursor, raw)
-            stored_expiry = cast(datetime, row["expires_at"])
-            if stored_expiry > now:
-                if str(row["request_fingerprint"]) != fingerprint:
-                    raise idempotency_conflict()
-                if row.get("response_json") is not None:
-                    value = self._decode_response(row["response_json"])
-                    connection.commit()
-                    return IdempotencyResult(value=cast(_T, value), replayed=True)
-            else:
-                cursor.execute(
-                    """
-                    UPDATE core.idempotency_records
-                    SET request_fingerprint = %s,
-                        response_json = NULL,
-                        created_at = %s,
-                        expires_at = %s
-                    WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                      AND scope_key = %s AND idempotency_key = %s
-                    """,
-                    (fingerprint, now, expires_at, *identity),
-                )
-
-            with self._transaction_factory.bind(connection):
-                value = action()
-            cursor.execute(
-                """
-                UPDATE core.idempotency_records
-                SET response_json = %s::jsonb, expires_at = %s
-                WHERE organization_id = %s AND project_id = %s AND region_code = %s
-                  AND scope_key = %s AND idempotency_key = %s
-                """,
-                (self._encode_response(value), expires_at, *identity),
-            )
-            connection.commit()
-            return IdempotencyResult(value=value, replayed=False)
-        except Exception:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
-
-    @staticmethod
-    def _encode_response(value: object) -> str:
-        payload: dict[str, Any]
-        if isinstance(value, LifecyclePolicy):
-            payload = {
-                "kind": "LifecyclePolicy",
-                "value": value.model_dump(mode="json"),
-            }
-        elif isinstance(value, BaseModel):
-            payload = {
-                "kind": value.__class__.__name__,
-                "value": value.model_dump(mode="json"),
-            }
-        elif value is None:
-            payload = {"kind": "None", "value": None}
-        else:
-            payload = {"kind": "JSON", "value": value}
-        return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-
-    @staticmethod
-    def _decode_response(value: object) -> object:
-        payload = json.loads(value) if isinstance(value, str) else value
-        if not isinstance(payload, Mapping):
-            raise RuntimeError("stored lifecycle command response is malformed")
-        if payload.get("kind") == "LifecyclePolicy":
-            return LifecyclePolicy.model_validate(payload.get("value"))
-        if payload.get("kind") == "None":
-            return None
-        return payload.get("value")
