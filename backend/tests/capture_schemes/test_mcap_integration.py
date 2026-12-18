@@ -42,13 +42,11 @@ from hc_data_platform.workflow.activities import configure_activity_dependencies
 from hc_data_platform.workflow.models import JobRecord
 from hc_data_platform.workflow.temporal_workflows import ContinuousRecordingEpisodeWorkflow
 from hc_data_platform.workflow.worker import discover_temporal_registrations
-from tests.episode_store.test_commit_services import scoped
+from tests.episode_store.test_commit_services import scoped, services  # noqa: F401
 from tests.robot_ingest.test_raw_derivation_services import uploaded_raw  # noqa: F401
 
 from .processing_fixture import snapshot
 from .test_mcap_processing import config, contract, joint_source
-
-pytest_plugins = ["tests.episode_store.test_commit_services"]
 
 
 @pytest.mark.integration

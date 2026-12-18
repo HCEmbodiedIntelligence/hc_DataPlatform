@@ -89,7 +89,7 @@ def test_dataset_folders_and_task_membership_are_project_safe() -> None:
 
 def test_p05_postgres_task_filter_is_parameterized_exists_semantics() -> None:
     text = (
-        Path(__file__).parents[2] / "src/hc_data_platform/dataset_registry/repository.py"
+        Path(__file__).parents[2] / "src/hc_data_platform/dataset_registry/repository_postgres.py"
     ).read_text(encoding="utf-8")
 
     assert "STRPOS(LOWER(COALESCE(dataset.task, '')), LOWER(%s)) > 0" in text
