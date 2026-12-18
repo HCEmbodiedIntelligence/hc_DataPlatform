@@ -2,504 +2,176 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Query, Request, Response
 
-from hc_data_platform.core.context import select_request_scope
-from hc_data_platform.core.errors import ProblemDetails, problem
+from hc_data_platform.core.errors import problem
 from hc_data_platform.ingest.models import ManifestDiscoveryV1
-from hc_data_platform.ingest.router import get_service as get_ingest_service
-from hc_data_platform.ingest.service import UploadSessionService
-from hc_data_platform.integrations.annotation_logical import AnnotationLogicalService
-from hc_data_platform.logical_data.models import AnnotationLogicalSnapshot
-from hc_data_platform.security import AuthContext, ScopeGuard
-from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
 from .auto_jobs import (
-    AutoAnnotationInputSelection,
     AutoAnnotationJob,
-    AutoAnnotationJobService,
 )
-from .delivery import AnnotationDeliveryService
-from .delivery_models import (
-    AnnotationDeliveryDownload,
-    AnnotationDeliveryJob,
-    DeliveryGeneration,
-    RequestAnnotationDelivery,
+from .internal import router_state as _router_state
+from .internal.delivery_routes import (
+    _annotation_file_response as _annotation_file_response,
 )
-
-logical_router = APIRouter(tags=["logical_data"])
+from .internal.delivery_routes import (
+    application_service as application_service,
+)
+from .internal.delivery_routes import (
+    cancel_annotation_delivery as cancel_annotation_delivery,
+)
+from .internal.delivery_routes import (
+    delivery_router,
+)
+from .internal.delivery_routes import (
+    download_annotation_delivery as download_annotation_delivery,
+)
+from .internal.delivery_routes import (
+    download_current_annotation_file as download_current_annotation_file,
+)
+from .internal.delivery_routes import (
+    download_revision_file as download_revision_file,
+)
+from .internal.delivery_routes import (
+    get_annotation_delivery as get_annotation_delivery,
+)
+from .internal.delivery_routes import (
+    list_annotation_deliveries as list_annotation_deliveries,
+)
+from .internal.delivery_routes import (
+    logical_router as logical_router,
+)
+from .internal.delivery_routes import (
+    logical_snapshot as logical_snapshot,
+)
+from .internal.delivery_routes import (
+    request_annotation_delivery as request_annotation_delivery,
+)
+from .internal.delivery_routes import (
+    request_revision_file as request_revision_file,
+)
+from .internal.delivery_routes import (
+    retry_annotation_delivery as retry_annotation_delivery,
+)
+from .internal.delivery_routes import (
+    revision_file_status as revision_file_status,
+)
+from .internal.router_state import (
+    _DELIVERY_ERRORS as _DELIVERY_ERRORS,
+)
+from .internal.router_state import (
+    _FILE_ERRORS as _FILE_ERRORS,
+)
+from .internal.router_state import (
+    ApplyAutoAnnotationRequest as ApplyAutoAnnotationRequest,
+)
+from .internal.router_state import (
+    AuthDependency as AuthDependency,
+)
+from .internal.router_state import (
+    AutoAnnotationRequest as AutoAnnotationRequest,
+)
+from .internal.router_state import (
+    AutoJobDependency as AutoJobDependency,
+)
+from .internal.router_state import (
+    CreateTagSchemaVersionRequest as CreateTagSchemaVersionRequest,
+)
+from .internal.router_state import (
+    DeliveryDependency as DeliveryDependency,
+)
+from .internal.router_state import (
+    IdempotencyKey as IdempotencyKey,
+)
+from .internal.router_state import (
+    IfMatch as IfMatch,
+)
+from .internal.router_state import (
+    IngestServiceDependency as IngestServiceDependency,
+)
+from .internal.router_state import (
+    RequestRevisionFile as RequestRevisionFile,
+)
+from .internal.router_state import (
+    RestoreRevisionRequest as RestoreRevisionRequest,
+)
+from .internal.router_state import (
+    ReviewRequest as ReviewRequest,
+)
+from .internal.router_state import (
+    RevisionFileDependency as RevisionFileDependency,
+)
+from .internal.router_state import (
+    RevisionQuery as RevisionQuery,
+)
+from .internal.router_state import (
+    RevisionThreadAfter as RevisionThreadAfter,
+)
+from .internal.router_state import (
+    RevisionThreadLimit as RevisionThreadLimit,
+)
+from .internal.router_state import (
+    SaveDraftRequest as SaveDraftRequest,
+)
+from .internal.router_state import (
+    ServiceDependency as ServiceDependency,
+)
+from .internal.router_state import (
+    StatusQuery as StatusQuery,
+)
+from .internal.router_state import (
+    SubmitRequest as SubmitRequest,
+)
+from .internal.router_state import (
+    _etag as _etag,
+)
+from .internal.router_state import (
+    _no_store as _no_store,
+)
+from .internal.router_state import (
+    _request_id as _request_id,
+)
+from .internal.router_state import (
+    configure_annotation as configure_annotation,
+)
+from .internal.router_state import (
+    get_annotation_auth as get_annotation_auth,
+)
+from .internal.router_state import (
+    get_annotation_delivery_service as get_annotation_delivery_service,
+)
+from .internal.router_state import (
+    get_annotation_service as get_annotation_service,
+)
+from .internal.router_state import (
+    get_auto_annotation_job_service as get_auto_annotation_job_service,
+)
+from .internal.router_state import (
+    get_revision_file_service as get_revision_file_service,
+)
 from .model_router import router as model_router
 from .models import (
     AnnotationApprovedV1,
     AnnotationCurrent,
     AnnotationDraft,
     AnnotationHistory,
-    AnnotationOperation,
     AnnotationReview,
     AnnotationRevision,
     AnnotationRevisionThreadPage,
-    AnnotationStatus,
     AnnotationSubmission,
-    AnnotationTag,
     AnnotationTask,
     AutoAnnotationCapability,
     ExclusionRange,
-    ReviewDecision,
     RevisionOrigin,
-    TagSchemaDocument,
-    TagSchemaTarget,
     TagSchemaVersion,
 )
-from .ports import AutoAnnotationProvider
-from .revision_files import AnnotationRevisionFile, AnnotationRevisionFileService
-from .service import AnnotationService, DisabledAutoAnnotationProvider, InMemoryAnnotationService
 
 router = APIRouter(prefix="/api/v1", tags=["annotation"])
-
-_service: AnnotationService = InMemoryAnnotationService()
-_auto_provider: AutoAnnotationProvider = DisabledAutoAnnotationProvider()
-_auto_jobs: AutoAnnotationJobService | None = None
-_revision_files: AnnotationRevisionFileService | None = None
-_deliveries: AnnotationDeliveryService | None = None
-
-
-def configure_annotation(
-    service: AnnotationService,
-    *,
-    auto_provider: AutoAnnotationProvider | None = None,
-    auto_jobs: AutoAnnotationJobService | None = None,
-    revision_files: AnnotationRevisionFileService | None = None,
-    deliveries: AnnotationDeliveryService | None = None,
-) -> None:
-    """Application composition hook for PostgreSQL, BE-02 auth, and feature providers."""
-
-    global _auto_jobs, _auto_provider, _service, _revision_files, _deliveries
-    _service = service
-    _auto_provider = auto_provider or DisabledAutoAnnotationProvider()
-    _auto_jobs = auto_jobs
-    _revision_files = revision_files
-    _deliveries = deliveries
-
-
-def get_annotation_service() -> AnnotationService:
-    return _service
-
-
-def get_revision_file_service() -> AnnotationRevisionFileService:
-    if _revision_files is None:
-        raise problem(
-            status=503,
-            code="ANNOTATION_FILES_UNAVAILABLE",
-            title="Annotation files unavailable",
-            detail="The revision file service is not configured.",
-        )
-    return _revision_files
-
-
-def get_annotation_delivery_service() -> AnnotationDeliveryService:
-    if _deliveries is None:
-        raise problem(
-            status=503,
-            code="ANNOTATION_DELIVERY_UNAVAILABLE",
-            title="Annotation delivery unavailable",
-            detail="The delivery service is not configured.",
-        )
-    return _deliveries
-
-
-def get_auto_annotation_job_service() -> AutoAnnotationJobService:
-    if _auto_jobs is None:
-        raise problem(
-            status=503,
-            code="AUTO_ANNOTATION_PROVIDER_UNAVAILABLE",
-            title="Automatic annotation provider unavailable",
-            detail="No automatic annotation provider is configured for this deployment.",
-        )
-    return _auto_jobs
-
-
-async def get_annotation_auth(request: Request) -> AuthContext:
-    """Consume the verified BE-02 context installed by authentication middleware."""
-
-    auth = getattr(request.state, "auth_context", None)
-    if not isinstance(auth, AuthContext):
-        raise problem(
-            status=401,
-            code="AUTHENTICATION_REQUIRED",
-            title="Authentication required",
-            detail="A verified BE-02 authentication context is required.",
-        )
-    path_project = request.path_params.get("project_id")
-    header_project = request.headers.get("X-Project-ID")
-    if path_project is not None and header_project is not None and path_project != header_project:
-        raise problem(
-            status=400,
-            code="PROJECT_SCOPE_MISMATCH",
-            title="Project scope mismatch",
-            detail="X-Project-ID must match the project selected by the request path.",
-        )
-    project_id = path_project or header_project
-    if project_id is None:
-        raise problem(
-            status=400,
-            code="PROJECT_SCOPE_REQUIRED",
-            title="Project scope required",
-            detail="X-Project-ID is required for annotation task routes without a project path.",
-        )
-    path_region = request.path_params.get("region_code")
-    header_region = request.headers.get("X-Region-Code")
-    if path_region is not None and header_region is not None and path_region != header_region:
-        raise problem(
-            status=400,
-            code="REGION_SCOPE_MISMATCH",
-            title="Region scope mismatch",
-            detail="X-Region-Code must match the region selected by the request path.",
-        )
-    region_code = path_region or header_region
-    if (
-        "/annotation-tasks" in request.url.path
-        or "/approved-annotation" in request.url.path
-        or "/annotations/revisions" in request.url.path
-    ) and header_region is None:
-        raise problem(
-            status=400,
-            code="REGION_SCOPE_REQUIRED",
-            title="Region scope required",
-            detail="X-Region-Code is required for annotation task resources.",
-        )
-    ScopeGuard.require(auth, project_id, region_code)
-    select_request_scope(project_id, region_code)
-    return auth
-
-
-ServiceDependency = Annotated[AnnotationService, Depends(get_annotation_service)]
-IngestServiceDependency = Annotated[UploadSessionService, Depends(get_ingest_service)]
-AuthDependency = Annotated[AuthContext, Depends(get_annotation_auth)]
-AutoJobDependency = Annotated[
-    AutoAnnotationJobService,
-    Depends(get_auto_annotation_job_service),
-]
-IfMatch = Annotated[str, Header(alias="If-Match", min_length=1)]
-IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=256)]
-StatusQuery = Annotated[AnnotationStatus | None, Query()]
-RevisionQuery = Annotated[int | None, Query(ge=0)]
-RevisionThreadAfter = Annotated[str | None, Query(max_length=16_384)]
-RevisionThreadLimit = Annotated[int, Query(ge=1, le=100)]
-RevisionFileDependency = Annotated[
-    AnnotationRevisionFileService, Depends(get_revision_file_service)
-]
-_FILE_ERRORS = {
-    code: {"model": ProblemDetails, "description": description}
-    for code, description in {
-        401: "Verified authentication required",
-        403: "Organization/project/region or action capability denied",
-        404: "Task or immutable revision unavailable in the selected scope",
-        409: (
-            "File not ready, integrity mismatch, generation conflict "
-            "or explicit review selection required"
-        ),
-        503: "File service or object store unavailable",
-    }.items()
-}
-
-
-class RequestRevisionFile(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    expected_generation: int = Field(ge=0)
-
-
-DeliveryDependency = Annotated[AnnotationDeliveryService, Depends(get_annotation_delivery_service)]
-_DELIVERY_ERRORS = {
-    **_FILE_ERRORS,
-    422: {
-        "model": ProblemDetails,
-        "description": "Invalid track selection; overlap errors identify annotation IDs",
-    },
-}
-
-
-@router.post(
-    "/annotation-tasks/{task_id}/deliveries",
-    response_model=AnnotationDeliveryJob,
-    responses=_DELIVERY_ERRORS,
-)
-def request_annotation_delivery(
-    task_id: str,
-    body: RequestAnnotationDelivery,
-    auth: AuthDependency,
-    service: DeliveryDependency,
-    response: Response,
-    idempotency_key: IdempotencyKey,
-):
-    """Queue one complete RGB-D package with an explicit subtask track.
-
-    Defaults to the currently approved immutable revision. A draft requires both
-    revision and allow_unreviewed=true. Media is byte-copied, without requantizing.
-    Reusing an idempotency key returns the original frozen selection.
-    """
-    response.headers["Cache-Control"] = "no-store"
-    return service.request(task_id, body, idempotency_key, auth)
-
-
-@router.get(
-    "/annotation-tasks/{task_id}/deliveries",
-    response_model=list[AnnotationDeliveryJob],
-    responses=_DELIVERY_ERRORS,
-)
-def list_annotation_deliveries(
-    task_id: str,
-    auth: AuthDependency,
-    service: DeliveryDependency,
-    response: Response,
-    limit: int = Query(25, ge=1, le=100),
-    before: str | None = Query(None, pattern=r"^ad_[0-9a-f]{64}$"),
-):
-    """Read persisted jobs, newest first. Pass the last job_id as before for the next page."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.list(task_id, auth, limit=limit, before=before)
-
-
-@router.get(
-    "/annotation-tasks/{task_id}/deliveries/{job_id}",
-    response_model=AnnotationDeliveryJob,
-    responses=_DELIVERY_ERRORS,
-)
-def get_annotation_delivery(
-    task_id: str, job_id: str, auth: AuthDependency, service: DeliveryDependency, response: Response
-):
-    response.headers["Cache-Control"] = "no-store"
-    return service.status(task_id, job_id, auth)
-
-
-@router.post(
-    "/annotation-tasks/{task_id}/deliveries/{job_id}/cancel",
-    response_model=AnnotationDeliveryJob,
-    responses=_DELIVERY_ERRORS,
-)
-def cancel_annotation_delivery(
-    task_id: str,
-    job_id: str,
-    body: DeliveryGeneration,
-    auth: AuthDependency,
-    service: DeliveryDependency,
-    response: Response,
-):
-    """Fence the active worker immediately. Existing source/artifact objects are retained."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.command(task_id, job_id, body.expected_generation, auth, retry=False)
-
-
-@router.post(
-    "/annotation-tasks/{task_id}/deliveries/{job_id}/retry",
-    response_model=AnnotationDeliveryJob,
-    responses=_DELIVERY_ERRORS,
-)
-def retry_annotation_delivery(
-    task_id: str,
-    job_id: str,
-    body: DeliveryGeneration,
-    auth: AuthDependency,
-    service: DeliveryDependency,
-    response: Response,
-):
-    """Retry the same frozen data/revision/track. Never creates an annotation revision."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.command(task_id, job_id, body.expected_generation, auth, retry=True)
-
-
-@router.post(
-    "/annotation-tasks/{task_id}/deliveries/{job_id}/download",
-    response_model=AnnotationDeliveryDownload,
-    responses=_DELIVERY_ERRORS,
-)
-def download_annotation_delivery(
-    task_id: str, job_id: str, auth: AuthDependency, service: DeliveryDependency, response: Response
-):
-    """Reauthorize task ownership and verify the cached archive before issuing a 5-minute grant."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.download(task_id, job_id, auth)
-
-
-@router.get(
-    "/annotation-tasks/{task_id}/revisions/{revision}/file",
-    response_model=AnnotationRevisionFile,
-    responses=_FILE_ERRORS,
-)
-def revision_file_status(
-    task_id: str,
-    revision: int,
-    auth: AuthDependency,
-    service: RevisionFileDependency,
-    response: Response,
-):
-    """Read generation state for one saved revision without creating a job or file."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.status(task_id, revision, auth)
-
-
-@router.post(
-    "/annotation-tasks/{task_id}/revisions/{revision}/file",
-    response_model=AnnotationRevisionFile,
-    responses=_FILE_ERRORS,
-)
-def request_revision_file(
-    task_id: str,
-    revision: int,
-    body: RequestRevisionFile,
-    auth: AuthDependency,
-    service: RevisionFileDependency,
-    response: Response,
-):
-    """Request generation/retry using the observed generation; never create a new revision."""
-    response.headers["Cache-Control"] = "no-store"
-    return service.request(task_id, revision, body.expected_generation, auth)
-
-
-@router.get(
-    "/annotation-tasks/{task_id}/annotation-file/current",
-    response_class=Response,
-    responses={
-        **_FILE_ERRORS,
-        200: {"content": {"application/json": {"schema": {"type": "object"}}}},
-    },
-)
-def download_current_annotation_file(
-    task_id: str, auth: AuthDependency, service: RevisionFileDependency
-):
-    """Read the latest saved annotation.json, including unreviewed drafts."""
-    download = service.download(task_id, auth, current=True, allow_unreviewed=True)
-    return _annotation_file_response(download, current=True)
-
-
-@router.get(
-    "/annotation-tasks/{task_id}/annotation-file",
-    response_class=Response,
-    responses={
-        **_FILE_ERRORS,
-        200: {"content": {"application/json": {"schema": {"type": "object"}}}},
-    },
-)
-def download_revision_file(
-    task_id: str,
-    auth: AuthDependency,
-    service: RevisionFileDependency,
-    revision: RevisionQuery = None,
-    allow_unreviewed: bool = False,
-):
-    """Download exact hc-annotation/1 bytes. Defaults to the current approved revision.
-
-    Unreviewed downloads require both an explicit revision and allow_unreviewed=true.
-    The immutable file contains data_binding, revision (all Tags/attributes/objects/relations),
-    complete tag_schema, half-open step conventions, cumulative operations and source facts.
-    Later review records never rewrite these bytes. Response headers identify revision,
-    current approval/submission (when applicable), and the verified content SHA-256.
-    """
-    download = service.download(task_id, auth, revision=revision, allow_unreviewed=allow_unreviewed)
-    return _annotation_file_response(download, current=False)
-
-
-def _annotation_file_response(download, *, current):
-    label = "approved" if download.approved else "unreviewed"
-    filename = (
-        "annotation.json" if current else f"annotation-r{download.file.revision}-{label}.json"
-    )
-    headers = {
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": f'attachment; filename="{filename}"',
-        "X-Annotation-Revision": str(download.file.revision),
-        "X-Annotation-Review-Status": label,
-        "X-Content-SHA256": download.file.content_sha256,
-    }
-    if download.review_id:
-        headers["X-Annotation-Review-ID"] = download.review_id
-        headers["X-Annotation-Submission-ID"] = download.submission_id
-    return Response(download.content, media_type="application/json", headers=headers)
-
-
-class SaveDraftRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_revision: int = Field(ge=0)
-    client_mutation_id: str = Field(min_length=1, max_length=256)
-    tags: tuple[AnnotationTag, ...] | None = None
-    episode_outcome: Literal["success", "fail"] | None = None
-    operations: tuple[AnnotationOperation, ...]
-
-
-class RestoreRevisionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    target_revision: int = Field(ge=0)
-    expected_revision: int = Field(ge=0)
-    client_mutation_id: str = Field(min_length=1, max_length=256)
-
-
-class SubmitRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_revision: int = Field(ge=0)
-
-
-class ReviewRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    revision: int = Field(ge=0)
-    submission_id: str | None = Field(default=None, min_length=1)
-    decision: ReviewDecision
-    comment: str = Field(default="", max_length=10000)
-
-
-class AutoAnnotationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    revision: int = Field(ge=0)
-    provider: str | None = Field(default=None, min_length=1, max_length=128)
-    model: str | None = Field(default=None, min_length=1, max_length=256)
-    input_selection: AutoAnnotationInputSelection = Field(
-        default_factory=AutoAnnotationInputSelection
-    )
-
-
-class ApplyAutoAnnotationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_revision: int = Field(ge=0)
-    tags: tuple[AnnotationTag, ...] | None = None
-    operations: tuple[AnnotationOperation, ...] | None = None
-
-
-class CreateTagSchemaVersionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    schema_id: str | None = Field(default=None, min_length=1, max_length=256)
-    version: int | None = Field(default=None, ge=1)
-    name: str = Field(min_length=1, max_length=256)
-    document: TagSchemaDocument
-    compatible_targets: tuple[TagSchemaTarget, ...] = ()
-
-
-def _etag(response: Response, task: AnnotationTask) -> None:
-    response.headers["ETag"] = task.etag
-
-
-def _no_store(response: Response) -> None:
-    """Keep mutable, tenant-scoped annotation evidence out of HTTP caches."""
-
-    response.headers["Cache-Control"] = "no-store"
-
-
-def _request_id(request: Request, *, default: str = "annotation-auto-job") -> str:
-    # Production middleware writes its normalized correlation id on the
-    # request. Do not read a context-var here: lightweight router tests and
-    # background-adjacent calls can retain an unrelated ambient context.
-    request_id = getattr(request.state, "request_id", None)
-    if isinstance(request_id, str) and request_id:
-        return request_id
-    return request.headers.get("X-Request-ID", default)
+router.include_router(delivery_router)
+router.include_router(logical_router)
+router.include_router(model_router)
 
 
 @router.post(
@@ -971,7 +643,7 @@ def get_approved_annotation(
 )
 def get_auto_annotation_capability(response: Response) -> AutoAnnotationCapability:
     _no_store(response)
-    return _auto_jobs.capability() if _auto_jobs is not None else _auto_provider.capability()
+    return _router_state._auto_jobs.capability() if _router_state._auto_jobs is not None else _router_state._auto_provider.capability()
 
 
 @router.post(
@@ -1105,56 +777,3 @@ def apply_auto_annotation_job(
     )
     response.headers["ETag"] = service.read_task(task_id, auth).etag
     return revision
-
-
-router.include_router(logical_router)
-router.include_router(model_router)
-
-
-def application_service(request: Request) -> AnnotationLogicalService:
-    service = getattr(request.app.state, "annotation_logical", None)
-    if not isinstance(service, AnnotationLogicalService):
-        raise problem(
-            status=503,
-            code="ANNOTATION_LOGICAL_UNAVAILABLE",
-            title="Annotation logical source unavailable",
-            detail="The application task-to-logical reader is not configured.",
-        )
-    return service
-
-
-@logical_router.get(
-    "/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/logical",
-    operation_id="getAnnotationLogicalDataSnapshot",
-    response_model=AnnotationLogicalSnapshot,
-)
-def logical_snapshot(
-    project_id: str,
-    region_code: str,
-    task_id: str,
-    auth: VerifiedAuth,
-    organization_id: Annotated[
-        str, Header(alias="X-Organization-Id", min_length=1, max_length=128)
-    ],
-    service: Annotated[AnnotationLogicalService, Depends(application_service)],
-    response: Response,
-    include_model: bool = False,
-) -> AnnotationLogicalSnapshot:
-    authorize_scope(auth, project_id, "annotation_task.read", region_code, organization_id)
-    response.headers["Cache-Control"] = "no-store"
-    try:
-        return service.snapshot(
-            task_id,
-            organization_id=organization_id,
-            project_id=project_id,
-            region_code=region_code,
-            auth=auth,
-            include_model=include_model,
-        )
-    except KeyError as exc:
-        raise problem(
-            status=404,
-            code="ANNOTATION_LOGICAL_NOT_FOUND",
-            title="Annotation logical source unavailable",
-            detail="The fixed annotation source is unavailable.",
-        ) from exc

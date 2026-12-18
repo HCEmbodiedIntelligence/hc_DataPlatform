@@ -5,22 +5,76 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Protocol, cast
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from datetime import datetime, timezone
+from typing import Protocol
 from uuid import uuid4
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hc_data_platform.core.context import select_request_scope
 from hc_data_platform.core.errors import problem
 from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.security.auth import AuthContext
 
+from .internal.auto_models import (
+    AutoAnnotationInputSelection as AutoAnnotationInputSelection,
+)
+from .internal.auto_models import (
+    AutoAnnotationJob as AutoAnnotationJob,
+)
+from .internal.auto_models import (
+    AutoAnnotationProvider as AutoAnnotationProvider,
+)
+from .internal.auto_models import (
+    AutoAnnotationProviderRequest as AutoAnnotationProviderRequest,
+)
+from .internal.auto_models import (
+    AutoAnnotationProviderResult as AutoAnnotationProviderResult,
+)
+from .internal.auto_models import (
+    AutoAnnotationUsage as AutoAnnotationUsage,
+)
+from .internal.auto_models import (
+    _aware_now as _aware_now,
+)
+from .internal.auto_models import (
+    _enforce_limits as _enforce_limits,
+)
+from .internal.auto_models import (
+    _idempotency_conflict as _idempotency_conflict,
+)
+from .internal.auto_models import (
+    _json_items as _json_items,
+)
+from .internal.auto_models import (
+    _not_found as _not_found,
+)
+from .internal.auto_models import (
+    _rate_limited as _rate_limited,
+)
+from .internal.auto_models import (
+    _required_outbox_payload as _required_outbox_payload,
+)
+from .internal.auto_models import (
+    _state_conflict as _state_conflict,
+)
+from .internal.auto_postgres import (
+    PostgresAutoAnnotationJobRepository as PostgresAutoAnnotationJobRepository,
+)
+from .internal.auto_postgres import (
+    PostgresAutoAnnotationSamplingRepository as PostgresAutoAnnotationSamplingRepository,
+)
+from .internal.auto_providers import (
+    AutoAnnotationOutboxHandler as AutoAnnotationOutboxHandler,
+)
+from .internal.auto_providers import (
+    AutoAnnotationProviderUnavailable as AutoAnnotationProviderUnavailable,
+)
+from .internal.auto_providers import (
+    DeterministicAutoAnnotationProvider as DeterministicAutoAnnotationProvider,
+)
+from .internal.auto_providers import (
+    HttpAutoAnnotationProvider as HttpAutoAnnotationProvider,
+)
 from .models import (
-    AnnotationDataBinding,
     AnnotationOperation,
     AnnotationRevision,
     AnnotationTag,
@@ -32,251 +86,6 @@ from .models import (
 from .service import AnnotationService
 
 Clock = Callable[[], datetime]
-
-
-class AutoAnnotationInputSelection(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    start_step: int = Field(default=0, ge=0)
-    end_step: int | None = Field(default=None, gt=0)
-    modalities: tuple[str, ...] = Field(default=(), max_length=64)
-
-    @model_validator(mode="after")
-    def validate_range_and_modalities(self) -> AutoAnnotationInputSelection:
-        if self.end_step is not None and self.start_step >= self.end_step:
-            raise ValueError("end_step must be greater than start_step")
-        if len(self.modalities) != len(set(self.modalities)):
-            raise ValueError("modalities must be unique")
-        if any(not value or len(value) > 256 for value in self.modalities):
-            raise ValueError("modalities must contain bounded non-empty names")
-        return self
-
-
-class AutoAnnotationUsage(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    input_units: int = Field(ge=0)
-    output_units: int = Field(ge=0)
-    cost_micros: int = Field(ge=0)
-
-
-class AutoAnnotationProviderRequest(AnnotationDataBinding):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    job_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    task_id: str = Field(min_length=1)
-    dataset_id: str = Field(min_length=1)
-    dataset_version: int = Field(ge=1)
-    rollout_id: str = Field(min_length=1)
-    source_revision: int = Field(ge=0)
-    base_lance_version: int | None = Field(ge=1)
-    base_step_count: int = Field(ge=1)
-    tag_schema_id: str = Field(min_length=1)
-    tag_schema_version: int = Field(ge=1)
-    model: str = Field(min_length=1, max_length=256)
-    input_selection: AutoAnnotationInputSelection
-    sampling_reference: AutoAnnotationSamplingReference | None = None
-
-
-class AutoAnnotationProviderResult(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    tags: tuple[AnnotationTag, ...] = ()
-    operations: tuple[AnnotationOperation, ...] = ()
-    usage: AutoAnnotationUsage
-
-
-class AutoAnnotationJob(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    job_id: str = Field(min_length=1)
-    project_id: str = Field(min_length=1)
-    region_code: str = Field(min_length=1)
-    task_id: str = Field(min_length=1)
-    source_revision: int = Field(ge=0)
-    provider: str = Field(min_length=1, max_length=128)
-    model: str = Field(min_length=1, max_length=256)
-    input_selection: AutoAnnotationInputSelection
-    sampling_reference: AutoAnnotationSamplingReference | None = None
-    status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "APPLIED"]
-    progress_percent: int = Field(ge=0, le=100)
-    estimated_cost_micros: int = Field(ge=0)
-    usage: AutoAnnotationUsage | None = None
-    tags: tuple[AnnotationTag, ...] | None = None
-    operations: tuple[AnnotationOperation, ...] | None = None
-    applied_revision: int | None = Field(default=None, ge=1)
-    error_code: str | None = Field(default=None, max_length=128)
-    error_message: str | None = Field(default=None, max_length=512)
-    created_by: str = Field(min_length=1)
-    created_at: datetime
-    updated_at: datetime
-
-    @model_validator(mode="after")
-    def validate_state(self) -> AutoAnnotationJob:
-        has_result = (
-            self.tags is not None and self.operations is not None and self.usage is not None
-        )
-        if (self.status in {"SUCCEEDED", "APPLIED"}) != has_result:
-            raise ValueError("only successful jobs contain provider results")
-        if (self.status == "APPLIED") != (self.applied_revision is not None):
-            raise ValueError("only applied jobs contain an applied revision")
-        return self
-
-
-class AutoAnnotationProvider(Protocol):
-    @property
-    def name(self) -> str: ...
-
-    @property
-    def models(self) -> tuple[str, ...]: ...
-
-    def estimate_cost_micros(
-        self,
-        *,
-        model: str,
-        selection: AutoAnnotationInputSelection,
-        base_step_count: int,
-    ) -> int: ...
-
-    def annotate(self, request: AutoAnnotationProviderRequest) -> AutoAnnotationProviderResult: ...
-
-
-class HttpAutoAnnotationProvider:
-    """Production connector for an internal or third-party provider gateway."""
-
-    def __init__(
-        self,
-        *,
-        name: str,
-        endpoint: str,
-        models: Sequence[str],
-        api_key: str | None,
-        timeout_seconds: float = 60.0,
-        cost_micros_per_1000_steps: int = 1_000,
-    ) -> None:
-        parsed = urlparse(endpoint)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("automatic annotation provider endpoint must be absolute HTTP(S)")
-        self._name = name
-        self._endpoint = endpoint
-        self._models = tuple(models)
-        self._api_key = api_key
-        self._timeout = timeout_seconds
-        self._cost_per_1000 = cost_micros_per_1000_steps
-        if not self._name or not self._models or len(set(self._models)) != len(self._models):
-            raise ValueError("provider name and unique models are required")
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def models(self) -> tuple[str, ...]:
-        return self._models
-
-    def estimate_cost_micros(
-        self,
-        *,
-        model: str,
-        selection: AutoAnnotationInputSelection,
-        base_step_count: int,
-    ) -> int:
-        self._require_model(model)
-        selected = (selection.end_step or base_step_count) - selection.start_step
-        return max(1, (selected * self._cost_per_1000 + 999) // 1000)
-
-    def annotate(self, request: AutoAnnotationProviderRequest) -> AutoAnnotationProviderResult:
-        self._require_model(request.model)
-        # The job identifier is stable across an expired worker lease being
-        # redelivered. Provider gateways must use it to deduplicate a request,
-        # so a worker crash cannot create a second billable inference.
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Idempotency-Key": request.job_id,
-        }
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
-        command = Request(
-            self._endpoint,
-            data=request.model_dump_json().encode(),
-            headers=headers,
-            method="POST",
-        )
-        try:
-            with urlopen(command, timeout=self._timeout) as response:  # noqa: S310
-                payload = json.loads(response.read())
-        except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise AutoAnnotationProviderUnavailable(
-                "the configured automatic annotation provider did not return a valid result"
-            ) from exc
-        return AutoAnnotationProviderResult.model_validate(payload)
-
-    def _require_model(self, model: str) -> None:
-        if model not in self._models:
-            raise AutoAnnotationProviderUnavailable("the selected provider model is unavailable")
-
-
-class DeterministicAutoAnnotationProvider:
-    """Deterministic provider for orchestration tests; it is never auto-composed in production."""
-
-    name = "deterministic-fake"
-    models = ("fake-v1",)
-
-    def __init__(self, result: AutoAnnotationProviderResult) -> None:
-        self.result = result
-        self.requests: list[AutoAnnotationProviderRequest] = []
-
-    def estimate_cost_micros(
-        self,
-        *,
-        model: str,
-        selection: AutoAnnotationInputSelection,
-        base_step_count: int,
-    ) -> int:
-        del selection, base_step_count
-        if model not in self.models:
-            raise AutoAnnotationProviderUnavailable("fake model unavailable")
-        return self.result.usage.cost_micros
-
-    def annotate(self, request: AutoAnnotationProviderRequest) -> AutoAnnotationProviderResult:
-        self.requests.append(request)
-        return self.result
-
-
-class AutoAnnotationProviderUnavailable(RuntimeError):
-    pass
-
-
-class AutoAnnotationOutboxHandler:
-    """Run one durable job outside the API process through the core outbox."""
-
-    EVENT_TYPE = "annotation.auto_annotation.requested.v1"
-
-    def __init__(self, jobs: AutoAnnotationJobService) -> None:
-        self._jobs = jobs
-
-    def __call__(self, event: DomainEventEnvelope) -> None:
-        if event.event_type != self.EVENT_TYPE or event.region_code is None:
-            raise ValueError("automatic annotation outbox event has an invalid scope")
-        task_id = _required_outbox_payload(event, "task_id")
-        job_id = _required_outbox_payload(event, "job_id")
-        if event.aggregate_id != job_id:
-            raise ValueError("automatic annotation outbox aggregate does not match job")
-        worker = AuthContext.service(
-            subject_id="auto-annotation-dispatcher",
-            capabilities={"annotation_task.read", "annotation.edit", "annotation.save"},
-            project_ids={event.project_id},
-            region_codes={event.region_code},
-        )
-        self._jobs.run(
-            auth=worker,
-            task_id=task_id,
-            job_id=job_id,
-            request_id=event.trace_id or event.event_id,
-        )
 
 
 class AutoAnnotationJobRepository(Protocol):
@@ -747,518 +556,3 @@ class AutoAnnotationJobService:
             details=details,
             occurred_at=occurred_at,
         )
-
-
-def _aware_now(clock: Clock) -> datetime:
-    now = clock()
-    if now.tzinfo is None:
-        raise RuntimeError("automatic annotation clock must be timezone-aware")
-    return now.astimezone(timezone.utc)
-
-
-def _json_items(value: object) -> Sequence[object]:
-    decoded = json.loads(value) if isinstance(value, str) else value
-    if isinstance(decoded, (str, bytes)) or not isinstance(decoded, Sequence):
-        raise RuntimeError("automatic annotation result JSON must be an array")
-    return decoded
-
-
-def _required_outbox_payload(event: DomainEventEnvelope, name: str) -> str:
-    value = event.payload.get(name)
-    if not isinstance(value, str) or not value:
-        raise ValueError(f"automatic annotation outbox event is missing {name}")
-    return value
-
-
-def _idempotency_conflict() -> Exception:
-    return problem(
-        status=409,
-        code="IDEMPOTENCY_KEY_REUSED",
-        title="Idempotency key reused",
-        detail="The Idempotency-Key was used for a different automatic annotation request.",
-    )
-
-
-def _not_found() -> Exception:
-    return problem(
-        status=404,
-        code="AUTO_ANNOTATION_JOB_NOT_FOUND",
-        title="Automatic annotation job not found",
-        detail="The job is not visible for this annotation task and scope.",
-    )
-
-
-def _rate_limited(code: str, detail: str) -> Exception:
-    return problem(
-        status=429,
-        code=code,
-        title="Automatic annotation limit reached",
-        detail=detail,
-    )
-
-
-def _enforce_limits(
-    *,
-    active: int,
-    hourly: int,
-    reserved_daily_cost_micros: int,
-    estimated_cost_micros: int,
-    max_concurrent_jobs: int,
-    max_jobs_per_hour: int,
-    daily_cost_limit_micros: int,
-) -> None:
-    if active >= max_concurrent_jobs:
-        raise _rate_limited(
-            "AUTO_ANNOTATION_CONCURRENCY_LIMIT",
-            "Too many jobs are active.",
-        )
-    if hourly >= max_jobs_per_hour:
-        raise _rate_limited(
-            "AUTO_ANNOTATION_RATE_LIMIT",
-            "The hourly job limit was reached.",
-        )
-    if reserved_daily_cost_micros + estimated_cost_micros > daily_cost_limit_micros:
-        raise _rate_limited(
-            "AUTO_ANNOTATION_BUDGET_EXCEEDED",
-            "The daily cost limit was reached.",
-        )
-
-
-def _state_conflict(code: str) -> Exception:
-    return problem(
-        status=409,
-        code=code,
-        title="Automatic annotation job state changed",
-        detail="Refresh the job before trying this action.",
-    )
-
-
-class PostgresAutoAnnotationSamplingRepository:
-    """Tenant-scoped lookup for the immutable ingest sampling reference."""
-
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
-        self._factory = connection_factory
-
-    def get_for_task(self, task: AnnotationTask) -> AutoAnnotationSamplingReference | None:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """
-                SELECT source_sha256, object_key, content_sha256, size_bytes,
-                       sampling_version, camera_set, source_frame_count,
-                       selected_group_count
-                FROM annotation.frame_selection_manifests
-                WHERE task_id = %s AND project_id = %s AND region_code = %s
-                """,
-                (task.task_id, task.project_id, task.region_code),
-            )
-            raw = cursor.fetchone()
-            if raw is None:
-                return None
-            if isinstance(raw, Mapping):
-                row = raw
-            else:
-                names = tuple(str(column[0]) for column in cursor.description)
-                row = dict(zip(names, cast(Sequence[object], raw), strict=True))
-            camera_set = row["camera_set"]
-            if isinstance(camera_set, str):
-                camera_set = json.loads(camera_set)
-            return AutoAnnotationSamplingReference(
-                source_sha256=str(row["source_sha256"]),
-                object_key=str(row["object_key"]),
-                content_sha256=str(row["content_sha256"]),
-                size_bytes=int(str(row["size_bytes"])),
-                sampling_version=str(row["sampling_version"]),
-                camera_set=tuple(cast(Sequence[str], camera_set)),
-                source_frame_count=int(str(row["source_frame_count"])),
-                selected_group_count=int(str(row["selected_group_count"])),
-            )
-        finally:
-            cursor.close()
-            connection.close()
-
-
-class PostgresAutoAnnotationJobRepository:
-    def __init__(self, connection_factory: Callable[[], Any]) -> None:
-        self._factory = connection_factory
-
-    @staticmethod
-    def _row(cursor: Any, raw: object) -> dict[str, object]:
-        if isinstance(raw, Mapping):
-            return {str(key): value for key, value in raw.items()}
-        names = tuple(str(column[0]) for column in cursor.description)
-        return dict(zip(names, cast(Sequence[object], raw), strict=True))
-
-    @staticmethod
-    def _job(row: Mapping[str, object]) -> AutoAnnotationJob:
-        usage = None
-        if row.get("actual_cost_micros") is not None:
-            usage = AutoAnnotationUsage(
-                input_units=int(str(row["input_units"])),
-                output_units=int(str(row["output_units"])),
-                cost_micros=int(str(row["actual_cost_micros"])),
-            )
-        return AutoAnnotationJob(
-            job_id=str(row["job_id"]),
-            project_id=str(row["project_id"]),
-            region_code=str(row["region_code"]),
-            task_id=str(row["task_id"]),
-            source_revision=int(str(row["source_revision"])),
-            provider=str(row["provider"]),
-            model=str(row["model_name"]),
-            input_selection=AutoAnnotationInputSelection.model_validate(row["input_selection"]),
-            sampling_reference=(
-                None
-                if row.get("sampling_reference") is None
-                else AutoAnnotationSamplingReference.model_validate(row["sampling_reference"])
-            ),
-            status=cast(Any, str(row["status"])),
-            progress_percent=int(str(row["progress_percent"])),
-            estimated_cost_micros=int(str(row["estimated_cost_micros"])),
-            usage=usage,
-            tags=(
-                None
-                if row.get("result_tags") is None
-                else tuple(
-                    AnnotationTag.model_validate(item) for item in _json_items(row["result_tags"])
-                )
-            ),
-            operations=(
-                None
-                if row.get("result_operations") is None
-                else tuple(
-                    AnnotationOperation.model_validate(item)
-                    for item in _json_items(row["result_operations"])
-                )
-            ),
-            applied_revision=(
-                None if row.get("applied_revision") is None else int(str(row["applied_revision"]))
-            ),
-            error_code=None if row.get("error_code") is None else str(row["error_code"]),
-            error_message=(None if row.get("error_message") is None else str(row["error_message"])),
-            created_by=str(row["created_by"]),
-            created_at=cast(datetime, row["created_at"]),
-            updated_at=cast(datetime, row["updated_at"]),
-        )
-
-    def create(
-        self,
-        job: AutoAnnotationJob,
-        *,
-        idempotency_key: str,
-        request_fingerprint: str,
-        max_concurrent_jobs: int,
-        max_jobs_per_hour: int,
-        daily_cost_limit_micros: int,
-        execution_event: DomainEventEnvelope,
-    ) -> tuple[AutoAnnotationJob, bool]:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            # Every creator for the same project/region serializes its
-            # idempotency lookup, quota reservation and insert in one DB
-            # transaction. This prevents parallel API processes from each
-            # observing spare quota and collectively exceeding the limit.
-            cursor.execute(
-                "SELECT pg_advisory_xact_lock(hashtext(%s), hashtext(%s))",
-                (job.project_id, job.region_code),
-            )
-            cursor.execute(
-                """SELECT * FROM annotation.auto_annotation_jobs
-                    WHERE project_id=%s AND region_code=%s AND task_id=%s
-                      AND idempotency_key=%s""",
-                (job.project_id, job.region_code, job.task_id, idempotency_key),
-            )
-            existing = cursor.fetchone()
-            if existing is not None:
-                row = self._row(cursor, existing)
-                if str(row["request_fingerprint"]) != request_fingerprint:
-                    raise _idempotency_conflict()
-                connection.commit()
-                return self._job(row), False
-
-            active, hourly, daily = self._quota_usage(
-                cursor,
-                project_id=job.project_id,
-                region_code=job.region_code,
-                now=job.created_at,
-            )
-            _enforce_limits(
-                active=active,
-                hourly=hourly,
-                reserved_daily_cost_micros=daily,
-                estimated_cost_micros=job.estimated_cost_micros,
-                max_concurrent_jobs=max_concurrent_jobs,
-                max_jobs_per_hour=max_jobs_per_hour,
-                daily_cost_limit_micros=daily_cost_limit_micros,
-            )
-            cursor.execute(
-                """INSERT INTO annotation.auto_annotation_jobs (
-                       job_id, project_id, region_code, task_id, source_revision,
-                       provider, model_name, input_selection, sampling_reference, idempotency_key,
-                       request_fingerprint, status, progress_percent,
-                       estimated_cost_micros, created_by, created_at, updated_at
-                   ) VALUES (
-                       %s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s,%s,
-                       'QUEUED',0,%s,%s,%s,%s
-                   )
-                   RETURNING *""",
-                (
-                    job.job_id,
-                    job.project_id,
-                    job.region_code,
-                    job.task_id,
-                    job.source_revision,
-                    job.provider,
-                    job.model,
-                    job.input_selection.model_dump_json(),
-                    (
-                        None
-                        if job.sampling_reference is None
-                        else job.sampling_reference.model_dump_json()
-                    ),
-                    idempotency_key,
-                    request_fingerprint,
-                    job.estimated_cost_micros,
-                    job.created_by,
-                    job.created_at,
-                    job.updated_at,
-                ),
-            )
-            raw = cursor.fetchone()
-            if raw is None:
-                raise RuntimeError("automatic annotation insert returned no row")
-            row = self._row(cursor, raw)
-            self._insert_outbox(cursor, execution_event)
-            connection.commit()
-            return self._job(row), True
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
-
-    def get(
-        self,
-        *,
-        project_id: str,
-        region_code: str,
-        job_id: str,
-    ) -> AutoAnnotationJob | None:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """SELECT * FROM annotation.auto_annotation_jobs
-                    WHERE job_id=%s AND project_id=%s AND region_code=%s""",
-                (job_id, project_id, region_code),
-            )
-            raw = cursor.fetchone()
-            return None if raw is None else self._job(self._row(cursor, raw))
-        finally:
-            cursor.close()
-            connection.close()
-
-    def save(
-        self,
-        job: AutoAnnotationJob,
-        *,
-        expected_statuses: frozenset[str],
-    ) -> bool:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """UPDATE annotation.auto_annotation_jobs
-                      SET status=%s, progress_percent=%s,
-                          result_tags=%s::jsonb, result_operations=%s::jsonb,
-                          actual_cost_micros=%s, input_units=%s, output_units=%s,
-                          applied_revision=%s, error_code=%s, error_message=%s,
-                          updated_at=%s
-                    WHERE job_id=%s AND project_id=%s AND region_code=%s
-                      AND status = ANY(%s)""",
-                (
-                    job.status,
-                    job.progress_percent,
-                    None
-                    if job.tags is None
-                    else json.dumps([item.model_dump(mode="json") for item in job.tags]),
-                    None
-                    if job.operations is None
-                    else json.dumps([item.model_dump(mode="json") for item in job.operations]),
-                    None if job.usage is None else job.usage.cost_micros,
-                    None if job.usage is None else job.usage.input_units,
-                    None if job.usage is None else job.usage.output_units,
-                    job.applied_revision,
-                    job.error_code,
-                    job.error_message,
-                    job.updated_at,
-                    job.job_id,
-                    job.project_id,
-                    job.region_code,
-                    list(expected_statuses),
-                ),
-            )
-            changed = int(cursor.rowcount) == 1
-            connection.commit()
-            return changed
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
-
-    def quota_usage(
-        self,
-        *,
-        project_id: str,
-        region_code: str,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            return self._quota_usage(
-                cursor,
-                project_id=project_id,
-                region_code=region_code,
-                now=now,
-            )
-        finally:
-            cursor.close()
-            connection.close()
-
-    def _quota_usage(
-        self,
-        cursor: Any,
-        *,
-        project_id: str,
-        region_code: str,
-        now: datetime,
-    ) -> tuple[int, int, int]:
-        cursor.execute(
-            """SELECT
-                   count(*) FILTER (WHERE status IN ('QUEUED','RUNNING')) AS active,
-                   count(*) FILTER (WHERE created_at >= %s) AS hourly,
-                   COALESCE(
-                       sum(COALESCE(actual_cost_micros, estimated_cost_micros))
-                           FILTER (WHERE created_at >= %s),
-                       0
-                   ) AS daily
-                 FROM annotation.auto_annotation_jobs
-                WHERE project_id=%s AND region_code=%s""",
-            (
-                now - timedelta(hours=1),
-                now.replace(hour=0, minute=0, second=0, microsecond=0),
-                project_id,
-                region_code,
-            ),
-        )
-        row = self._row(cursor, cursor.fetchone())
-        return int(str(row["active"])), int(str(row["hourly"])), int(str(row["daily"]))
-
-    @staticmethod
-    def _insert_outbox(cursor: Any, event: DomainEventEnvelope) -> None:
-        cursor.execute(
-            """INSERT INTO core.outbox_events (
-                   event_id, project_id, region_code, event_type, envelope, occurred_at
-               ) VALUES (%s,%s,%s,%s,%s::jsonb,%s)""",
-            (
-                event.event_id,
-                event.project_id,
-                event.region_code,
-                event.event_type,
-                event.model_dump_json(exclude_none=True),
-                event.occurred_at,
-            ),
-        )
-
-    def requeue(
-        self,
-        job: AutoAnnotationJob,
-        *,
-        expected_statuses: frozenset[str],
-        execution_event: DomainEventEnvelope,
-    ) -> bool:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """UPDATE annotation.auto_annotation_jobs
-                      SET status=%s, progress_percent=%s,
-                          result_tags=%s::jsonb, result_operations=%s::jsonb,
-                          actual_cost_micros=%s, input_units=%s, output_units=%s,
-                          applied_revision=%s, error_code=%s, error_message=%s,
-                          updated_at=%s
-                    WHERE job_id=%s AND project_id=%s AND region_code=%s
-                      AND status = ANY(%s)""",
-                (
-                    job.status,
-                    job.progress_percent,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    job.applied_revision,
-                    job.error_code,
-                    job.error_message,
-                    job.updated_at,
-                    job.job_id,
-                    job.project_id,
-                    job.region_code,
-                    list(expected_statuses),
-                ),
-            )
-            changed = int(cursor.rowcount) == 1
-            if changed:
-                self._insert_outbox(cursor, execution_event)
-            connection.commit()
-            return changed
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()
-
-    def append_audit(
-        self,
-        *,
-        job: AutoAnnotationJob,
-        actor_id: str,
-        request_id: str,
-        action: str,
-        details: Mapping[str, object],
-        occurred_at: datetime,
-    ) -> None:
-        connection = self._factory()
-        cursor = connection.cursor()
-        try:
-            cursor.execute(
-                """INSERT INTO core.audit_events (
-                       audit_id, project_id, region_code, actor_id, action,
-                       resource_type, resource_id, request_id, details, occurred_at
-                   ) VALUES (%s,%s,%s,%s,%s,'AUTO_ANNOTATION_JOB',%s,%s,%s::jsonb,%s)""",
-                (
-                    str(uuid4()),
-                    job.project_id,
-                    job.region_code,
-                    actor_id,
-                    action,
-                    job.job_id,
-                    request_id,
-                    json.dumps(dict(details), sort_keys=True),
-                    occurred_at,
-                ),
-            )
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            cursor.close()
-            connection.close()

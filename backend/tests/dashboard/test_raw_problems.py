@@ -1,9 +1,9 @@
 import pytest
 
-from hc_data_platform.dashboard.raw_problems import verification_problem
-from hc_data_platform.quality.recording_diagnostics import preparation_problem
+from hc_data_platform.dashboard.internal.queries import verification_problem
 from hc_data_platform.dashboard.repository import TaskStatusPackageFact
 from hc_data_platform.dashboard.service import _data_issues
+from hc_data_platform.quality.recording_diagnostics import preparation_problem
 
 
 def issue_for(problem):
