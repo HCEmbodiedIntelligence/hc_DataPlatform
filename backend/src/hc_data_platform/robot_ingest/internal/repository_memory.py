@@ -19,14 +19,14 @@ from ..models import (
     UploadState,
     UploadTarget,
 )
-from ..repository import (
+from .onboarding_models import OnboardingFacts
+from .repository_contracts import (
     AuthenticationResult,
     RobotIngestConflict,
     RobotIngestIdentityMissing,
     _CredentialRecord,
     _require_writable_upload,
 )
-from .onboarding_models import OnboardingFacts
 
 
 class InMemoryRobotIngestRepository:

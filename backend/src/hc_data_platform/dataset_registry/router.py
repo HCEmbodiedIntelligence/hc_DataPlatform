@@ -2,148 +2,141 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Annotated, Any, Literal
-
-from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from hc_data_platform.security.http import VerifiedAuth
 
 from .display_labels import DisplayLabelRequest, DisplayLabelResponse
-from .models import (
-    CreateDatasetCommand,
-    DatasetPageApproveReviewCommand,
-    DatasetPageApproveReviewResult,
-    DatasetPageBootstrapEnvelope,
-    DatasetPageCapabilitiesEnvelope,
-    DatasetPageDatasetEnvelope,
-    DatasetPageDeletionPreflight,
-    DatasetPageDeletionPreflightCommand,
-    DatasetPageDiffJobCommand,
-    DatasetPageEpisodeListEnvelope,
-    DatasetPageEpisodeRevisionEnvelope,
-    DatasetPageEpisodeRevisionHistoryEnvelope,
-    DatasetPageFacetsEnvelope,
-    DatasetPageJobAccepted,
-    DatasetPageListEnvelope,
-    DatasetPageOperationalInventoryEnvelope,
-    DatasetPageRequiredStorageEnvelope,
-    DatasetPageReturnReviewCommand,
-    DatasetPageReturnReviewData,
-    DatasetPageReturnReviewEnvelope,
-    DatasetPageReturnReviewOutputVersion,
-    DatasetPageReviewChecksCommand,
-    DatasetPageReviewChecksEnvelope,
-    DatasetPageSourceProvenanceListEnvelope,
-    DatasetPageSummaryEnvelope,
-    DatasetPageVersionBootstrapEnvelope,
-    DatasetPageVersionCapacityEnvelope,
-    DatasetPageVersionListEnvelope,
-    DatasetPageVersionManifestEnvelope,
-    DatasetPageVersionSchemaEnvelope,
-    DatasetPageVersionSchemaSummaryEnvelope,
-    DatasetWorkflowState,
-)
-from .repository import (
+from .internal.repository_contracts import (
     DatasetPageEpisodeFilters,
-    DatasetPageFilters,
     DatasetPageSourceProvenanceFilters,
     DatasetPageVersionFilters,
 )
-from .service import DatasetPageService
+from .internal.router_deps import (
+    PROBLEM_RESPONSES as PROBLEM_RESPONSES,
+)
+from .internal.router_deps import (
+    ChannelMatch as ChannelMatch,
+)
+from .internal.router_deps import (
+    CollectionTaskQuery as CollectionTaskQuery,
+)
+from .internal.router_deps import (
+    DatasetEpisodeSort as DatasetEpisodeSort,
+)
+from .internal.router_deps import (
+    DatasetSort as DatasetSort,
+)
+from .internal.router_deps import (
+    DatasetSourceProvenanceSort as DatasetSourceProvenanceSort,
+)
+from .internal.router_deps import (
+    DatasetTaskQuery as DatasetTaskQuery,
+)
+from .internal.router_deps import (
+    DatasetVersionSort as DatasetVersionSort,
+)
+from .internal.router_deps import (
+    IdempotencyKey as IdempotencyKey,
+)
+from .internal.router_deps import (
+    OptionalCursor as OptionalCursor,
+)
+from .internal.router_deps import (
+    OptionalDate as OptionalDate,
+)
+from .internal.router_deps import (
+    OptionalDateTime as OptionalDateTime,
+)
+from .internal.router_deps import (
+    OptionalQueryText as OptionalQueryText,
+)
+from .internal.router_deps import (
+    OptionalSnapshotToken as OptionalSnapshotToken,
+)
+from .internal.router_deps import (
+    OrganizationHeader as OrganizationHeader,
+)
+from .internal.router_deps import (
+    RegionHeader as RegionHeader,
+)
+from .internal.router_deps import (
+    RepeatedQuery as RepeatedQuery,
+)
+from .internal.router_deps import (
+    ServiceDependency as ServiceDependency,
+)
+from .internal.router_deps import (
+    WorkflowStateQuery as WorkflowStateQuery,
+)
+from .internal.router_deps import (
+    _filters,
+    _no_store,
+    _request_id,
+)
+from .internal.router_deps import (
+    configure_dataset_page as configure_dataset_page,
+)
+from .internal.router_deps import (
+    get_dataset_page_service as get_dataset_page_service,
+)
+from .internal.version_routes import (
+    approve_version_review as approve_version_review,
+)
+from .internal.version_routes import (
+    create_version_diff_job as create_version_diff_job,
+)
+from .internal.version_routes import (
+    get_dataset_version_bootstrap as get_dataset_version_bootstrap,
+)
+from .internal.version_routes import (
+    get_episode_revision as get_episode_revision,
+)
+from .internal.version_routes import (
+    get_version_manifest as get_version_manifest,
+)
+from .internal.version_routes import (
+    get_version_schema as get_version_schema,
+)
+from .internal.version_routes import (
+    list_operational_inventory as list_operational_inventory,
+)
+from .internal.version_routes import (
+    list_required_storage as list_required_storage,
+)
+from .internal.version_routes import (
+    preflight_dataset_deletion as preflight_dataset_deletion,
+)
+from .internal.version_routes import (
+    preflight_version_deletion as preflight_version_deletion,
+)
+from .internal.version_routes import (
+    return_version_review as return_version_review,
+)
+from .internal.version_routes import (
+    run_version_review_checks as run_version_review_checks,
+)
+from .internal.version_routes import (
+    version_router,
+)
+from .models import (
+    CreateDatasetCommand,
+    DatasetPageBootstrapEnvelope,
+    DatasetPageCapabilitiesEnvelope,
+    DatasetPageDatasetEnvelope,
+    DatasetPageEpisodeListEnvelope,
+    DatasetPageEpisodeRevisionHistoryEnvelope,
+    DatasetPageFacetsEnvelope,
+    DatasetPageListEnvelope,
+    DatasetPageSourceProvenanceListEnvelope,
+    DatasetPageSummaryEnvelope,
+    DatasetPageVersionCapacityEnvelope,
+    DatasetPageVersionListEnvelope,
+    DatasetPageVersionSchemaSummaryEnvelope,
+)
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/datasets", tags=["datasets"])
-_service = DatasetPageService.in_memory()
-
-PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
-    status: {
-        "description": "The dataset-page request could not be completed.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    }
-    for status in (400, 401, 403, 404, 409, 412, 422, 500)
-}
-
-
-def configure_dataset_page(service: DatasetPageService) -> None:
-    global _service
-    _service = service
-
-
-def get_dataset_page_service() -> DatasetPageService:
-    return _service
-
-
-ServiceDependency = Annotated[DatasetPageService, Depends(get_dataset_page_service)]
-OrganizationHeader = Annotated[str, Header(alias="X-Organization-Id", min_length=1, max_length=128)]
-RegionHeader = Annotated[str, Header(alias="X-Region-Code", min_length=1, max_length=64)]
-IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=256)]
-IfMatch = Annotated[str, Header(alias="If-Match", min_length=3, max_length=256)]
-OptionalQueryText = Annotated[str | None, Query(min_length=1, max_length=256)]
-DatasetTaskQuery = Annotated[
-    str | None,
-    Query(
-        min_length=1,
-        max_length=256,
-        description=(
-            "Case-insensitive plain-text substring matched against the dataset task "
-            "or any dataset Episode task."
-        ),
-    ),
-]
-CollectionTaskQuery = Annotated[
-    str | None,
-    Query(
-        min_length=1,
-        max_length=128,
-        description="Exact immutable collection-task identity owned by the Dataset.",
-    ),
-]
-OptionalDate = Annotated[date | None, Query()]
-OptionalDateTime = Annotated[datetime | None, Query()]
-OptionalCursor = Annotated[str | None, Query(min_length=1, max_length=16_384)]
-OptionalSnapshotToken = Annotated[str | None, Query(min_length=16, max_length=2048)]
-SnapshotToken = Annotated[str, Query(min_length=16, max_length=2048)]
-OperationalRevision = Annotated[str, Query(min_length=1, max_length=256)]
-RepeatedQuery = Annotated[list[str] | None, Query()]
-DatasetSort = Literal[
-    "activity_at:desc,dataset_id:desc",
-    "created_at:desc,dataset_id:desc",
-    "name:asc,dataset_id:asc",
-]
-ChannelMatch = Literal["all", "any"]
-WorkflowStateQuery = Annotated[
-    DatasetWorkflowState | None,
-    Query(description="Require the selected workflow count to be greater than zero."),
-]
-DatasetVersionSort = Literal[
-    "created_at:desc,version_id:desc",
-    "created_at:asc,version_id:asc",
-    "display_version:desc,version_id:desc",
-    "display_version:asc,version_id:asc",
-]
-DatasetSourceProvenanceSort = Literal[
-    "registered_at:desc,provenance_id:desc",
-    "registered_at:asc,provenance_id:asc",
-    "source_display_name:asc,provenance_id:asc",
-]
-DatasetEpisodeSort = Literal[
-    "ordinal:asc,episode_id:asc",
-    "started_at_ns:desc,episode_id:desc",
-    "started_at_ns:asc,episode_id:asc",
-]
-RequiredStorageSort = Literal["role:asc,object_id:asc"]
-OperationalInventorySort = Literal["created_at:desc,inventory_id:desc"]
-
-
-def _request_id(request: Request) -> str:
-    value = getattr(request.state, "request_id", None)
-    return value if isinstance(value, str) and value else "request-id-unavailable"
-
-
-def _no_store(response: Response) -> None:
-    response.headers["Cache-Control"] = "no-store"
+router.include_router(version_router)
 
 
 @router.post(
@@ -165,41 +158,6 @@ def resolve_display_labels(
         project_id=project_id,
         region_code=region_code,
         command=command,
-    )
-
-
-def _filters(
-    *,
-    q: str | None,
-    robot_model_id: str | None,
-    robot_id: str | None,
-    task: str | None,
-    tag: str | None,
-    scene: str | None,
-    asset_state: str | None,
-    workflow_state: DatasetWorkflowState | None,
-    storage_class: str | None,
-    channels: list[str] | None,
-    channel_match: ChannelMatch,
-    created_from: date | None,
-    created_to: date | None,
-    collection_task_id: str | None = None,
-) -> DatasetPageFilters:
-    return DatasetPageFilters(
-        query=q,
-        robot_model_id=robot_model_id,
-        robot_id=robot_id,
-        collection_task_id=collection_task_id,
-        task=task,
-        tag=tag,
-        scene=scene,
-        asset_state=asset_state,
-        workflow_state=workflow_state,
-        storage_class=storage_class,
-        channels=tuple(channels or ()),
-        channel_match=channel_match,
-        created_from=created_from,
-        created_to=created_to,
     )
 
 
@@ -690,450 +648,5 @@ def list_episode_revision_history(
         after=after,
         before=before,
         limit=limit,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/bootstrap",
-    operation_id="getDatasetVersionBootstrap",
-    response_model=DatasetPageVersionBootstrapEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def get_dataset_version_bootstrap(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-) -> DatasetPageVersionBootstrapEnvelope:
-    _no_store(response)
-    return service.version_bootstrap(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/episode-revisions/{revision_id}",
-    operation_id="getEpisodeRevision",
-    response_model=DatasetPageEpisodeRevisionEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def get_episode_revision(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    revision_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-    snapshot_token: SnapshotToken,
-) -> DatasetPageEpisodeRevisionEnvelope:
-    _no_store(response)
-    return service.episode_revision(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        revision_id=revision_id,
-        snapshot_token=snapshot_token,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/manifest",
-    operation_id="getVersionManifest",
-    response_model=DatasetPageVersionManifestEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def get_version_manifest(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-    after: OptionalCursor = None,
-    before: OptionalCursor = None,
-    limit: int = Query(default=20, ge=1, le=100),
-) -> DatasetPageVersionManifestEnvelope:
-    _no_store(response)
-    return service.manifest(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        after=after,
-        before=before,
-        limit=limit,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/schema",
-    operation_id="getVersionSchema",
-    response_model=DatasetPageVersionSchemaEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def get_version_schema(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-    snapshot_token: SnapshotToken,
-) -> DatasetPageVersionSchemaEnvelope:
-    _no_store(response)
-    return service.version_schema(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        snapshot_token=snapshot_token,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/required-storage",
-    operation_id="listRequiredStorage",
-    response_model=DatasetPageRequiredStorageEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def list_required_storage(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-    snapshot_token: SnapshotToken,
-    sort: RequiredStorageSort = "role:asc,object_id:asc",
-    after: OptionalCursor = None,
-    before: OptionalCursor = None,
-    limit: int = Query(default=20, ge=1, le=100),
-) -> DatasetPageRequiredStorageEnvelope:
-    del sort
-    _no_store(response)
-    return service.required_storage(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        snapshot_token=snapshot_token,
-        after=after,
-        before=before,
-        limit=limit,
-        request_id=_request_id(request),
-    )
-
-
-@router.get(
-    "/{dataset_id}/versions/{version_id}/operational-inventory",
-    operation_id="listOperationalInventory",
-    response_model=DatasetPageOperationalInventoryEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def list_operational_inventory(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    service: ServiceDependency,
-    operational_revision: OperationalRevision,
-    sort: OperationalInventorySort = "created_at:desc,inventory_id:desc",
-    after: OptionalCursor = None,
-    before: OptionalCursor = None,
-    limit: int = Query(default=20, ge=1, le=100),
-) -> DatasetPageOperationalInventoryEnvelope:
-    del sort
-    _no_store(response)
-    return service.operational_inventory(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        operational_revision=operational_revision,
-        after=after,
-        before=before,
-        limit=limit,
-        request_id=_request_id(request),
-    )
-
-
-@router.post(
-    "/{dataset_id}/versions/{version_id}/review-checks",
-    operation_id="runVersionReviewChecks",
-    response_model=DatasetPageReviewChecksEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def run_version_review_checks(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    command: DatasetPageReviewChecksCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    service: ServiceDependency,
-) -> DatasetPageReviewChecksEnvelope:
-    _no_store(response)
-    return service.review_checks(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        command=command,
-        if_match=if_match,
-        request_id=_request_id(request),
-    )
-
-
-@router.post(
-    "/{dataset_id}/versions/{version_id}:approve",
-    operation_id="approveVersionReview",
-    response_model=DatasetPageApproveReviewResult,
-    status_code=202,
-    responses=PROBLEM_RESPONSES,
-)
-def approve_version_review(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    command: DatasetPageApproveReviewCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    service: ServiceDependency,
-) -> DatasetPageApproveReviewResult:
-    outcome = service.approve_review(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        command=command,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _no_store(response)
-    response.headers["Idempotency-Replayed"] = "true" if outcome.replayed else "false"
-    return DatasetPageApproveReviewResult(
-        **outcome.record.model_dump(),
-        request_id=_request_id(request),
-    )
-
-
-@router.post(
-    "/{dataset_id}/versions/{version_id}:return",
-    operation_id="returnVersionReview",
-    response_model=DatasetPageReturnReviewEnvelope,
-    responses=PROBLEM_RESPONSES,
-)
-def return_version_review(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    command: DatasetPageReturnReviewCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    service: ServiceDependency,
-) -> DatasetPageReturnReviewEnvelope:
-    outcome = service.return_review(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        command=command,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _no_store(response)
-    response.headers["Idempotency-Replayed"] = "true" if outcome.replayed else "false"
-    record = outcome.record
-    return DatasetPageReturnReviewEnvelope(
-        data=DatasetPageReturnReviewData(
-            scope=record.scope,
-            review_decision=record.review_decision,
-            findings=record.findings,
-            review_finding_ids=record.review_finding_ids,
-            output_version=DatasetPageReturnReviewOutputVersion(
-                id=record.output_version_id,
-                version_token=record.version_token,
-            ),
-            successor_draft_id=record.successor_draft_id,
-            supersedes_draft_id=record.supersedes_draft_id,
-            returned_from_version_id=record.returned_from_version_id,
-            returned_from_review_decision_id=record.returned_from_review_decision_id,
-        ),
-        meta=service.mutation_meta(request_id=_request_id(request)),
-    )
-
-
-@router.post(
-    "/{dataset_id}/versions/{version_id}/diff-jobs",
-    operation_id="createVersionDiffJob",
-    response_model=DatasetPageJobAccepted,
-    status_code=202,
-    responses=PROBLEM_RESPONSES,
-)
-def create_version_diff_job(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    command: DatasetPageDiffJobCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    service: ServiceDependency,
-) -> DatasetPageJobAccepted:
-    outcome = service.create_diff_job(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        command=command,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-    _no_store(response)
-    response.headers["Idempotency-Replayed"] = "true" if outcome.replayed else "false"
-    return DatasetPageJobAccepted(
-        job=outcome.record.job,
-        scope=outcome.record.scope,
-        request_id=_request_id(request),
-    )
-
-
-@router.post(
-    "/{dataset_id}/deletion-checks",
-    operation_id="preflightDatasetDeletion",
-    response_model=DatasetPageDeletionPreflight,
-    responses=PROBLEM_RESPONSES,
-)
-def preflight_dataset_deletion(
-    project_id: str,
-    dataset_id: str,
-    command: DatasetPageDeletionPreflightCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    service: ServiceDependency,
-) -> DatasetPageDeletionPreflight:
-    _no_store(response)
-    return service.deletion_preflight(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=None,
-        command=command,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
-        request_id=_request_id(request),
-    )
-
-
-@router.post(
-    "/{dataset_id}/versions/{version_id}/deletion-checks",
-    operation_id="preflightVersionDeletion",
-    response_model=DatasetPageDeletionPreflight,
-    responses=PROBLEM_RESPONSES,
-)
-def preflight_version_deletion(
-    project_id: str,
-    dataset_id: str,
-    version_id: str,
-    command: DatasetPageDeletionPreflightCommand,
-    response: Response,
-    request: Request,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    region_code: RegionHeader,
-    if_match: IfMatch,
-    idempotency_key: IdempotencyKey,
-    service: ServiceDependency,
-) -> DatasetPageDeletionPreflight:
-    _no_store(response)
-    return service.deletion_preflight(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        dataset_id=dataset_id,
-        version_id=version_id,
-        command=command,
-        if_match=if_match,
-        idempotency_key=idempotency_key,
         request_id=_request_id(request),
     )

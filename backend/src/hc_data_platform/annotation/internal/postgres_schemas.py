@@ -15,7 +15,7 @@ from ..models import (
     TagSchemaTarget,
     TagSchemaVersion,
 )
-from ..postgres import (
+from .postgres_contracts import (
     ConnectionFactory,
     DbApiConnection,
     DbApiCursor,

@@ -11,7 +11,7 @@ from ..models import (
     RobotAssetUploadStatus,
     RobotModelAsset,
 )
-from ..repository import (
+from .repository_contracts import (
     ConnectionFactory,
     DbApiConnection,
     DbApiCursor,

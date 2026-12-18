@@ -1,0 +1,299 @@
+"""Per-member parquet/video rewrite and view selection for collection exports."""
+
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
+
+from ..exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
+from ..exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
+from ..exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
+from ..exports.outcome import selection_outcome
+from ..writer import Moments, write_json
+from .collection_export_models import (
+    ANNOTATION_FEATURES,
+    DATA_TEMPLATE,
+    _cast_float64_type,
+    _cast_table_float64_to_float32,
+    prepared,
+)
+
+
+def uses_selected_views(selection, processor):
+    if processor not in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
+        return False
+    return (
+        (processor == SELECTED_PROCESSOR and bool(selection.track and selection.track.annotation_ids))
+        or processor == LEGACY_SELECTED_PROCESSOR
+        or selection.annotation_file is None
+        or selection.package.document("meta/info.json").get("hc.capture_contract", {}).get("algorithm") == "capture-structure/v3"
+    )
+
+
+@contextmanager
+def collection_views(selection, parent, checkpoint, modalities, processor):
+    if uses_selected_views(selection, processor):
+        from ..exports.normalized_lerobot import views
+        yield views(selection, parent, checkpoint, modalities,
+                    compact_invalid=processor != LEGACY_SELECTED_PROCESSOR,
+                    split_annotations=processor == SELECTED_PROCESSOR)
+    else:
+        with prepared(selection, parent, checkpoint, compact_invalid=processor in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR}) as view:
+            yield (view,)
+
+
+def write_member(
+    root,
+    index,
+    offset,
+    subtask_offset,
+    selection,
+    view,
+    modalities,
+    tasks,
+    info,
+    numeric,
+    videos,
+    mapping,
+    annotated,
+    checkpoint,
+    preserve_committed,
+    strip_hc_columns=False,
+    *,
+    strip_diagnostic_columns=False,
+    clean_dataset=False,
+    cast_float64_to_float32=False,
+    source_selected=None,
+):
+    from ..collection_export import copy_member, selected_info
+
+    parent = selection.package
+    data = parent.receipt.data
+    source_info, depth, excluded_columns = (
+        source_selected
+        if source_selected is not None
+        else selected_info(
+            parent,
+            modalities,
+            preserve_committed=preserve_committed,
+            strip_hc_columns=strip_hc_columns,
+            strip_diagnostic_columns=strip_diagnostic_columns,
+            cast_float64_to_float32=cast_float64_to_float32,
+        )
+    )
+    excluded = depth if modalities == "rgb" else set()
+    attachment = f"hc/episodes/{index:06d}"
+    local_info = view.document("meta/info.json")
+    depth_paths = view.document("hc/modalities.json").get("depth", {})
+    members = {e.path: e for e in view.manifest.files}
+    if not clean_dataset:
+        for entry in view.manifest.files:
+            if entry.path.startswith("videos/") or entry.path.startswith("data/"):
+                continue
+            if entry.path.startswith(("source/", "raw/")) or Path(entry.path).suffix.lower() in {".mcap", ".zip"}:
+                continue
+            if any(entry.path.startswith(depth_paths[d]["evidence_path"] + "/") for d in excluded):
+                continue
+            copy_member(root, view, entry, f"{attachment}/{entry.path}", checkpoint)
+        for name, document in (("parent_manifest", parent.manifest), ("parent_commit", parent.receipt)):
+            write_json(root, f"{attachment}/{name}.json", document.model_dump(mode="json"))
+    with view.file("meta/tasks.parquet") as path:
+        task_map = {
+            r["task_index"]: tasks.index(r["task"]) for r in pq.read_table(path).to_pylist()
+        }
+    segments = []
+    if hasattr(view, "segments"):
+        segments = [{**s, "episode_index": index, "source_subtask_index": s["subtask_index"],
+                     "subtask_index": subtask_offset + s["subtask_index"]} for s in view.segments]
+    elif selection.annotation_file is not None and selection.track.annotation_ids:
+        with view.file("hc/subtasks.jsonl") as path:
+            for line in path.read_bytes().splitlines():
+                original = json.loads(line)
+                segments.append(
+                    {
+                        **original,
+                        "episode_index": index,
+                        "source_subtask_index": original["subtask_index"],
+                        "subtask_index": subtask_offset + original["subtask_index"],
+                    }
+                )
+    episode_stats = {key: Moments() for key in numeric}
+    relative_data = DATA_TEMPLATE.format(chunk_index=index // 1000, file_index=index % 1000)
+    destination = root / relative_data
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    seen, used_tasks = 0, set()
+    with view.file(DATA_PATH) as path:
+        parquet = pq.ParquetFile(path)
+        schema = pa.schema([
+            pa.field(
+                f.name,
+                _cast_float64_type(f.type) if cast_float64_to_float32 else f.type,
+                nullable=f.nullable,
+                metadata=f.metadata,
+            )
+            for f in parquet.schema_arrow
+            if f.name not in excluded_columns
+        ])
+        if annotated and selection.annotation_file is None:
+            schema = schema.append(pa.field("subtask_index", pa.int64()))
+            if not strip_hc_columns:
+                schema = schema.append(pa.field("hc.annotation.excluded", pa.bool_()))
+        with pq.ParquetWriter(destination, schema) as output:
+            for batch in parquet.iter_batches(batch_size=1024):
+                checkpoint()
+                raw_table = pa.Table.from_batches([batch])
+                table = raw_table.select(
+                    schema.names
+                    if not (annotated and selection.annotation_file is None)
+                    else [n for n in schema.names if n not in ANNOTATION_FEATURES]
+                )
+                frames = list(range(seen, seen + len(batch)))
+                if table["frame_index"].to_pylist() != frames or table[
+                    "episode_index"
+                ].to_pylist() != [0] * len(batch):
+                    raise ValueError("collection source is not an ordered independent Episode")
+                replacements = {
+                    "index": [offset + n for n in frames],
+                    "episode_index": [index] * len(batch),
+                    "task_index": [task_map[t] for t in table["task_index"].to_pylist()],
+                }
+                used_tasks.update(replacements["task_index"])
+                if annotated:
+                    original = (
+                        table["subtask_index"].to_pylist()
+                        if "subtask_index" in table.column_names
+                        else [-1] * len(batch)
+                    )
+                    if any(s < -1 or s >= len(segments) for s in original):
+                        raise ValueError("subtask index differs from selected track")
+                    replacements["subtask_index"] = [
+                        s + subtask_offset if s >= 0 else -1 for s in original
+                    ]
+                    if not strip_hc_columns and "hc.annotation.excluded" not in table.column_names:
+                        replacements["hc.annotation.excluded"] = [False] * len(batch)
+                for key, values in replacements.items():
+                    values = pa.array(values, type=schema.field(key).type)
+                    table = (
+                        table.set_column(table.column_names.index(key), key, values)
+                        if key in table.column_names
+                        else table.append_column(key, values)
+                    )
+                if cast_float64_to_float32:
+                    table = _cast_table_float64_to_float32(table, schema)
+                output.write_table(table)
+                for key in numeric:
+                    values = table[key].to_pylist()
+                    validity = "hc.valid." + key
+                    if validity in raw_table.column_names:
+                        values = [
+                            value
+                            for value, valid in zip(
+                                values, raw_table[validity].to_pylist(), strict=True
+                            )
+                            if valid
+                        ]
+                    if values:
+                        numeric[key].add(values)
+                        episode_stats[key].add(values)
+                if mapping is not None:
+                    mapping.write_table(
+                        pa.Table.from_arrays(
+                            [
+                                table["index"],
+                                table["episode_index"],
+                                table["frame_index"],
+                                pa.array([data.data_version_id] * len(batch)),
+                                pa.array([view.frames[n][1]["parent_frame_index"] for n in frames], type=pa.int64()) if hasattr(view, "frames") else table["frame_index"],
+                                pa.array([view.frames[n][0] for n in frames], type=pa.int64()) if hasattr(view, "frames") else raw_table["hc.timestamp_ns"],
+                            ],
+                            schema=mapping.schema,
+                        )
+                    )
+                seen += len(batch)
+    if seen != local_info["total_frames"]:
+        raise ValueError("collection source frame count differs from its receipt")
+    outcome = selection_outcome(selection)
+    episode = {
+        **outcome,
+        "episode_index": index,
+        "tasks": [tasks[t] for t in sorted(used_tasks)],
+        "length": seen,
+        "data/chunk_index": index // 1000,
+        "data/file_index": index % 1000,
+        "meta/episodes/chunk_index": 0,
+        "meta/episodes/file_index": 0,
+        "dataset_from_index": offset,
+        "dataset_to_index": offset + seen,
+    }
+    statistics = {
+        key: moments.document() for key, moments in episode_stats.items() if moments.count
+    }
+    source_stats, media = view.document("meta/stats.json"), {}
+    for feature in videos:
+        original = VIDEO_PATH.format(video_key=feature, chunk_index=0, file_index=0)
+        relative = VIDEO_PATH.format(
+            video_key=feature, chunk_index=index // 1000, file_index=index % 1000
+        )
+        entry = members[original]
+        copy_member(root, view, entry, relative, checkpoint)
+        media_info = local_info["features"][feature].get("info", {})
+        weight = media_info.get("hc.stats_valid_pixels", seen)
+        if feature in source_stats:
+            if weight <= 0:
+                raise ValueError("media statistics claim measurements without valid pixels")
+            statistics[feature] = source_stats[feature]
+            videos[feature].append((statistics[feature], weight))
+        elif not (
+            media_info.get("is_depth_map")
+            and media_info.get("hc.stats_status") == "NO_VALID_PIXELS"
+            and weight == 0
+        ):
+            raise ValueError("media statistics are missing without an explicit absence contract")
+        media[feature] = {
+            "path": relative,
+            "source_path": original,
+            "sha256": entry.sha256,
+            "evidence_path": f"{attachment}/{depth_paths[feature]['evidence_path']}"
+            if feature in depth
+            else None,
+        }
+        for key, value in {
+            "chunk_index": index // 1000,
+            "file_index": index % 1000,
+            "from_timestamp": 0.0,
+            "to_timestamp": local_info.get("hc.media_frame_count", seen) / info["fps"],
+        }.items():
+            episode[f"videos/{feature}/{key}"] = value
+    for feature, values in statistics.items():
+        for key, value in values.items():
+            episode[f"stats/{feature}/{key}"] = value
+    annotation = getattr(view, "annotation", None)
+    member = {
+        **outcome,
+        "episode_index": index,
+        "data": data.model_dump(mode="json"),
+        "source_manifest_sha256": parent.receipt.manifest_sha256,
+        "dataset_from_index": offset,
+        "dataset_to_index": offset + seen,
+        "data_path": relative_data,
+        "attachments_root": attachment,
+        "media": media,
+        "excluded_depth_features": sorted(excluded),
+        "annotation": annotation.subtasks.model_dump(mode="json") if annotation else None,
+        "annotation_review": annotation.review.model_dump(mode="json") if annotation else None,
+        "camera_mapping": {
+            name: feature
+            for name, feature in source_info.get("hc.feature_mapping", {}).items()
+            if feature in videos
+        },
+    }
+    if hasattr(view, "selection"):
+        member["selection"] = view.selection
+        member["media_operations"] = view.operations
+    return member, episode, segments

@@ -5,30 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from threading import RLock
 
-from .models import (
-    DatasetPageAsyncJob,
-    DatasetPageDetailFacts,
-    DatasetPageEpisodeRecord,
-    DatasetPageEpisodeRevision,
-    DatasetPageEpisodeRevisionHistoryItem,
-    DatasetPageManifestEntry,
-    DatasetPageOperationalInventoryItem,
-    DatasetPageRecord,
-    DatasetPageRequiredStorageItem,
-    DatasetPageReturnedVersion,
-    DatasetPageReviewDecision,
-    DatasetPageReviewFinding,
-    DatasetPageReviewingVersion,
-    DatasetPageScope,
-    DatasetPageSourceProvenance,
-    DatasetPageVersion,
-    DatasetPageVersionCapacityFacts,
-    DatasetPageVersionContentProjection,
-    DatasetPageVersionManifestEntryRecord,
-    DatasetPageVersionSchemaDetail,
-    DatasetPageVersionSchemaSummary,
-)
-from .repository import (
+from .internal.repository_contracts import (
     DatasetPageAuditEvent,
     DatasetPageDuplicateError,
     DatasetPageEpisodeFilters,
@@ -53,6 +30,29 @@ from .repository import (
     _revision_key,
     _storage_key,
     _version_key,
+)
+from .models import (
+    DatasetPageAsyncJob,
+    DatasetPageDetailFacts,
+    DatasetPageEpisodeRecord,
+    DatasetPageEpisodeRevision,
+    DatasetPageEpisodeRevisionHistoryItem,
+    DatasetPageManifestEntry,
+    DatasetPageOperationalInventoryItem,
+    DatasetPageRecord,
+    DatasetPageRequiredStorageItem,
+    DatasetPageReturnedVersion,
+    DatasetPageReviewDecision,
+    DatasetPageReviewFinding,
+    DatasetPageReviewingVersion,
+    DatasetPageScope,
+    DatasetPageSourceProvenance,
+    DatasetPageVersion,
+    DatasetPageVersionCapacityFacts,
+    DatasetPageVersionContentProjection,
+    DatasetPageVersionManifestEntryRecord,
+    DatasetPageVersionSchemaDetail,
+    DatasetPageVersionSchemaSummary,
 )
 
 
