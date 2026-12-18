@@ -10,31 +10,15 @@ from hc_data_platform.object_storage.immutable import MultipartImmutableWriter
 from .models import FileEntry
 from .native_capture import AUDIT, MANIFEST, MCAP, VERSION, build_native
 from .native_plan import NativeFile
-
-
-def reference(prefix, entry):
-    entry = FileEntry.model_validate(entry)
-    if entry.path not in {MCAP, AUDIT, MANIFEST}:
-        raise ValueError("unexpected native capture object")
-    return NativeFile.model_validate(
-        {
-            "relative_path": entry.path,
-            "object": {
-                "key": prefix.rstrip("/") + "/" + entry.path,
-                "size": entry.size,
-                "sha256": entry.sha256,
-            },
-        }
-    )
-
-
-def read_json(storage, key):
-    body = bytearray()
-    for block in storage.read_chunks(key):
-        body.extend(block)
-        if len(body) > 16 * 1024**2:
-            raise ValueError("native capture receipt exceeds limit")
-    return json.loads(body)
+from .native_reference import (
+    export_provenance,
+)
+from .native_reference import (
+    read_json as read_json,
+)
+from .native_reference import (
+    reference as reference,
+)
 
 
 def native_source(
@@ -167,8 +151,6 @@ def export_source(package, storage, checkpoint=lambda: None):
     from .normalized_export import selected_source
 
     file, provenance = selected_source(package)
-    from .native_reference import export_provenance
-
     provenance = export_provenance(package, storage, provenance)
     entries = package.document("hc/source.json").get("inventory", ())
     audit = next(

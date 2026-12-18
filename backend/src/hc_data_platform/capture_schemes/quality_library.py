@@ -6,19 +6,23 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHECKS
 from hc_data_platform.quality.models import V6_DEFAULTS, QualityCode
-from hc_data_platform.quality.recording_diagnostics import LABELS
-from hc_data_platform.verification.models import VerificationCode
 
 from .common import encoded, reject
 from .quality_models import CaptureQualityPolicy
 
 Group = Literal["timing", "completeness", "synchronization", "image", "action", "point_cloud"]
-INACTIVE_ENGINE_CODES = frozenset(
-    {
-        QualityCode.POINT_CLOUD_EMPTY,
-        QualityCode.POINT_COUNT_ABNORMAL,
-    }
-)
+# Point-cloud quality checks are defined in the quality contract but not yet
+# wired to an active ingestion/evaluation producer, so they are intentionally
+# excluded from the selectable rule catalog returned by library().
+INACTIVE_ENGINE_CODE_REASONS: dict[QualityCode, str] = {
+    QualityCode.POINT_CLOUD_EMPTY: (
+        "Point-cloud ingestion and evaluation are not active in the current engine."
+    ),
+    QualityCode.POINT_COUNT_ABNORMAL: (
+        "Point-cloud ingestion and evaluation are not active in the current engine."
+    ),
+}
+INACTIVE_ENGINE_CODES = frozenset(INACTIVE_ENGINE_CODE_REASONS)
 Scalar = float | int | bool | None
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 

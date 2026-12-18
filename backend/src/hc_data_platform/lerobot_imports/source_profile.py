@@ -6,12 +6,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from hc_data_platform.data_formats import lerobot_g1 as converter
+from hc_data_platform.ingest.limits import (
+    LEROBOT_TRANSIENT_SUFFIXES as LEROBOT_TRANSIENT_SUFFIXES,
+)
+from hc_data_platform.ingest.limits import (
+    MAX_LEROBOT_IMPORT_EPISODES as MAX_LEROBOT_IMPORT_EPISODES,
+)
 
 _CANONICAL_DATA = re.compile(r"^data/chunk-\d{3}/file-\d{3}\.parquet$")
 _CANONICAL_EPISODES = re.compile(r"^meta/episodes/chunk-\d{3}/file-\d{3}\.parquet$")
 _CANONICAL_VIDEO = re.compile(r"^videos/([^/]+)/chunk-\d{3}/file-\d{3}\.mp4$")
-MAX_LEROBOT_IMPORT_EPISODES = 10_000
-LEROBOT_TRANSIENT_SUFFIXES = (".part", ".lock", ".incomplete", ".oss-download")
 
 
 def is_lerobot_local_cache_path(relative_path: str) -> bool:

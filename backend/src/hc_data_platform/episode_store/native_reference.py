@@ -1,15 +1,42 @@
 """Frozen Episode source references reuse immutable Raw bytes instead of copying images."""
 
 import copy
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .models import canonical
-from .native_capture import file_entry
+from .models import FileEntry, canonical
+from .native_capture import AUDIT, MANIFEST, MCAP, file_entry
+from .native_plan import NativeFile
 from .selected_cache import materialize_selected, original_reference
 
 PATH = "hc/recording/native-reference.json"
 FORMAT = "episode-native-reference/1"
+
+
+def reference(prefix, entry):
+    entry = FileEntry.model_validate(entry)
+    if entry.path not in {MCAP, AUDIT, MANIFEST}:
+        raise ValueError("unexpected native capture object")
+    return NativeFile.model_validate(
+        {
+            "relative_path": entry.path,
+            "object": {
+                "key": prefix.rstrip("/") + "/" + entry.path,
+                "size": entry.size,
+                "sha256": entry.sha256,
+            },
+        }
+    )
+
+
+def read_json(storage, key):
+    body = bytearray()
+    for block in storage.read_chunks(key):
+        body.extend(block)
+        if len(body) > 16 * 1024**2:
+            raise ValueError("native capture receipt exceeds limit")
+    return json.loads(body)
 
 
 def build_reference(root, provenance, start_ns, end_ns):
@@ -55,8 +82,6 @@ def ready(package, storage):
     key = package.receipt.data.package_prefix.rstrip("/") + "/native-reference-v1/verification.json"
     if storage.head(key) is None:
         return False
-    from .native_sources import read_json
-
     document = read_json(storage, key)
     return {k: v for k, v in document.items() if k != "selection_metadata_output"} == {
         "format": FORMAT,
@@ -95,8 +120,6 @@ def verify_reference(package, storage, checkpoint=lambda: None):
         "selection_metadata_output": provenance["selected_mcap"]["format_metadata_output"],
     }
     if storage.head(key) is not None:
-        from .native_sources import read_json
-
         if read_json(storage, key) != document:
             raise ValueError("native reference proof differs from this Episode")
     else:
@@ -110,8 +133,6 @@ def export_provenance(package, storage, provenance):
         return provenance
     if not ready(package, storage):
         raise ValueError("native source proof differs from the committed Episode")
-    from .native_sources import read_json
-
     document = read_json(storage, key)
     result = copy.deepcopy(provenance)
     result["selected_mcap"]["format_metadata_output"] = document["selection_metadata_output"]
@@ -121,9 +142,6 @@ def export_provenance(package, storage, provenance):
 def retire_redundant_supplement(package, storage):
     """Remove only the obsolete verified migration's exact extra files."""
     from hc_data_platform.object_storage.immutable import verify_object
-
-    from .native_capture import AUDIT, MANIFEST, MCAP
-    from .native_sources import read_json, reference
 
     if any(e.path == MANIFEST for e in package.manifest.files) or not ready(package, storage):
         raise ValueError("a verified Raw reference is required; primary payloads are protected")

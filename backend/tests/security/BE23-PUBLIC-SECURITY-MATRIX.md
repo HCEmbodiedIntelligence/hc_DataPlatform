@@ -539,6 +539,7 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/collection-tasks/{task_id}/data-requirements` | GET/PUT | OpenAPI authn 缺口：运行时 VerifiedAuth；test_configuration 匿名 401、上传权限不可管理实例、跨组织拒绝；数据库 RLS 与并发发布验证。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}/mcap-versions` | GET | OpenAPI authn 缺口：运行时 VerifiedAuth；test_configuration 匿名 401、上传权限不可管理实例、跨组织拒绝；数据库 RLS 与并发发布验证。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}/mcap-channels` | GET | OpenAPI authn 缺口：运行时 VerifiedAuth；test_configuration 匿名 401、上传权限不可管理实例、跨组织拒绝；数据库 RLS 与并发发布验证。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/lerobot-imports/{import_id}:discard-mcap` | POST | 运行时 VerifiedAuth + `authorize_scope(..., "upload.manage", ...)`；校验 organization/project/region 归属与 `MCAP` 格式，仅废弃失败的 MCAP 处理并清理缓存。 |
 
 ## 2026-10-20 凭据查看与删除增量
 

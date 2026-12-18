@@ -160,12 +160,16 @@ async def test_legacy_control_history_replays_without_changing_scheduled_queue()
 
 
 def test_control_worker_registers_only_short_activities_and_main_retains_legacy_routes():
+    from hc_data_platform.workflow.oss_batch_workflow import commit_oss_batch_item
     from hc_data_platform.workflow.worker import discover_temporal_registrations
 
     workflows, controls = discover_temporal_registrations("control")
     _, main = discover_temporal_registrations("main")
     names = {activity._Definition.must_from_callable(item).name for item in controls}
-    assert names == CONTINUOUS_CONTROL_ACTIVITIES
+    expected = CONTINUOUS_CONTROL_ACTIVITIES | {
+        activity._Definition.must_from_callable(commit_oss_batch_item).name,
+    }
+    assert names == expected
     assert not workflows
     assert set(controls) <= set(main)
 

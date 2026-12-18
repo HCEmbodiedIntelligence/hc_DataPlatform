@@ -45,14 +45,50 @@ class RecordingBridgeError(RuntimeError):
     code = "ROBOT_RECORDING_REGISTRATION_FAILED"
 
 
-def eligible(upload):
-    return (
-        upload.state.value == "COMMITTED"
-        and upload.source_format == "CAPTURE_BUNDLE"
-        and upload.source_format_version == "2"
-        and upload.capture_mode.value == "CONTINUOUS"
-        and upload.manifest.format_metadata.get("openarm_recording", {}).get("version") in {1, 2}
+ELIGIBLE_UPLOAD_STATE = "COMMITTED"
+ELIGIBLE_SOURCE_FORMAT = "CAPTURE_BUNDLE"
+ELIGIBLE_SOURCE_FORMAT_VERSION = "2"
+ELIGIBLE_CAPTURE_MODE = "CONTINUOUS"
+ELIGIBLE_OPENARM_RECORDING_VERSIONS = frozenset({1, 2})
+
+
+def diagnose_bridge_eligibility(upload) -> tuple[bool, tuple[str, ...]]:
+    """Evaluate robot recording bridge admission criteria and return rejection reasons."""
+    reasons: list[str] = []
+    state = getattr(upload.state, "value", upload.state)
+    if state != ELIGIBLE_UPLOAD_STATE:
+        reasons.append(f"upload state must be {ELIGIBLE_UPLOAD_STATE}, got {state!r}")
+    if upload.source_format != ELIGIBLE_SOURCE_FORMAT:
+        reasons.append(
+            f"source_format must be {ELIGIBLE_SOURCE_FORMAT}, got {upload.source_format!r}"
+        )
+    if upload.source_format_version != ELIGIBLE_SOURCE_FORMAT_VERSION:
+        reasons.append(
+            f"source_format_version must be {ELIGIBLE_SOURCE_FORMAT_VERSION}, "
+            f"got {upload.source_format_version!r}"
+        )
+    capture_mode = getattr(upload.capture_mode, "value", upload.capture_mode)
+    if capture_mode != ELIGIBLE_CAPTURE_MODE:
+        reasons.append(
+            f"capture_mode must be {ELIGIBLE_CAPTURE_MODE}, got {capture_mode!r}"
+        )
+    format_metadata = getattr(getattr(upload, "manifest", None), "format_metadata", None)
+    openarm_recording = (
+        format_metadata.get("openarm_recording") if isinstance(format_metadata, dict) else None
     )
+    version = (
+        openarm_recording.get("version") if isinstance(openarm_recording, dict) else None
+    )
+    if version not in ELIGIBLE_OPENARM_RECORDING_VERSIONS:
+        reasons.append(
+            "manifest.format_metadata.openarm_recording.version must be in "
+            f"{sorted(ELIGIBLE_OPENARM_RECORDING_VERSIONS)}, got {version!r}"
+        )
+    return not reasons, tuple(reasons)
+
+
+def eligible(upload) -> bool:
+    return diagnose_bridge_eligibility(upload)[0]
 
 
 def enqueue(cursor, upload):

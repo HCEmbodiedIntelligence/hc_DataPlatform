@@ -7,10 +7,12 @@ from pathlib import Path, PurePosixPath
 from mcap.reader import make_reader
 from mcap.writer import Writer
 
+from hc_data_platform.ingest.limits import MAX_MCAP_EXPORT_ATTACHMENT_BYTES
+
 from .models import canonical
 
 PROFILE = "hc-episode-mcap/1"
-MAX_ATTACHMENT = 8 * 1024**2
+MAX_ATTACHMENT = MAX_MCAP_EXPORT_ATTACHMENT_BYTES
 PART_PREFIX = ".hc-mcap-parts/"
 
 
