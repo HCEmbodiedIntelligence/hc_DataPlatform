@@ -14,8 +14,8 @@ from threading import Lock
 from hc_data_platform.lerobot_imports.source_archive import ArchiveFile
 
 from .collection_delivery import CollectionDelivery
-from .collection_records import CollectionRecord
 from .collection_delivery_models import CollectionDeliveryPlan, RequestCollectionDelivery
+from .collection_records import CollectionRecord
 from .delivery_cache import cache_for
 from .delivery_models import PreparedEpisodePart, RequestEpisodeDelivery
 from .delivery_repository import SCOPE, failure, scope_key
@@ -93,7 +93,7 @@ def existing_delivery(service, plan):
 
 
 def build_part(service, plan, part_id):
-    from .delivery import archive_packages
+    from .delivery_inventory import archive_packages
 
     key = f"{prefix()}/{part_id}.zip"
     cache = cache_for(service)

@@ -1,6 +1,7 @@
 """The grid selects images, but state must describe each measured exposure."""
 import copy
 import json
+
 import pytest
 
 from hc_data_platform.continuous_recordings.openarm_raw.alignment import Aligner
@@ -125,7 +126,7 @@ def test_real_rgb_depth_skew_and_repeat_still_fail_existing_one_ms_limits():
 
 @pytest.mark.parametrize('skew,valid', [(1_949_000, True), (2_000_000, True), (2_000_001, False)])
 def test_per_camera_rgbd_limit_is_inclusive_without_duplicate_grid_failure(skew, valid):
-    from hc_data_platform.continuous_recordings.openarm_raw.camera_rules import depth_reference
+    from hc_data_platform.continuous_recordings.openarm_raw.primary_timeline import depth_reference
     cfg, cache = example(depth_offset=500_000-skew)
     cfg['alignment']['camera_timing_reference'] = 'per_camera_rgb'
     cfg['sources']['wrist']['rgbd_max_midpoint_skew_ms'] = 2

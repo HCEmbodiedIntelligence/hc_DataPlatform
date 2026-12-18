@@ -9,8 +9,8 @@ import hashlib
 import json
 import sqlite3
 import struct
-from itertools import chain, pairwise
 from contextlib import closing, suppress
+from itertools import chain, pairwise
 from pathlib import Path
 
 import av
@@ -25,12 +25,11 @@ from hc_data_platform.data_formats.rgb_video import RgbVideoWriter
 
 from .alignment import Aligner, target_count, target_time
 from .buffers import TimeCache
-from .camera_rules import depth_reference
 from .config import config_hash, validate
-from .models import Sample
-from .recorded_actions import apply_recorded_targets
-from .primary_timeline import uses_primary_timeline, frame_identity
 from .export_timeline import export_rows
+from .models import Sample
+from .primary_timeline import depth_reference, frame_identity, uses_primary_timeline
+from .recorded_actions import apply_recorded_targets
 from .video import FrameReader
 
 VERSION = "openarm-raw-platform/11"

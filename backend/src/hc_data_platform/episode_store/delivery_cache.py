@@ -64,7 +64,7 @@ class FrozenProgress:
 
 
 def rebuild_archive(service, row):
-    from .delivery import archive_packages
+    from .delivery_inventory import archive_packages
 
     cache = cache_for(service)
     if cache is None:

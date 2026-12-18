@@ -1,6 +1,7 @@
 """RoboOrchard 0.1.0 storage contract, checked against official feature types."""
 
 import hashlib
+import io
 import json
 import re
 from dataclasses import dataclass
@@ -444,3 +445,24 @@ def create_database(path, robot, tasks, episodes):
         db.execute("CHECKPOINT")
     finally:
         db.close()
+
+
+def image_bytes(value, *, depth: bool, expected_size=None) -> bytes:
+    """Validate and extract JPEG RGB or 16-bit PNG depth payload bytes."""
+    from PIL import Image
+
+    body = bytes(get_field(value, "data", b""))
+    with Image.open(io.BytesIO(body)) as image:
+        image.load()
+        if expected_size is not None and image.size != tuple(expected_size):
+            raise ValueError(
+                "HOLOBRAIN_IMAGE_PROFILE_MISMATCH: "
+                f"expected {tuple(expected_size)} JPEG / uint16 PNG, got {image.size}"
+            )
+        if image.size[0] <= 0 or image.size[1] <= 0 or image.format != ("PNG" if depth else "JPEG"):
+            raise ValueError("HOLOBRAIN_IMAGE_PROFILE_MISMATCH: requires JPEG / uint16 PNG")
+        if depth and (np.asarray(image).dtype != np.uint16 or len(image.getbands()) != 1):
+            raise ValueError("HOLOBRAIN_DEPTH_DTYPE_INVALID: requires uint16")
+        if not depth and image.mode != "RGB":
+            raise ValueError("HOLOBRAIN_RGB_MODE_INVALID")
+    return body

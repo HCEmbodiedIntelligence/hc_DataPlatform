@@ -7,8 +7,8 @@ from hc_data_platform.core.artifact_tasks import DeliveryLeaseLost
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.core.events import DomainEventEnvelope
 
-from .delivery_errors import failure as failure
 from .delivery_models import EpisodeDeliveryJob
+from .errors import failure as failure
 from .models import DataVersionRef, canonical, digest
 from .postgres import PostgresEpisodeStore
 

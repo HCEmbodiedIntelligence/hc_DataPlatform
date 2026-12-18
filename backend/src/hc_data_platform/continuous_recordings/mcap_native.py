@@ -19,15 +19,32 @@ from mcap.reader import make_reader
 from mcap.writer import CompressionType, Writer
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_NS
-from hc_data_platform.data_formats.feature_names import native_feature_topic
 from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo
+from hc_data_platform.data_formats.feature_names import native_feature_topic
 from hc_data_platform.data_formats.rgb_video import RgbVideoWriter
-from hc_data_platform.episode_store.mcap_images import decode_camera, get_field, plain_gray16_png, profile_for
+from hc_data_platform.episode_store.mcap_images import (
+    decode_camera,
+    get_field,
+    plain_gray16_png,
+    profile_for,
+)
 from hc_data_platform.episode_store.models import canonical
 from hc_data_platform.hc_lerobot.recording_time import (
-    CAMERA_CACHE_LIMIT_NS, CAMERA_MAX_AGE_NS, JOINT_MAX_AGE_NS, LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3,
-    PHYSICAL_REPLAY_VERSIONS, REPLAY_VERSIONS, SOURCE_TIMING_FEATURES, causal_index, nearest_index as source_nearest_index,
-    replay_camera_timing, replay_grid, source_aligned_grid,
+    CAMERA_CACHE_LIMIT_NS,
+    CAMERA_MAX_AGE_NS,
+    JOINT_MAX_AGE_NS,
+    LEROBOT_RECORD_REPLAY,
+    LEROBOT_RECORD_REPLAY_V3,
+    PHYSICAL_REPLAY_VERSIONS,
+    REPLAY_VERSIONS,
+    SOURCE_TIMING_FEATURES,
+    causal_index,
+    replay_camera_timing,
+    replay_grid,
+    source_aligned_grid,
+)
+from hc_data_platform.hc_lerobot.recording_time import (
+    nearest_index as source_nearest_index,
 )
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
@@ -393,8 +410,9 @@ def prepare(path, destination, config, progress=lambda: None, *, native_cli_rece
     options = dict(training_alignment=training_alignment, preserve_source=preserve_source, fill_action_gaps=fill_action_gaps,
                    interpolate_short_gaps=interpolate_short_gaps, preview_frames=preview_frames,
                    rgb_keyframe_interval=rgb_keyframe_interval, depth_encoder_pools=depth_encoder_pools)
-    from .motion_task_input import motion_task_input
     from hc_data_platform.data_formats.depth_evidence import file_hash
+
+    from .motion_task_input import motion_task_input
 
     original = Path(path)
     cli = None
@@ -447,7 +465,13 @@ def prepare(path, destination, config, progress=lambda: None, *, native_cli_rece
         recording, evidence = _prepare(view, destination, cfg, progress,
                                        source_inventory=source_inventory, source_sha256=source_sha256, **options)
         if projected:
-            from hc_data_platform.hc_lerobot.motion_capture_projection import COMMAND, GRIPS, STATE, MOTION_CAPTURE_VERSION
+            from hc_data_platform.hc_lerobot.motion_capture_projection import (
+                COMMAND,
+                GRIPS,
+                MOTION_CAPTURE_VERSION,
+                STATE,
+            )
+
             from .motion_source_timing import RawTaskTiming
             evidence["inventory"] = raw_inventory
             evidence["motion_capture"] = dict(contract=MOTION_CAPTURE_VERSION, state_topic=STATE,
@@ -730,8 +754,6 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
         grid_times = ticks if replay else primary
         repairs = {}
         if interpolate_short_gaps:
-            from .joint_interpolation import short_gap_fills
-
             repairs = {topic: short_gap_fills(grid_times, [(x[0], x[1]) for x in samples], numeric_times[topic], sample_index)
                        for topic, samples in numeric.items()}
         # This rule uses the preserved training clock. Only the leading and
@@ -1147,3 +1169,34 @@ def _prepare(path, destination, config, progress=lambda: None, *, cli=None, repl
         return recording_config, provenance
     finally:
         frames.close()
+
+
+def short_gap_fills(timeline, samples, sample_times, nearest):
+    """Return sparse per-frame repairs. Only aligned input values can be endpoints."""
+    fills = {}
+    last = {}
+    for right, target in enumerate(timeline):
+        pos = nearest(sample_times, target)
+        if pos is None:
+            continue
+        source_stamp, sample = samples[pos]
+        for axis, right_value in sample.items():
+            previous = last.get(axis)
+            last[axis] = (right, right_value, source_stamp)
+            if previous is None:
+                continue
+            left, left_value, left_stamp = previous
+            if not 1 <= right - left - 1 <= 2:
+                continue
+            for frame in range(left + 1, right):
+                weight = (timeline[frame] - timeline[left]) / (target - timeline[left])
+                value = (1.0 - weight) * left_value + weight * right_value
+                evidence = {
+                    "source": "linear_interpolation",
+                    "left_frame": left,
+                    "right_frame": right,
+                    "left_source_timestamp_ns": left_stamp,
+                    "right_source_timestamp_ns": source_stamp,
+                }
+                fills.setdefault(frame, {})[axis] = (value, evidence)
+    return fills

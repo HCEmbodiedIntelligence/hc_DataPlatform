@@ -5,10 +5,9 @@ import math
 import numpy as np
 
 from . import ALIGNMENT_VERSION
-from .camera_rules import limit_ns, uses_rgb_reference
-from .primary_timeline import uses_primary_timeline, match_limit_ns
 from .config import config_hash
 from .exposure_association import associate_exposure_states, exposure_errors, numeric_target
+from .primary_timeline import limit_ns, match_limit_ns, uses_primary_timeline, uses_rgb_reference
 
 
 def target_time(t0, k, fps):

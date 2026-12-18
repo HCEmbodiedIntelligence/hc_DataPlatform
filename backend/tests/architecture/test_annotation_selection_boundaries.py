@@ -67,7 +67,14 @@ def test_selection_contract_imports_do_not_load_storage_or_execution():
 def test_episode_module_imports_have_no_cycles_including_late_imports():
     root = CHECKER.parent.parent / "src/hc_data_platform/episode_store"
     prefix = "hc_data_platform.episode_store"
-    modules = {f"{prefix}.{file.stem}": file for file in root.glob("*.py")}
+    modules = {
+        (
+            ".".join((prefix, *file.relative_to(root).with_suffix("").parts))
+            if file.name != "__init__.py"
+            else ".".join((prefix, *file.relative_to(root).parts[:-1]))
+        ): file
+        for file in root.rglob("*.py")
+    }
     edges = {module: set() for module in modules}
     for module, file in modules.items():
         for node in ast.walk(ast.parse(file.read_text())):
@@ -77,7 +84,8 @@ def test_episode_module_imports_have_no_cycles_including_late_imports():
             elif isinstance(node, ast.ImportFrom):
                 name = node.module or ""
                 if node.level:
-                    name = resolve_name("." * node.level + name, prefix)
+                    pkg = module if file.name == "__init__.py" else module.rsplit(".", 1)[0]
+                    name = resolve_name("." * node.level + name, pkg)
                 names.extend([name, *(f"{name}.{a.name}" for a in node.names)])
             edges[module].update(name for name in names if name in modules)
 

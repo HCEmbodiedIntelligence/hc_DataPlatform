@@ -73,7 +73,7 @@ def native_source(
 
 @contextmanager
 def staged_native(package, storage, checkpoint=lambda: None):
-    from .normalized_export import selected_source
+    from .mcap_export_sources import selected_source
     from .original_export import copy_original
     from .selected_cache import materialize_selected
 
@@ -148,7 +148,7 @@ def export_source(package, storage, checkpoint=lambda: None):
     """Unmigrated immutable versions keep their old read path; exports never migrate."""
     if any(e.path == MANIFEST for e in package.manifest.files):
         return native_source(package, storage, checkpoint)
-    from .normalized_export import selected_source
+    from .mcap_export_sources import selected_source
 
     file, provenance = selected_source(package)
     provenance = export_provenance(package, storage, provenance)
@@ -162,3 +162,93 @@ def export_source(package, storage, checkpoint=lambda: None):
         None,
     )
     return file, provenance, audit
+
+
+def resolve_mcap_source_and_frames(
+    selected,
+    storage,
+    temporary,
+    checkpoint,
+    *,
+    compact_invalid: bool = True,
+    split_annotations: bool = True,
+    require_holobrain: bool = False,
+    validate_holobrain_source=None,
+):
+    """Resolve either a frozen selected MCAP or fall back to an unaligned original MCAP."""
+    from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
+
+    from . import original_export, selected_cache
+    from .mcap_export_sources import frame_selection, replay_anchors, selected_source
+    from .x1_aligned import (
+        ResolvedMcapSource,
+        _resolve_anchor_camera,
+        _unaligned_frames_and_anchors,
+        original_mcap_fallback,
+    )
+
+    if require_holobrain:
+        checker = validate_holobrain_source or selected_source
+        checker(selected.package, holobrain=True)
+
+    file, provenance, audit = export_source(selected.package, storage, checkpoint)
+    temp_dir = Path(temporary)
+
+    if not provenance.get("unaligned_source"):
+        local = temp_dir / "selected.mcap"
+        local.unlink(missing_ok=True)
+        selected_cache.materialize_selected(storage, file, provenance, local, checkpoint)
+        audit_path = None
+        if audit is not None:
+            audit_path = temp_dir / "audit.json"
+            audit_path.unlink(missing_ok=True)
+            original_export.copy_original(storage, audit, audit_path, checkpoint)
+        frames = frame_selection(
+            selected, compact_invalid=compact_invalid, split_annotations=split_annotations
+        )
+        if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS:
+            anchor_camera = _resolve_anchor_camera(
+                provenance.get("config") or {},
+                require_holobrain=require_holobrain,
+            )
+            anchors = replay_anchors(selected.package, frames, anchor_camera=anchor_camera)
+        else:
+            anchors = None
+        return ResolvedMcapSource(
+            path=local,
+            file=file,
+            provenance=provenance,
+            audit_path=audit_path,
+            frames=frames,
+            replay_anchors=anchors,
+            is_unaligned=False,
+        )
+
+    fallback = original_mcap_fallback(selected.package, storage)
+    if fallback is None:
+        orig_file, start_ns, end_ns = file, None, None
+    else:
+        orig_file, start_ns, end_ns = fallback
+    local = temp_dir / "original.mcap"
+    local.unlink(missing_ok=True)
+    original_export.copy_original(storage, orig_file, local, checkpoint)
+    original_export.validate_original_mcap(local)
+    frames, anchors = _unaligned_frames_and_anchors(
+        local,
+        selected,
+        start_ns,
+        end_ns,
+        compact_invalid=compact_invalid,
+        split_annotations=split_annotations,
+        require_holobrain=require_holobrain,
+        checkpoint=checkpoint,
+    )
+    return ResolvedMcapSource(
+        path=local,
+        file=orig_file,
+        provenance=provenance,
+        audit_path=None,
+        frames=frames,
+        replay_anchors=anchors,
+        is_unaligned=True,
+    )

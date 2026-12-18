@@ -13,7 +13,8 @@ from .holobrain_schema import JOINT_LAYOUTS, camera_columns, features_for, profi
 
 def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = False):
     import duckdb
-    from .holobrain_export import image_bytes
+
+    from .holobrain_schema import image_bytes
 
     root = Path(root)
     state = json.loads((root / "state.json").read_bytes())

@@ -1,7 +1,6 @@
 """Platform HoloBrain writer over frozen, normalized, or unaligned X1 MCAPs."""
 
 import hashlib
-import io
 import json
 from bisect import bisect_right
 from collections import Counter
@@ -9,17 +8,14 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import numpy as np
 import pyarrow as pa
 from mcap.reader import make_reader
-from PIL import Image
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_MS
 from hc_data_platform.continuous_recordings.joint_normalization import (
-    HANDS,
     HAND_BIN_FIELD,
     HAND_SOURCE_FIELD,
-    X1_CAMERA_NAMES,
+    HANDS,
     X1_CAMERAS,
     capture_time,
     nearest_index,
@@ -35,23 +31,33 @@ from .holobrain_schema import (
     camera_columns,
     create_database,
     features_for,
+    image_bytes,
     profile_name,
     resolve_holobrain_spec,
     schema,
     tensor,
 )
+from .mcap_export_sources import (
+    committed_action_labels,
+    selected_source,
+)
+from .mcap_export_sources import (
+    frame_selection as frame_selection,
+)
+from .mcap_export_sources import (
+    replay_anchors as replay_anchors,
+)
 from .models import canonical, digest
-from .normalized_export import frame_selection, selected_source
-from .original_export import copy_original, inventory
+from .native_sources import resolve_mcap_source_and_frames
+from .original_export import copy_original as copy_original
+from .original_export import inventory
 from .x1_aligned import (
-    _package_has_file,
     detect_active_cameras,
     fast_cdr_compressed_image_bytes,
     fast_cdr_header_stamp,
     metadata_timestamp,
     parse_camera_info,
     parse_transform_stamped,
-    resolve_mcap_source_and_frames,
 )
 
 RGB = X1_CAMERAS["head"]["color"]
@@ -59,23 +65,6 @@ DEPTH = X1_CAMERAS["head"]["depth"]
 STATE = "/observation/joint_states"
 ACTION = "/action/joint_states"
 PARAMETERS = (X1_CAMERAS["head"]["camera_info"], X1_CAMERAS["head"]["extrinsics"])
-
-
-def image_bytes(value, *, depth, expected_size=None):
-    body = bytes(get_field(value, "data", b""))
-    with Image.open(io.BytesIO(body)) as image:
-        image.load()
-        if expected_size is not None and image.size != tuple(expected_size):
-            raise ValueError(
-                f"HOLOBRAIN_IMAGE_PROFILE_MISMATCH: expected {tuple(expected_size)} JPEG / uint16 PNG, got {image.size}"
-            )
-        if image.size[0] <= 0 or image.size[1] <= 0 or image.format != ("PNG" if depth else "JPEG"):
-            raise ValueError("HOLOBRAIN_IMAGE_PROFILE_MISMATCH: requires JPEG / uint16 PNG")
-        if depth and (np.asarray(image).dtype != np.uint16 or len(image.getbands()) != 1):
-            raise ValueError("HOLOBRAIN_DEPTH_DTYPE_INVALID: requires uint16")
-        if not depth and image.mode != "RGB":
-            raise ValueError("HOLOBRAIN_RGB_MODE_INVALID")
-    return body
 
 
 def _camera_static_fields(camera_info):
@@ -181,67 +170,6 @@ def joints(sample, hands, missing, joint_names=JOINT_LAYOUTS["16dof"], *, hand_p
         missing.update(field + "." + name for name in joint_names if name not in mapping)
         result[field] = tensor([mapping.get(name, 0.0) for name in joint_names], [1, len(joint_names)])
     return result
-
-
-def committed_action_labels(package, frames, *, state_topic=STATE):
-    """Recover only selected, state-derived action labels from this immutable Episode."""
-    import pyarrow.parquet as pq
-    from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
-
-    if not _package_has_file(package, DATA_PATH):
-        return {}
-    with package.file(DATA_PATH) as path:
-        parquet = pq.ParquetFile(path)
-        origin_column = "hc.action_source_origins"
-        if origin_column not in parquet.schema_arrow.names:
-            return {}
-        origins = parquet.read(columns=[origin_column])[origin_column].to_pylist()
-        fills = {}
-        for stamp, frame in frames.items():
-            index = frame["parent_frame_index"]
-            origin = json.loads(origins[index]) if origins[index] else {}
-            if origin.get("origin") in {"next_frame_state", "terminal_state"}:
-                fills[stamp] = (index, origin)
-        if not fills:
-            return {}
-        table = parquet.read(columns=["action", "hc.valid.action", "hc.axis_validity.action"])
-
-    names = package.document("meta/info.json")["features"]["action"]["names"]
-    labels = {}
-    for stamp, (index, origin) in fills.items():
-        if (not table["hc.valid.action"][index].as_py()
-                or origin.get("source_topic") != state_topic
-                or type(origin.get("source_timestamp_ns")) is not int):
-            raise ValueError("HOLOBRAIN_INVALID_COMMITTED_ACTION")
-        mask = json.loads(table["hc.axis_validity.action"][index].as_py())
-        positions = table["action"][index].as_py()
-        valid = [(name, value) for name, value, ok in zip(names, positions, mask, strict=True) if ok]
-        sample = {"name": [name for name, _ in valid], "position": [value for _, value in valid]}
-        labels[stamp] = (sample, {**origin, "capture_time_ns": origin["source_timestamp_ns"]})
-    return labels
-
-
-def replay_anchors(package, frames, *, anchor_camera="head"):
-    """Recover the selected camera exposure for each committed replay tick."""
-    anchors, selected_ticks = [], set()
-    with package.file("hc/recording/source_frames.jsonl") as path, path.open("rb") as stream:
-        for line in stream:
-            row = json.loads(line)["row"]
-            tick = row["target_time_ns"]
-            rgb = row["camera_timing"][anchor_camera]
-            arrival, source = rgb["arrival_time_ns"], rgb["source_timestamp_ns"]
-            if type(tick) is not int or (anchors and tick <= anchors[-1][0]):
-                raise ValueError("HOLOBRAIN_REPLAY_TICK_ORDER_INVALID")
-            if type(arrival) is not int or type(source) is not int:
-                if tick in frames:
-                    raise ValueError("HOLOBRAIN_REPLAY_CAMERA_EVIDENCE_INVALID")
-                continue
-            anchors.append((tick, arrival, source))
-            if tick in frames:
-                selected_ticks.add(tick)
-    if len(selected_ticks) != len(frames):
-        raise ValueError("HOLOBRAIN_REPLAY_CAMERA_EVIDENCE_MISSING")
-    return anchors
 
 
 def synchronized(path, temporary, report, checkpoint, reference_report=None, *, joint_names=JOINT_LAYOUTS["16dof"],
@@ -851,6 +779,7 @@ def write_collection(root, selections, *, storage, modalities, checkpoint=lambda
                     compact_invalid=compact_invalid,
                     split_annotations=split_annotations,
                     require_holobrain=True,
+                    validate_holobrain_source=selected_source,
                 )
                 identity = {**selected.package.receipt.data.model_dump(mode="json"), **outcome}
                 if selected.annotation_file is not None:

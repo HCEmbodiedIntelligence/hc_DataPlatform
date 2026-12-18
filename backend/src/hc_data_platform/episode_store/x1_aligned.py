@@ -35,7 +35,7 @@ from hc_data_platform.data_formats.baselines import (
     NANOSECONDS_PER_SECOND,
 )
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
-from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS, source_aligned_grid
+from hc_data_platform.hc_lerobot.recording_time import source_aligned_grid
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
 X1_ALL_TOPICS = (
@@ -635,84 +635,3 @@ def _resolve_anchor_camera(cfg: dict, *, require_holobrain: bool) -> str:
             else next(iter(rgb_cameras))
         )
     return DEFAULT_ANCHOR_CAMERA
-
-
-def resolve_mcap_source_and_frames(
-    selected,
-    storage,
-    temporary,
-    checkpoint,
-    *,
-    compact_invalid: bool = True,
-    split_annotations: bool = True,
-    require_holobrain: bool = False,
-) -> ResolvedMcapSource:
-    """Resolve either a frozen selected MCAP or fall back to an unaligned original MCAP."""
-    from . import holobrain_export, native_sources, normalized_export, original_export, selected_cache
-
-    if require_holobrain:
-        holobrain_export.selected_source(selected.package, holobrain=True)
-
-    file, provenance, audit = native_sources.export_source(selected.package, storage, checkpoint)
-    temp_dir = Path(temporary)
-
-    if not provenance.get("unaligned_source"):
-        local = temp_dir / "selected.mcap"
-        local.unlink(missing_ok=True)
-        selected_cache.materialize_selected(storage, file, provenance, local, checkpoint)
-        audit_path = None
-        if audit is not None:
-            audit_path = temp_dir / "audit.json"
-            audit_path.unlink(missing_ok=True)
-            original_export.copy_original(storage, audit, audit_path, checkpoint)
-        frames = normalized_export.frame_selection(
-            selected, compact_invalid=compact_invalid, split_annotations=split_annotations
-        )
-        if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS:
-            anchor_camera = _resolve_anchor_camera(
-                provenance.get("config") or {},
-                require_holobrain=require_holobrain,
-            )
-            anchors = holobrain_export.replay_anchors(
-                selected.package, frames, anchor_camera=anchor_camera
-            )
-        else:
-            anchors = None
-        return ResolvedMcapSource(
-            path=local,
-            file=file,
-            provenance=provenance,
-            audit_path=audit_path,
-            frames=frames,
-            replay_anchors=anchors,
-            is_unaligned=False,
-        )
-
-    fallback = original_mcap_fallback(selected.package, storage)
-    if fallback is None:
-        orig_file, start_ns, end_ns = file, None, None
-    else:
-        orig_file, start_ns, end_ns = fallback
-    local = temp_dir / "original.mcap"
-    local.unlink(missing_ok=True)
-    original_export.copy_original(storage, orig_file, local, checkpoint)
-    original_export.validate_original_mcap(local)
-    frames, anchors = _unaligned_frames_and_anchors(
-        local,
-        selected,
-        start_ns,
-        end_ns,
-        compact_invalid=compact_invalid,
-        split_annotations=split_annotations,
-        require_holobrain=require_holobrain,
-        checkpoint=checkpoint,
-    )
-    return ResolvedMcapSource(
-        path=local,
-        file=orig_file,
-        provenance=provenance,
-        audit_path=None,
-        frames=frames,
-        replay_anchors=anchors,
-        is_unaligned=True,
-    )
