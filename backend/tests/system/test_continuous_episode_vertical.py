@@ -27,7 +27,6 @@ from hc_data_platform.aligned_media.artifact_store import LocalAlignedMediaArtif
 from hc_data_platform.aligned_media.audit import InMemoryAlignedMediaAuditRecorder
 from hc_data_platform.aligned_media.capacity import InMemoryMediaCapacityGate
 from hc_data_platform.aligned_media.encoder import FFmpegMp4Encoder
-from hc_data_platform.aligned_media.memory import InMemoryAlignedMediaRepository
 from hc_data_platform.aligned_media.models import (
     AlignedMediaFrameReferenceV1,
     AlignedMediaScopeV1,
@@ -130,6 +129,7 @@ from hc_data_platform.workflow.temporal_workflows import (
     ALL_WORKFLOWS,
     ContinuousRecordingEpisodeWorkflow,
 )
+from tests.fakes.aligned_media_memory import InMemoryAlignedMediaRepository
 
 pytestmark = pytest.mark.integration
 

@@ -14,7 +14,6 @@ from hc_data_platform.continuous_recordings.asset_models import (
     RecordingAssetRole,
     SensorTimestampMode,
 )
-from hc_data_platform.tools import hf_unitree_g1_to_continuous_recording as subject
 from hc_data_platform.tools.hf_unitree_g1_to_mcap import (
     CAMERAS,
     JOINT_TOPIC,
@@ -25,6 +24,9 @@ from hc_data_platform.tools.native_unitree_g1_recording import (
     UPLOAD_COMMAND_PATH,
     VideoProbe,
 )
+from tests.fakes.tool_loader import load_backend_tool
+
+subject = load_backend_tool("hf_unitree_g1_to_continuous_recording")
 
 
 def _data_row(episode: int, frame: int) -> dict[str, object]:

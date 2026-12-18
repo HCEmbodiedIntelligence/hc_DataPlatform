@@ -23,13 +23,6 @@ from hc_data_platform.lance_catalog import (
 )
 from hc_data_platform.publishing.export_assets import ExportAssetsPort
 from hc_data_platform.publishing.exporters import LeRobotV3Exporter
-from hc_data_platform.publishing.memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryPublishedManifestRepository,
-)
 from hc_data_platform.publishing.models import (
     ApprovedAnnotationSnapshotV1,
     CatalogRolloutSnapshotV1,
@@ -48,7 +41,14 @@ from hc_data_platform.quality.ports import (
     FakeReportSink,
     QualityPersistenceError,
 )
-from hc_data_platform.workflow import DatasetWriterWorkflow
+from tests.fakes.publishing_memory import (
+    InMemoryAnnotationSnapshot,
+    InMemoryArtifactSink,
+    InMemoryCatalogSnapshot,
+    InMemoryExportSource,
+    InMemoryPublishedManifestRepository,
+)
+from tests.fakes.sync_workflows import DatasetWriterWorkflow
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

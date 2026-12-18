@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 import hashlib
 import io
 import json
 import zipfile
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -40,15 +39,6 @@ from hc_data_platform.publishing.exporters import (
     LanceSnapshotExporter,
     LeRobotV3Exporter,
 )
-from hc_data_platform.publishing.memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryLanceSnapshotExporter,
-    InMemoryLeRobotV3Exporter,
-    InMemoryPublishedManifestRepository,
-)
 from hc_data_platform.publishing.models import (
     ApprovedAnnotationSnapshotV1,
     CatalogRolloutSnapshotV1,
@@ -62,6 +52,15 @@ from hc_data_platform.publishing.models import (
 )
 from hc_data_platform.publishing.s3 import S3ArtifactSink
 from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
+from tests.fakes.publishing_memory import (
+    InMemoryAnnotationSnapshot,
+    InMemoryArtifactSink,
+    InMemoryCatalogSnapshot,
+    InMemoryExportSource,
+    InMemoryLanceSnapshotExporter,
+    InMemoryLeRobotV3Exporter,
+    InMemoryPublishedManifestRepository,
+)
 
 
 class InMemoryCatalogRolloutState:

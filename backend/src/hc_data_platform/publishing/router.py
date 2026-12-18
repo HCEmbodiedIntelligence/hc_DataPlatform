@@ -27,13 +27,6 @@ from hc_data_platform.workflow.service import InMemoryWorkflowLauncher, Temporal
 
 from .audit import ExportAuditRecorder, ExportDownloadAuditEvent, InMemoryExportAuditRecorder
 from .contracts import LEGACY_EXPORT_VERSIONS
-from .memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryPublishedManifestRepository,
-)
 from .models import (
     ExportDatasetRequestV1,
     ExportDataStage,
@@ -55,18 +48,8 @@ from .service import DatasetPublisher, ExportCoordinator, select_export_rollouts
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["publishing"])
 
-_artifact_sink = InMemoryArtifactSink()
-_publisher = DatasetPublisher(
-    catalog=InMemoryCatalogSnapshot(),
-    annotations=InMemoryAnnotationSnapshot(),
-    repository=InMemoryPublishedManifestRepository(),
-    artifact_sink=_artifact_sink,
-)
-_export_coordinator = ExportCoordinator(
-    source=InMemoryExportSource(),
-    sink=_artifact_sink,
-    exporters=(),
-)
+_publisher: DatasetPublisher | None = None
+_export_coordinator: ExportCoordinator | None = None
 _audit_recorder: ExportAuditRecorder = InMemoryExportAuditRecorder()
 _T = TypeVar("_T")
 _DOWNLOAD_TTL = timedelta(minutes=15)
@@ -91,6 +74,18 @@ def configure_export_coordinator(coordinator: ExportCoordinator) -> None:
 
     global _export_coordinator
     _export_coordinator = coordinator
+
+
+def _require_publisher() -> DatasetPublisher:
+    if _publisher is None:
+        raise RuntimeError("Dataset publisher is not configured")
+    return _publisher
+
+
+def _require_export_coordinator() -> ExportCoordinator:
+    if _export_coordinator is None:
+        raise RuntimeError("Export coordinator is not configured")
+    return _export_coordinator
 
 
 def configure_export_audit_recorder(recorder: ExportAuditRecorder) -> None:
@@ -156,7 +151,7 @@ def _resolve_export_manifest(
     if data_stage is ExportDataStage.DATASET:
         return _dataset_export_manifest(project_id, dataset_id, dataset_version)
     try:
-        return _publisher.get(
+        return _require_publisher().get(
             project_id=project_id,
             dataset_id=dataset_id,
             dataset_version=dataset_version,
@@ -169,7 +164,7 @@ def _resolve_export_manifest(
             raise
         authorize_scope(auth, project_id, "dataset_version.publish",
                         organization_id=current_request_context().organization_id)
-        return _publisher.publish(
+        return _require_publisher().publish(
             PublishDatasetRequestV1(
                 project_id=project_id,
                 dataset_id=dataset_id,
@@ -186,11 +181,11 @@ def _dataset_export_manifest(
     base_lance_version = (
         match.group(1)
         if match
-        else _publisher.get(
+        else _require_publisher().get(
             project_id=project_id, dataset_id=dataset_id, dataset_version=dataset_version
         ).base_lance_version
     )
-    return _publisher.dataset_export_manifest(
+    return _require_publisher().dataset_export_manifest(
         PublishDatasetRequestV1(
             project_id=project_id,
             dataset_id=dataset_id,
@@ -342,7 +337,9 @@ async def _launch_export(
     selection: dict[str, Any] | None = None,
     implementation_version: str | None = None,
 ) -> JobRecord:
-    implementation = _export_coordinator.implementation(export_format, implementation_version)
+    implementation = _require_export_coordinator().implementation(
+        export_format, implementation_version
+    )
     frozen = {
         "export_implementation": {"key": implementation.key, "version": implementation.version}
     }
@@ -375,7 +372,7 @@ async def _launch_export(
         resource_id=resource_id,
         initial_result=frozen,
         runner=lambda: {
-            "export": _export_coordinator.export(
+            "export": _require_export_coordinator().export(
                 manifest,
                 format=export_format,
                 attempt_id=attempt_id,
@@ -396,7 +393,7 @@ def get_export_formats(
 ) -> ExportFormatCatalogV1:
     authorize_scope(auth, project_id, "export.read")
     response.headers["Cache-Control"] = "no-store"
-    return _export_coordinator.formats()
+    return _require_export_coordinator().formats()
 
 
 @router.get(
@@ -447,7 +444,7 @@ def get_export_eligibility(
             ),
         )
     try:
-        rollouts = _publisher.get(
+        rollouts = _require_publisher().get(
             project_id=project_id, dataset_id=dataset_id, dataset_version=dataset_version
         ).rollouts
     except ProblemException as exc:
@@ -457,7 +454,7 @@ def get_export_eligibility(
         if match is None:
             raise
         # Reading the selection list must never publish/freeze an annotation snapshot.
-        rollouts = _publisher.preflight(
+        rollouts = _require_publisher().preflight(
             PublishDatasetRequestV1(
                 project_id=project_id,
                 dataset_id=dataset_id,
@@ -491,7 +488,7 @@ def publication_preflight(
         "dataset_version.publish",
         region_code=region_code,
     )
-    return _publisher.preflight(request)
+    return _require_publisher().preflight(request)
 
 
 @router.post("/publications", response_model=PublishedDatasetManifestV1, status_code=201)
@@ -506,7 +503,7 @@ def publish_dataset(
         "dataset_version.publish",
         region_code=region_code,
     )
-    return _publisher.publish(request)
+    return _require_publisher().publish(request)
 
 
 @router.get(
@@ -520,7 +517,7 @@ def get_dataset_version(
     auth: VerifiedAuth,
 ) -> PublishedDatasetManifestV1:
     _authorize_version_file(auth, project_id, dataset_id, dataset_version, "dataset_version.download_manifest")
-    return _publisher.get(
+    return _require_publisher().get(
         project_id=project_id,
         dataset_id=dataset_id,
         dataset_version=dataset_version,
@@ -694,7 +691,7 @@ async def retry_export_job(
     if selection is not None and selection.get("data_stage") == ExportDataStage.DATASET.value:
         manifest = _frozen_dataset_manifest(selection, project_id, dataset_id, dataset_version)
     else:
-        manifest = _publisher.get(
+        manifest = _require_publisher().get(
             project_id=project_id,
             dataset_id=dataset_id,
             dataset_version=dataset_version,
@@ -801,8 +798,8 @@ async def authorize_export_download(
             raise problem(status=409, code="EXPORT_SELECTION_CHANGED", title="Export selection changed",
                           detail="The completed artifact does not match the selected dataset snapshot.")
     else:
-        _publisher.get(project_id=project_id, dataset_id=dataset_id, dataset_version=dataset_version)
-    download_url = _export_coordinator.authorize_download(internal_result)
+        _require_publisher().get(project_id=project_id, dataset_id=dataset_id, dataset_version=dataset_version)
+    download_url = _require_export_coordinator().authorize_download(internal_result)
     context = current_request_context()
     _audit_recorder.append_download_authorization(
         ExportDownloadAuditEvent(

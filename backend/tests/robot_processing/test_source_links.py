@@ -7,11 +7,13 @@ from hc_data_platform.continuous_recordings.mcap_native import McapProcessingCon
 from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.lerobot_imports import mcap_processing
 from hc_data_platform.lerobot_imports.source_browser import OriginalSourceBrowser
-from hc_data_platform.robot_processing import migration
 from hc_data_platform.security.audit import canonical_hash
 from tests.continuous_recordings.test_mcap_native import synthetic_mcap
 from tests.episode_store.test_native_mcap_pipeline_services import upload_robot_mcap
+from tests.fakes.tool_loader import load_backend_tool
 from tests.robot_ingest.test_raw_derivation_services import uploaded_raw  # noqa: F401
+
+migration = load_backend_tool("robot_processing_migration")
 
 pytest_plugins = ["tests.episode_store.test_commit_services"]
 

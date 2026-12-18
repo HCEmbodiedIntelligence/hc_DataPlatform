@@ -14,13 +14,13 @@ from hc_data_platform.core.context import (
     bind_request_context,
     reset_request_context,
 )
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo, file_hash
+from hc_data_platform.data_formats.holobrain_depth import DEPTH_INFO
 from hc_data_platform.episode_store.models import EpisodeIdentity, FileEntry, PackageInput
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
 from hc_data_platform.episode_store.validation import validate_package
 from hc_data_platform.episode_store.writer import write_episode
 from hc_data_platform.lance_catalog.models import StepRecord
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo, file_hash
-from hc_data_platform.publishing.holobrain_depth import DEPTH_INFO
 from hc_data_platform.publishing.lerobot_export import DATA_PATH, VIDEO_PATH
 
 

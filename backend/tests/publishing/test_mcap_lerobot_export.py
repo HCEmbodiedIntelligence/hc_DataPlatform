@@ -24,7 +24,6 @@ from PIL import Image
 
 from hc_data_platform.aligned_media.artifact_store import LocalAlignedMediaArtifactStore
 from hc_data_platform.aligned_media.encoder import FFmpegMp4Encoder
-from hc_data_platform.aligned_media.memory import InMemoryAlignedMediaRepository
 from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactV1,
     AlignedMediaFrameReferenceV1,
@@ -51,7 +50,6 @@ from hc_data_platform.lance_catalog import (
 from hc_data_platform.publishing.adapters import StepReaderAdapter
 from hc_data_platform.publishing.export_assets import ExportVideoSource
 from hc_data_platform.publishing.exporters import LeRobotV3Exporter
-from hc_data_platform.publishing.memory import InMemoryArtifactSink
 from hc_data_platform.publishing.models import (
     ExportDataStage,
     ExportFormat,
@@ -65,6 +63,8 @@ from hc_data_platform.verification import McapVerifier
 from hc_data_platform.workflow.ingest_plan import _LocalProjectionSession
 from hc_data_platform.workflow.models import IngestProjectionSourceV1
 from hc_data_platform.workflow.projection_store import LocalProjectionArtifactStore
+from tests.fakes.aligned_media_memory import InMemoryAlignedMediaRepository
+from tests.fakes.publishing_memory import InMemoryArtifactSink
 
 FIXTURES = Path(__file__).parents[1] / "system/wave2/data"
 
@@ -361,7 +361,9 @@ def test_mcap_decodes_materializes_commits_and_exports_native_lerobot(
 def test_cdr_hevc_and_metric_depth_export_keep_video_semantics(tmp_path, monkeypatch):
     from mcap.writer import Writer
 
-    from hc_data_platform.tools.mcap_manifest import build_manifest
+    from tests.fakes.tool_loader import load_backend_tool
+
+    build_manifest = load_backend_tool("mcap_manifest").build_manifest
     from tests.workflow.test_mcap_camera import SCHEMA, hevc_packets, message
 
     fixtures = tmp_path / "fixtures"

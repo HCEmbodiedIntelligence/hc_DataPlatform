@@ -125,8 +125,10 @@ def test_mixed_rgbd_and_rgb_only_prepares_five_real_video_streams(tmp_path):
     # mismatch here used to pass QC but fail every valid slice at alignment.
     from datetime import datetime, timezone
     from types import SimpleNamespace
+
     from hc_data_platform.continuous_recordings.asset_models import (
-        RecordingAssetRole, RecordingConfigurationV1,
+        RecordingAssetRole,
+        RecordingConfigurationV1,
     )
     from hc_data_platform.continuous_recordings.package import source_context
 
@@ -225,8 +227,8 @@ def declared_synthetic_fixture(root, *, floating=False, exposure=None):
     depth stream at half resolution with declared fixture-only unit evidence.
     This is a software fixture, not a driver, device or end-to-end acceptance.
     """
+    from hc_data_platform.data_formats.depth_source import profile_hash
     from hc_data_platform.ingest.ports import crc64_ecma
-    from hc_data_platform.publishing.depth_source import profile_hash
 
     assert json.loads((FIXTURE / "recording-complete.json").read_text())["synthetic"] is True
     shutil.copytree(FIXTURE, root)

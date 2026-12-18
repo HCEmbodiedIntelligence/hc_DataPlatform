@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from threading import RLock
 from typing import Any, Protocol
 
-from .models import JobStatus, QualityOutcome
+from hc_data_platform.workflow.models import JobStatus, QualityOutcome
 
 
 class RawVerifier(Protocol):

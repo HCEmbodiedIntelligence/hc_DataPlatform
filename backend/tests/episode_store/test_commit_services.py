@@ -20,13 +20,13 @@ from hc_data_platform.core.context import (
     reset_request_context,
 )
 from hc_data_platform.core.dbapi import psycopg_connection_factory
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo
+from hc_data_platform.data_formats.holobrain_depth import DEPTH_INFO
 from hc_data_platform.episode_store.commit import EpisodePackageCommitter
 from hc_data_platform.episode_store.models import EpisodeIdentity, PackageInput, canonical
 from hc_data_platform.episode_store.postgres import PackageConflict, PostgresEpisodeStore
 from hc_data_platform.episode_store.validation import validate_package
 from hc_data_platform.ingest.adapters import S3ObjectStorage
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo
-from hc_data_platform.publishing.holobrain_depth import DEPTH_INFO
 from hc_data_platform.publishing.lerobot_export import DATA_PATH, EPISODES_PATH, VIDEO_PATH
 
 

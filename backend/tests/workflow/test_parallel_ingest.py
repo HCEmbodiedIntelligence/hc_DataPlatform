@@ -18,7 +18,6 @@ from temporalio.worker import Replayer, Worker
 
 from hc_data_platform.aligned_media.artifact_store import LocalAlignedMediaArtifactStore
 from hc_data_platform.aligned_media.encoder import FFmpegMp4Encoder
-from hc_data_platform.aligned_media.memory import InMemoryAlignedMediaRepository
 from hc_data_platform.aligned_media.models import OriginalVideoReferenceV1
 from hc_data_platform.aligned_media.profiles import AlignedMediaProfileCatalog
 from hc_data_platform.aligned_media.service import AlignedMediaGenerationService
@@ -30,6 +29,7 @@ from hc_data_platform.workflow.ingest_guard import IngestCommitPending
 from hc_data_platform.workflow.models import IngestRolloutWorkflowInput, JobStatus
 from hc_data_platform.workflow.temporal_workflows import IngestRolloutWorkflow
 from tests.aligned_media.test_aligned_media_service import Frame
+from tests.fakes.aligned_media_memory import InMemoryAlignedMediaRepository
 from tests.workflow.test_temporal_workflows import (
     StaticDatasetIngestProjection,
     StaticProjection,

@@ -25,12 +25,12 @@ from hc_data_platform.aligned_media.service import AlignedMediaAuthorizationServ
 from hc_data_platform.alignment.arrow_writer import ArrowFragmentWriter
 from hc_data_platform.alignment.models import AlignedFragmentManifestV1, AlignedRowV1
 from hc_data_platform.core.errors import ProblemException
+from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.dataset_registry.ingest_projection import PostgresDatasetIngestProjector
 from hc_data_platform.episode_store.bundle_plan import EpisodeBundlePlan
 from hc_data_platform.ingest.models import ManifestCameraV1, ManifestTopicV1
 from hc_data_platform.lance_catalog.adapters import LanceAdapter
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
-from hc_data_platform.publishing.depth_evidence import file_hash
 from hc_data_platform.runtime import ArrowCatalogFragmentAdapter
 from hc_data_platform.workflow import activities
 from hc_data_platform.workflow.ingest_plan import PostgresIngestWorkflowInputResolver

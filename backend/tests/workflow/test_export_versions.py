@@ -8,7 +8,6 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from hc_data_platform.publishing.memory import InMemoryArtifactSink
 from hc_data_platform.publishing.ports import ExportSourcePort
 from hc_data_platform.publishing.service import ExportCoordinator
 from hc_data_platform.workflow.activities import (
@@ -23,6 +22,7 @@ from hc_data_platform.workflow.models import (
     JobStatus,
 )
 from hc_data_platform.workflow.temporal_workflows import ExportWorkflow
+from tests.fakes.publishing_memory import InMemoryArtifactSink
 from tests.publishing.test_export_extension_api import MetadataExporter
 from tests.publishing.test_export_job_api import _manifest
 

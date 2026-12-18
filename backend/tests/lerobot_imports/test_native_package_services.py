@@ -466,9 +466,9 @@ async def test_native_rgbd_package_roundtrip(isolated_dsn, tmp_path, monkeypatch
             from tests.robotics_scene_fixture import assert_frozen_scene
 
             assert_frozen_scene(runtime, package, scene_fixture, actor, connect)
+        from hc_data_platform.data_formats.depth_evidence import file_hash
         from hc_data_platform.episode_store.download import complete_archive
         from hc_data_platform.episode_store.validation import validate_package
-        from hc_data_platform.publishing.depth_evidence import file_hash
 
         path, temporary = complete_archive(package, tmp_path / "downloads")
         try:

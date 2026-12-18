@@ -317,7 +317,7 @@ def test_recording_window_uses_parent_clock_and_full_interval_reuses_bytes(
         assert state.status == "READY"
         parent, whole, whole_plan = freeze("parent", 2)
         forbid_quantization(monkeypatch)
-        from hc_data_platform.publishing.holobrain_depth import DepthVideo
+        from hc_data_platform.data_formats.holobrain_depth import DepthVideo
 
         monkeypatch.setattr(
             DepthVideo, "__init__", lambda *a, **k: pytest.fail("whole depth reencoded")

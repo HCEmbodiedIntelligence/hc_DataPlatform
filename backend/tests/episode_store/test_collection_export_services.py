@@ -14,6 +14,7 @@ import pytest
 from hc_data_platform.annotation.models import AnnotationTag
 from hc_data_platform.annotation.revision_files import SnapshotBusy
 from hc_data_platform.annotation.subtasks import SubtaskTrack
+from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.episode_store.collection_export import (
     CollectionIncompatible,
     CollectionSource,
@@ -21,7 +22,6 @@ from hc_data_platform.episode_store.collection_export import (
     write_collection,
 )
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
-from hc_data_platform.publishing.depth_evidence import file_hash
 from tests.episode_store.test_annotation_bindings_services import actor
 from tests.episode_store.test_annotation_revision_files_services import files  # noqa: F401
 from tests.episode_store.test_commit_services import scoped
@@ -425,7 +425,9 @@ def test_copy_member_validates_inline_without_rereading_and_concurrent_views_pre
     from contextlib import contextmanager
     from threading import Barrier, Lock
     from types import SimpleNamespace
+
     import pyarrow as pa
+
     from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH, VIDEO_PATH
     from hc_data_platform.episode_store import collection_export
     from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity, FileEntry

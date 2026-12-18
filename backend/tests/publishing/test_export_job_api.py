@@ -9,17 +9,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+from hc_data_platform.core.context import (
+    RequestContext,
+    bind_request_context,
+    reset_request_context,
+)
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.publishing.audit import InMemoryExportAuditRecorder
-from hc_data_platform.publishing.memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryLanceSnapshotExporter,
-    InMemoryPublishedManifestRepository,
-)
 from hc_data_platform.publishing.models import (
     ApprovedAnnotationSnapshotV1,
     CatalogRolloutSnapshotV1,
@@ -38,6 +34,14 @@ from hc_data_platform.security import AuthContext
 from hc_data_platform.workflow.models import JobRecord, JobStatus
 from hc_data_platform.workflow.router import router as workflow_router
 from hc_data_platform.workflow.service import InMemoryWorkflowLauncher
+from tests.fakes.publishing_memory import (
+    InMemoryAnnotationSnapshot,
+    InMemoryArtifactSink,
+    InMemoryCatalogSnapshot,
+    InMemoryExportSource,
+    InMemoryLanceSnapshotExporter,
+    InMemoryPublishedManifestRepository,
+)
 
 HASH = "a" * 64
 

@@ -8,10 +8,10 @@ import pytest
 
 from hc_data_platform.capabilities.registry import CapabilityDescriptor, ImplementationRef
 from hc_data_platform.publishing.contracts import FROZEN_MANIFEST, ExportPresentation
-from hc_data_platform.publishing.memory import InMemoryArtifactSink, InMemoryLanceSnapshotExporter
 from hc_data_platform.publishing.models import ExportResultV1
 from hc_data_platform.publishing.ports import ExportSourcePort
 from hc_data_platform.publishing.service import ExportCoordinator
+from tests.fakes.publishing_memory import InMemoryArtifactSink, InMemoryLanceSnapshotExporter
 from tests.publishing.test_export_job_api import _export_url, _publisher_auth
 from tests.publishing.test_export_job_api import export_api as export_api
 

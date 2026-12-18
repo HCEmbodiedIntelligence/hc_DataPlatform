@@ -6,12 +6,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from hc_data_platform.episode_store.validation import validate_package
-from hc_data_platform.publishing.depth_source import (
+from hc_data_platform.data_formats.depth_source import (
     inspect_depth,
     profile_hash,
     require_depth_source,
 )
+from hc_data_platform.episode_store.validation import validate_package
 from tests.episode_store.test_writer import build_rgbd_package
 
 

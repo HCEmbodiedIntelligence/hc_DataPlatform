@@ -14,21 +14,22 @@ from hc_data_platform.core.context import (
     reset_request_context,
 )
 from hc_data_platform.ingest.manifest import parse_manifest_bytes
-from hc_data_platform.tools.hf_droid_to_mcap import (
-    ACTION_TOPIC,
-    CAMERAS,
-    JOINT_TOPIC,
-    RECORDING_CONFIG_FILE_NAME,
-    REQUIRED_TOPICS,
-    STATE_TOPIC,
-    ConversionRequest,
-    EpisodeData,
-    write_package,
-)
 from hc_data_platform.verification.ports import RegisteredDecoderProbe
 from hc_data_platform.workflow.ingest_plan import PostgresIngestWorkflowInputResolver
 from hc_data_platform.workflow.models import IngestProjectionSourceV1
 from hc_data_platform.workflow.projection_store import LocalProjectionArtifactStore
+from tests.fakes.tool_loader import load_backend_tool
+
+_hf_droid = load_backend_tool("hf_droid_to_mcap")
+ACTION_TOPIC = _hf_droid.ACTION_TOPIC
+CAMERAS = _hf_droid.CAMERAS
+JOINT_TOPIC = _hf_droid.JOINT_TOPIC
+RECORDING_CONFIG_FILE_NAME = _hf_droid.RECORDING_CONFIG_FILE_NAME
+REQUIRED_TOPICS = _hf_droid.REQUIRED_TOPICS
+STATE_TOPIC = _hf_droid.STATE_TOPIC
+ConversionRequest = _hf_droid.ConversionRequest
+EpisodeData = _hf_droid.EpisodeData
+write_package = _hf_droid.write_package
 
 
 class LocalStorage:
@@ -73,9 +74,8 @@ def test_revision_url_keeps_repository_namespace_separator(
         seen.append(url)
         return {"sha": "1234567890abcdef"}
 
-    monkeypatch.setattr("hc_data_platform.tools.hf_droid_to_mcap._request_json", request_json)
-
-    from hc_data_platform.tools.hf_droid_to_mcap import _resolved_revision
+    monkeypatch.setattr(_hf_droid, "_request_json", request_json)
+    _resolved_revision = _hf_droid._resolved_revision
 
     assert _resolved_revision("lerobot/droid_100", "main") == "1234567890abcdef"
     assert seen == ["https://huggingface.co/api/datasets/lerobot/droid_100/revision/main"]
@@ -87,12 +87,8 @@ def test_resolved_revision_accepts_an_immutable_sha_without_network(
     def unexpected_request(_url: str) -> dict[str, str]:
         raise AssertionError("an immutable revision must not call the network")
 
-    monkeypatch.setattr(
-        "hc_data_platform.tools.hf_droid_to_mcap._request_json",
-        unexpected_request,
-    )
-
-    from hc_data_platform.tools.hf_droid_to_mcap import _resolved_revision
+    monkeypatch.setattr(_hf_droid, "_request_json", unexpected_request)
+    _resolved_revision = _hf_droid._resolved_revision
 
     assert _resolved_revision("aractingi/droid_100", "A" * 40) == "a" * 40
 

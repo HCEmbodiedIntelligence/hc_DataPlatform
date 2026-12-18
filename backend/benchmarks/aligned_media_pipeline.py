@@ -37,7 +37,6 @@ from hc_data_platform.aligned_media.artifact_store import LocalAlignedMediaArtif
 from hc_data_platform.aligned_media.audit import InMemoryAlignedMediaAuditRecorder
 from hc_data_platform.aligned_media.capacity import InMemoryMediaCapacityGate
 from hc_data_platform.aligned_media.encoder import FFmpegMp4Encoder
-from hc_data_platform.aligned_media.memory import InMemoryAlignedMediaRepository
 from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactV1,
     AlignedMediaGenerationRequestV1,
@@ -84,6 +83,7 @@ from hc_data_platform.workflow.ingest_plan import (
     _projection_sample_rows,
 )
 from hc_data_platform.workflow.projection_store import LocalProjectionArtifactStore
+from tests.fakes.aligned_media_memory import InMemoryAlignedMediaRepository
 
 CAMERAS = (
     "/camera/front/image",

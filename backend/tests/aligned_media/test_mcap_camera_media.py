@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from hc_data_platform.aligned_media.encoder import AlignedMediaEncodingError, FFmpegMp4Encoder
-from hc_data_platform.publishing.holobrain_depth import DEPTH_INFO, codes
+from hc_data_platform.data_formats.holobrain_depth import DEPTH_INFO, codes
 from tests.aligned_media.test_aligned_media_service import generation_request
 
 

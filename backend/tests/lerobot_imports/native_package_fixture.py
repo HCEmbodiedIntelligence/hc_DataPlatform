@@ -8,8 +8,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo
-from hc_data_platform.publishing.holobrain_depth import DEFAULT_PROFILE
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo
+from hc_data_platform.data_formats.holobrain_depth import DEFAULT_PROFILE
 
 
 def make_native_rgbd(root, *, depth_source_profile=None, fps=25, count=6):
@@ -115,7 +115,7 @@ def make_native_rgbd(root, *, depth_source_profile=None, fps=25, count=6):
     pq.write_table(
         pa.Table.from_pylist([episode]), root / "meta/episodes/chunk-000/file-000.parquet"
     )
-    from hc_data_platform.publishing.lerobot_format import make_task_table
+    from hc_data_platform.data_formats.lerobot_format import make_task_table
 
     pq.write_table(make_task_table(["synthetic package check"]), root / "meta/tasks.parquet")
     info = {

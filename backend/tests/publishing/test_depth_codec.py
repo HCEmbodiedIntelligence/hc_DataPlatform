@@ -8,7 +8,7 @@ import av
 import numpy as np
 import pytest
 
-from hc_data_platform.publishing.holobrain_depth import DepthVideo
+from hc_data_platform.data_formats.holobrain_depth import DepthVideo
 
 
 @pytest.mark.parametrize(

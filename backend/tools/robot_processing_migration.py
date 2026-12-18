@@ -11,10 +11,9 @@ from pathlib import Path
 import psycopg
 
 from hc_data_platform.core.dbapi import normalize_postgres_dsn
+from hc_data_platform.robot_processing.models import Draft
+from hc_data_platform.robot_processing.service import execute, save
 from hc_data_platform.security.audit import canonical_hash
-
-from .models import Draft
-from .service import execute, save
 
 
 def inventory(db):

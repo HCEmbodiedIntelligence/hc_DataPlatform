@@ -5,8 +5,8 @@ import numpy as np
 import pyarrow.parquet as pq
 import pytest
 
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo, read_validity
-from hc_data_platform.publishing.holobrain_depth import (
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo, read_validity
+from hc_data_platform.data_formats.holobrain_depth import (
     DEFAULT_PROFILE,
     DepthProfile,
     dequantize,

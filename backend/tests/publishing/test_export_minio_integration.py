@@ -9,7 +9,6 @@ from uuid import uuid4
 import pytest
 
 from hc_data_platform.core.errors import ProblemException
-from hc_data_platform.publishing.memory import InMemoryExportSource
 from hc_data_platform.publishing.models import (
     ExportFormat,
     ExportStepV1,
@@ -19,6 +18,7 @@ from hc_data_platform.publishing.models import (
 )
 from hc_data_platform.publishing.s3 import S3ArtifactSink
 from hc_data_platform.publishing.service import ExportCoordinator
+from tests.fakes.publishing_memory import InMemoryExportSource
 
 
 @pytest.mark.integration

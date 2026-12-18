@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo, file_hash
 from hc_data_platform.episode_store.catalog import PostgresLegacyEntries
 from hc_data_platform.episode_store.collections import EpisodeCollections
 from hc_data_platform.episode_store.commit import EpisodePackageCommitter
@@ -34,7 +35,6 @@ from hc_data_platform.lance_catalog.models import (
     StepRecord,
 )
 from hc_data_platform.lance_catalog.service import LanceCatalogService, compute_fragment_hash
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo, file_hash
 from hc_data_platform.publishing.lerobot_export import VIDEO_PATH
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package, identity

@@ -2,9 +2,8 @@
 
 import re
 
-from hc_data_platform.lerobot_imports.feature_names import native_feature_topic
+from hc_data_platform.data_formats.feature_names import feature_names, native_feature_topic
 from hc_data_platform.lerobot_imports.profiles import profile_for_info
-from hc_data_platform.publishing.feature_names import feature_names
 from hc_data_platform.recording_fields import SCHEMA
 
 

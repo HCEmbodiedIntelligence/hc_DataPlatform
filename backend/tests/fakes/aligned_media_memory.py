@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from threading import RLock
 from uuid import uuid4
 
-from .models import (
+from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactStatus,
     AlignedMediaArtifactV1,
     AlignedMediaGenerationRequestV1,

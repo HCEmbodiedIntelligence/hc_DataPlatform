@@ -13,12 +13,15 @@ from hc_data_platform.continuous_recordings.asset_models import RecordingConfigu
 from hc_data_platform.continuous_recordings.mcap_native import inspect, prepare, resolve
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.robot_assets.service import OrganizationRobotAssetService
-from hc_data_platform.robot_processing import migration, service
+from hc_data_platform.robot_processing import service
 from hc_data_platform.robot_processing.models import Draft, Publish
 from hc_data_platform.robot_processing.router import get_organization_robot_asset_service, router
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.http import require_auth_context
 from tests.continuous_recordings.test_mcap_native import synthetic_mcap
+from tests.fakes.tool_loader import load_backend_tool
+
+migration = load_backend_tool("robot_processing_migration")
 
 CONFIG = dict(
     collection_mode="JOINT_ONLY",
@@ -391,11 +394,13 @@ def test_migration_cli_dry_run_and_approved_replay(pg, tmp_path):
 
     def invoke(name, *arguments):
         output = tmp_path / name
+        from pathlib import Path
+
+        script = Path(__file__).resolve().parents[2] / "tools/robot_processing_migration.py"
         result = subprocess.run(
             [
                 sys.executable,
-                "-m",
-                "hc_data_platform.robot_processing.migration",
+                str(script),
                 "--output",
                 str(output),
                 *arguments,

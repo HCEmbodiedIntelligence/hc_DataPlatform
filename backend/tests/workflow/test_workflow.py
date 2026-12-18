@@ -18,7 +18,7 @@ from hc_data_platform.workflow.temporal_workflows import (
     STANDARD_ACTIVITY,
 )
 from hc_data_platform.workflow.worker import discover_temporal_registrations
-from hc_data_platform.workflow.workflows import DatasetWriterWorkflow, IngestRolloutWorkflow
+from tests.fakes.sync_workflows import DatasetWriterWorkflow, IngestRolloutWorkflow
 
 
 def test_continuous_episode_identity_includes_tenant_and_unambiguous_components():

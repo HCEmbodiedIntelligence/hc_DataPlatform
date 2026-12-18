@@ -6,10 +6,10 @@ from hc_data_platform.capabilities.registry import CapabilityDescriptor, Impleme
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.publishing.contracts import FROZEN_MANIFEST
 from hc_data_platform.publishing.exporters import LanceSnapshotExporter
-from hc_data_platform.publishing.memory import InMemoryArtifactSink
 from hc_data_platform.publishing.models import PublishedDatasetManifestV1
 from hc_data_platform.publishing.ports import ExportSourcePort
 from hc_data_platform.publishing.service import ExportCoordinator
+from tests.fakes.publishing_memory import InMemoryArtifactSink
 from tests.publishing.test_publishing_service import export_manifest
 
 

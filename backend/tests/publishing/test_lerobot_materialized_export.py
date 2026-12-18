@@ -19,7 +19,6 @@ from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.publishing.export_assets import ExportVideoSource
 from hc_data_platform.publishing.exporters import LeRobotV3Exporter, _zip_files
 from hc_data_platform.publishing.lerobot_export import DATA_PATH, EPISODES_PATH, LeRobotArchive
-from hc_data_platform.publishing.memory import InMemoryArtifactSink, InMemoryExportSource
 from hc_data_platform.publishing.models import (
     ExportFormat,
     ExportStepV1,
@@ -27,6 +26,7 @@ from hc_data_platform.publishing.models import (
     PublishedRolloutV1,
 )
 from hc_data_platform.publishing.service import ExportCoordinator, canonical_json_bytes
+from tests.fakes.publishing_memory import InMemoryArtifactSink, InMemoryExportSource
 from tests.publishing.test_publishing_service import export_manifest, export_steps
 
 
@@ -401,7 +401,7 @@ def test_holobrain_depth_and_source_timestamp_survive_export(portable_source, tm
     """Depth remains one channel and 12-bit codes; source ns are not rounded to floats."""
     import av
 
-    from hc_data_platform.publishing.holobrain_depth import DEPTH_INFO, DepthVideo, codes
+    from hc_data_platform.data_formats.holobrain_depth import DEPTH_INFO, DepthVideo, codes
 
     _, steps = portable_source
     path = tmp_path / "depth.mp4"

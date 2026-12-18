@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from hc_data_platform.alignment.models import AlignmentInputV1
+from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo
 from hc_data_platform.dataset_registry.ingest_projection import (
     PostgresDatasetIngestProjector,
     _ProjectionFacts,
@@ -48,7 +49,6 @@ from hc_data_platform.lance_catalog.models import (
     StepRecord,
 )
 from hc_data_platform.lance_catalog.service import LanceCatalogService, compute_fragment_hash
-from hc_data_platform.publishing.depth_evidence import DepthEvidenceVideo
 from hc_data_platform.workflow.models import ContinuousEpisodeProjectionSourceV1
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package, identity

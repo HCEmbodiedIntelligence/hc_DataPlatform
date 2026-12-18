@@ -9,9 +9,9 @@ from fastapi import APIRouter, Header
 from fastapi.responses import FileResponse
 
 from hc_data_platform.core.context import current_request_context
-from hc_data_platform.security.http import VerifiedAuth
 from hc_data_platform.episode_store.dependencies import PackageServices
 from hc_data_platform.episode_store.preview_access import authorize_episode_preview
+from hc_data_platform.security.http import VerifiedAuth
 
 from .artifact_store import LocalAlignedMediaArtifactStore
 from .audit import (
@@ -19,7 +19,6 @@ from .audit import (
     AlignedMediaAuthorizationAuditEvent,
     InMemoryAlignedMediaAuditRecorder,
 )
-from .memory import InMemoryAlignedMediaRepository
 from .models import (
     AlignedMediaAuthorizationV1,
     AlignedMediaScopeV1,
@@ -31,10 +30,7 @@ from .service import AlignedMediaAuthorizationService
 router = APIRouter(prefix="/api/v1/aligned-media", tags=["aligned-media"])
 
 _local_store = LocalAlignedMediaArtifactStore(Path("/tmp/hc-data/media"))
-_service = AlignedMediaAuthorizationService(
-    repository=InMemoryAlignedMediaRepository(),
-    store=_local_store,
-)
+_service: AlignedMediaAuthorizationService | None = None
 _store: AlignedMediaArtifactStorePort = _local_store
 _audit: AlignedMediaAuditRecorder = InMemoryAlignedMediaAuditRecorder()
 
@@ -48,6 +44,12 @@ def configure_aligned_media(
     _service = service
     _store = store
     _audit = audit
+
+
+def _require_service() -> AlignedMediaAuthorizationService:
+    if _service is None:
+        raise RuntimeError("Aligned media service is not configured")
+    return _service
 
 
 @router.post(
@@ -83,7 +85,7 @@ def authorize_aligned_media(
     authorize_episode_preview(packages, auth, organization_id, selector.project_id, region_code,
                               selector.dataset_id, rollout_id=selector.rollout_id,
                               dataset_version=selector.dataset_version)
-    descriptor = _service.authorize(
+    descriptor = _require_service().authorize(
         AlignedMediaScopeV1(
             organization_id=organization_id,
             project_id=selector.project_id,

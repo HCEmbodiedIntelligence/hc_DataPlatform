@@ -19,7 +19,6 @@ from hc_data_platform.aligned_media.encoder import AlignedMediaEncodingError, FF
 from hc_data_platform.aligned_media.maintenance import (
     PostgresAlignedMediaVersionRetirementCollector,
 )
-from hc_data_platform.aligned_media.memory import InMemoryAlignedMediaRepository
 from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactStatus,
     AlignedMediaArtifactV1,
@@ -45,6 +44,7 @@ from hc_data_platform.core.context import (
 )
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.security import AuthContext
+from tests.fakes.aligned_media_memory import InMemoryAlignedMediaRepository
 
 NOW = datetime(2026, 8, 31, tzinfo=timezone.utc)
 SHA = "a" * 64

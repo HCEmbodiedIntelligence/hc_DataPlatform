@@ -4,7 +4,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from hc_data_platform.tools.oss_smoke import SmokeError, destination_key, verify_destination
+from tests.fakes.tool_loader import load_backend_tool
+
+_oss_smoke = load_backend_tool("oss_smoke")
+SmokeError = _oss_smoke.SmokeError
+destination_key = _oss_smoke.destination_key
+verify_destination = _oss_smoke.verify_destination
 
 
 class Stored:

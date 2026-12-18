@@ -40,13 +40,6 @@ from hc_data_platform.lance_catalog import (
     compute_fragment_hash,
 )
 from hc_data_platform.publishing.exporters import LeRobotV3Exporter
-from hc_data_platform.publishing.memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryPublishedManifestRepository,
-)
 from hc_data_platform.publishing.models import (
     ApprovedAnnotationSnapshotV1,
     CatalogRolloutSnapshotV1,
@@ -66,6 +59,13 @@ from hc_data_platform.quality import QualityEngine, QualityInputV1, QualityProfi
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.scope import ScopeGuard
 from hc_data_platform.verification import FakeDecoderProbe, McapVerifier
+from tests.fakes.publishing_memory import (
+    InMemoryAnnotationSnapshot,
+    InMemoryArtifactSink,
+    InMemoryCatalogSnapshot,
+    InMemoryExportSource,
+    InMemoryPublishedManifestRepository,
+)
 from tests.publishing.export_fixtures import portable_export_source
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"

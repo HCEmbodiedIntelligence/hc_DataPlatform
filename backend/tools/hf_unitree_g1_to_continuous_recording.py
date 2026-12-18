@@ -37,8 +37,7 @@ from hc_data_platform.continuous_recordings.asset_models import (
 )
 from hc_data_platform.ingest.cli import DEFAULT_PART_SIZE, effective_part_size
 from hc_data_platform.object_storage.checksums import crc64_ecma
-
-from .hf_unitree_g1_to_mcap import (
+from hc_data_platform.tools.hf_unitree_g1_to_mcap import (
     ACTION_SCHEMA,
     ACTION_TOPIC,
     BASE_POSE_TOPIC,
@@ -62,7 +61,7 @@ from .hf_unitree_g1_to_mcap import (
     SOURCE_TOPIC,
     STATE_TOPIC,
 )
-from .native_unitree_g1_recording import (
+from hc_data_platform.tools.native_unitree_g1_recording import (
     CONFIG_PATH,
     SENSOR_PATH,
     UPLOAD_COMMAND_PATH,

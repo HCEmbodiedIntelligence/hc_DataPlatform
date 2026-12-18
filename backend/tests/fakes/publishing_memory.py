@@ -13,8 +13,8 @@ from hc_data_platform.core.errors import problem
 from hc_data_platform.data_formats.archives import zip_files as _zip_files
 from hc_data_platform.data_formats.json import canonical_json_bytes
 
-from .contracts import ExportPresentation, step_export_descriptor
-from .models import (
+from hc_data_platform.publishing.contracts import ExportPresentation, step_export_descriptor
+from hc_data_platform.publishing.models import (
     ApprovedAnnotationSnapshotV1,
     CatalogRolloutSnapshotV1,
     ExportFormat,
@@ -23,8 +23,8 @@ from .models import (
     PublishedDatasetManifestV1,
     StepRangeV1,
 )
-from .ports import ArtifactSinkPort, ExportSourcePort
-from .source_validation import collect_and_validate_export_steps
+from hc_data_platform.publishing.ports import ArtifactSinkPort, ExportSourcePort
+from hc_data_platform.publishing.source_validation import collect_and_validate_export_steps
 
 
 class InMemoryCatalogSnapshot:
@@ -200,7 +200,7 @@ class InMemoryArtifactSink:
 
 # Keep the dependency-free deterministic reference exporters. Native storage
 # implementations live in ``publishing.exporters``.
-from .exporters import (  # noqa: E402
+from hc_data_platform.publishing.exporters import (  # noqa: E402
     _publish_validated,
 )
 

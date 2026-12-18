@@ -4,9 +4,13 @@ import numpy as np
 from mcap.writer import Writer
 
 from hc_data_platform.ingest.manifest import parse_manifest_bytes
-from hc_data_platform.tools.mcap_manifest import build_manifest, build_quality_profile
 from tests.aligned_media.test_mcap_camera_media import png
+from tests.fakes.tool_loader import load_backend_tool
 from tests.workflow.test_mcap_camera import SCHEMA, message
+
+_mcap_manifest = load_backend_tool("mcap_manifest")
+build_manifest = _mcap_manifest.build_manifest
+build_quality_profile = _mcap_manifest.build_quality_profile
 
 
 def test_manifest_preserves_bytes_relative_topics_and_explicit_depth_unit(tmp_path):

@@ -60,20 +60,18 @@ assert not unexpected, unexpected
 def test_legacy_helpers_are_the_same_codec_implementations() -> None:
     from hc_data_platform.core import ModuleRouter
     from hc_data_platform.core.discovery import ModuleRouter as DiscoveredRouter
-    from hc_data_platform.data_formats.holobrain_depth import DepthVideo
     from hc_data_platform.publishing.exporters import _feature_type, _lerobot_value
-    from hc_data_platform.publishing.holobrain_depth import DepthVideo as LegacyDepthVideo
     from hc_data_platform.publishing.service import canonical_json_bytes as legacy_json
 
     assert _feature_type is feature_type
     assert _lerobot_value is lerobot_value
-    assert LegacyDepthVideo is DepthVideo
     assert legacy_json is canonical_json_bytes
     assert ModuleRouter is DiscoveredRouter
 
 
 def test_uint16_mm_histogram_matches_every_reference_field_and_quantile():
     import numpy as np
+
     from hc_data_platform.data_formats.holobrain_depth import DEFAULT_PROFILE, quantize
     from hc_data_platform.data_formats.uint16_depth import millimetre_evidence
 
