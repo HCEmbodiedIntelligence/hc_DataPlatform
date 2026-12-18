@@ -323,7 +323,7 @@ task_ownership:
         [temporal_workflow, outbox_dispatcher, database_lease]
       evidence:
         - deploy/helm/hc-data-platform/templates/backend-restore-job.yaml
-        - backend/src/hc_data_platform/backup/restore_cli.py
+        - backend/src/hc_backup/restore_cli.py
 
     - id: platform_maintenance_operation
       coordination_authority: database_lease

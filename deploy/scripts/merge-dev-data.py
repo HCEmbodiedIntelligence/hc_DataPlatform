@@ -77,7 +77,7 @@ def main() -> int:
     )
     if not backend or len(networks) != 1:
         parser.error("仅支持单网络、绑定挂载源码的 compose.dev 部署")
-    if not (Path(backend) / "src/hc_data_platform/backup/merge_cli.py").is_file():
+    if not (Path(backend) / "src/hc_backup/merge_cli.py").is_file():
         parser.error("请先同步新增的迁移工具源码")
     environment = dict(item.split("=", 1) for item in api["Config"]["Env"])
     environment["HC_MERGE_QUIESCED"] = "true"
