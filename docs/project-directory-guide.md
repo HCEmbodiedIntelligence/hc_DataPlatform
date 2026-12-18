@@ -88,13 +88,18 @@ backend/src/hc_data_platform/
 +-- capture_schemes/        # 采集方案、模板、关联与校验边界
 |   `-- internal/           # 采集方案内部辅助实现
 +-- continuous_recordings/  # 连续采集录制会话、切片、回放与质量管线
+|   +-- internal/           # 连续采集质量与媒体辅助内部实现
 |   +-- mcap/               # 连续录制 MCAP 解析与元数据
 |   +-- media/              # 连续录制视频/帧抽样处理
 |   +-- openarm_raw/        # OpenArm 原生原始包契约与校准
 |   +-- pipeline/           # 连续采集入库处理管线
 |   `-- replay/             # 切片回放与接管时间线计算
 +-- core/                   # FastAPI 装配、配置、请求上下文、错误、健康检查和合同聚合
+|   `-- internal/           # 应用装配、认证、OpenAPI 与运行时组合内部辅助
++-- dataset_registry/       # 数据集列表、详情、版本、标签投影与删除校验
+|   `-- internal/           # 数据集页、标签投影与导入投影内部实现
 +-- episode_store/          # 不可变 Episode 包存储、明细、导出与治理
+|   +-- internal/           # Episode 集合、迁移与仓储内部辅助
 |   +-- capture/            # 采集媒体、帧策略与选区校验
 |   +-- detail/             # Episode 详情服务、模型与追溯
 |   +-- exports/            # 已提交/标准化 LeRobot 导出与产出
@@ -107,6 +112,7 @@ backend/src/hc_data_platform/
 +-- lance_catalog/          # Lance Schema、逻辑版本、Rollout 血缘和稳定 Step 读取
 |   `-- internal/           # 内存与 PostgreSQL 目录适配器
 +-- lerobot_imports/        # LeRobot 原生导入会话、批处理与诊断报告
+|   +-- internal/           # 原生管线处理与导入状态内部实现
 |   +-- mcap/               # MCAP 转码与导入处理
 |   +-- oss/                # OSS 上传/批量导入调度
 |   +-- reports/            # 导入与核验报告生成
@@ -130,13 +136,17 @@ backend/src/hc_data_platform/
 |   +-- cleanup/            # 目录清理记录、治理执行与幂等持久化
 |   +-- oss/                # OSS 可读路径与布局辅助
 |   `-- usage/              # 任务存储用量读取、模型与报告
++-- tools/                  # 离线数据清洗、迁移与修复工具
+|   `-- internal/           # 工具脚本内部共享实现
 +-- verification/           # 流式 MCAP 结构、索引、CRC、Topic 和解码探针校验
 |   `-- internal/           # MCAP 记录与摘要校验内部辅助
 `-- workflow/               # 异步 Job API、管线编排、Temporal Workflow/Activity 和 Worker
+    `-- internal/           # 工作流状态查询、入库投递与 Activity 内部辅助
                             # （含 activity_ports/activity_runtime/bundle_staging/publication_activities、
                             #   temporal_support/continuous_workflows 与 ingest_projection）
 
 backend/src/hc_backup/      # 与主业务解耦的独立备份/恢复/物理迁移/合库工具包
+`-- internal/               # 独立依赖适配器、对象备份、迁移与合库内部 DAG 模块
 ```
 
 领域模块通常按以下职责拆分；并非每个模块都需要全部文件：
@@ -207,7 +217,7 @@ frontend/src/features/
 |   +-- runtime/             # 标注运行时契约（contracts.ts）与工作台适配（workbench-adapter.ts）
 |   `-- ui/                  # 标注专用状态和确认界面
 +-- capture-schemes/         # 采集方案创建、规则编辑、预览与发布
-|   +-- components/          # 采集方案界面组件与流程弹窗
+|   +-- components/          # 采集方案界面组件与流程弹窗（associations/、editor/、quality/、scenarios/）
 |   +-- model/               # 采集方案校验、状态与适配模型
 |   `-- testing/             # 采集方案测试辅助与夹具
 +-- audit/                   # 审计事件、筛选和字段可见性
@@ -226,6 +236,8 @@ frontend/src/features/
 +-- robots/                  # 机器人、组件拓扑和挂载约束
 +-- storage-overview/        # 存储容量、对象、Multipart 和成本
 `-- viewer/                  # Episode 媒体、时间轴和机器人可视化
+    +-- components/          # 视图、时间轴与工作台组件（registered/、scene/、timeline/、workbench/）
+    +-- model/               # 播放时钟、场景缓存与流状态模型（playback/、scene/、streams/）
     `-- runtime/             # Three.js/URDF、签名资源和资源释放
 ```
 
@@ -236,14 +248,14 @@ frontend/src/features/
 ```text
 frontend/src/pages/
 +-- p01-dashboard/           # 数据工作台（含 components/）
-+-- p02-data-sources/        # 数据源管理（含 components/）
++-- p02-data-sources/        # 数据源管理（components/、model/）
 +-- p03-upload-jobs/         # 上传任务中心（含 components/）
 +-- p04-upload-detail/       # 单次上传详情（含 components/）
 +-- p05-datasets/            # 数据集目录（含 components/）
 +-- p06-dataset-detail/      # 数据集详情和 Episode Viewer（含 components/）
 +-- p07-version-detail/      # 数据集版本详情与审核（含 components/）
 +-- auth/                    # 登录、注册、找回密码与首启引导（components/、model/、routes/）
-+-- p08-data-annotation/     # 标注队列和标注工作台（components/、model/、testing/、visual/）
++-- p08-data-annotation/     # 标注队列和标注工作台（components/{dialogs,navigator,panels,workbench}/、model/{tagging,workbench}/、testing/、visual/）
 +-- p09-manual-issues/       # 人工问题清单与分诊
 +-- p10-cleaning-drafts/     # 清洗草稿列表与详情
 +-- p11-manual-cleaning/     # 手动清洗工作台
