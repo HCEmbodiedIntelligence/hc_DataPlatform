@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from datetime import datetime
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from hc_backup.contracts import (
     BackupManifestV1,
-    Sha256,
     VerificationFactV1,
     VerifiedManifestV1,
     parse_signature_envelope,
     verify_signed_manifest,
 )
 from hc_backup.repository import BackupManifestRepository
+from hc_data_platform.platform_ops.backup_catalog import (
+    _SAFE_IDENTIFIER,
+)
 from hc_data_platform.platform_ops.backup_catalog import (
     BackupCatalogAuditContext as BackupCatalogAuditContext,
 )
@@ -70,13 +71,6 @@ from hc_data_platform.platform_ops.backup_catalog import (
 )
 from hc_data_platform.platform_ops.backup_catalog import (
     SafeIdentifier as SafeIdentifier,
-)
-from hc_data_platform.platform_ops.backup_catalog import (
-    _SAFE_IDENTIFIER,
-    _created_operation_id,
-    _decode_cursor,
-    _encode_cursor,
-    _record,
 )
 
 

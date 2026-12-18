@@ -168,11 +168,9 @@ frontend/src/features/
 |   +-- handoff/             # 领取、继续或创建任务的入口交接
 |   `-- ui/                  # 标注专用状态和确认界面
 +-- audit/                   # 审计事件、筛选和字段可见性
-+-- calibrations/            # 标定集、数据校验和发布规则
 +-- cleaning/                # 人工问题、清洗草稿、EDL 和工作台状态
 +-- dashboard/               # 工作台指标、覆盖率、趋势和待办
 +-- data-governance/         # 数据治理流程阶段、状态和工作台视图模型
-+-- data-schemas/            # Data Schema 版本、兼容性和发布规则
 +-- datasets/                # 数据集、版本、Episode、审核和删除预检
 |   `-- components/          # 数据集业务内复用组件
 +-- ingest/                  # 数据源、上传会话和校验流程
@@ -207,11 +205,9 @@ frontend/src/pages/
 +-- p13-storage-lifecycle/   # 生命周期策略与任务
 +-- p14-robot-models/        # 机器人模型资产
 +-- p15-robots/              # 机器人与组件
-+-- p16-calibrations/        # 标定管理
-+-- p17-data-schemas/        # Data Schema Registry
 +-- p18-access/              # 用户与权限
 +-- p19-audit/               # 审计日志（含 components/）
-`-- ui-011e/                 # P14-P17 共用的管理工作区样式，不是独立页面
+`-- ui-011e/                 # P14-P15 共用的管理工作区样式，不是独立页面
 ```
 
 页面私有组件放在本页 `components/`；跨页面 UI 放在 `shared/ui/`；业务规则和请求放在对应 `features/`。
