@@ -76,31 +76,20 @@ router = APIRouter(prefix="/api/v1", tags=["access"])
 
 _default_service = AccessService(InMemoryAccessRepository())
 
+def _problem_detail_response(description: str) -> dict[str, Any]:
+    return {
+        "description": description,
+        "content": {
+            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
+        },
+    }
+
+
 PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
-    401: {
-        "description": "Authentication failed or is required.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    },
-    403: {
-        "description": "The exact project scope is not granted.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    },
-    409: {
-        "description": "State, concurrency, or idempotency conflict.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    },
-    422: {
-        "description": "The request violates the API contract.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    },
+    401: _problem_detail_response("Authentication failed or is required."),
+    403: _problem_detail_response("The exact project scope is not granted."),
+    409: _problem_detail_response("State, concurrency, or idempotency conflict."),
+    422: _problem_detail_response("The request violates the API contract."),
     429: {
         "description": "An authentication security or session-admission policy denied the request.",
         "headers": {
@@ -119,12 +108,7 @@ ACCOUNT_ADMIN_PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: PROBLEM_RESPONSES[401],
     403: PROBLEM_RESPONSES[403],
     409: PROBLEM_RESPONSES[409],
-    412: {
-        "description": "The account changed after the administrator read it.",
-        "content": {
-            "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-        },
-    },
+    412: _problem_detail_response("The account changed after the administrator read it."),
     422: PROBLEM_RESPONSES[422],
 }
 
@@ -156,24 +140,9 @@ MANAGED_ACCOUNT_DELETE_RESPONSES: dict[int | str, dict[str, Any]] = {
     **ACCOUNT_ADMIN_PROBLEM_RESPONSES,
 }
 
-CLIENT_NETWORK_INVALID_RESPONSE: dict[str, Any] = {
-    "description": "The client-network attribution is malformed or untrusted.",
-    "content": {
-        "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-    },
-}
-AUTH_CHALLENGE_DENIED_RESPONSE: dict[str, Any] = {
-    "description": "A required public-authentication challenge is absent or was rejected.",
-    "content": {
-        "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-    },
-}
-AUTH_CHALLENGE_UNAVAILABLE_RESPONSE: dict[str, Any] = {
-    "description": "A required authentication security provider is temporarily unavailable.",
-    "content": {
-        "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}
-    },
-}
+CLIENT_NETWORK_INVALID_RESPONSE: dict[str, Any] = _problem_detail_response("The client-network attribution is malformed or untrusted.")
+AUTH_CHALLENGE_DENIED_RESPONSE: dict[str, Any] = _problem_detail_response("A required public-authentication challenge is absent or was rejected.")
+AUTH_CHALLENGE_UNAVAILABLE_RESPONSE: dict[str, Any] = _problem_detail_response("A required authentication security provider is temporarily unavailable.")
 
 NO_STORE_RESPONSE_HEADER: dict[str, Any] = {
     "description": "Authentication and authorization material must not be cached.",
@@ -184,6 +153,9 @@ ACCOUNT_ETAG_RESPONSE_HEADER: dict[str, Any] = {
     "schema": {"type": "string", "pattern": r'^"v[1-9][0-9]*"$'},
 }
 NO_STORE_RESPONSE_HEADERS = {"Cache-Control": NO_STORE_RESPONSE_HEADER}
+READ_SCOPE_PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    key: PROBLEM_RESPONSES[key] for key in (401, 403, 422)
+}
 ACCOUNT_RESPONSE_HEADERS = {
     "Cache-Control": NO_STORE_RESPONSE_HEADER,
     "ETag": ACCOUNT_ETAG_RESPONSE_HEADER,
@@ -660,6 +632,7 @@ def withdraw_organization_membership_request(
 
 def _organization_membership_decision(
     *,
+    response: Response,
     access_request_id: str,
     target_status: AccessRequestStatus,
     command: AccessDecisionCommand,
@@ -667,6 +640,7 @@ def _organization_membership_decision(
     service: AccessService,
     idempotency_key: str,
 ) -> AccountAccessRequest:
+    _no_store(response)
     return service.decide_organization_membership_request(
         auth=auth,
         access_request_id=access_request_id,
@@ -835,8 +809,8 @@ def approve_organization_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> AccountAccessRequest:
-    _no_store(response)
     return _organization_membership_decision(
+        response=response,
         access_request_id=str(access_request_id),
         target_status=AccessRequestStatus.APPROVED,
         command=command,
@@ -860,8 +834,8 @@ def reject_organization_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> AccountAccessRequest:
-    _no_store(response)
     return _organization_membership_decision(
+        response=response,
         access_request_id=str(access_request_id),
         target_status=AccessRequestStatus.REJECTED,
         command=command,
@@ -885,8 +859,8 @@ def revoke_organization_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> AccountAccessRequest:
-    _no_store(response)
     return _organization_membership_decision(
+        response=response,
         access_request_id=str(access_request_id),
         target_status=AccessRequestStatus.REVOKED,
         command=command,
@@ -1068,11 +1042,7 @@ def mark_account_notification_read(
     "/platform/accounts",
     operation_id="listPlatformAccounts",
     response_model=ManagedAccountPage,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def list_platform_accounts(
     response: Response,
@@ -1293,11 +1263,7 @@ def create_membership_request(
     "/organizations/{organization_id}/projects/{project_id}/membership-requests",
     operation_id="listMembershipRequests",
     response_model=MembershipRequestList,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def list_membership_requests(
     organization_id: str,
@@ -1316,11 +1282,7 @@ def list_membership_requests(
     "/organizations/{organization_id}/projects/{project_id}/membership-requests/{access_request_id}",
     operation_id="getMembershipRequest",
     response_model=MembershipRequest,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def get_membership_request(
     organization_id: str,
@@ -1341,6 +1303,7 @@ def get_membership_request(
 
 def _membership_decision(
     *,
+    response: Response,
     organization_id: str,
     project_id: str,
     access_request_id: str,
@@ -1350,6 +1313,7 @@ def _membership_decision(
     idempotency_key: str,
     target_status: AccessRequestStatus,
 ) -> MembershipRequest:
+    _no_store(response)
     return service.decide_membership_request(
         auth=auth,
         organization_id=organization_id,
@@ -1378,8 +1342,8 @@ def approve_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> MembershipRequest:
-    _no_store(response)
     return _membership_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1407,8 +1371,8 @@ def reject_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> MembershipRequest:
-    _no_store(response)
     return _membership_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1436,8 +1400,8 @@ def revoke_membership_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> MembershipRequest:
-    _no_store(response)
     return _membership_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1508,11 +1472,7 @@ def create_capability_request(
     "/organizations/{organization_id}/projects/{project_id}/capability-requests",
     operation_id="listCapabilityRequests",
     response_model=CapabilityRequestList,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def list_capability_requests(
     organization_id: str,
@@ -1531,11 +1491,7 @@ def list_capability_requests(
     "/organizations/{organization_id}/projects/{project_id}/capability-requests/{access_request_id}",
     operation_id="getCapabilityRequest",
     response_model=CapabilityRequest,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def get_capability_request(
     organization_id: str,
@@ -1556,6 +1512,7 @@ def get_capability_request(
 
 def _capability_decision(
     *,
+    response: Response,
     organization_id: str,
     project_id: str,
     access_request_id: str,
@@ -1565,6 +1522,7 @@ def _capability_decision(
     idempotency_key: str,
     target_status: AccessRequestStatus,
 ) -> CapabilityRequest:
+    _no_store(response)
     return service.decide_capability_request(
         auth=auth,
         organization_id=organization_id,
@@ -1593,8 +1551,8 @@ def approve_capability_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> CapabilityRequest:
-    _no_store(response)
     return _capability_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1622,8 +1580,8 @@ def reject_capability_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> CapabilityRequest:
-    _no_store(response)
     return _capability_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1651,8 +1609,8 @@ def revoke_capability_request(
     service: AccessServiceDependency,
     idempotency_key: IdempotencyKey,
 ) -> CapabilityRequest:
-    _no_store(response)
     return _capability_decision(
+        response=response,
         organization_id=organization_id,
         project_id=project_id,
         access_request_id=str(access_request_id),
@@ -1696,11 +1654,7 @@ def withdraw_capability_request(
     "/organizations/{organization_id}/projects/{project_id}/access-audit-events",
     operation_id="listAccessAuditEvents",
     response_model=AccessAuditEventList,
-    responses={
-        401: PROBLEM_RESPONSES[401],
-        403: PROBLEM_RESPONSES[403],
-        422: PROBLEM_RESPONSES[422],
-    },
+    responses=READ_SCOPE_PROBLEM_RESPONSES,
 )
 def list_access_audit_events(
     organization_id: str,

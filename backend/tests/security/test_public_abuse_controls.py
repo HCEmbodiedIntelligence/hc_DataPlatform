@@ -174,12 +174,13 @@ def test_membership_request_replay_is_exact_body_change_conflicts_and_header_is_
     )
     with TestClient(app) as client:
         password = "Independent passphrase 2026!"
-        assert (
-            client.post(
-                "/api/v1/auth/registrations",
-                json={"username": "be23-idempotency", "password": password},
-            ).status_code
-            == 201
+        registered = client.post(
+            "/api/v1/auth/registrations",
+            json={"username": "be23-idempotency", "password": password},
+        )
+        assert registered.status_code == 201
+        service.repository._organization_memberships.add(
+            (registered.json()["principal"]["principal_id"], "organization-a")
         )
         session = client.post(
             "/api/v1/auth/sessions",

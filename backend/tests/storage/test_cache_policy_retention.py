@@ -158,7 +158,6 @@ def test_automatic_policy_requires_positive_retention_and_rebuildable_target():
 def test_remote_only_cleans_legacy_overflow_parts_and_remote_oss(
     tmp_path, monkeypatch, bound_scope
 ):
-    import json
     from contextlib import contextmanager
     from io import BytesIO
 

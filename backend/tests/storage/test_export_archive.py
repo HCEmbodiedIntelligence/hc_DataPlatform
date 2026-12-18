@@ -231,7 +231,6 @@ def test_copy_archive_uses_server_copy_and_skips_read_chunks(monkeypatch):
 
 
 def test_copy_archive_multipart_upload_part_copy_and_abort_on_failure(monkeypatch):
-    from types import SimpleNamespace
     from hc_data_platform.object_storage import providers
 
     class CopyBucket(ExportBucket):

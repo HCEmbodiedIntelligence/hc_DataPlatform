@@ -14,13 +14,16 @@ from hc_data_platform.collection_tasks.postgres import PostgresCollectionTaskRep
 from hc_data_platform.collection_tasks.service import CollectionTaskService
 from hc_data_platform.core.errors import ProblemException
 from tests.collection_tasks.test_task_deletion_storage import alignment_row
-from tests.episode_store.test_commit_services import EpisodePackageCommitter, scoped
-
-pytest_plugins = ["tests.episode_store.test_commit_services"]
+from tests.episode_store.test_commit_services import (
+    EpisodePackageCommitter,
+    package,  # noqa: F401
+    scoped,
+    services,  # noqa: F401
+)
 
 
 @pytest.mark.integration
-def test_task_deletion_graph_tracks_schema_dependencies_and_writer_fences(services, package):
+def test_task_deletion_graph_tracks_schema_dependencies_and_writer_fences(services, package):  # noqa: F811
     repository, _ = services
     with scoped(package[1]), repository.connections() as connection:
         dependencies = connection.execute("""SELECT
@@ -122,7 +125,7 @@ def seed_capture_dependencies(connection, scope, task, raw_id, scheme_id, robot_
 
 @pytest.mark.integration
 def test_package_delete_is_scoped_resumable_and_fences_stale_writers(
-    services, package, tmp_path, monkeypatch,
+    services, package, tmp_path, monkeypatch,  # noqa: F811
 ):
     repository, storage = services
     root, source = package

@@ -4,7 +4,8 @@ from threading import Event
 from hc_data_platform.storage.usage_objects import UsageObjectIndex, logical_name
 from hc_data_platform.storage.inventory import ProviderInventoryObject
 from hc_data_platform.storage.usage_reports import UsageReports
-from .test_task_usage import request_scope, usage
+
+from .test_task_usage import request_scope, usage  # noqa: F401
 
 
 def test_scoped_object_lookup_and_overlapping_aliases():
@@ -16,7 +17,7 @@ def test_scoped_object_lookup_and_overlapping_aliases():
     assert [x.object_key for x in index.list_prefix("exports/01/01/")] == ["exports/01/01/b"]
 
 
-def test_published_report_remains_readable_during_refresh(usage, tmp_path):
+def test_published_report_remains_readable_during_refresh(usage, tmp_path):  # noqa: F811
     target, entries, calls = usage
     reports = UsageReports(tmp_path, "bucket", target._scan)
     target.reports = reports

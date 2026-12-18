@@ -25,6 +25,7 @@ def test_p05_runtime_openapi_has_exact_page_aggregate_contract() -> None:
         f"{root}:page-capabilities": {"get"},
         f"{root}:summary": {"get"},
         f"{root}:facets": {"get"},
+        f"{root}:display-labels": {"post"},
     }
     assert {
         path: {method for method in item if method in {"get", "post", "patch"}}

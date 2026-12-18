@@ -18,9 +18,8 @@ from tests.capture_schemes.test_transactions import environment  # noqa: F401
 from tests.robot_ingest.test_raw_derivation_services import uploaded_raw  # noqa: F401
 from tests.robot_processing.test_configuration import publish
 from tests.robotics.test_configured_robot_deletion import robot  # noqa: F401
+from tests.episode_store.test_commit_services import services  # noqa: F401
 from tests.robotics.test_robot_directory_api import _app
-
-pytest_plugins = ["tests.episode_store.test_commit_services"]
 pytestmark = pytest.mark.integration
 
 

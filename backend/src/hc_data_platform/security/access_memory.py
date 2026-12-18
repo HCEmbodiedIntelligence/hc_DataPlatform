@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -1616,6 +1618,82 @@ class InMemoryAccessRepository(MemoryGovernance):
                 raise _not_found("membership_request")
             return item
 
+    def _decide_project_request(
+        self,
+        *,
+        store: dict[str, Any],
+        operation: str,
+        resource_kind: str,
+        audit_prefix: str,
+        notify_prefix: str,
+        audit_fn: Any,
+        precheck: Callable[[Any], None],
+        before_save: Callable[[Any], None],
+        after_save: Callable[[Any], None],
+        auth: AuthContext,
+        organization_id: str,
+        project_id: str,
+        access_request_id: str,
+        target_status: AccessRequestStatus,
+        reason: str | None,
+        idempotency_key: str,
+        request_id: str,
+    ) -> Any:
+        expected = (
+            AccessRequestStatus.APPROVED
+            if target_status is AccessRequestStatus.REVOKED
+            else AccessRequestStatus.PENDING
+        )
+        payload = {
+            "organization_id": organization_id,
+            "request_id": access_request_id,
+            "status": target_status.value,
+            "reason": reason,
+        }
+        with self._lock:
+            repeated = self._repeat(auth.subject_id, operation, idempotency_key, payload)
+            if repeated is not None:
+                return store[repeated]
+            item = store.get(access_request_id)
+            if item is None or item.organization_id != organization_id or item.project_id != project_id:
+                raise _not_found(resource_kind)
+            precheck(item)
+            if item.status is target_status:
+                self._remember(auth.subject_id, operation, idempotency_key, payload, item.request_id)
+                return item
+            if item.status is not expected:
+                raise _transition_conflict(item.status)
+            before_save(item)
+            updated = item.model_copy(
+                update={
+                    "status": target_status,
+                    "decided_by": auth.subject_id,
+                    "decision_reason": reason,
+                    "updated_at": _now(),
+                    "revision": item.revision + 1,
+                }
+            )
+            store[item.request_id] = updated
+            after_save(item)
+            self._remember(auth.subject_id, operation, idempotency_key, payload, item.request_id)
+            action = {
+                AccessRequestStatus.APPROVED: f"{audit_prefix}.approved",
+                AccessRequestStatus.REJECTED: f"{audit_prefix}.rejected",
+                AccessRequestStatus.REVOKED: f"{audit_prefix}.revoked",
+            }[target_status]
+            audit_fn(updated, auth.subject_id, action, request_id)
+            kind_name = f"{notify_prefix}_{target_status.value}"
+            self._create_notification(
+                recipient_id=updated.requester_id,
+                organization_id=updated.organization_id,
+                project_id=updated.project_id,
+                resource_type=AccountNotificationResourceType.ACCESS_REQUEST,
+                resource_id=updated.request_id,
+                event_key=f"access-request:{kind_name}:{updated.request_id}",
+                kind=AccountNotificationKind[kind_name],
+            )
+            return updated
+
     def decide_membership_request(
         self,
         *,
@@ -1628,97 +1706,97 @@ class InMemoryAccessRepository(MemoryGovernance):
         idempotency_key: str,
         request_id: str,
     ) -> MembershipRequest:
-        if target_status not in {
-            AccessRequestStatus.APPROVED,
-            AccessRequestStatus.REJECTED,
-            AccessRequestStatus.REVOKED,
-        }:
+        if target_status not in {AccessRequestStatus.APPROVED, AccessRequestStatus.REJECTED, AccessRequestStatus.REVOKED}:
             raise ValueError("unsupported manager transition")
         require_project_manager(auth, project_id, organization_id)
+
+        def _precheck(item: MembershipRequest) -> None:
+            if (
+                target_status is AccessRequestStatus.REVOKED
+                and (item.requester_id, organization_id, project_id) in self._project_admins
+                and not auth.is_platform_admin
+                and (auth.subject_id, organization_id) not in self._organization_admins
+            ):
+                from .governance import denied
+                raise denied()
+            require_independent_approval(auth, item.requester_id, target_status, project_organization=organization_id)
+
+        def _before_save(item: MembershipRequest) -> None:
+            if target_status is AccessRequestStatus.APPROVED and (item.requester_id, organization_id) not in self._organization_memberships:
+                raise _organization_membership_required()
+
+        def _after_save(item: MembershipRequest) -> None:
+            if target_status is AccessRequestStatus.APPROVED:
+                self._memberships.add((item.requester_id, organization_id, project_id))
+                self._bump_revision(item.requester_id)
+            elif target_status is AccessRequestStatus.REVOKED:
+                self._direct_project_grants.pop((item.requester_id, organization_id, project_id), None)
+                self._project_admins.discard((item.requester_id, organization_id, project_id))
+                self._memberships.discard((item.requester_id, organization_id, project_id))
+                self._revoke_capability_requests(item.requester_id, organization_id, project_id, auth.subject_id)
+                self._bump_revision(item.requester_id)
+
+        return cast(
+            MembershipRequest,
+            self._decide_project_request(
+                store=self._membership_requests, operation="membership.decide",
+                resource_kind="membership_request", audit_prefix="access.membership",
+                notify_prefix="MEMBERSHIP", audit_fn=self._audit_request,
+                precheck=_precheck, before_save=_before_save, after_save=_after_save,
+                auth=auth, organization_id=organization_id, project_id=project_id,
+                access_request_id=access_request_id, target_status=target_status,
+                reason=reason, idempotency_key=idempotency_key, request_id=request_id,
+            ),
+        )
+
+    def _withdraw_project_request(
+        self,
+        *,
+        store: dict[str, Any],
+        operation: str,
+        resource_kind: str,
+        audit_action: str,
+        audit_fn: Any,
+        auth: AuthContext,
+        organization_id: str,
+        project_id: str,
+        access_request_id: str,
+        reason: str | None,
+        idempotency_key: str,
+        request_id: str,
+    ) -> Any:
         payload = {
             "organization_id": organization_id,
             "request_id": access_request_id,
-            "status": target_status.value,
             "reason": reason,
         }
         with self._lock:
-            repeated = self._repeat(auth.subject_id, "membership.decide", idempotency_key, payload)
+            repeated = self._repeat(auth.subject_id, operation, idempotency_key, payload)
             if repeated is not None:
-                return self._membership_requests[repeated]
-            item = self._membership_requests.get(access_request_id)
+                return store[repeated]
+            item = store.get(access_request_id)
             if (
                 item is None
                 or item.organization_id != organization_id
                 or item.project_id != project_id
+                or item.requester_id != auth.subject_id
             ):
-                raise _not_found("membership_request")
-            if (target_status is AccessRequestStatus.REVOKED
-                and (item.requester_id, organization_id, project_id) in self._project_admins
-                and not auth.is_platform_admin and (auth.subject_id, organization_id) not in self._organization_admins):
-                from .governance import denied
-                raise denied()
-            require_independent_approval(auth, item.requester_id, target_status, project_organization=organization_id)
-            if item.status is target_status:
-                self._remember(
-                    auth.subject_id,
-                    "membership.decide",
-                    idempotency_key,
-                    payload,
-                    item.request_id,
-                )
+                raise _not_found(resource_kind)
+            if item.status is AccessRequestStatus.WITHDRAWN:
                 return item
-            expected = (
-                AccessRequestStatus.APPROVED
-                if target_status is AccessRequestStatus.REVOKED
-                else AccessRequestStatus.PENDING
-            )
-            if item.status is not expected:
+            if item.status is not AccessRequestStatus.PENDING:
                 raise _transition_conflict(item.status)
-            if target_status is AccessRequestStatus.APPROVED and (item.requester_id, organization_id) not in self._organization_memberships:
-                raise _organization_membership_required()
             updated = item.model_copy(
                 update={
-                    "status": target_status,
-                    "decided_by": auth.subject_id,
+                    "status": AccessRequestStatus.WITHDRAWN,
                     "decision_reason": reason,
                     "updated_at": _now(),
                     "revision": item.revision + 1,
                 }
             )
-            self._membership_requests[item.request_id] = updated
-            if target_status is AccessRequestStatus.APPROVED:
-                self._memberships.add((item.requester_id, organization_id, project_id))
-                self._bump_revision(item.requester_id)
-            elif target_status is AccessRequestStatus.REVOKED:
-                self._direct_project_grants.pop((item.requester_id,organization_id,project_id),None)
-                self._project_admins.discard((item.requester_id,organization_id,project_id))
-                self._memberships.discard((item.requester_id, organization_id, project_id))
-                self._revoke_capability_requests(
-                    item.requester_id, organization_id, project_id, auth.subject_id
-                )
-                self._bump_revision(item.requester_id)
-            self._remember(
-                auth.subject_id,
-                "membership.decide",
-                idempotency_key,
-                payload,
-                item.request_id,
-            )
-            action = {
-                AccessRequestStatus.APPROVED: "access.membership.approved",
-                AccessRequestStatus.REJECTED: "access.membership.rejected",
-                AccessRequestStatus.REVOKED: "access.membership.revoked",
-            }[target_status]
-            self._audit_request(updated, auth.subject_id, action, request_id)
-            self._create_notification(
-                recipient_id=updated.requester_id,
-                organization_id=updated.organization_id,
-                project_id=updated.project_id,
-                resource_type=AccountNotificationResourceType.ACCESS_REQUEST,
-                resource_id=updated.request_id,
-                event_key=f"access-request:MEMBERSHIP_{target_status.value}:{updated.request_id}",
-                kind=AccountNotificationKind[f"MEMBERSHIP_{target_status.value}"],
-            )
+            store[item.request_id] = updated
+            self._remember(auth.subject_id, operation, idempotency_key, payload, item.request_id)
+            audit_fn(updated, auth.subject_id, audit_action, request_id)
             return updated
 
     def withdraw_membership_request(
@@ -1732,47 +1810,23 @@ class InMemoryAccessRepository(MemoryGovernance):
         idempotency_key: str,
         request_id: str,
     ) -> MembershipRequest:
-        payload = {
-            "organization_id": organization_id,
-            "request_id": access_request_id,
-            "reason": reason,
-        }
-        with self._lock:
-            repeated = self._repeat(
-                auth.subject_id, "membership.withdraw", idempotency_key, payload
-            )
-            if repeated is not None:
-                return self._membership_requests[repeated]
-            item = self._membership_requests.get(access_request_id)
-            if (
-                item is None
-                or item.organization_id != organization_id
-                or item.project_id != project_id
-                or item.requester_id != auth.subject_id
-            ):
-                raise _not_found("membership_request")
-            if item.status is AccessRequestStatus.WITHDRAWN:
-                return item
-            if item.status is not AccessRequestStatus.PENDING:
-                raise _transition_conflict(item.status)
-            updated = item.model_copy(
-                update={
-                    "status": AccessRequestStatus.WITHDRAWN,
-                    "decision_reason": reason,
-                    "updated_at": _now(),
-                    "revision": item.revision + 1,
-                }
-            )
-            self._membership_requests[item.request_id] = updated
-            self._remember(
-                auth.subject_id,
-                "membership.withdraw",
-                idempotency_key,
-                payload,
-                item.request_id,
-            )
-            self._audit_request(updated, auth.subject_id, "access.membership.withdrawn", request_id)
-            return updated
+        return cast(
+            MembershipRequest,
+            self._withdraw_project_request(
+                store=self._membership_requests,
+                operation="membership.withdraw",
+                resource_kind="membership_request",
+                audit_action="access.membership.withdrawn",
+                audit_fn=self._audit_request,
+                auth=auth,
+                organization_id=organization_id,
+                project_id=project_id,
+                access_request_id=access_request_id,
+                reason=reason,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+            ),
+        )
 
     def create_capability_request(
         self,
@@ -1878,48 +1932,12 @@ class InMemoryAccessRepository(MemoryGovernance):
         idempotency_key: str,
         request_id: str,
     ) -> CapabilityRequest:
-        if target_status not in {
-            AccessRequestStatus.APPROVED,
-            AccessRequestStatus.REJECTED,
-            AccessRequestStatus.REVOKED,
-        }:
+        if target_status not in {AccessRequestStatus.APPROVED, AccessRequestStatus.REJECTED, AccessRequestStatus.REVOKED}:
             raise ValueError("unsupported manager transition")
         if not can_approve_delivery(auth, project_id, organization_id):
             require_project_manager(auth, project_id, organization_id)
-        payload = {
-            "organization_id": organization_id,
-            "request_id": access_request_id,
-            "status": target_status.value,
-            "reason": reason,
-        }
-        with self._lock:
-            repeated = self._repeat(auth.subject_id, "capability.decide", idempotency_key, payload)
-            if repeated is not None:
-                return self._capability_requests[repeated]
-            item = self._capability_requests.get(access_request_id)
-            if (
-                item is None
-                or item.organization_id != organization_id
-                or item.project_id != project_id
-            ):
-                raise _not_found("capability_request")
-            check_grant_decision(auth, item, target_status)
-            if item.status is target_status:
-                self._remember(
-                    auth.subject_id,
-                    "capability.decide",
-                    idempotency_key,
-                    payload,
-                    item.request_id,
-                )
-                return item
-            expected = (
-                AccessRequestStatus.APPROVED
-                if target_status is AccessRequestStatus.REVOKED
-                else AccessRequestStatus.PENDING
-            )
-            if item.status is not expected:
-                raise _transition_conflict(item.status)
+
+        def _before_save(item: CapabilityRequest) -> None:
             if target_status is AccessRequestStatus.APPROVED and item.replaces_request_id:
                 previous = self._capability_requests.get(item.replaces_request_id)
                 validate_transfer(auth, item, previous)
@@ -1929,44 +1947,24 @@ class InMemoryAccessRepository(MemoryGovernance):
                     "revision": previous.revision + 1, "updated_at": _now()})
                 self._capability_requests[previous.request_id] = revoked
                 self._audit_capability(revoked, auth.subject_id, "access.capability.revoked", request_id)
-            updated = item.model_copy(
-                update={
-                    "status": target_status,
-                    "decided_by": auth.subject_id,
-                    "decision_reason": reason,
-                    "updated_at": _now(),
-                    "revision": item.revision + 1,
-                }
-            )
-            self._capability_requests[item.request_id] = updated
-            if target_status in {
-                AccessRequestStatus.APPROVED,
-                AccessRequestStatus.REVOKED,
-            }:
+
+        def _after_save(item: CapabilityRequest) -> None:
+            if target_status in {AccessRequestStatus.APPROVED, AccessRequestStatus.REVOKED}:
                 self._bump_revision(item.requester_id)
-            self._remember(
-                auth.subject_id,
-                "capability.decide",
-                idempotency_key,
-                payload,
-                item.request_id,
-            )
-            action = {
-                AccessRequestStatus.APPROVED: "access.capability.approved",
-                AccessRequestStatus.REJECTED: "access.capability.rejected",
-                AccessRequestStatus.REVOKED: "access.capability.revoked",
-            }[target_status]
-            self._audit_capability(updated, auth.subject_id, action, request_id)
-            self._create_notification(
-                recipient_id=updated.requester_id,
-                organization_id=updated.organization_id,
-                project_id=updated.project_id,
-                resource_type=AccountNotificationResourceType.ACCESS_REQUEST,
-                resource_id=updated.request_id,
-                event_key=f"access-request:CAPABILITY_{target_status.value}:{updated.request_id}",
-                kind=AccountNotificationKind[f"CAPABILITY_{target_status.value}"],
-            )
-            return updated
+
+        return cast(
+            CapabilityRequest,
+            self._decide_project_request(
+                store=self._capability_requests, operation="capability.decide",
+                resource_kind="capability_request", audit_prefix="access.capability",
+                notify_prefix="CAPABILITY", audit_fn=self._audit_capability,
+                precheck=lambda item: check_grant_decision(auth, item, target_status),
+                before_save=_before_save, after_save=_after_save,
+                auth=auth, organization_id=organization_id, project_id=project_id,
+                access_request_id=access_request_id, target_status=target_status,
+                reason=reason, idempotency_key=idempotency_key, request_id=request_id,
+            ),
+        )
 
     def withdraw_capability_request(
         self,
@@ -1979,49 +1977,23 @@ class InMemoryAccessRepository(MemoryGovernance):
         idempotency_key: str,
         request_id: str,
     ) -> CapabilityRequest:
-        payload = {
-            "organization_id": organization_id,
-            "request_id": access_request_id,
-            "reason": reason,
-        }
-        with self._lock:
-            repeated = self._repeat(
-                auth.subject_id, "capability.withdraw", idempotency_key, payload
-            )
-            if repeated is not None:
-                return self._capability_requests[repeated]
-            item = self._capability_requests.get(access_request_id)
-            if (
-                item is None
-                or item.organization_id != organization_id
-                or item.project_id != project_id
-                or item.requester_id != auth.subject_id
-            ):
-                raise _not_found("capability_request")
-            if item.status is AccessRequestStatus.WITHDRAWN:
-                return item
-            if item.status is not AccessRequestStatus.PENDING:
-                raise _transition_conflict(item.status)
-            updated = item.model_copy(
-                update={
-                    "status": AccessRequestStatus.WITHDRAWN,
-                    "decision_reason": reason,
-                    "updated_at": _now(),
-                    "revision": item.revision + 1,
-                }
-            )
-            self._capability_requests[item.request_id] = updated
-            self._remember(
-                auth.subject_id,
-                "capability.withdraw",
-                idempotency_key,
-                payload,
-                item.request_id,
-            )
-            self._audit_capability(
-                updated, auth.subject_id, "access.capability.withdrawn", request_id
-            )
-            return updated
+        return cast(
+            CapabilityRequest,
+            self._withdraw_project_request(
+                store=self._capability_requests,
+                operation="capability.withdraw",
+                resource_kind="capability_request",
+                audit_action="access.capability.withdrawn",
+                audit_fn=self._audit_capability,
+                auth=auth,
+                organization_id=organization_id,
+                project_id=project_id,
+                access_request_id=access_request_id,
+                reason=reason,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+            ),
+        )
 
     def list_audit_events(
         self, *, auth: AuthContext, organization_id: str, project_id: str

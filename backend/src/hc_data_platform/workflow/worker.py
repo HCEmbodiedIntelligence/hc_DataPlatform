@@ -353,9 +353,9 @@ async def serve() -> None:
         from hc_data_platform.robot_ingest.processing_workflow import RobotIngestProcessingWorkflow
         from hc_data_platform.robot_ingest.recording_workflow import RobotRecordingWorkflow
 
-        from .activities import _dependencies, _require
+        from .activities import _require, current_activity_dependencies
 
-        components = _require(_dependencies.robot_worker, "robot_worker")
+        components = _require(current_activity_dependencies().robot_worker, "robot_worker")
         robot_activities = RobotProcessingActivities(
             components.processing,
             components.storage,

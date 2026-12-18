@@ -8,16 +8,14 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.episode_store.test_commit_services import scoped
+from tests.episode_store.test_commit_services import scoped, services  # noqa: F401
 from tests.episode_store.test_http_services import register_and_grant
 from tests.episode_store.test_writer import identity
 from tests.lerobot_imports.native_package_fixture import make_native_rgbd
 
-pytest_plugins = ["tests.episode_store.test_commit_services"]
-
 
 @pytest.mark.integration
-def test_raw_depth_is_download_only_and_original_bytes_remain_available(services, tmp_path):
+def test_raw_depth_is_download_only_and_original_bytes_remain_available(services, tmp_path):  # noqa: F811
     repository, _ = services
     ident = identity().model_copy(update={"organization_id": "raw-media-" + uuid4().hex})
     root = make_native_rgbd(tmp_path / "source")

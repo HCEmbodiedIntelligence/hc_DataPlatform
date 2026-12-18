@@ -82,6 +82,7 @@ def test_platform_admin_can_bootstrap_and_list_the_first_project() -> None:
     assert created_organization.json() == {
         "organization_id": "hangcha",
         "organization_name": "杭叉集团",
+        "join_code": None,
     }
     assert listed_organizations.json() == {
         "format_version": "hc-platform-organization-directory/v1",

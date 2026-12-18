@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from contextlib import suppress
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from typing import Any, TypeVar, cast
+from datetime import timedelta
+from typing import Any
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -23,9 +20,7 @@ with workflow.unsafe.imports_passed_through():
     from hc_data_platform.aligned_media.models import (
         AlignedMediaArtifactV1,
         AlignedMediaGenerationRequestV1,
-        AlignedMediaMp4SourceV1,
         AlignmentStagingArtifactV1,
-        OriginalVideoReferenceV1,
     )
     from hc_data_platform.annotation.models import AnnotationSubmission
     from hc_data_platform.annotation.validation import (
@@ -33,11 +28,6 @@ with workflow.unsafe.imports_passed_through():
         revision_content_hash,
         validate_tag_revision,
     )
-    from hc_data_platform.continuous_recordings.asset_models import (
-        EpisodeProcessingStatus,
-        RecordingAssetRole,
-    )
-    from hc_data_platform.episode_store.models import DataVersionRef
     from hc_data_platform.publishing.models import export_format_key
     from hc_data_platform.quality.models import QualityStatus
     from hc_data_platform.verification.models import VerificationStatus
@@ -53,17 +43,10 @@ with workflow.unsafe.imports_passed_through():
         AlignmentStagingCleanupActivityOutput,
         AnnotationReviewPreparationWorkflowInput,
         AutomaticAnnotationActivityInput,
-        AutomaticAnnotationActivityOutput,
         CatalogCommitActivityOutput,
         CatalogReconciliationActivityInput,
         CatalogReconciliationActivityOutput,
         CatalogReconciliationWorkflowInput,
-        ContinuousEpisodeAlignmentActivityOutput,
-        ContinuousEpisodeBundleCommitActivityInput,
-        ContinuousEpisodeQcActivityOutput,
-        ContinuousEpisodeStateActivityInput,
-        ContinuousEpisodeStateActivityOutput,
-        ContinuousEpisodeWorkflowInput,
         DatasetWriterWorkflowInput,
         ExportActivityInput,
         ExportActivityOutput,
@@ -94,20 +77,15 @@ with workflow.unsafe.imports_passed_through():
         WorkflowJobPersistenceActivityInput,
     )
     from .names import (
-        ALIGN_CONTINUOUS_EPISODE_ACTIVITY,
         ANNOTATION_REVIEW_PREPARATION_WORKFLOW,
         CATALOG_RECONCILIATION_WORKFLOW,
         CLEANUP_ALIGNMENT_STAGING_ACTIVITY,
         CLEANUP_INGEST_PROJECTION_ACTIVITY,
         CLEANUP_UNCOMMITTED_ALIGNED_MEDIA_ACTIVITY,
         COMMIT_ALIGNED_BUNDLE_ACTIVITY,
-        COMMIT_CONTINUOUS_EPISODE_BUNDLE_ACTIVITY,
         COMMIT_FRAGMENT_ACTIVITY,
         COMMIT_PREPARED_BUNDLE_ACTIVITY,
-        CONTINUOUS_CONTROL_ACTIVITIES,
-        CONTINUOUS_EPISODE_WORKFLOW,
         CREATE_ALIGNED_MEDIA_ACTIVITY,
-        CREATE_ANNOTATION_TASK_ACTIVITY,
         DATASET_WRITER_WORKFLOW,
         EXPORT_DATASET_ACTIVITY,
         EXPORT_WORKFLOW,
@@ -121,234 +99,32 @@ with workflow.unsafe.imports_passed_through():
         PUBLISH_DATASET_ACTIVITY,
         PUBLISH_DATASET_WORKFLOW,
         PUBLISH_RECONCILIATION_WORKFLOW,
-        QC_CONTINUOUS_EPISODE_ACTIVITY,
         RECONCILE_CATALOG_ACTIVITY,
         RECONCILE_PUBLICATION_ACTIVITY,
         RESERVE_INGEST_ACTIVITY,
-        UPDATE_CONTINUOUS_EPISODE_STATE_ACTIVITY,
         VERIFY_EXPORT_ARTIFACT_ACTIVITY,
-        control_task_queue,
     )
 
-_ResultT = TypeVar("_ResultT")
-NON_RETRYABLE_ERROR_TYPES = (
-    "WORKFLOW_PORT_NOT_CONFIGURED",
-    "VALIDATION_FAILED",
-    "RAW_VERIFICATION_REJECTED",
-    "LANCE_CATALOG_CONFLICT",
-    "LANCE_SCHEMA_INCOMPATIBLE",
-    "NO_ELIGIBLE_ROLLOUTS",
-    "DATASET_VERSION_IMMUTABLE",
-    "EXPORT_FORMAT_DISABLED",
-    "EXPORT_SOURCE_INCOMPLETE",
-)
-
-ACTIVITY_RETRY_POLICY = RetryPolicy(
-    initial_interval=timedelta(seconds=1),
-    backoff_coefficient=2.0,
-    maximum_interval=timedelta(seconds=30),
-    maximum_attempts=8,
-    non_retryable_error_types=NON_RETRYABLE_ERROR_TYPES,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class ActivityPolicy:
-    start_to_close: timedelta
-    schedule_to_close: timedelta
-    heartbeat: timedelta
-
-
-STANDARD_ACTIVITY = ActivityPolicy(
-    start_to_close=timedelta(minutes=10),
-    schedule_to_close=timedelta(minutes=30),
-    heartbeat=timedelta(seconds=30),
-)
-LONG_ACTIVITY = ActivityPolicy(
-    start_to_close=timedelta(hours=1),
-    schedule_to_close=timedelta(hours=6),
-    heartbeat=timedelta(seconds=30),
-)
-COMMIT_ACTIVITY = ActivityPolicy(
-    start_to_close=timedelta(minutes=5),
-    schedule_to_close=timedelta(minutes=30),
-    heartbeat=timedelta(seconds=15),
-)
-
-
-async def _execute_activity(
-    name: str,
-    argument: Any,
-    result_type: type[_ResultT],
-    policy: ActivityPolicy,
-    *,
-    task_queue: str | None = None,
-    cancellation_type: ActivityCancellationType = ActivityCancellationType.TRY_CANCEL,
-) -> _ResultT:
-    if (
-        task_queue is None
-        and name in CONTINUOUS_CONTROL_ACTIVITIES
-        and workflow.info().workflow_type == CONTINUOUS_EPISODE_WORKFLOW
-    ):
-        # Version each logical step: a past state update must replay unchanged,
-        # while a future READY update in that same execution can use control slots.
-        phase = name
-        if isinstance(argument, ContinuousEpisodeStateActivityInput):
-            phase += f":{argument.new_status.value}"
-        if workflow.patched(f"continuous-episode-control-queue-v1:{phase}"):
-            task_queue = control_task_queue(workflow.info().task_queue)
-    result = await workflow.execute_activity(
-        name,
-        argument,
-        result_type=result_type,
-        start_to_close_timeout=policy.start_to_close,
-        schedule_to_close_timeout=policy.schedule_to_close,
-        heartbeat_timeout=policy.heartbeat,
-        retry_policy=ACTIVITY_RETRY_POLICY,
-        cancellation_type=cancellation_type,
-        task_queue=task_queue,
+    from .temporal_support import (
+        ACTIVITY_RETRY_POLICY,
+        ActivityPolicy,
+        COMMIT_ACTIVITY,
+        INGEST_RETRYABLE_ERRORS,
+        LONG_ACTIVITY,
+        NON_RETRYABLE_ERROR_TYPES,
+        STANDARD_ACTIVITY,
+        _JobLifecycle,
+        _create_optional_annotation,
+        _datetime_ns,
+        _error_code,
+        _execute_activity,
+        _is_cancellation,
     )
-    return cast(_ResultT, result)
-
-
-async def _create_optional_annotation(
-    request: AutomaticAnnotationActivityInput,
-) -> tuple[AutomaticAnnotationActivityOutput, dict[str, Any]]:
-    decoupled = workflow.patched("ingest-annotation-independent-v1")
-    if decoupled:
-        request = request.model_copy(update={"allow_unconfigured": True})
-    try:
-        result = await _execute_activity(
-            CREATE_ANNOTATION_TASK_ACTIVITY,
-            request,
-            AutomaticAnnotationActivityOutput,
-            STANDARD_ACTIVITY,
-        )
-    except ActivityError as exc:
-        if not decoupled or _is_cancellation(exc):
-            raise
-        result = AutomaticAnnotationActivityOutput(status="FAILED")
-    if not decoupled:
-        return result, {}
-    return result, {
-        "data_readable": True,
-        "annotation_status": result.status,
-        "annotation_retry": request.model_dump(mode="json") if result.status != "CREATED" else None,
-        "annotation_complete": False,
-    }
-
-
-def _error_code(error: BaseException) -> str:
-    current: BaseException | None = error
-    code = type(error).__name__
-    while current is not None:
-        if isinstance(current, ApplicationError) and current.type:
-            code = current.type
-            break
-        cause = current.__cause__
-        current = cause if isinstance(cause, BaseException) else None
-    # The raw-ingest job mirror accepts only uppercase machine codes. Python
-    # exception names must not make persistence of the original failure fail too.
-    code = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", code)
-    return re.sub(r"[^A-Z0-9_]+", "_", code.upper()).strip("_") or "WORKFLOW_FAILED"
-
-
-def _is_cancellation(error: BaseException) -> bool:
-    current: BaseException | None = error
-    while current is not None:
-        if isinstance(current, (asyncio.CancelledError, CancelledError)):
-            return True
-        current = current.__cause__
-    return False
-
-
-INGEST_RETRYABLE_ERRORS = frozenset(
-    {
-        "ALIGNED_MEDIA_GENERATION_CANCELLED",
-        "ALIGNED_MEDIA_VERSION_CONFLICT",
-        "ACTIVITY_ERROR",
-        "TIMEOUT_ERROR",
-        "CONNECTION_ERROR",
-        "LANCE_CATALOG_INDEX_PENDING",
-        "LANCE_RECONCILIATION_REQUIRED",
-    }
-)
-
-
-def _datetime_ns(value: datetime) -> int:
-    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    delta = value.astimezone(timezone.utc) - epoch
-    return (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
-
-
-class _JobLifecycle:
-    _job: JobRecord | None
-
-    def __init__(self) -> None:
-        self._job = None
-
-    def _begin(self, *, job_type: str, project_id: str, resource_id: str) -> None:
-        info = workflow.info()
-        now = workflow.now()
-        self._job = JobRecord(
-            job_id=info.workflow_id,
-            workflow_id=info.workflow_id,
-            workflow_run_id=info.run_id,
-            job_type=job_type,
-            project_id=project_id,
-            resource_id=resource_id,
-            status=JobStatus.RUNNING,
-            stage="starting",
-            attempt=info.attempt,
-            created_at=info.workflow_start_time,
-            updated_at=now,
-        )
-
-    def _record(self) -> JobRecord:
-        if self._job is None:
-            raise RuntimeError("workflow job state is not initialized")
-        return self._job
-
-    def _stage(self, stage: str) -> None:
-        self._job = self._record().model_copy(update={"stage": stage, "updated_at": workflow.now()})
-
-    def _finish(
-        self,
-        status: JobStatus,
-        *,
-        result: dict[str, Any] | None = None,
-        error_code: str | None = None,
-        error_message: str | None = None,
-    ) -> JobRecord:
-        self._job = self._record().model_copy(
-            update={
-                "status": status,
-                "stage": ("completed" if status is JobStatus.SUCCEEDED else self._record().stage),
-                "result": result,
-                "error_code": error_code,
-                "error_message": error_message,
-                "updated_at": workflow.now(),
-            }
-        )
-        return self._job
-
-    def _technical_failure(self, error: BaseException) -> JobRecord:
-        return self._finish(
-            JobStatus.TECHNICAL_FAILED,
-            error_code=_error_code(error),
-            error_message=str(error),
-        )
-
-    def _cancelled(self) -> None:
-        self._job = self._record().model_copy(
-            update={
-                "status": JobStatus.CANCELLED,
-                "stage": "cancelled",
-                "cancellation_requested": True,
-                "updated_at": workflow.now(),
-            }
-        )
-
+    from .continuous_workflows import (
+        ContinuousRecordingEpisodeWorkflow,
+        ContinuousRecordingQualityWorkflow,
+        RetryEpisodeAnnotationWorkflow,
+    )
 
 @workflow.defn(name=INGEST_ROLLOUT_WORKFLOW)
 class IngestRolloutWorkflow(_JobLifecycle):
@@ -922,482 +698,6 @@ class IngestRolloutWorkflow(_JobLifecycle):
         return self._record()
 
 
-@workflow.defn(name=CONTINUOUS_EPISODE_WORKFLOW)
-class ContinuousRecordingEpisodeWorkflow(_JobLifecycle):
-    """Finalize one immutable soft slice without putting media or samples in history."""
-
-    async def _persist_job(self, request: ContinuousEpisodeWorkflowInput) -> None:
-        source = request.projection
-        await workflow.execute_local_activity(
-            PERSIST_WORKFLOW_JOB_ACTIVITY,
-            WorkflowJobPersistenceActivityInput(
-                organization_id=source.organization_id,
-                region_code=source.region_code,
-                job=self._record(),
-            ),
-            result_type=JobRecord,
-            start_to_close_timeout=COMMIT_ACTIVITY.start_to_close,
-            retry_policy=ACTIVITY_RETRY_POLICY,
-            cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-        )
-
-    async def _state(
-        self,
-        request: ContinuousEpisodeWorkflowInput,
-        *,
-        expected: EpisodeProcessingStatus,
-        new: EpisodeProcessingStatus,
-        qc_report_id: str | None = None,
-        alignment_attempt_id: str | None = None,
-        dataset_id: str | None = None,
-        dataset_episode_id: str | None = None,
-        dataset_version: int | None = None,
-        lance_version: int | None = None,
-        data_ref: DataVersionRef | None = None,
-        collection_version_id: str | None = None,
-        annotation_task_id: str | None = None,
-        aligned_media_camera_count: int | None = None,
-        failure_code: str | None = None,
-        failure_stage: str | None = None,
-    ) -> None:
-        source = request.projection
-        await _execute_activity(
-            UPDATE_CONTINUOUS_EPISODE_STATE_ACTIVITY,
-            ContinuousEpisodeStateActivityInput(
-                organization_id=source.organization_id,
-                project_id=source.project_id,
-                region_code=source.region_code,
-                recording_id=source.recording_id,
-                episode_id=source.episode_id,
-                expected_workflow_id=(
-                    workflow.info().workflow_id
-                    if workflow.patched("continuous-episode-attempt-fencing-v1")
-                    else None
-                ),
-                expected_status=expected,
-                new_status=new,
-                qc_report_id=qc_report_id,
-                alignment_attempt_id=alignment_attempt_id,
-                dataset_id=dataset_id,
-                dataset_episode_id=dataset_episode_id,
-                dataset_version=dataset_version,
-                lance_version=lance_version,
-                data_ref=data_ref,
-                collection_version_id=collection_version_id,
-                annotation_task_id=annotation_task_id,
-                aligned_media_camera_count=aligned_media_camera_count,
-                failure_code=failure_code,
-                failure_stage=failure_stage,
-            ),
-            ContinuousEpisodeStateActivityOutput,
-            COMMIT_ACTIVITY,
-            cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-        )
-
-    @workflow.run
-    async def run(self, request: ContinuousEpisodeWorkflowInput) -> JobRecord:
-        source = request.projection
-        self._begin(
-            job_type=CONTINUOUS_EPISODE_WORKFLOW,
-            project_id=source.project_id,
-            resource_id=f"{source.recording_id}/{source.episode_id}",
-        )
-        ledger_status = EpisodeProcessingStatus.PENDING_QC
-        alignment_staging: AlignmentStagingArtifactV1 | None = None
-        media_artifacts: list[AlignedMediaArtifactV1] = []
-        bundle_committed = False
-        try:
-            self._stage("qc")
-            await self._persist_job(request)
-            await self._state(
-                request,
-                expected=ledger_status,
-                new=EpisodeProcessingStatus.QC_RUNNING,
-            )
-            ledger_status = EpisodeProcessingStatus.QC_RUNNING
-            qc = await _execute_activity(
-                QC_CONTINUOUS_EPISODE_ACTIVITY,
-                request,
-                ContinuousEpisodeQcActivityOutput,
-                LONG_ACTIVITY,
-            )
-            if qc.status == "REJECT":
-                await self._state(
-                    request,
-                    expected=ledger_status,
-                    new=EpisodeProcessingStatus.QC_FAILED,
-                    qc_report_id=qc.report_id,
-                    failure_code="QC_REJECTED",
-                    failure_stage="qc",
-                )
-                ledger_status = EpisodeProcessingStatus.QC_FAILED
-                result = self._finish(
-                    JobStatus.QUALITY_REJECTED,
-                    result={
-                        "qc_report_id": qc.report_id,
-                        "finding_codes": list(qc.finding_codes),
-                        "training_eligible": False,
-                        "raw_preserved": True,
-                    },
-                    error_code="QC_REJECTED",
-                )
-                await self._persist_job(request)
-                return result
-            await self._state(
-                request,
-                expected=ledger_status,
-                new=EpisodeProcessingStatus.PENDING_ALIGNMENT,
-                qc_report_id=qc.report_id,
-            )
-            ledger_status = EpisodeProcessingStatus.PENDING_ALIGNMENT
-
-            self._stage("alignment")
-            await self._persist_job(request)
-            alignment_attempt_id = f"continuous-{source.source_sha256[:24]}"
-            await self._state(
-                request,
-                expected=ledger_status,
-                new=EpisodeProcessingStatus.ALIGNING,
-                alignment_attempt_id=alignment_attempt_id,
-            )
-            ledger_status = EpisodeProcessingStatus.ALIGNING
-            aligned = await _execute_activity(
-                ALIGN_CONTINUOUS_EPISODE_ACTIVITY,
-                request,
-                ContinuousEpisodeAlignmentActivityOutput,
-                LONG_ACTIVITY,
-            )
-            alignment_staging = aligned.alignment_staging
-            if aligned.staged_manifest.row_count < 1:
-                raise ApplicationError(
-                    "continuous Episode alignment produced no canonical steps",
-                    type="EMPTY_ALIGNED_ROLLOUT",
-                    non_retryable=True,
-                )
-
-            if request.storage_format == "lerobot_v3":
-                if aligned.package_plan is None:
-                    raise ApplicationError(
-                        "continuous Episode has no frozen package plan",
-                        type="VALIDATION_FAILED",
-                        non_retryable=True,
-                    )
-                expected_camera_ids = tuple(
-                    camera.modality_key for camera in request.recording_config.cameras
-                )
-            else:
-                self._stage("aligned_media")
-                await self._persist_job(request)
-                video_assets = {
-                    asset.camera_id: asset
-                    for asset in request.assets
-                    if asset.role is RecordingAssetRole.RAW_VIDEO
-                }
-                raw_capture_start_ns = _datetime_ns(source.started_at) - request.start_offset_ns
-                media_inputs: list[AlignedMediaActivityInput] = []
-                for camera in request.recording_config.cameras:
-                    asset = video_assets.get(camera.camera_id)
-                    source_start_ns = request.start_offset_ns - camera.capture_start_offset_ns
-                    source_end_ns = request.end_offset_ns - camera.capture_start_offset_ns
-                    if asset is None or source_start_ns < 0 or source_end_ns <= source_start_ns:
-                        raise ApplicationError(
-                            "camera MP4 does not cover the finalized Episode window",
-                            type="VIDEO_EPISODE_WINDOW_MISSING",
-                            non_retryable=True,
-                        )
-                    media_staging = aligned.alignment_staging
-                    media_profile = "canonical-h264-crf20-v1"
-                    if (
-                        camera.modality_key.startswith("observation.images.")
-                        and camera.modality_key.endswith("_depth")
-                        and camera.codec == "hevc"
-                    ):
-                        # Preserve the original depth codes; the RGB preview encoder is lossy.
-                        media_profile = "original-video-reference-v1"
-                        original = OriginalVideoReferenceV1(
-                            object_key=asset.object_key,
-                            size_bytes=asset.size_bytes,
-                            content_sha256=asset.content_sha256,
-                            start_seconds=source_start_ns / 1e9,
-                            end_seconds=source_end_ns / 1e9,
-                            width=camera.width,
-                            height=camera.height,
-                            codec=camera.codec,
-                            fps=camera.fps,
-                        )
-                        media_staging = media_staging.model_copy(
-                            update={
-                                "original_videos": {
-                                    **media_staging.original_videos,
-                                    camera.modality_key: original,
-                                }
-                            }
-                        )
-                    media_inputs.append(
-                        AlignedMediaActivityInput(
-                            organization_id=source.organization_id,
-                            region_code=source.region_code,
-                            request=AlignedMediaGenerationRequestV1(
-                                project_id=source.project_id,
-                                dataset_id=request.dataset_id,
-                                rollout_id=source.rollout_id,
-                                expected_dataset_version=aligned.expected_dataset_version,
-                                camera_id=camera.modality_key,
-                                source_sha256=source.source_sha256,
-                                alignment=media_staging,
-                                profile_id=media_profile,
-                                mp4_source=AlignedMediaMp4SourceV1(
-                                    object_key=asset.object_key,
-                                    size_bytes=asset.size_bytes,
-                                    content_sha256=asset.content_sha256,
-                                    start_offset_ns=source_start_ns,
-                                    end_offset_ns=source_end_ns,
-                                    capture_start_timestamp_ns=(
-                                        raw_capture_start_ns + camera.capture_start_offset_ns
-                                    ),
-                                    configured_fps=camera.fps,
-                                    configured_codec=camera.codec,
-                                    configured_time_base_numerator=camera.time_base_numerator,
-                                    configured_time_base_denominator=camera.time_base_denominator,
-                                ),
-                            ),
-                        )
-                    )
-                for offset in range(0, len(media_inputs), 2):
-                    results = await asyncio.gather(
-                        *(
-                            _execute_activity(
-                                CREATE_ALIGNED_MEDIA_ACTIVITY,
-                                item,
-                                AlignedMediaActivityOutput,
-                                LONG_ACTIVITY,
-                                task_queue=request.media_task_queue,
-                            )
-                            for item in media_inputs[offset : offset + 2]
-                        ),
-                        return_exceptions=True,
-                    )
-                    media_artifacts.extend(
-                        item.artifact
-                        for item in results
-                        if isinstance(item, AlignedMediaActivityOutput)
-                    )
-                    failure = next(
-                        (item for item in results if isinstance(item, BaseException)), None
-                    )
-                    if failure is not None:
-                        raise failure
-                expected_camera_ids = tuple(
-                    camera.modality_key for camera in request.recording_config.cameras
-                )
-                if (
-                    {artifact.camera_id for artifact in media_artifacts} != set(expected_camera_ids)
-                    or len(media_artifacts) != len(expected_camera_ids)
-                    or any(
-                        artifact.status.value != "READY"
-                        or artifact.frame_count != aligned.staged_manifest.row_count
-                        or artifact.fps != 30
-                        or artifact.timeline is None
-                        or artifact.timeline.frame_count != aligned.staged_manifest.row_count
-                        or artifact.timeline.first_step != 0
-                        or artifact.timeline.pts_time_base_numerator != 1
-                        or artifact.timeline.pts_time_base_denominator != 30
-                        or abs(artifact.duration_seconds - aligned.staged_manifest.row_count / 30)
-                        > 1 / 30
-                        for artifact in media_artifacts
-                    )
-                ):
-                    raise ApplicationError(
-                        "all camera MP4 receipts must be READY and timeline-identical",
-                        type="ALIGNED_MEDIA_BUNDLE_INCOMPLETE",
-                        non_retryable=True,
-                    )
-
-            self._stage(
-                "episode_commit" if request.storage_format == "lerobot_v3" else "lance_commit"
-            )
-            await self._persist_job(request)
-            committed = await _execute_activity(
-                COMMIT_CONTINUOUS_EPISODE_BUNDLE_ACTIVITY,
-                ContinuousEpisodeBundleCommitActivityInput(
-                    workflow_input=request,
-                    alignment=aligned.alignment,
-                    staged_manifest=aligned.staged_manifest,
-                    alignment_staging=aligned.alignment_staging,
-                    expected_dataset_version=aligned.expected_dataset_version,
-                    expected_camera_ids=expected_camera_ids,
-                    media_artifacts=tuple(media_artifacts),
-                    package_plan=aligned.package_plan,
-                ),
-                AlignedBundleCommitActivityOutput,
-                LONG_ACTIVITY,
-                cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-            )
-            bundle_committed = True
-            derived = committed.derived_ready
-            if (
-                derived.project_id != source.project_id
-                or derived.dataset_id != request.dataset_id
-                or derived.rollout_id != source.rollout_id
-            ):
-                raise ApplicationError(
-                    "DerivedReady lineage does not match the continuous Episode",
-                    type="VALIDATION_FAILED",
-                    non_retryable=True,
-                )
-
-            self._stage("annotation_task")
-            await self._persist_job(request)
-            annotation_input = AutomaticAnnotationActivityInput(
-                organization_id=source.organization_id,
-                project_id=source.project_id,
-                region_code=source.region_code,
-                rollout_id=source.rollout_id,
-                dataset_id=request.dataset_id,
-                dataset_version=derived.dataset_version,
-                lance_version=None
-                if request.storage_format == "lerobot_v3"
-                else derived.lance_version,
-                data_ref=derived.data if request.storage_format == "lerobot_v3" else None,
-                dataset_schema_snapshot_id=request.schema_snapshot_id,
-                base_step_count=derived.step_count,
-                source_workflow_id=workflow.info().workflow_id,
-                **({"task_labels": request.task_labels} if request.task_labels is not None else {}),
-                has_recorded_takeovers=bool(
-                    aligned.package_plan
-                    and aligned.package_plan.metadata.get("source", {})
-                    .get("mcap", {}).get("takeover_intervals_ns")
-                ),
-            )
-            annotation, annotation_state = await _create_optional_annotation(annotation_input)
-            await self._state(
-                request,
-                expected=ledger_status,
-                new=EpisodeProcessingStatus.READY,
-                dataset_id=request.dataset_id,
-                dataset_episode_id=committed.viewer_target.episode_id
-                if workflow.patched("continuous-recording-viewer-identity-v2")
-                else None,
-                dataset_version=derived.dataset_version,
-                lance_version=None
-                if request.storage_format == "lerobot_v3"
-                else derived.lance_version,
-                data_ref=derived.data if request.storage_format == "lerobot_v3" else None,
-                collection_version_id=(
-                    derived.collection_version_id
-                    if request.storage_format == "lerobot_v3"
-                    else None
-                ),
-                annotation_task_id=annotation.task_id,
-                aligned_media_camera_count=len(request.recording_config.cameras),
-            )
-            ledger_status = EpisodeProcessingStatus.READY
-            result = self._finish(
-                JobStatus.SUCCEEDED,
-                result={
-                    "qc_report_id": qc.report_id,
-                    "dataset_version": committed.version.model_dump(mode="json"),
-                    "derived_ready": derived.model_dump(mode="json"),
-                    "viewer_target": committed.viewer_target.model_dump(mode="json"),
-                    "annotation_task_id": annotation.task_id,
-                    **annotation_state,
-                    "aligned_media_count": len(request.recording_config.cameras),
-                    "training_eligible": False
-                    if annotation_state
-                    else (None if request.storage_format == "lerobot_v3" else True),
-                    **(
-                        {"model_depth_training": "NOT_VALIDATED"}
-                        if request.storage_format == "lerobot_v3"
-                        else {}
-                    ),
-                },
-            )
-            await self._persist_job(request)
-            return result
-        except (asyncio.CancelledError, CancelledError):
-            self._cancelled()
-            if ledger_status not in {
-                EpisodeProcessingStatus.READY,
-                EpisodeProcessingStatus.QC_FAILED,
-                EpisodeProcessingStatus.FAILED,
-            }:
-                with suppress(ActivityError, asyncio.CancelledError, CancelledError):
-                    await asyncio.shield(
-                        self._state(
-                            request,
-                            expected=ledger_status,
-                            new=EpisodeProcessingStatus.FAILED,
-                            failure_code="WORKFLOW_CANCELLED",
-                            failure_stage=self._record().stage,
-                        )
-                    )
-            await self._persist_job(request)
-            raise
-        except (ActivityError, ApplicationError) as exc:
-            failure_stage = self._record().stage
-            failure_code = {
-                "qc": "QC_PROCESSING_FAILED",
-                "alignment": "ALIGNMENT_FAILED",
-                "aligned_media": "ALIGNED_MEDIA_FAILED",
-                "episode_commit": "EPISODE_PACKAGE_COMMIT_FAILED",
-                "lance_commit": "LANCE_COMMIT_FAILED",
-                "annotation_task": "ANNOTATION_TASK_FAILED",
-            }.get(failure_stage, "CONTINUOUS_EPISODE_FAILED")
-            if ledger_status not in {
-                EpisodeProcessingStatus.READY,
-                EpisodeProcessingStatus.QC_FAILED,
-                EpisodeProcessingStatus.FAILED,
-            }:
-                with suppress(ActivityError, asyncio.CancelledError, CancelledError):
-                    await self._state(
-                        request,
-                        expected=ledger_status,
-                        new=EpisodeProcessingStatus.FAILED,
-                        failure_code=failure_code,
-                        failure_stage=failure_stage,
-                    )
-            result = self._technical_failure(exc)
-            await self._persist_job(request)
-            return result
-        finally:
-            if media_artifacts and not bundle_committed:
-                with suppress(ActivityError, asyncio.CancelledError, CancelledError):
-                    await asyncio.shield(
-                        _execute_activity(
-                            CLEANUP_UNCOMMITTED_ALIGNED_MEDIA_ACTIVITY,
-                            AlignedMediaCleanupActivityInput(
-                                organization_id=source.organization_id,
-                                project_id=source.project_id,
-                                region_code=source.region_code,
-                                artifacts=tuple(media_artifacts),
-                            ),
-                            AlignedMediaCleanupActivityOutput,
-                            STANDARD_ACTIVITY,
-                            cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-                        )
-                    )
-            if alignment_staging is not None:
-                with suppress(ActivityError, asyncio.CancelledError, CancelledError):
-                    await asyncio.shield(
-                        _execute_activity(
-                            CLEANUP_ALIGNMENT_STAGING_ACTIVITY,
-                            AlignmentStagingCleanupActivityInput(
-                                organization_id=source.organization_id,
-                                project_id=source.project_id,
-                                region_code=source.region_code,
-                                staging=alignment_staging,
-                            ),
-                            AlignmentStagingCleanupActivityOutput,
-                            STANDARD_ACTIVITY,
-                            cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
-                        )
-                    )
-
-    @workflow.query(name="job")
-    def job(self) -> JobRecord:
-        return self._record()
-
-
 @workflow.defn(name=DATASET_WRITER_WORKFLOW)
 class DatasetWriterWorkflow(_JobLifecycle):
     @workflow.run
@@ -1710,71 +1010,6 @@ class AnnotationReviewPreparationWorkflow(_JobLifecycle):
         return self._record()
 
 
-@workflow.defn(name="RetryEpisodeAnnotationWorkflow")
-class RetryEpisodeAnnotationWorkflow(_JobLifecycle):
-    """Only retry annotation for already committed data; never invoke an ingest commit."""
-
-    @workflow.run
-    async def run(self, request: AutomaticAnnotationActivityInput) -> JobRecord:
-        self._begin(
-            job_type="RetryEpisodeAnnotationWorkflow",
-            project_id=request.project_id,
-            resource_id=request.rollout_id,
-        )
-        annotation, state = await _create_optional_annotation(request)
-        result = self._finish(
-            JobStatus.SUCCEEDED,
-            result={**state, "annotation_task": annotation.model_dump(mode="json")},
-        )
-        await _execute_activity(
-            PERSIST_WORKFLOW_JOB_ACTIVITY,
-            WorkflowJobPersistenceActivityInput(
-                organization_id=request.organization_id,
-                project_id=request.project_id,
-                region_code=request.region_code,
-                job=result,
-            ),
-            JobRecord,
-            STANDARD_ACTIVITY,
-        )
-        return result
-
-
-@workflow.defn(name="ContinuousRecordingQualityWorkflow")
-class ContinuousRecordingQualityWorkflow(_JobLifecycle):
-    @workflow.run
-    async def run(self, request: dict) -> JobRecord:
-        self._begin(
-            job_type="ContinuousRecordingQualityWorkflow", project_id=request["project_id"],
-            resource_id=request["recording_id"],
-        )
-        self._stage("qc")
-        try:
-            result = await workflow.execute_activity(
-                "continuous-recording.quality", request,
-                start_to_close_timeout=timedelta(hours=24),
-                heartbeat_timeout=timedelta(seconds=60),
-                retry_policy=RetryPolicy(maximum_attempts=3,
-                                         maximum_interval=timedelta(seconds=30)),
-            )
-        except ActivityError as exc:
-            self._technical_failure(exc)
-            cause = exc.cause
-            code = getattr(cause, "type", None) or "RECORDING_QUALITY_FAILED"
-            await workflow.execute_activity(
-                "continuous-recording.quality.failed", {**request, "error_code": code},
-                start_to_close_timeout=timedelta(minutes=1),
-            )
-            raise
-        return self._finish(
-            JobStatus.SUCCEEDED if result["status"] == "PASS" else JobStatus.QUALITY_REJECTED,
-            result=result,
-        )
-
-    @workflow.query(name="job")
-    def job(self) -> JobRecord:
-        return self._record()
-
 
 ALL_WORKFLOWS = (
     ContinuousRecordingQualityWorkflow,
@@ -1788,3 +1023,30 @@ ALL_WORKFLOWS = (
     PublishReconciliationWorkflow,
     AnnotationReviewPreparationWorkflow,
 )
+
+__all__ = [
+    "ACTIVITY_RETRY_POLICY",
+    "ALL_WORKFLOWS",
+    "ActivityPolicy",
+    "AnnotationReviewPreparationWorkflow",
+    "COMMIT_ACTIVITY",
+    "CatalogReconciliationWorkflow",
+    "ContinuousRecordingEpisodeWorkflow",
+    "ContinuousRecordingQualityWorkflow",
+    "DatasetWriterWorkflow",
+    "ExportWorkflow",
+    "INGEST_RETRYABLE_ERRORS",
+    "IngestRolloutWorkflow",
+    "LONG_ACTIVITY",
+    "NON_RETRYABLE_ERROR_TYPES",
+    "PublishDatasetWorkflow",
+    "PublishReconciliationWorkflow",
+    "RetryEpisodeAnnotationWorkflow",
+    "STANDARD_ACTIVITY",
+    "_JobLifecycle",
+    "_create_optional_annotation",
+    "_datetime_ns",
+    "_error_code",
+    "_execute_activity",
+    "_is_cancellation",
+]

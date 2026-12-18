@@ -427,8 +427,6 @@ class PostgresGovernance(PostgresDirectory):
             return ProjectEntry(**cmd.model_dump())
 
     def remove_managed_member(self, auth, principal, command, request_id):
-        from .access_postgres import _row
-
         org, project = command.organization_id, command.project_id
         with self._connection_factory() as db, db.cursor() as c:
             require_manager(c, auth, org, project)

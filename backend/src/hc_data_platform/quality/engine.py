@@ -15,7 +15,6 @@ from typing import Any
 
 from .boundaries import (
     BOUNDARY_ENGINE_VERSIONS,
-    BOUNDARY_QUALITY_ENGINE_VERSION,
     ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
     EXTENDED_QUALITY_ENGINE_VERSION,
     active_topic_timing,

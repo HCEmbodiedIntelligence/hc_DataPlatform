@@ -66,7 +66,7 @@ async def prepare_lerobot_episode(task: LeRobotEpisodeTaskV1) -> PreparedNativeE
         organization_id=task.organization_id,
     ):
         pipeline = activities._require(
-            activities._dependencies.lerobot_pipeline, "lerobot_pipeline"
+            activities.current_activity_dependencies().lerobot_pipeline, "lerobot_pipeline"
         )
 
         def prepare() -> PreparedNativeEpisode:
@@ -89,7 +89,7 @@ async def update_lerobot_state(update: NativeStateUpdate) -> None:
         organization_id=task.organization_id,
     ):
         pipeline = activities._require(
-            activities._dependencies.lerobot_pipeline, "lerobot_pipeline"
+            activities.current_activity_dependencies().lerobot_pipeline, "lerobot_pipeline"
         )
         await activities._invoke("native_episode_state", lambda: pipeline.update_state(update))
 
