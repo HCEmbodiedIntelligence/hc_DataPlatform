@@ -4,8 +4,8 @@ from pathlib import Path
 
 from hc_data_platform.data_formats.depth_evidence import file_hash
 
-from .collection_export import CollectionIncompatible, copy_member, write_collection
-from .writer import write_json
+from ..collection_export import CollectionIncompatible, copy_member, write_collection
+from ..writer import write_json
 
 
 def _entry(root, relative):

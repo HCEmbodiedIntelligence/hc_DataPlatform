@@ -11,10 +11,10 @@ from hc_data_platform.data_formats.baselines import DEFAULT_ANCHOR_CAMERA
 from hc_data_platform.episode_store import (
     collection_export,
     export_formats,
-    frame_policy,
-    holobrain_schema,
     x1_aligned,
 )
+from hc_data_platform.episode_store.capture import frame_policy
+from hc_data_platform.episode_store.holobrain import schema as holobrain_schema
 
 
 def _writer_identity(writer):

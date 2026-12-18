@@ -355,7 +355,7 @@ def write_tag_episode(root, package, snapshot, plan, *, checkpoint=lambda: None)
         info.get("hc.training_policy")
         or any(not r["hc.sample_valid"] for r in parquet_rows(root / DATA_PATH))
     ):
-        from .capture_selection import compact_capture_rows
+        from .capture.selection import compact_capture_rows
 
         compact_capture_rows(root)
     checkpoint()

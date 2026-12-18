@@ -21,14 +21,14 @@ from hc_data_platform.data_formats.lerobot_format import make_task_table
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH, VIDEO_PATH
 from hc_data_platform.data_formats.video import inspect_depth_video, inspect_video
 
-from .depth_window import prepare_depth_window
-from .frame_mapping import package_mapping, replace_column
-from .frame_policy import refresh_repetition
-from .frame_window import DepthWindow
-from .models import FileEntry, canonical
-from .normalized_export import frame_selection
-from .prepared_assets import PreparedVideo
-from .statistics import refresh_numeric_statistics
+from ..depth_window import prepare_depth_window
+from ..frame_mapping import package_mapping, replace_column
+from ..capture.frame_policy import refresh_repetition
+from ..frame_window import DepthWindow
+from ..models import FileEntry, canonical
+from ..normalized_export import frame_selection
+from ..prepared_assets import PreparedVideo
+from ..statistics import refresh_numeric_statistics
 
 PROCESSOR = "hc-lerobot-collection/5"
 PREVIOUS_PROCESSOR = "hc-lerobot-collection/4"
@@ -209,7 +209,7 @@ def views(selection, parent_directory, checkpoint, modalities, *, compact_invali
             view = SelectedView(root, parent, frames, segments, selection, operations)
             if split_annotations and selection.annotation_file is not None:
                 from hc_data_platform.annotation.subtasks import SubtaskProjection
-                from .annotated_delivery import ReviewReference
+                from ..annotated_delivery import ReviewReference
 
                 annotation = selection.annotation_file
                 view.annotation = SimpleNamespace(

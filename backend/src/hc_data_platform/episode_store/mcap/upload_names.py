@@ -7,7 +7,7 @@ import unicodedata
 from collections import Counter, OrderedDict
 from pathlib import Path
 
-from .selected_cache import original_reference
+from ..selected_cache import original_reference
 
 _MD5_CACHE_MAX = 16384
 _MD5_CACHE_LOCK = threading.Lock()

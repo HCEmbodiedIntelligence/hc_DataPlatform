@@ -13,7 +13,7 @@ from mcap.stream_reader import StreamReader
 from hc_data_platform.episode_store import holobrain_export
 from hc_data_platform.episode_store.collection_delivery import CollectionDelivery
 from hc_data_platform.episode_store.export_formats import from_archive, get_format
-from hc_data_platform.episode_store.holobrain_validation import validate
+from hc_data_platform.episode_store.holobrain.validation import validate
 from tests.episode_store.test_holobrain_export import rows, source
 
 
@@ -36,8 +36,8 @@ def test_download_arrow_layout_and_episode_boundaries_by_version(
     tmp_path, monkeypatch, version, outcome
 ):
     sources = selected_sources(tmp_path)
-    for source in sources:
-        source["episode_outcome"] = outcome
+    for item in sources:
+        item["episode_outcome"] = outcome
 
     def write_collection(root, selections, *, storage, modalities, checkpoint, **kwargs):
         kwargs.pop("split_annotations", None)

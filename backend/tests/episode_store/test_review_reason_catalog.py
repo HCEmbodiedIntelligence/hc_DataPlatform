@@ -5,14 +5,14 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
-from hc_data_platform.episode_store.review_models import (
+from hc_data_platform.episode_store.governance.review_models import (
     MANUAL_REVIEW_REASON_CATALOG,
     MANUAL_REVIEW_REASON_CODES,
     EpisodeDataReview,
     EpisodeDataReviewPage,
     SubmitEpisodeDataReview,
 )
+from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
 
 
 def _ref() -> DataVersionRef:

@@ -10,13 +10,13 @@ import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH
 
-from .capture_selection_validation import ARCHIVE_PATH as ARCHIVE_PATH
-from .capture_selection_validation import validate_capture_selection as validate_capture_selection
-from .frame_mapping import SOURCE_ARCHIVE, SOURCE_MAP, aligned_mapping, replace_column
+from .selection_validation import ARCHIVE_PATH as ARCHIVE_PATH
+from .selection_validation import validate_capture_selection as validate_capture_selection
+from ..frame_mapping import SOURCE_ARCHIVE, SOURCE_MAP, aligned_mapping, replace_column
 from .frame_policy import POLICY as POLICY
 from .frame_policy import PROCESSING_POLICY, refresh_repetition, source_stamp, usable_row
-from .models import canonical
-from .statistics import refresh_numeric_statistics
+from ..models import canonical
+from ..statistics import refresh_numeric_statistics
 
 
 def archive_current(root, source, destination):
@@ -167,7 +167,7 @@ def compact_capture_rows(root: Path, *, rgb_statistics="legacy", media_selection
     }
     (root / "meta/info.json").write_bytes(canonical(info))
     (root / "hc/training_selection.json").write_bytes(canonical(selection))
-    from .capture_media import compact_capture_media
+    from .media import compact_capture_media
 
     compact_capture_media(root, rgb_statistics=rgb_statistics, media_selections=media_selections)
     refresh_numeric_statistics(root)

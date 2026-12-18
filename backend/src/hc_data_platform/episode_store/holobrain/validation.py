@@ -8,13 +8,13 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 
-from .holobrain_schema import JOINT_LAYOUTS, camera_columns, features_for, profile_name, schema
+from .schema import JOINT_LAYOUTS, camera_columns, features_for, profile_name, schema
 
 
 def validate(root, checkpoint=lambda: None, *, trust_decoded_images: bool = False):
     import duckdb
 
-    from .holobrain_schema import image_bytes
+    from .schema import image_bytes
 
     root = Path(root)
     state = json.loads((root / "state.json").read_bytes())

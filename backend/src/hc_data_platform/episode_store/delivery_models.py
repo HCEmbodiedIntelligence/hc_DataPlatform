@@ -1,7 +1,7 @@
 """Complete independent packages: no implicit selection of annotations or modalities."""
 
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import Field, model_validator
 

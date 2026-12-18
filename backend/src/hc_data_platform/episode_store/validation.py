@@ -528,7 +528,7 @@ def validate_package(root: Path, source: PackageInput) -> PackageManifest:
                 raise ValueError(f"missing declared numerical feature: {key}")
         offset += count
     if sparse:
-        from .capture_selection_validation import validate_capture_selection
+        from .capture.selection_validation import validate_capture_selection
 
         validate_capture_selection(root, info)
     def check_video(key, feature):

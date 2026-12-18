@@ -10,8 +10,8 @@ import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 
-from .capture_selection import compact_capture_rows
-from .frame_policy import PROCESSING_POLICY, usable_row
+from .capture.frame_policy import PROCESSING_POLICY, usable_row
+from .capture.selection import compact_capture_rows
 from .models import canonical, digest
 from .validation import validate_package
 

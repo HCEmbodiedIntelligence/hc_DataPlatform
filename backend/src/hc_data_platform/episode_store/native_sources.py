@@ -73,7 +73,7 @@ def native_source(
 
 @contextmanager
 def staged_native(package, storage, checkpoint=lambda: None):
-    from .mcap_export_sources import selected_source
+    from .mcap.export_sources import selected_source
     from .original_export import copy_original
     from .selected_cache import materialize_selected
 
@@ -148,7 +148,7 @@ def export_source(package, storage, checkpoint=lambda: None):
     """Unmigrated immutable versions keep their old read path; exports never migrate."""
     if any(e.path == MANIFEST for e in package.manifest.files):
         return native_source(package, storage, checkpoint)
-    from .mcap_export_sources import selected_source
+    from .mcap.export_sources import selected_source
 
     file, provenance = selected_source(package)
     provenance = export_provenance(package, storage, provenance)
@@ -179,7 +179,7 @@ def resolve_mcap_source_and_frames(
     from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
 
     from . import original_export, selected_cache
-    from .mcap_export_sources import frame_selection, replay_anchors, selected_source
+    from .mcap.export_sources import frame_selection, replay_anchors, selected_source
     from .x1_aligned import (
         ResolvedMcapSource,
         _resolve_anchor_camera,

@@ -605,7 +605,7 @@ def _unaligned_frames_and_anchors(
 def _resolve_anchor_camera(cfg: dict, *, require_holobrain: bool) -> str:
     """Resolve anchor camera explicitly from config without silently swallowing misconfigurations."""
     if require_holobrain:
-        from .holobrain_schema import resolve_holobrain_spec
+        from .holobrain.schema import resolve_holobrain_spec
 
         return resolve_holobrain_spec(cfg).anchor_camera
 

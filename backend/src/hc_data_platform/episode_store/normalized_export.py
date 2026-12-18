@@ -9,14 +9,14 @@ from hc_data_platform.data_formats.baselines import (
     LEGACY_JOINT_MATCH_NS,
 )
 
-from .episode_outcome import selection_outcome
-from .frame_policy import describe_frame_policy
-from .mcap_export_sources import (
+from .capture.frame_policy import describe_frame_policy
+from .exports.outcome import selection_outcome
+from .mcap.export_sources import (
     committed_action_labels,
     frame_selection,
     windows,
 )
-from .mcap_export_sources import (
+from .mcap.export_sources import (
     selected_source as selected_source,
 )
 from .native_sources import export_source, resolve_mcap_source_and_frames
@@ -46,7 +46,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
     with TemporaryDirectory(dir=root.parent) as temporary:
         if aligned_x1:
             from .committed_mcap import write_x1_aligned_episodes
-            from .mcap_upload_names import name_members, upload_stem
+            from .mcap.upload_names import name_members, upload_stem
 
             for selected in selections:
                 outcome = selection_outcome(selected)
@@ -106,7 +106,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
             aliases = receipt.get("source_topics")
             contract = None
             if upload_names:
-                from .mcap_upload_names import upload_stem
+                from .mcap.upload_names import upload_stem
 
                 # Joint values and images come from committed rows and videos. Only the
                 # ROS schemas and camera parameters are copied from the frozen upload.
@@ -225,7 +225,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
         raise ValueError("MCAP_NO_SELECTED_FRAMES")
     version = 4 if committed_rows else (3 if compact_invalid else 2)
     if upload_names:
-        from .mcap_upload_names import name_members
+        from .mcap.upload_names import name_members
 
         name_members(root, members, stems)
         version = 5

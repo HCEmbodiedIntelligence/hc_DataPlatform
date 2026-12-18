@@ -5,7 +5,7 @@ import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 
-from .frame_mapping import SOURCE_ARCHIVE, SOURCE_MAP
+from ..frame_mapping import SOURCE_ARCHIVE, SOURCE_MAP
 from .frame_policy import refresh_repetition, source_stamp, usable_row
 
 ARCHIVE_PATH = "hc/recording/aligned_rows.parquet"

@@ -7,9 +7,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from hc_data_platform.core.errors import ProblemException
-from hc_data_platform.episode_store.models import DataVersionRef
-from hc_data_platform.episode_store.traceback import members, origins, router, suggestions
+from hc_data_platform.episode_store.detail.traceback import members, origins, router, suggestions
 from hc_data_platform.episode_store.export_file_names import record_files
+from hc_data_platform.episode_store.models import DataVersionRef
 from hc_data_platform.ingest.upload_batches import register
 from hc_data_platform.security.http import require_auth_context
 from tests.episode_store.test_commit_services import scoped

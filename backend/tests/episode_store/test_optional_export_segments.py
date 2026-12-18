@@ -132,7 +132,9 @@ def test_collection_writer_preserves_all_tags_with_optional_segments(
     output = tmp_path / "collection"
     selections = [CollectionSource(package, annotation, track)]
     if processor == "committed":
-        from hc_data_platform.episode_store.committed_lerobot_export import write_committed_collection
+        from hc_data_platform.episode_store.exports.committed_lerobot import (
+            write_committed_collection,
+        )
 
         result, _ = write_committed_collection(output, selections, checkpoint=lambda: None)
     else:

@@ -11,8 +11,8 @@ import pyarrow.parquet as pq
 import pytest
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
+from hc_data_platform.episode_store.holobrain.validation import validate
 from hc_data_platform.episode_store.holobrain_export import write_dataset
-from hc_data_platform.episode_store.holobrain_validation import validate
 from hc_data_platform.episode_store.models import canonical, digest
 from hc_data_platform.episode_store.normalized_export import frame_selection
 from tests.annotation.test_subtasks import snapshot  # noqa: F401
@@ -142,8 +142,13 @@ def test_validator_rejects_shifted_or_backwards_frame_mapping(tmp_path, field, v
 def test_committed_state_labels_follow_selected_rows_and_preserve_command_audit(tmp_path, remove_command_stream):
     from mcap.reader import make_reader
     from mcap.writer import Writer
+
     from hc_data_platform.continuous_recordings.joint_normalization import JOINTS
-    from hc_data_platform.episode_store.holobrain_export import ACTION, STATE, committed_action_labels
+    from hc_data_platform.episode_store.holobrain_export import (
+        ACTION,
+        STATE,
+        committed_action_labels,
+    )
 
     raw = tmp_path / "raw"
     raw.mkdir()

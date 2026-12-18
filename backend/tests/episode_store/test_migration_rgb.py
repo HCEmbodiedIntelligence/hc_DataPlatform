@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from hc_data_platform.episode_store.migration_rgb import prepare_rgb_selection
+from hc_data_platform.episode_store.media.migration_rgb import prepare_rgb_selection
 from hc_data_platform.episode_store.postgres import PackageConflict
 from hc_data_platform.episode_store.prepared_assets import PreparedVideo
 from tests.episode_store.test_writer import build_rgbd_package
@@ -69,7 +69,7 @@ def test_depth_stream_never_enters_rgb_window_encoder(tmp_path):
 @pytest.mark.parametrize("change", [None, "hash", "pixel_hash", "references", "indexes", "clock"])
 def test_frozen_rgb_preparation_is_reverified(media, tmp_path, change):
     from hc_data_platform.aligned_media.models import AlignedMediaFrameReferenceV1
-    from hc_data_platform.episode_store.migration_rgb import verify_rgb_preparation
+    from hc_data_platform.episode_store.media.migration_rgb import verify_rgb_preparation
     from hc_data_platform.episode_store.models import digest
 
     indexes = (1, 1, 3)

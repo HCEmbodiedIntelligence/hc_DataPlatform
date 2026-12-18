@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from .models import DataVersionRef, Digest, FrozenModel, Identifier
+from ..models import DataVersionRef, Digest, FrozenModel, Identifier
 
 
 

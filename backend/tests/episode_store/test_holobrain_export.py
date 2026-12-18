@@ -11,14 +11,14 @@ from PIL import Image
 
 from hc_data_platform.capture_schemes.hc_tj import configuration
 from hc_data_platform.continuous_recordings.joint_normalization import (
-    HANDS,
     HAND_BIN_FIELD,
     HAND_SOURCE_FIELD,
+    HANDS,
     JOINTS,
 )
 from hc_data_platform.continuous_recordings.mcap_selection import ALIASES, select_mcap
+from hc_data_platform.episode_store.holobrain.validation import validate
 from hc_data_platform.episode_store.holobrain_export import write_dataset
-from hc_data_platform.episode_store.holobrain_validation import validate
 
 
 def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=False, rgb_arrival_offsets=None):
@@ -52,6 +52,7 @@ def source(tmp_path, *, old=False, missing_actions=(), timestamps=None, cdr=Fals
         channel_ids, encoders = {}, {}
         if cdr:
             from mcap_ros2._dynamic import serialize_dynamic
+
             from hc_data_platform.episode_store.committed_mcap import _ROS_DEFINITIONS
         for topic in (cfg.state_topic, cfg.action_topic, *HANDS, *(c.topic for c in cfg.cameras), *cfg.metadata_sources.values()):
             kind = (

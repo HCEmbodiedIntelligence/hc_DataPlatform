@@ -55,7 +55,7 @@ def build_reference(root, provenance, start_ns, end_ns):
 
 
 def evidence(package):
-    from .mcap_export_sources import selected_source
+    from .mcap.export_sources import selected_source
 
     _, provenance = selected_source(package)
     return {
@@ -91,7 +91,7 @@ def ready(package, storage):
 
 def verify_reference(package, storage, checkpoint=lambda: None):
     """Publish only a small proof after Raw reconstructs the exact frozen selection."""
-    from .mcap_export_sources import selected_source
+    from .mcap.export_sources import selected_source
 
     expected = evidence(package)
     file, original_provenance = selected_source(package)

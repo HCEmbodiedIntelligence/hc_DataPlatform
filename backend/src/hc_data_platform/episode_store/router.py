@@ -14,25 +14,29 @@ from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
 from .delivery_router import router as delivery_router
 from .dependencies import PackageServices
-from .preview_access import authorize_episode_preview
 from .derivation_router import router as derivation_router
-from .detail import file_page, open_download, read_detail
-from .detail_models import EpisodeDetail, EpisodeFileGrant, EpisodeFilePage
+from .detail.models import EpisodeDetail, EpisodeFileGrant, EpisodeFilePage
+from .detail.service import file_page, open_download, read_detail
+from .detail.traceback import router as trace_router
 from .download import complete_archive
 from .errors import PackageConflict
-from .migration_annotations import read_annotation_migration
-from .models import DataVersionRef
-from .previews import EpisodePreviewGrant
-from .quality import EpisodeQualityView, read_episode_quality
-from .reader import DepthPixelValue, PackageStepWindow
-from .release_models import CollectionRelease, CollectionReleasePreflight, PublishCollectionRelease
-from .review_models import (
+from .governance.releases import (
+    CollectionRelease,
+    CollectionReleasePreflight,
+    PublishCollectionRelease,
+)
+from .governance.review_models import (
     EpisodeDataReview,
     EpisodeDataReviewAction,
     EpisodeDataReviewPage,
     SubmitEpisodeDataReview,
 )
-from .traceback import router as trace_router
+from .migration_annotations import read_annotation_migration
+from .models import DataVersionRef
+from .preview_access import authorize_episode_preview
+from .previews import EpisodePreviewGrant
+from .quality import EpisodeQualityView, read_episode_quality
+from .reader import DepthPixelValue, PackageStepWindow
 
 BASE = (
     "/projects/{project_id}/regions/{region_code}/datasets/{dataset_id}"

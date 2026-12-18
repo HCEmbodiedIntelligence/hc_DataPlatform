@@ -5,9 +5,9 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .models import DataVersionRef, Digest, FrozenModel, LegacyEpisodeRef
-from .quality import EpisodeQualityView
-from .review_models import EpisodeDataReview
+from ..models import DataVersionRef, Digest, FrozenModel, LegacyEpisodeRef
+from ..quality import EpisodeQualityView
+from ..governance.review_models import EpisodeDataReview
 
 
 class EpisodeAction(FrozenModel):

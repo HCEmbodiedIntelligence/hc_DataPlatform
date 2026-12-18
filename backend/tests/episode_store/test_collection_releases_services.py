@@ -14,11 +14,13 @@ from hc_data_platform.core.context import (
     reset_request_context,
 )
 from hc_data_platform.dataset_registry.migration_projection import read_projection
+from hc_data_platform.episode_store.governance.releases import (
+    CollectionReleases,
+    PublishCollectionRelease,
+)
 from hc_data_platform.episode_store.migration_annotations import MigrationAnnotations
 from hc_data_platform.episode_store.models import digest
 from hc_data_platform.episode_store.postgres import PackageConflict
-from hc_data_platform.episode_store.release_models import PublishCollectionRelease
-from hc_data_platform.episode_store.releases import CollectionReleases
 from hc_data_platform.episode_store.service import EpisodePackageService
 from tests.episode_store.test_annotation_bindings_services import actor
 from tests.episode_store.test_commit_services import scoped

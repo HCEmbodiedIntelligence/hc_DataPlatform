@@ -25,8 +25,8 @@ from hc_data_platform.episode_store.collection_export import (
     CollectionSource,
     write_collection,
 )
-from hc_data_platform.episode_store.collection_metadata import NORMALIZED_PROCESSOR
 from hc_data_platform.episode_store.errors import PackageConflict
+from hc_data_platform.episode_store.exports.collection_metadata import NORMALIZED_PROCESSOR
 from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef, PackageInput
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets
 from hc_data_platform.episode_store.service import EpisodePackageService
@@ -127,7 +127,7 @@ def source_factory(tmp_path):
             content_hash=manifest.content_hash,
             schema_snapshot_id=schema_id,
             package_prefix=source.package_prefix,
-            frame_count=3,
+            frame_count=json.loads((root / "meta/info.json").read_bytes())["total_frames"],
         )
         entries = {entry.path: entry for entry in manifest.files}
 
@@ -171,7 +171,7 @@ def test_cross_format_collection_preserves_values_validity_and_original_metadata
     info = json.loads((output / "meta/info.json").read_bytes())
     assert info["robot_type"] == "x1"
     assert info["hc.package_version"] == NORMALIZED_PROCESSOR
-    assert info["total_frames"] == 9 and info["total_episodes"] == 3
+    assert info["total_frames"] == 6 and info["total_episodes"] == 3
     assert info["hc.structured_features"]["observation.state"]["value_key"] == "values"
     assert info["hc.source_shapes"]["observation.recording_time"] == [1]
     audit = json.loads((output / info["hc.metadata_normalization"]).read_bytes())
@@ -186,7 +186,13 @@ def test_cross_format_collection_preserves_values_validity_and_original_metadata
         parent = parents[member["data"]["data_version_id"]]
         data = pq.read_table(output / member["data_path"])
         original = pq.read_table(parent.root / "data/chunk-000/file-000.parquet")
-        for name in original.column_names:
+        assert set(original.column_names) - set(data.column_names) == {
+            "hc.video_frame_index",
+            "hc.video_timestamp",
+            "hc.alignment_timestamp_ns",
+            "hc.source_frame_index",
+        }
+        for name in data.column_names:
             if name not in {"index", "episode_index", "task_index"}:
                 assert data[name].equals(original[name]), name
         assert (output / member["attachments_root"] / "meta/info.json").read_bytes() == (
@@ -196,7 +202,10 @@ def test_cross_format_collection_preserves_values_validity_and_original_metadata
             with parent.file(entry.path):
                 pass
     table = pq.read_table(output / "data")
-    assert table["index"].to_pylist() == list(range(9))
+    assert table["index"].to_pylist() == list(range(6))
+    for pkg in packages:
+        grid = pq.read_table(pkg.root / "hc/recording/aligned_rows.parquet")
+        assert grid["hc.valid.observation.state"].to_pylist() == [True, False, True]
     measured = [
         v
         for v, valid in zip(

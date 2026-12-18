@@ -6,7 +6,10 @@ import numpy as np
 import pyrealsense2 as rs
 from PIL import Image
 
-from hc_data_platform.episode_store.realsense_colorizer import RealSenseColorizer, display_profile
+from hc_data_platform.episode_store.media.realsense_colorizer import (
+    RealSenseColorizer,
+    display_profile,
+)
 
 
 def official_default(pixels, units):

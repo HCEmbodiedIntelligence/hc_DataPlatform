@@ -32,7 +32,7 @@ def test_historical_sparse_source_map_uses_parent_indices_once():
 
 
 def test_repetition_is_recomputed_against_retained_depth_identity():
-    from hc_data_platform.episode_store.frame_policy import refresh_repetition
+    from hc_data_platform.episode_store.capture.frame_policy import refresh_repetition
 
     previous = {}
     for number, expected in ((7, False), (7, True), (9, False)):
@@ -183,7 +183,7 @@ def test_sparse_rgb_depth_compacts_all_media_together(tmp_path):
     import pyarrow as pa
 
     from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
-    from hc_data_platform.episode_store.capture_selection import compact_capture_rows
+    from hc_data_platform.episode_store.capture.selection import compact_capture_rows
 
     table = pq.read_table(root / DATA_PATH)
     rows = table.to_pylist()
@@ -227,14 +227,19 @@ def test_sparse_rgb_depth_compacts_all_media_together(tmp_path):
 
 
 def test_sliced_capture_masking_defers_rgb_window_to_single_pass_encode(tmp_path, monkeypatch):
-    import numpy as np
     import av
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+    import numpy as np
+
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.data_formats.depth_evidence import file_hash
     from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
     from hc_data_platform.data_formats.rgb_video import RgbVideoWriter
     from hc_data_platform.data_formats.video import inspect_video
-    from hc_data_platform.episode_store import capture_media
+    from hc_data_platform.episode_store.capture import media as capture_media
     from hc_data_platform.episode_store.models import PackageInput
     from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
     from hc_data_platform.episode_store.writer import write_episode

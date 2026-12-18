@@ -83,7 +83,7 @@ def test_slice_keeps_ros_field_keys_schema_channel_metadata_and_exact_bytes(tmp_
 
 
 @pytest.mark.parametrize("outcome", ["success", "fail"])
-def test_originals_keep_bytes_with_annotation_sidecars_and_deduplicate(tmp_path, snapshot, outcome):
+def test_originals_keep_bytes_with_annotation_sidecars_and_deduplicate(tmp_path, snapshot, outcome):  # noqa: F811
     from tests.episode_store.test_episode_outcome_exports import frozen_result
     annotation, track = frozen_result(snapshot, snapshot[1], outcome)
     raw = b"original video bytes\x00\x01"

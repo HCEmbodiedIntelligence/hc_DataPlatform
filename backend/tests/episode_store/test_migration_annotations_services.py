@@ -18,7 +18,7 @@ from hc_data_platform.core.context import (
     bind_request_context,
     reset_request_context,
 )
-from hc_data_platform.episode_store.detail import read_detail
+from hc_data_platform.episode_store.detail.service import read_detail
 from hc_data_platform.episode_store.migration_annotations import (
     MigrationAnnotations,
     read_annotation_migration,

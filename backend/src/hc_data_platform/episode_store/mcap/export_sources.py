@@ -10,11 +10,11 @@ import pyarrow.parquet as pq
 from hc_data_platform.data_formats.baselines import DEFAULT_ANCHOR_CAMERA
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 
-from .errors import failure
-from .holobrain_schema import resolve_holobrain_spec
-from .native_plan import NativeFile
-from .selected_cache import selected_reference
-from .x1_aligned import _package_has_file, original_mcap_fallback, unaligned_provenance
+from ..errors import failure
+from ..holobrain.schema import resolve_holobrain_spec
+from ..native_plan import NativeFile
+from ..selected_cache import selected_reference
+from ..x1_aligned import _package_has_file, original_mcap_fallback, unaligned_provenance
 
 DEFAULT_STATE_TOPIC = "/observation/joint_states"
 

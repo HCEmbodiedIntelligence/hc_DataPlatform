@@ -25,9 +25,9 @@ from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessing
 from hc_data_platform.continuous_recordings.mcap_selection import select_mcap
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.episode_store.export_formats import get_format
+from hc_data_platform.episode_store.holobrain.schema import resolve_holobrain_spec
+from hc_data_platform.episode_store.holobrain.validation import validate
 from hc_data_platform.episode_store.holobrain_export import write_dataset
-from hc_data_platform.episode_store.holobrain_schema import resolve_holobrain_spec
-from hc_data_platform.episode_store.holobrain_validation import validate
 from hc_data_platform.episode_store.normalized_export import selected_source
 
 

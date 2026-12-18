@@ -306,7 +306,7 @@ def verify_conversion(root, plan, legacy):
         }
         preparation = plan.metadata.get("source", {}).get("media_preparation", {}).get(feature)
         if preparation is not None:
-            from .migration_rgb import verify_rgb_preparation
+            from .media.migration_rgb import verify_rgb_preparation
 
             info = document(root, "meta/info.json")
             logical = next(

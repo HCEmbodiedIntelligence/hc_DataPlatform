@@ -72,7 +72,7 @@ class ReferenceConversionReport:
     """Collect source message counts, RGB alignment errors and exported frames."""
 
     def __init__(self, source, *, joint_match_ms=JOINT_MATCH_MS, active_cameras=("head",), spec=None):
-        from .episode_outcome import outcome_fields
+        from ..exports.outcome import outcome_fields
 
         self.outcome = outcome_fields(source["episode_outcome"]) if "episode_outcome" in source else {}
         self.path = Path(source["path"])

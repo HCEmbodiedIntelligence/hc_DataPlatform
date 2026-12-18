@@ -10,12 +10,12 @@ import pytest
 from hc_data_platform.annotation.models import ReviewDecision
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.episode_store.commit import EpisodePackageCommitter
-from hc_data_platform.episode_store.review_models import (
+from hc_data_platform.episode_store.governance.review_models import (
     DataReviewLocation,
     DataReviewTagReference,
     SubmitEpisodeDataReview,
 )
-from hc_data_platform.episode_store.reviews import EpisodeDataReviews
+from hc_data_platform.episode_store.governance.reviews import EpisodeDataReviews
 from tests.episode_store.test_annotation_bindings_services import actor
 from tests.episode_store.test_annotation_revision_files_services import files  # noqa: F401
 from tests.episode_store.test_commit_services import scoped

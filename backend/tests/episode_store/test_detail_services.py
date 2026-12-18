@@ -13,8 +13,8 @@ import pytest
 from hc_data_platform.annotation.models import ReviewDecision
 from hc_data_platform.annotation.service import InvalidAnnotationStateError
 from hc_data_platform.episode_store.commit import EpisodePackageCommitter
-from hc_data_platform.episode_store.detail import read_detail
-from hc_data_platform.episode_store.review_models import SubmitEpisodeDataReview
+from hc_data_platform.episode_store.detail.service import read_detail
+from hc_data_platform.episode_store.governance.review_models import SubmitEpisodeDataReview
 from hc_data_platform.security import AuthContext
 from tests.episode_store.test_annotation_bindings_services import actor, publish_schema
 from tests.episode_store.test_annotation_delivery_jobs_services import (  # noqa: F401

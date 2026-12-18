@@ -10,8 +10,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from functools import partial
 
-from .frame_policy import POLICY as LEGACY_FRAME_POLICY
-from .frame_policy import PROCESSING_POLICY as DEFAULT_FRAME_POLICY
+from .capture.frame_policy import POLICY as LEGACY_FRAME_POLICY
+from .capture.frame_policy import PROCESSING_POLICY as DEFAULT_FRAME_POLICY
 
 
 @dataclass(frozen=True)
@@ -106,12 +106,12 @@ def lerobot(root, selections, *, storage, modalities, checkpoint, processor_vers
 
 
 def committed_lerobot(root, selections, *, storage, modalities, checkpoint):
-    from .committed_lerobot_export import write_committed_collection
+    from .exports.committed_lerobot import write_committed_collection
     return write_committed_collection(root, selections, checkpoint=checkpoint)
 
 
 def clean_lerobot(root, selections, *, storage, modalities, checkpoint):
-    from .committed_lerobot_export import write_committed_collection
+    from .exports.committed_lerobot import write_committed_collection
     return write_committed_collection(
         root, selections, modalities=modalities, checkpoint=checkpoint,
         strip_hc_columns=True, clean_dataset=True, cast_float64_to_float32=True,

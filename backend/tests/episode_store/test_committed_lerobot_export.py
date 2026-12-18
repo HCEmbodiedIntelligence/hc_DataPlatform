@@ -18,7 +18,7 @@ from hc_data_platform.episode_store.collection_delivery_models import (
 from hc_data_platform.episode_store.collection_export import CollectionSource
 from hc_data_platform.episode_store.delivery_models import PrepareEpisodePart
 from hc_data_platform.episode_store.episode_bundle import freeze as freeze_part
-from hc_data_platform.episode_store.export_formats import formats, from_archive, get_format
+from hc_data_platform.episode_store.export_formats import formats, from_archive
 from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef
 from hc_data_platform.episode_store.writer import write_episode
 from hc_data_platform.lance_catalog.models import StepRecord
@@ -206,7 +206,7 @@ def test_auto_and_historical_requests_and_homogeneous_frames(source_factory, tmp
 def test_committed_export_strip_hc_columns_produces_clean_lerobot_v3_and_keeps_internal_intact(
     source_factory, tmp_path  # noqa: F811
 ):
-    from hc_data_platform.episode_store.committed_lerobot_export import write_committed_collection
+    from hc_data_platform.episode_store.exports.committed_lerobot import write_committed_collection
 
     first = source_factory()
     internal_cols = pq.read_table(first.root / DATA_PATH).column_names
@@ -233,7 +233,7 @@ def test_committed_export_strip_hc_columns_produces_clean_lerobot_v3_and_keeps_i
 
 
 def test_committed_export_removes_100_episode_ceiling(source_factory, tmp_path):  # noqa: F811
-    from hc_data_platform.episode_store.committed_lerobot_export import write_committed_collection
+    from hc_data_platform.episode_store.exports.committed_lerobot import write_committed_collection
 
     packages = [source_factory(capture=False) for _ in range(101)]
     merged = tmp_path / "merged_101"
@@ -253,6 +253,7 @@ def test_committed_export_removes_100_episode_ceiling(source_factory, tmp_path):
 
 def test_clean_lerobot_rgb_and_rgbd_exports_match_official_v3_and_float32(tmp_path, monkeypatch):
     import pyarrow as pa
+
     from hc_data_platform.episode_store.collection_export import DIAGNOSTIC_FEATURES
 
     root, source, manifest, assets = build_rgbd_package(tmp_path)

@@ -4,7 +4,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from tests.annotation.test_subtasks import snapshot  # noqa: F401
 
 from hc_data_platform.episode_store.holobrain_export import write_dataset
 from hc_data_platform.episode_store.native_capture import AUDIT, MANIFEST, MCAP, build_native
@@ -16,6 +15,7 @@ from hc_data_platform.episode_store.selected_cache import (
     selected_reference,
 )
 from hc_data_platform.object_storage.memory import InMemoryObjectStorage
+from tests.annotation.test_subtasks import snapshot  # noqa: F401
 from tests.episode_store.test_holobrain_export import rows, source
 
 
@@ -157,7 +157,7 @@ def test_backfilled_episode_exports_after_all_processing_objects_are_removed(tmp
 
 @pytest.mark.parametrize("raw_reference", [False, True])
 @pytest.mark.parametrize("outcome", [None, "success", "fail"])
-def test_both_exports_read_only_episode_owned_bytes(tmp_path, raw_reference, outcome, snapshot):
+def test_both_exports_read_only_episode_owned_bytes(tmp_path, raw_reference, outcome, snapshot):  # noqa: F811
     from contextlib import contextmanager
 
     import pyarrow as pa
@@ -203,8 +203,8 @@ def test_both_exports_read_only_episode_owned_bytes(tmp_path, raw_reference, out
     (root / "hc/source.json").write_text(json.dumps(source_doc))
     prefix = "episodes/pinned/v1"
     if raw_reference:
-        from hc_data_platform.episode_store.native_reference import build_reference
         from hc_data_platform.episode_store.native_capture import file_entry
+        from hc_data_platform.episode_store.native_reference import build_reference
         entries = [build_reference(root, src["provenance"], timestamps[0], timestamps[-1] + 33_000_000),
                    file_entry(root, "hc/source.json")]
         audit_key = "derived-mcap/o/p/r/id/audit.json"

@@ -27,13 +27,13 @@ from hc_data_platform.data_formats.lerobot_format import make_task_table
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH, VIDEO_PATH
 
 from .annotated_delivery import write_annotated_delivery
-from .collection_metadata import NORMALIZED_PROCESSOR, normalize_capture_metadata
-from .episode_outcome import selection_outcome
-from .frame_policy import describe_frame_policy
+from .capture.frame_policy import describe_frame_policy
+from .exports.collection_metadata import NORMALIZED_PROCESSOR, normalize_capture_metadata
+from .exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
+from .exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
+from .exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
+from .exports.outcome import selection_outcome
 from .models import FileEntry, canonical, digest
-from .normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
-from .normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
-from .normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
 from .scope import assert_scope
 from .writer import Moments, write_json
 
@@ -306,7 +306,7 @@ def _preflight_details(
                     schema = pq.read_schema(path)
                     columns = [name for name in ("hc.sample_valid", "hc.annotation.excluded") if name in schema.names]
                     if columns:
-                        from .frame_policy import usable_row
+                        from .capture.frame_policy import usable_row
                         needs_selection |= any(not usable_row(row) for row in pq.read_table(path, columns=columns).to_pylist())
         if needs_selection:
             processor_version = SELECTED_PROCESSOR
@@ -716,7 +716,7 @@ def uses_selected_views(selection, processor):
 @contextmanager
 def collection_views(selection, parent, checkpoint, modalities, processor):
     if uses_selected_views(selection, processor):
-        from .normalized_lerobot import views
+        from .exports.normalized_lerobot import views
         yield views(selection, parent, checkpoint, modalities,
                     compact_invalid=processor != LEGACY_SELECTED_PROCESSOR,
                     split_annotations=processor == SELECTED_PROCESSOR)

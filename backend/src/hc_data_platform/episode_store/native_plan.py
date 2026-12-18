@@ -86,7 +86,7 @@ class NativeEpisodePlan(FrozenModel):
 
     @classmethod
     def freeze(cls, *, input, **facts):
-        from .frame_policy import PROCESSING_POLICY
+        from .capture.frame_policy import PROCESSING_POLICY
 
         facts["metadata"] = {**facts["metadata"], "frame_selection_policy": PROCESSING_POLICY}
         value = cls.model_construct(input=input, **facts)

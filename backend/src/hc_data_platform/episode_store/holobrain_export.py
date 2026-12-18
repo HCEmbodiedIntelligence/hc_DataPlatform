@@ -25,8 +25,8 @@ from hc_data_platform.continuous_recordings.mcap_native import decoded
 from hc_data_platform.episode_store.mcap_images import get_field
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
-from .holobrain_report import ReferenceConversionReport
-from .holobrain_schema import (
+from .holobrain.report import ReferenceConversionReport
+from .holobrain.schema import (
     JOINT_LAYOUTS,
     camera_columns,
     create_database,
@@ -37,14 +37,14 @@ from .holobrain_schema import (
     schema,
     tensor,
 )
-from .mcap_export_sources import (
+from .mcap.export_sources import (
     committed_action_labels,
     selected_source,
 )
-from .mcap_export_sources import (
+from .mcap.export_sources import (
     frame_selection as frame_selection,
 )
-from .mcap_export_sources import (
+from .mcap.export_sources import (
     replay_anchors as replay_anchors,
 )
 from .models import canonical, digest
@@ -514,7 +514,7 @@ def _write_arrow_batch(writer, rows, arrow_schema):
 def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=True,
                   reference_report=False, config_name=None, legacy_sync=False, single_arrow=True):
     """Write validated IPC streams/official DuckDB metadata before publication."""
-    from .episode_outcome import outcome_fields
+    from .exports.outcome import outcome_fields
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -754,7 +754,7 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
         }
     for name, body in (("dataset_info.json", info), ("state.json", state), ("conversion_report.json", conversion)):
         (root / name).write_bytes(canonical(body))
-    from .holobrain_validation import validate
+    from .holobrain.validation import validate
     validation = validate(root, checkpoint=checkpoint, trust_decoded_images=True)
     (root / "validation_report.json").write_bytes(canonical(validation))
     return inventory(root, episodes, f"hc-holobrain-collection/{2 if compact_invalid else 1}")
@@ -765,7 +765,7 @@ def write_collection(root, selections, *, storage, modalities, checkpoint=lambda
                      use_committed_actions=False, legacy_sync=False, single_arrow=True):
     if modalities != "rgbd":
         raise ValueError("HOLOBRAIN_REQUIRES_RGBD")
-    from .episode_outcome import selection_outcome
+    from .exports.outcome import selection_outcome
 
     def sources():
         for selected in selections:

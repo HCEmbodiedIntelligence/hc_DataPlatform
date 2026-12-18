@@ -3,8 +3,10 @@
 import pytest
 from pydantic import ValidationError
 
-from hc_data_platform.episode_store.release_models import PublishCollectionRelease
-from hc_data_platform.episode_store.releases import CollectionReleases
+from hc_data_platform.episode_store.governance.releases import (
+    CollectionReleases,
+    PublishCollectionRelease,
+)
 
 
 def test_historical_request_identity_does_not_gain_a_null_field():

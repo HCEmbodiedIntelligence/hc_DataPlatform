@@ -181,7 +181,7 @@ def write_annotated_delivery(
     stats.update(statistics)
     with package.file(EPISODES_PATH) as parent:
         episodes = pq.read_table(parent).to_pylist()
-    from .episode_outcome import annotation_outcome
+    from .exports.outcome import annotation_outcome
     outcome = annotation_outcome(annotation_file, data)
     if len(episodes) != 1:
         raise ValueError("annotation delivery requires one independent parent Episode")
@@ -228,7 +228,7 @@ def write_annotated_delivery(
     }.items():
         write_json(root, path, value)
     if compact_invalid:
-        from .capture_selection import compact_capture_rows
+        from .capture.selection import compact_capture_rows
 
         compact_capture_rows(root)
         if projection.segments:

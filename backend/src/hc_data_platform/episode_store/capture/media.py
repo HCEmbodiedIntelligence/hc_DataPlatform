@@ -18,10 +18,10 @@ from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PATH, VIDEO_PATH
 from hc_data_platform.data_formats.video import inspect_depth_video, inspect_video
 
-from .depth_window import prepare_depth_window
-from .models import FileEntry, canonical
-from .prepared_assets import PreparedVideo
-from .validation import parquet_rows
+from ..depth_window import prepare_depth_window
+from ..models import FileEntry, canonical
+from ..prepared_assets import PreparedVideo
+from ..validation import parquet_rows
 
 MEDIA_POLICY = 'selected-rows-cfr/v1'
 

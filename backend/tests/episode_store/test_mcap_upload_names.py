@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from hc_data_platform.episode_store.export_formats import from_archive, get_format
-from hc_data_platform.episode_store.mcap_upload_names import name_members, upload_stem
+from hc_data_platform.episode_store.mcap.upload_names import name_members, upload_stem
 
 
 def receipt(path, data):
@@ -74,7 +74,12 @@ def test_named_exports_have_separate_cache_identity(monkeypatch):
 
 def test_original_contract_uses_frozen_channel_aliases(tmp_path):
     from mcap.writer import Writer
-    from hc_data_platform.episode_store.committed_mcap import IMAGE_TOPICS, PARAMETERS, source_contract
+
+    from hc_data_platform.episode_store.committed_mcap import (
+        IMAGE_TOPICS,
+        PARAMETERS,
+        source_contract,
+    )
 
     topics = ("/observation/joint_states", *IMAGE_TOPICS.values(), *PARAMETERS)
     aliases = {f"/upload/{i}": topic for i, topic in enumerate(topics)}

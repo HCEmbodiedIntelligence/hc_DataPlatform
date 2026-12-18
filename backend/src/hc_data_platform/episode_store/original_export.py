@@ -58,7 +58,7 @@ def copy_original(storage, file, destination, checkpoint):
 
 
 def selection_document(selection):
-    from .episode_outcome import selection_outcome
+    from .exports.outcome import selection_outcome
     source = selection.package.document("hc/source.json")
     return {
         "format": "hc-original-selection/1",

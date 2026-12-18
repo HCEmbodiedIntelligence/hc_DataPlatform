@@ -16,11 +16,11 @@ from .delivery import EpisodeDeliveryService
 from .delivery_repository import PostgresEpisodeDeliveries
 from .errors import PackageConflict
 from .files import PackageFiles, VerifiedFileCache
+from .governance.reviews import EpisodeDataReviews
 from .postgres import PostgresEpisodeStore
 from .previews import EpisodePreviews
 from .quality import EpisodeQualityEvidence
 from .reader import ParquetStepReader, PhysicalDepthReader
-from .reviews import EpisodeDataReviews
 from .schemas import EpisodeSchemas
 from .scope import assert_scope
 from .validation import package_file
@@ -86,7 +86,7 @@ class EpisodePackageService:
             if legacy_catalog is not None
             else None
         )
-        from .releases import CollectionReleases
+        from .governance.releases import CollectionReleases
 
         self.releases = CollectionReleases(self)
 

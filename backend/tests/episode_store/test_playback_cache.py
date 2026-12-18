@@ -7,8 +7,12 @@ import pytest
 
 from hc_data_platform.episode_store.errors import PackageConflict
 from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef, FileEntry
-from hc_data_platform.episode_store.playback_cache import record_verified, verified_frames
-from hc_data_platform.episode_store.previews import EpisodePreviews, PreviewReceipt
+from hc_data_platform.episode_store.previews import (
+    EpisodePreviews,
+    PreviewReceipt,
+    record_verified,
+    verified_frames,
+)
 from hc_data_platform.storage.local_cache import CacheRoutingBucket, LocalCacheBucket
 from hc_data_platform.storage.s3_cache_access import S3CacheAccessClient
 from tests.episode_store.test_writer import identity
@@ -94,7 +98,7 @@ def test_s3_access_ledger_serves_original_playback_object(playback):
 
 
 def _depth_fixture(tmp_path):
-    from hc_data_platform.episode_store.realsense_colorizer import display_profile
+    from hc_data_platform.episode_store.media.realsense_colorizer import display_profile
 
     cache = LocalCacheBucket(tmp_path, "test")
     remote = SimpleNamespace(bucket_name="test", key_prefix="")

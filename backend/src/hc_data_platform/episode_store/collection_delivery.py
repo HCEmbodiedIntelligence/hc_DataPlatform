@@ -127,7 +127,7 @@ class CollectionDelivery:
         if adapter.homogeneous:
             # freeze() has resolved the annotation plan but has no worker snapshot yet.
             # Explicit intervals must use the same selection processor on replay.
-            from .normalized_lerobot import PROCESSOR as selected_processor
+            from .exports.normalized_lerobot import PROCESSOR as selected_processor
 
             has_intervals = any(m.annotation and m.annotation.binding.track.annotation_ids for m in members)
             _, _, metadata = preflight(

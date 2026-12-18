@@ -19,9 +19,9 @@ from PIL import Image
 
 from hc_data_platform.capture_schemes.hc_tj import configuration
 from hc_data_platform.continuous_recordings.joint_normalization import (
-    HANDS,
     HAND_BIN_FIELD,
     HAND_SOURCE_FIELD,
+    HANDS,
     JOINTS,
     X1_AUX_TOPICS,
     X1_CAMERA_NAMES,
@@ -31,9 +31,11 @@ from hc_data_platform.continuous_recordings.mcap_selection import select_mcap
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.episode_store.committed_mcap import _ROS_DEFINITIONS
 from hc_data_platform.episode_store.export_formats import get_format
-from hc_data_platform.episode_store.holobrain_export import write_collection as write_holobrain_collection
+from hc_data_platform.episode_store.holobrain.validation import validate
+from hc_data_platform.episode_store.holobrain_export import (
+    write_collection as write_holobrain_collection,
+)
 from hc_data_platform.episode_store.holobrain_export import write_dataset
-from hc_data_platform.episode_store.holobrain_validation import validate
 from hc_data_platform.episode_store.models import canonical, digest
 from hc_data_platform.episode_store.x1_aligned import detect_active_cameras
 from tests.annotation.test_subtasks import snapshot  # noqa: F401
@@ -562,11 +564,13 @@ def test_fast_cdr_header_stamp_and_trusted_validation(tmp_path):
 
 def test_orphan_wrist_extrinsics_ignored_and_topic_video_exports_valid(tmp_path):
     import av
+
     from hc_data_platform.continuous_recordings.joint_normalization import (
         LEFT_HAND_FINGER_JOINTS,
         RIGHT_HAND_FINGER_JOINTS,
     )
-    from hc_data_platform.continuous_recordings.topic_video import VERSION as TV_VERSION, restore as restore_tv
+    from hc_data_platform.continuous_recordings.topic_video import VERSION as TV_VERSION
+    from hc_data_platform.continuous_recordings.topic_video import restore as restore_tv
 
     orphan_topics = {
         X1_CAMERAS["head"]["color"]: 5,
@@ -618,10 +622,6 @@ def test_orphan_wrist_extrinsics_ignored_and_topic_video_exports_valid(tmp_path)
     stamps = [1_000_000_000_000 + i * 33_333_333 for i in range(n_frames)]
     cam_info_schema = _ROS_DEFINITIONS["sensor_msgs/msg/CameraInfo"]
     tf_schema = _ROS_DEFINITIONS["geometry_msgs/msg/TransformStamped"]
-    joint_schema = (
-        "std_msgs/Header header\nstring[] name\nfloat64[] position\nfloat64[] velocity\nfloat64[] effort\n"
-        + _ROS_DEFINITIONS["sensor_msgs/msg/JointState"].split("\n", 5)[-1]
-    )
     encode_joint = serialize_dynamic("sensor_msgs/msg/JointState", _ROS_DEFINITIONS["sensor_msgs/msg/JointState"])["sensor_msgs/msg/JointState"]
     encode_ci = serialize_dynamic("sensor_msgs/msg/CameraInfo", cam_info_schema)["sensor_msgs/msg/CameraInfo"]
     encode_tf = serialize_dynamic("geometry_msgs/msg/TransformStamped", tf_schema)["geometry_msgs/msg/TransformStamped"]

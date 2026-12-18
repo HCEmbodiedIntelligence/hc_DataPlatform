@@ -620,7 +620,7 @@ def write_episode(
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target)
     if capture_masking or invalid_count:
-        from .capture_selection import compact_capture_rows
+        from .capture.selection import compact_capture_rows
 
         media_selections = {
             key: assets.videos[key].source_frame_indices
