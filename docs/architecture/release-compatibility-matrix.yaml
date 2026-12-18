@@ -18,12 +18,12 @@ current_development_baseline:
     helm_chart: 0.2.0
     helm_app_version: 0.2.0
   database:
-    migration_count: 215
-    manifest_sha256: 95fa8c334fd44aa1c14439888cfbc6355ccad8cc4b4a0caab2bba8f1262fe9c8
+    migration_count: 218
+    manifest_sha256: 6d5cdc20a83accdec326cf8f588917a8634704658bec87c6fba6f9f612c37536
     forward_only: true
     checksum_drift_allowed: false
   api:
-    openapi_sha256: 714c0df135014b84f88a23a6717a88e3d726d533676aacb7f5cdf28088fa3cec
+    openapi_sha256: 554ca1f9b7f2a413eaa4b410068305d239dc2742c31dfb8839c2b4c0e4b19866
     generated_client_drift_gate: enabled
     previous_to_current_compatibility_gate: enabled
   temporal:

@@ -24,8 +24,6 @@ from hc_data_platform.platform_control.maintenance_contract import (
     assert_writer_commit_allowed,
 )
 
-RENEWAL_INTERVAL_SECONDS = 10
-
 from .internal.maintenance_models import (
     LEASE_SECONDS as LEASE_SECONDS,
 )
@@ -80,6 +78,8 @@ from .internal.maintenance_postgres import (
 from .internal.maintenance_postgres import (
     PostgresMaintenanceRepository as PostgresMaintenanceRepository,
 )
+
+RENEWAL_INTERVAL_SECONDS = 10
 
 
 @dataclass

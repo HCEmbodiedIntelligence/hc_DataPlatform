@@ -15,6 +15,10 @@ from .access_repository import (
     _session_lifecycle_durations,
 )
 from .internal.access_postgres_accounts import _PostgresAccountsMixin
+from .internal.access_postgres_admin import _PostgresAdminAccountsMixin
+from .internal.access_postgres_notifications import _PostgresNotificationsMixin
+from .internal.access_postgres_org_requests import _PostgresOrgRequestsMixin
+from .internal.access_postgres_recovery import _PostgresRecoveryMixin
 from .internal.access_postgres_requests import _PostgresRequestsMixin
 from .internal.access_postgres_sessions import _PostgresSessionsMixin
 from .internal.access_postgres_support import (
@@ -28,7 +32,11 @@ from .internal.governance_postgres import PostgresGovernance
 
 class PostgresAccessRepository(
     _PostgresAccountsMixin,
+    _PostgresRecoveryMixin,
+    _PostgresAdminAccountsMixin,
     _PostgresSessionsMixin,
+    _PostgresNotificationsMixin,
+    _PostgresOrgRequestsMixin,
     _PostgresRequestsMixin,
     PostgresGovernance,
 ):

@@ -40,9 +40,11 @@ def _project_version() -> str:
 
 
 def _workflow_patch_ids() -> tuple[str, ...]:
-    workflow_source = (
-        ROOT / "backend/src/hc_data_platform/workflow/temporal_workflows.py"
-    ).read_text(encoding="utf-8")
+    workflow_dir = ROOT / "backend/src/hc_data_platform/workflow"
+    workflow_source = "\n".join(
+        (workflow_dir / name).read_text(encoding="utf-8")
+        for name in ("temporal_workflows.py", "continuous_workflows.py", "temporal_support.py")
+    )
     return tuple(sorted(set(re.findall(r'workflow\.patched\(\s*"([^"]+)"', workflow_source))))
 
 
@@ -82,7 +84,7 @@ def test_current_release_baseline_fingerprints_are_exact_and_honestly_blocked() 
         for line in manifest_path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    assert baseline["database"]["migration_count"] == len(migrations) == 215
+    assert baseline["database"]["migration_count"] == len(migrations) == 218
     assert baseline["database"]["manifest_sha256"] == _sha256(manifest_path)
     assert baseline["api"]["openapi_sha256"] == _sha256(ROOT / "backend/openapi.generated.yaml")
     assert baseline["configuration"]["helm_values_sha256"] == _sha256(
