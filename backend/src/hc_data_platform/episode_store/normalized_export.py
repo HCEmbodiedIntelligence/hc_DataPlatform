@@ -6,9 +6,14 @@ from pathlib import Path
 import pyarrow.parquet as pq
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_NS
+from hc_data_platform.data_formats.baselines import (
+    CAMERA_MAX_AGE_NS,
+    LEGACY_JOINT_MATCH_NS,
+)
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 
 from .episode_outcome import selection_outcome
+from .frame_policy import describe_frame_policy
 from .native_plan import NativeFile
 
 
@@ -176,7 +181,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
-    joint_match_ns = 20_000_000 if legacy_sync else JOINT_MATCH_NS
+    joint_match_ns = LEGACY_JOINT_MATCH_NS if legacy_sync else JOINT_MATCH_NS
     members = []
     stems, digests = {}, {}
     with TemporaryDirectory(dir=root.parent) as temporary:
@@ -313,7 +318,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
                                 and (not compact_invalid or channel.topic != (cfg.primary_camera or cfg.state_topic) or stamp in kept)):
                             emit(schema, channel, message)
                         elif cfg.normalization and channel.topic not in parameter_topics and channel.topic != (cfg.primary_camera or cfg.state_topic):
-                            tolerance = 150_000_000 if "/hand/" in channel.topic or "_hand/" in channel.topic else 50_000_000 if "/depth/" in channel.topic else joint_match_ns
+                            tolerance = 150_000_000 if "/hand/" in channel.topic or "_hand/" in channel.topic else CAMERA_MAX_AGE_NS if "/depth/" in channel.topic else joint_match_ns
                             if span["start_ns"] - tolerance <= stamp < span["start_ns"]:
                                 prior = edge_before.get(channel.topic)
                                 if prior is None or stamp > prior[0]:
@@ -333,7 +338,14 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
                                 "output": cfg.semantic_output, "parser": provenance["format"],
                                 "source_sha256": provenance["selected_mcap"]["source_sha256"],
                                 "selected_sha256": file.object.sha256,
-                                "annotation_revision": selected.annotation_file.file.revision if selected.annotation_file else None}
+                                "annotation_revision": (
+                                    selected.annotation_file.file.revision
+                                    if selected.annotation_file
+                                    else None
+                                ),
+                                "frame_policy": describe_frame_policy(
+                                    compact_invalid=compact_invalid
+                                )}
                     document["alignment_context"] = context_messages
                     writer.add_metadata("hc.capture.selection", {"document": canonical(document).decode()})
                     writer.finish()

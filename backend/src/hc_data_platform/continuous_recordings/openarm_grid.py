@@ -5,8 +5,13 @@ timestamps is not equivalent to constructing an episode-local integer grid.
 Original capture times and command evidence remain in the immutable source.
 """
 
-FREQUENCY = 30
-SECOND = 1_000_000_000
+from hc_data_platform.data_formats.baselines import (
+    DEFAULT_CAPTURE_FPS,
+    NANOSECONDS_PER_SECOND,
+)
+
+FREQUENCY = DEFAULT_CAPTURE_FPS
+SECOND = NANOSECONDS_PER_SECOND
 
 
 def frame_at(offset_ns: int, frequency: int = FREQUENCY) -> int:

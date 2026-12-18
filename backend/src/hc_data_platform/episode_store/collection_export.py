@@ -29,6 +29,7 @@ from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, EPISODES_PAT
 from .annotated_delivery import write_annotated_delivery
 from .collection_metadata import NORMALIZED_PROCESSOR, normalize_capture_metadata
 from .episode_outcome import selection_outcome
+from .frame_policy import describe_frame_policy
 from .models import FileEntry, canonical, digest
 from .normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
 from .normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
@@ -49,6 +50,27 @@ DIAGNOSTIC_FEATURES = frozenset({
     "observation.source_time",
     "observation.source_valid",
 })
+
+
+def describe_export_transforms(
+    *,
+    strip_hc_columns: bool = False,
+    strip_diagnostic_columns: bool = False,
+    clean_dataset: bool = False,
+    cast_float64_to_float32: bool = False,
+    compact_invalid: bool = True,
+) -> dict[str, object]:
+    """Build an explicit summary of data transforms applied during collection export."""
+    effective_strip_hc = bool(strip_hc_columns or clean_dataset)
+    effective_strip_diag = bool(strip_diagnostic_columns or clean_dataset)
+    return {
+        "clean_dataset": bool(clean_dataset),
+        "strip_hc_columns": effective_strip_hc,
+        "strip_diagnostic_columns": effective_strip_diag,
+        "float_downcast": "float64->float32" if cast_float64_to_float32 else None,
+        "float_downcast_safe": False if cast_float64_to_float32 else None,
+        "frame_policy": describe_frame_policy(compact_invalid=compact_invalid),
+    }
 
 
 def _cast_float64_type(arrow_type):
@@ -634,6 +656,13 @@ def write_collection(
         "meta/info.json": info,
         "meta/stats.json": statistics,
     }
+    export_transforms = describe_export_transforms(
+        strip_hc_columns=strip_hc_columns,
+        strip_diagnostic_columns=strip_diagnostic_columns,
+        clean_dataset=clean_dataset,
+        cast_float64_to_float32=cast_float64_to_float32,
+        compact_invalid=metadata.processor_version != LEGACY_SELECTED_PROCESSOR,
+    )
     if not clean_dataset:
         documents["hc/collection.json"] = {
             "format": metadata.processor_version,
@@ -646,6 +675,7 @@ def write_collection(
             "transcoded": any(op["transcoded"] for member in members for op in member.get("media_operations", [])),
             "requantized": False,
             "model_depth_training_support": "NOT_VALIDATED",
+            "export_transforms": export_transforms,
         }
     for path, document in documents.items():
         write_json(root, path, document)
@@ -655,6 +685,7 @@ def write_collection(
         "modalities": modalities,
         "members": members,
         "total_frames": offset,
+        "export_transforms": export_transforms,
         "files": [
             FileEntry(
                 path=p.relative_to(root).as_posix(),

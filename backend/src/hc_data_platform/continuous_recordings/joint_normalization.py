@@ -7,6 +7,11 @@ or NaN commands may use measured state. Raw messages and clocks stay intact.
 from bisect import bisect_left
 
 from hc_data_platform.alignment.timing import JOINT_MATCH_MS
+from hc_data_platform.data_formats.baselines import (
+    CLOCK_DOMAIN_MAX_SKEW_NS,
+    NANOSECONDS_PER_MILLISECOND,
+    NANOSECONDS_PER_SECOND,
+)
 
 JOINTS = tuple(f"Joint{i}_{side}" for side in ("R", "L") for i in range(1, 8)) + (
     "leg_1", "leg_2", "zhi",
@@ -95,11 +100,13 @@ def capture_time(value, message, *, verify_domain=True):
     """Read integer ROS acquisition time; reject missing or unrelated clocks."""
     stamp = get_field(get_field(value, "header", {}), "stamp", {})
     sec, ns = get_field(stamp, "sec", None), get_field(stamp, "nanosec", None)
-    if type(sec) is not int or type(ns) is not int or not 0 <= ns < 10**9:
+    if type(sec) is not int or type(ns) is not int or not 0 <= ns < NANOSECONDS_PER_SECOND:
         raise ValueError(f"MCAP_CAPTURE_CLOCK_REQUIRED: log_time={message.log_time}")
-    result = sec * 10**9 + ns
+    result = sec * NANOSECONDS_PER_SECOND + ns
     # Evidence is explicitly bound in the profile; this catches epoch/domain errors.
-    if result < 0 or (verify_domain and (result == 0 or abs(result - message.log_time) > 2_000_000_000)):
+    if result < 0 or (
+        verify_domain and (result == 0 or abs(result - message.log_time) > CLOCK_DOMAIN_MAX_SKEW_NS)
+    ):
         raise ValueError(f"MCAP_CLOCK_DOMAIN_MISMATCH: header={result} log={message.log_time}")
     return result
 
@@ -137,7 +144,7 @@ def normalize(value, names, *, topic, message, ordinal, states=(), state_times=(
     fallback = None
     if missing:
         tolerance_ms = rules.max_state_delta_ms if rules else fallback_ms
-        match = nearest_index(state_times, stamp, round(tolerance_ms * 1_000_000))
+        match = nearest_index(state_times, stamp, round(tolerance_ms * NANOSECONDS_PER_MILLISECOND))
         if not action or is_hand or match is None:
             raise ValueError(f"MCAP_WAIST_STATE_UNAVAILABLE: {topic} axes={missing} capture_time_ns={stamp} tolerance_ms={tolerance_ms}")
         measured, fallback = states[match]

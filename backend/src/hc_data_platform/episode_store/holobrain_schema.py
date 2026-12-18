@@ -1,34 +1,58 @@
 """RoboOrchard 0.1.0 storage contract, checked against official feature types."""
 
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
 import re
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 
 from hc_data_platform.continuous_recordings.joint_normalization import (
-    HANDS,
     HAND_BIN_FIELD,
     HAND_SOURCE_FIELD,
+    HANDS,
     HOLOBRAIN_JOINTS,
     X1_CAMERAS,
     get_field,
 )
+from hc_data_platform.data_formats.baselines import DEFAULT_ANCHOR_CAMERA
 
 # Historical archives append the three waist axes after both arm/hand groups.
 JOINT_LAYOUTS = {"16dof": HOLOBRAIN_JOINTS[:16], "19dof": HOLOBRAIN_JOINTS}
 CONTRACT = json.loads(Path(__file__).with_name("holobrain_contract.json").read_text())
 METADATA_FEATURES = {k: v for k, v in CONTRACT["features"].items() if v.get("_type") == "Value"}
 
-_EXCLUDED_AXIS_TOKENS = frozenset({
-    "leg", "zhi", "head", "neck", "waist", "torso", "spine", "trunk",
-    "wheel", "base", "chassis", "jgj", "qgj", "ygj", "qg",
+# Generic non-arm and end-effector axis tokens shared across dual-arm robots.
+GENERIC_EXCLUDED_AXIS_TOKENS = frozenset({
+    "leg", "head", "neck", "waist", "torso", "spine", "trunk",
+    "wheel", "base", "chassis",
     "thumb", "index", "middle", "ring", "pinky", "finger",
 })
-_GRIPPER_AXIS_TOKENS = frozenset({"gripper", "ban", "jaw", "claw"})
+GENERIC_GRIPPER_AXIS_TOKENS = frozenset({"gripper", "jaw", "claw"})
+
+# Legacy HC-TJ / X1 Chinese pinyin abbreviations (isolated to fallback heuristic when
+# capture_scheme does not provide explicit axis_roles).
+HC_TJ_LEGACY_PINYIN_EXCLUDED_TOKENS = frozenset({"zhi", "jgj", "qgj", "ygj", "qg"})
+HC_TJ_LEGACY_PINYIN_GRIPPER_TOKENS = frozenset({"ban"})
+
+HC_TJ_EXCLUDED_AXIS_TOKENS = GENERIC_EXCLUDED_AXIS_TOKENS | HC_TJ_LEGACY_PINYIN_EXCLUDED_TOKENS
+HC_TJ_GRIPPER_AXIS_TOKENS = GENERIC_GRIPPER_AXIS_TOKENS | HC_TJ_LEGACY_PINYIN_GRIPPER_TOKENS
+
+# Backward-compatible aliases
+_EXCLUDED_AXIS_TOKENS = HC_TJ_EXCLUDED_AXIS_TOKENS
+_GRIPPER_AXIS_TOKENS = HC_TJ_GRIPPER_AXIS_TOKENS
+
+_EXPLICIT_RIGHT_ARM_ROLES = frozenset({"right_arm", "arm_right"})
+_EXPLICIT_LEFT_ARM_ROLES = frozenset({"left_arm", "arm_left"})
+_EXPLICIT_RIGHT_GRIPPER_ROLES = frozenset({"right_gripper", "gripper_right", "right_hand"})
+_EXPLICIT_LEFT_GRIPPER_ROLES = frozenset({"left_gripper", "gripper_left", "left_hand"})
+_EXPLICIT_INCLUDE_ROLES = frozenset({"arm", "include", "export"})
+_EXPLICIT_EXCLUDE_ROLES = frozenset({
+    "exclude", "excluded", "base", "waist", "torso", "leg", "head", "neck",
+    "wheel", "chassis", "finger",
+})
 
 
 @dataclass(frozen=True)
@@ -51,20 +75,78 @@ def _tokenize_axis_name(name: str) -> list[str]:
     return [tok.lower() for tok in re.split(r"[_\-./]+", normalized) if tok]
 
 
-def _classify_dual_arm_axes(body_names) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+def _extract_explicit_axis_roles(cfg: dict) -> dict[str, str]:
+    """Collect explicit axis role declarations (highest precedence over legacy name heuristics)."""
+    semantic = cfg.get("semantic_output") or {}
+    semantic_features = semantic.get("features") or {}
+    sources = (
+        cfg.get("axis_roles"),
+        cfg.get("joint_roles"),
+        semantic.get("axis_roles"),
+        semantic.get("joint_roles"),
+        (semantic_features.get("action") or {}).get("axis_roles"),
+        (semantic_features.get("observation.state") or {}).get("axis_roles"),
+    )
+    roles: dict[str, str] = {}
+    for mapping in sources:
+        if not isinstance(mapping, dict):
+            continue
+        for axis, role in mapping.items():
+            if isinstance(axis, str) and isinstance(role, str) and axis not in roles:
+                roles[axis] = role.strip().lower()
+    return roles
+
+
+def _classify_dual_arm_axes(
+    body_names,
+    *,
+    axis_roles: dict[str, str] | None = None,
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
     right_arm: list[str] = []
     left_arm: list[str] = []
     inline_right: list[str] = []
     inline_left: list[str] = []
     non_excluded: list[str] = []
+    explicit_roles = axis_roles or {}
     for axis in body_names:
         tokens = _tokenize_axis_name(axis)
-        if not tokens or any(tok in _EXCLUDED_AXIS_TOKENS for tok in tokens):
+        if axis in explicit_roles:
+            role = explicit_roles[axis]
+            if role in _EXPLICIT_EXCLUDE_ROLES:
+                continue
+            if role in _EXPLICIT_RIGHT_ARM_ROLES:
+                non_excluded.append(axis)
+                right_arm.append(axis)
+                continue
+            if role in _EXPLICIT_LEFT_ARM_ROLES:
+                non_excluded.append(axis)
+                left_arm.append(axis)
+                continue
+            if role in _EXPLICIT_RIGHT_GRIPPER_ROLES:
+                non_excluded.append(axis)
+                inline_right.append(axis)
+                continue
+            if role in _EXPLICIT_LEFT_GRIPPER_ROLES:
+                non_excluded.append(axis)
+                inline_left.append(axis)
+                continue
+            if role in _EXPLICIT_INCLUDE_ROLES:
+                non_excluded.append(axis)
+                is_right = bool(tokens) and ("right" in tokens or tokens[0] == "r" or tokens[-1] == "r")
+                is_left = bool(tokens) and ("left" in tokens or tokens[0] == "l" or tokens[-1] == "l")
+                if is_right and not is_left:
+                    right_arm.append(axis)
+                elif is_left and not is_right:
+                    left_arm.append(axis)
+                continue
+            raise ValueError(f"HOLOBRAIN_AXIS_ROLE_INVALID: axis={axis!r} role={role!r}")
+
+        if not tokens or any(tok in HC_TJ_EXCLUDED_AXIS_TOKENS for tok in tokens):
             continue
         non_excluded.append(axis)
         is_right = "right" in tokens or tokens[0] == "r" or tokens[-1] == "r"
         is_left = "left" in tokens or tokens[0] == "l" or tokens[-1] == "l"
-        is_gripper = any(tok in _GRIPPER_AXIS_TOKENS for tok in tokens)
+        is_gripper = any(tok in HC_TJ_GRIPPER_AXIS_TOKENS for tok in tokens)
         if is_right and not is_left:
             (inline_right if is_gripper else right_arm).append(axis)
         elif is_left and not is_right:
@@ -78,10 +160,13 @@ def _preferred_hand_fields(fields) -> tuple[str, ...]:
         f[len("position."):] if f.startswith("position.") else f
         for f in (fields or ())
     ]
+    if len(plain) == 1:
+        candidates.append(plain[0])
+        return tuple(dict.fromkeys(candidates))
     non_finger = [
         name for name in plain
         if name not in candidates and not any(
-            tok in _EXCLUDED_AXIS_TOKENS for tok in _tokenize_axis_name(name)
+            tok in HC_TJ_EXCLUDED_AXIS_TOKENS for tok in _tokenize_axis_name(name)
         )
     ]
     for extra in non_finger:
@@ -135,7 +220,9 @@ def _resolve_camera_specs(cfg: dict, *, legacy_x1: bool) -> tuple[dict[str, dict
                 anchor = cam_id
                 break
     if anchor is None:
-        anchor = "head" if "head" in calibrated else next(iter(calibrated))
+        anchor = (
+            DEFAULT_ANCHOR_CAMERA if DEFAULT_ANCHOR_CAMERA in calibrated else next(iter(calibrated))
+        )
 
     ordered = {anchor: calibrated[anchor]}
     for cam_id, roles in calibrated.items():
@@ -216,7 +303,10 @@ def resolve_holobrain_spec(cfg: dict, *, config_name: str | None = None) -> Holo
                 preferred = _preferred_hand_fields(get_field(mapping, "fields", ()))
                 hand_sources[output_joint] = (topic, preferred)
 
-    right_arm, left_arm, inline_r, inline_l, non_excluded = _classify_dual_arm_axes(common_body)
+    axis_roles = _extract_explicit_axis_roles(cfg)
+    right_arm, left_arm, inline_r, inline_l, non_excluded = _classify_dual_arm_axes(
+        common_body, axis_roles=axis_roles
+    )
     if right_arm or left_arm:
         ordered_joints: list[str] = []
         ordered_joints.extend(right_arm)
@@ -267,11 +357,11 @@ def resolve_holobrain_spec(cfg: dict, *, config_name: str | None = None) -> Holo
     )
 
 
-def camera_columns(active_cameras=("head",)):
+def camera_columns(active_cameras=(DEFAULT_ANCHOR_CAMERA,)):
     return [col for cam in active_cameras for col in (cam, f"{cam}_depth")]
 
 
-def features_for(active_cameras=("head",)):
+def features_for(active_cameras=(DEFAULT_ANCHOR_CAMERA,)):
     features = {
         "joints": {"_type": "BatchJointsStateFeature"},
         "actions": {"_type": "BatchJointsStateFeature"},
@@ -282,14 +372,14 @@ def features_for(active_cameras=("head",)):
     return features
 
 
-FEATURES = features_for(("head",))
+FEATURES = features_for((DEFAULT_ANCHOR_CAMERA,))
 
 
 def profile_name(config_name):
     return f"hc_tj_{config_name}_robo_orchard_0.1.0/v2"
 
 
-def schema(active_cameras=("head",)):
+def schema(active_cameras=(DEFAULT_ANCHOR_CAMERA,)):
     tensor = pa.struct([("data", pa.list_(pa.float32())), ("shape", pa.list_(pa.int32()))])
     times = pa.list_(pa.int64())
     joint = pa.struct([(f, tensor) for f in ("position", "velocity", "effort")] +

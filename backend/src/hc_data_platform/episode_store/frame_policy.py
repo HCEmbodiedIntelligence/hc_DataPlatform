@@ -1,9 +1,31 @@
 """Versioned row selection; source acquisition clocks are never rewritten."""
 
 import json
+from types import MappingProxyType
 
 POLICY = "drop_invalid_rows_preserve_source_time/v1"
 PROCESSING_POLICY = "drop_invalid_compact_all_modalities/v2"
+
+DEFAULT_FRAME_POLICY_SUMMARY = MappingProxyType(
+    {
+        "policy": POLICY,
+        "processing_policy": PROCESSING_POLICY,
+        "drop_invalid_frames": True,
+        "drop_excluded_frames": True,
+        "preserve_source_timestamps": True,
+    }
+)
+
+
+def describe_frame_policy(*, compact_invalid: bool = True) -> dict[str, object]:
+    """Return an explicit machine-readable summary of row filtering behavior."""
+    return {
+        "policy": PROCESSING_POLICY if compact_invalid else POLICY,
+        "drop_invalid_frames": True,
+        "drop_excluded_frames": True,
+        "compact_invalid_segments": bool(compact_invalid),
+        "preserve_source_timestamps": True,
+    }
 
 
 def usable_row(row):

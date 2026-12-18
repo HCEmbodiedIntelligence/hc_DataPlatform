@@ -2,18 +2,24 @@
 
 from bisect import bisect_left, bisect_right
 
+from hc_data_platform.data_formats.baselines import (
+    CAMERA_CACHE_LIMIT_NS,
+    CAMERA_MAX_AGE_NS,
+    NANOSECONDS_PER_SECOND,
+)
+from hc_data_platform.data_formats.baselines import (
+    JOINT_MAX_AGE_NS as JOINT_MAX_AGE_NS,
+)
+
 LEROBOT_RECORD_REPLAY_V1 = "lerobot-record-replay/1"
 LEROBOT_RECORD_REPLAY = "lerobot-record-replay/2"
 LEROBOT_RECORD_REPLAY_V3 = "lerobot-record-replay/3"
 DEFAULT_TRAINING_ALIGNMENT = LEROBOT_RECORD_REPLAY_V3
 PHYSICAL_REPLAY_VERSIONS = frozenset((LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3))
 REPLAY_VERSIONS = frozenset((LEROBOT_RECORD_REPLAY_V1, LEROBOT_RECORD_REPLAY, LEROBOT_RECORD_REPLAY_V3))
-CAMERA_CACHE_LIMIT_NS = 500_000_000
 SOURCE_TIMING_FEATURES = ("observation.source_time", "observation.source_available",
                       "observation.source_valid", "observation.source_age", "observation.recording_time")
-NSEC = 1_000_000_000
-JOINT_MAX_AGE_NS = 200_000_000
-CAMERA_MAX_AGE_NS = 50_000_000
+NSEC = NANOSECONDS_PER_SECOND
 
 
 def causal_index(samples, stamp, max_age_ns=None, *, key=None):

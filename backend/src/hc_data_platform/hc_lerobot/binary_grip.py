@@ -1,9 +1,21 @@
 """Map a side's calibrated native gripper positions to its recorded open/closed convention."""
 from math import isfinite
 
+from hc_data_platform.data_formats.baselines import DEFAULT_BINARY_GRIP_THRESHOLD
+
 
 class BinaryGrip:
-    def __init__(self, name, native_names, opened, closed, *, native_unit, threshold=0.5, marker=None):
+    def __init__(
+        self,
+        name,
+        native_names,
+        opened,
+        closed,
+        *,
+        native_unit,
+        threshold=DEFAULT_BINARY_GRIP_THRESHOLD,
+        marker=None,
+    ):
         self.name = name
         self.native_names = tuple(native_names)
         self.opened = tuple(opened)
@@ -33,7 +45,9 @@ class BinaryGrip:
         indices = [hand['finger_joint_names'].index(n) for n in native_names]
         return cls(side + '_grip', native_names, [hand['finger_open'][i] for i in indices],
                    [hand['finger_closed'][i] for i in indices], native_unit=native_unit,
-                   threshold=grippers.get('binary_trigger_threshold', 0.5),
+                   threshold=grippers.get(
+                       'binary_trigger_threshold', DEFAULT_BINARY_GRIP_THRESHOLD
+                   ),
                    marker=hand.get('binary_state_joint'))
 
     @classmethod

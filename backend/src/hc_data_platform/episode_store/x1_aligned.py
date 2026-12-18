@@ -26,6 +26,14 @@ from hc_data_platform.continuous_recordings.joint_normalization import (
 )
 from hc_data_platform.continuous_recordings.mcap_native import decoded
 from hc_data_platform.continuous_recordings.mcap_selection import ros_type
+from hc_data_platform.data_formats.baselines import (
+    CAMERA_MAX_AGE_NS,
+    CLOCK_DOMAIN_MAX_SKEW_NS,
+    DEFAULT_ANCHOR_CAMERA,
+    DEFAULT_CAPTURE_FPS,
+    JOINT_MAX_AGE_NS,
+    NANOSECONDS_PER_SECOND,
+)
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS, source_aligned_grid
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
@@ -71,8 +79,18 @@ def detect_active_cameras(
         counts = {k: 1 for k in topics_with_counts}
 
     specs = camera_specs if camera_specs is not None else X1_CAMERAS
-    anchor = anchor_camera if anchor_camera is not None else ("head" if "head" in specs else next(iter(specs), "head"))
-    ordered = ([anchor] if anchor in specs else []) + [c for c in specs if c != anchor]
+    if not specs:
+        raise ValueError("X1_CAMERA_SPECS_EMPTY: no camera specifications configured")
+    if anchor_camera is not None:
+        if anchor_camera not in specs:
+            raise ValueError(
+                f"X1_ANCHOR_CAMERA_UNKNOWN: anchor_camera={anchor_camera!r} "
+                f"not in configured cameras {sorted(specs)}"
+            )
+        anchor = anchor_camera
+    else:
+        anchor = DEFAULT_ANCHOR_CAMERA if DEFAULT_ANCHOR_CAMERA in specs else next(iter(specs))
+    ordered = [anchor, *[c for c in specs if c != anchor]]
 
     active: list[str] = []
     for cam in ordered:
@@ -81,13 +99,15 @@ def detect_active_cameras(
         if cam == anchor:
             required = {"color", "depth", "camera_info", "extrinsics"} if require_rgbd_metadata else {"color"}
             if not required <= present:
-                raise ValueError(f"X1_CAMERA_STREAMS_INCOMPLETE: {cam}")
+                missing = sorted(required - present)
+                raise ValueError(f"X1_CAMERA_STREAMS_INCOMPLETE: {cam} missing={missing}")
             active.append(cam)
             continue
         if not present or present == {"extrinsics"}:
             continue
         if require_rgbd_metadata and present != {"color", "depth", "camera_info", "extrinsics"}:
-            raise ValueError(f"X1_CAMERA_STREAMS_INCOMPLETE: {cam}")
+            missing = sorted({"color", "depth", "camera_info", "extrinsics"} - present)
+            raise ValueError(f"X1_CAMERA_STREAMS_INCOMPLETE: {cam} missing={missing}")
         if "color" in present:
             active.append(cam)
     return tuple(active)
@@ -163,9 +183,9 @@ def metadata_timestamp(value, message) -> int:
     """Timestamp for camera_info/extrinsics, tolerating static transient_local zero/old stamps."""
     stamp = get_field(get_field(value, "header", {}), "stamp", {})
     sec, ns = get_field(stamp, "sec", None), get_field(stamp, "nanosec", None)
-    if type(sec) is int and type(ns) is int and 0 <= ns < 10**9:
-        hdr = sec * 10**9 + ns
-        if hdr > 0 and abs(hdr - message.log_time) <= 2_000_000_000:
+    if type(sec) is int and type(ns) is int and 0 <= ns < NANOSECONDS_PER_SECOND:
+        hdr = sec * NANOSECONDS_PER_SECOND + ns
+        if hdr > 0 and abs(hdr - message.log_time) <= CLOCK_DOMAIN_MAX_SKEW_NS:
             return hdr
     return int(message.log_time)
 
@@ -192,15 +212,15 @@ def fast_cdr_header_stamp(schema, channel, message, decoder, *, metadata: bool =
         fmt = "<iI" if (message.data[1] & 1) else ">iI"
         sec, ns = struct.unpack_from(fmt, message.data, 4)
         if metadata:
-            if 0 <= ns < 10**9:
-                hdr = sec * 10**9 + ns
-                if hdr > 0 and abs(hdr - message.log_time) <= 2_000_000_000:
+            if 0 <= ns < NANOSECONDS_PER_SECOND:
+                hdr = sec * NANOSECONDS_PER_SECOND + ns
+                if hdr > 0 and abs(hdr - message.log_time) <= CLOCK_DOMAIN_MAX_SKEW_NS:
                     return hdr
             return int(message.log_time)
-        if not (0 <= ns < 10**9):
+        if not (0 <= ns < NANOSECONDS_PER_SECOND):
             raise ValueError(f"MCAP_CAPTURE_CLOCK_REQUIRED: log_time={message.log_time}")
-        result = sec * 10**9 + ns
-        if result <= 0 or abs(result - message.log_time) > 2_000_000_000:
+        result = sec * NANOSECONDS_PER_SECOND + ns
+        if result <= 0 or abs(result - message.log_time) > CLOCK_DOMAIN_MAX_SKEW_NS:
             raise ValueError(f"MCAP_CLOCK_DOMAIN_MISMATCH: header={result} log={message.log_time}")
         return result
     value = decoded(schema, channel, message, decoder)
@@ -362,16 +382,16 @@ def _unaligned_frames_and_anchors(
         info = package.document("meta/info.json") or {}
     except Exception:
         info = {}
-    fps = int(info.get("fps") or 30)
+    fps = int(info.get("fps") or DEFAULT_CAPTURE_FPS)
 
     decoder = McapRos2DecoderProbe()
     topic_counts: dict[str, int] = {}
     topic_stamps: dict[str, list[int]] = {}
     head_rgb_pairs: list[tuple[int, int]] = []
-    head_rgb_topic = X1_CAMERAS["head"]["color"]
+    head_rgb_topic = X1_CAMERAS[DEFAULT_ANCHOR_CAMERA]["color"]
 
-    lo = start_ns - 200_000_000 if start_ns is not None else None
-    hi = end_ns + 200_000_000 if end_ns is not None else None
+    lo = start_ns - JOINT_MAX_AGE_NS if start_ns is not None else None
+    hi = end_ns + JOINT_MAX_AGE_NS if end_ns is not None else None
 
     with local.open("rb") as stream:
         for s, c, m in make_reader(stream, validate_crcs=True).iter_messages(log_time_order=False):
@@ -489,7 +509,11 @@ def _unaligned_frames_and_anchors(
             selected.track,
         )
         if row_stamps is not None and len(row_stamps) != len(ticks):
-            row_end = end_ns if end_ns is not None else (ticks[-1] + max(1, 1_000_000_000 // fps))
+            row_end = (
+                end_ns
+                if end_ns is not None
+                else (ticks[-1] + max(1, NANOSECONDS_PER_SECOND // fps))
+            )
             for tag_index, segment in enumerate(projection.segments):
                 seg_start = row_stamps[segment.start_step]
                 seg_end = row_stamps[segment.end_step] if segment.end_step < len(row_stamps) else row_end
@@ -524,7 +548,7 @@ def _unaligned_frames_and_anchors(
         else:
             excluded_ticks.update(row_excluded)
 
-    period_ns = max(1, 1_000_000_000 // fps)
+    period_ns = max(1, NANOSECONDS_PER_SECOND // fps)
     frames: dict[int, dict] = {}
     segment_id = -1
     last = None
@@ -567,7 +591,7 @@ def _unaligned_frames_and_anchors(
     head_rgb_stamps = [item[0] for item in head_rgb_pairs]
     anchors: list[tuple[int, int, int]] = []
     for tick in ticks:
-        idx = nearest_index(head_rgb_stamps, tick, 50_000_000)
+        idx = nearest_index(head_rgb_stamps, tick, CAMERA_MAX_AGE_NS)
         if idx is None:
             if tick in frames:
                 del frames[tick]
@@ -576,6 +600,41 @@ def _unaligned_frames_and_anchors(
         anchors.append((tick, arrival, stamp))
 
     return frames, anchors
+
+
+def _resolve_anchor_camera(cfg: dict, *, require_holobrain: bool) -> str:
+    """Resolve anchor camera explicitly from config without silently swallowing misconfigurations."""
+    if require_holobrain:
+        from .holobrain_schema import resolve_holobrain_spec
+
+        return resolve_holobrain_spec(cfg).anchor_camera
+
+    raw_cameras = cfg.get("cameras") or ()
+    rgb_cameras: dict[str, str] = {}
+    for entry in raw_cameras:
+        cam_id = get_field(entry, "camera_id", None)
+        topic = get_field(entry, "topic", None)
+        kind = get_field(entry, "kind", "rgb")
+        if not cam_id or not topic or kind == "depth" or cam_id.endswith("_depth"):
+            continue
+        rgb_cameras[cam_id] = topic
+
+    primary_topic = cfg.get("primary_camera")
+    if rgb_cameras:
+        if primary_topic:
+            for cam_id, topic in rgb_cameras.items():
+                if topic == primary_topic:
+                    return cam_id
+            raise ValueError(
+                f"X1_ANCHOR_CAMERA_UNRESOLVED: primary_camera={primary_topic!r} "
+                f"not found in configured cameras {sorted(rgb_cameras)}"
+            )
+        return (
+            DEFAULT_ANCHOR_CAMERA
+            if DEFAULT_ANCHOR_CAMERA in rgb_cameras
+            else next(iter(rgb_cameras))
+        )
+    return DEFAULT_ANCHOR_CAMERA
 
 
 def resolve_mcap_source_and_frames(
@@ -609,19 +668,16 @@ def resolve_mcap_source_and_frames(
         frames = normalized_export.frame_selection(
             selected, compact_invalid=compact_invalid, split_annotations=split_annotations
         )
-        anchor_camera = "head"
         if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS:
-            from .holobrain_schema import resolve_holobrain_spec
-
-            try:
-                anchor_camera = resolve_holobrain_spec(provenance.get("config") or {}).anchor_camera
-            except Exception:
-                anchor_camera = "head"
-        anchors = (
-            holobrain_export.replay_anchors(selected.package, frames, anchor_camera=anchor_camera)
-            if provenance.get("training_alignment") in PHYSICAL_REPLAY_VERSIONS
-            else None
-        )
+            anchor_camera = _resolve_anchor_camera(
+                provenance.get("config") or {},
+                require_holobrain=require_holobrain,
+            )
+            anchors = holobrain_export.replay_anchors(
+                selected.package, frames, anchor_camera=anchor_camera
+            )
+        else:
+            anchors = None
         return ResolvedMcapSource(
             path=local,
             file=file,

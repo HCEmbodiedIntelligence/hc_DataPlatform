@@ -1,4 +1,15 @@
 """Time window for matching recorded joints to training frames."""
 
-JOINT_MATCH_MS = 25
-JOINT_MATCH_NS = JOINT_MATCH_MS * 1_000_000
+from hc_data_platform.data_formats.baselines import (
+    JOINT_MATCH_MS,
+    JOINT_MATCH_NS,
+    LEGACY_JOINT_MATCH_MS,
+    LEGACY_JOINT_MATCH_NS,
+)
+
+__all__ = [
+    "JOINT_MATCH_MS",
+    "JOINT_MATCH_NS",
+    "LEGACY_JOINT_MATCH_MS",
+    "LEGACY_JOINT_MATCH_NS",
+]

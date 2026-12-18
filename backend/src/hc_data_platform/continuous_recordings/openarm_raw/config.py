@@ -6,20 +6,34 @@ import json
 import math
 import re
 
+from hc_data_platform.data_formats.baselines import (
+    DEFAULT_CAPTURE_FPS,
+    OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS,
+)
+
 from . import ALIGNMENT_VERSION, LEROBOT_VERSION, SCHEMA_VERSION
 
 DEFAULT = {
     "capture": {},
-    "clock": {"domain": "ros", "jump_tolerance_ms": 5},
-    "dataset": {"fps": 30, "duration_seconds": None},
+    "clock": {
+        "domain": "ros",
+        "jump_tolerance_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["clock_jump_tolerance_ms"],
+    },
+    "dataset": {"fps": DEFAULT_CAPTURE_FPS, "duration_seconds": None},
     "alignment": {
         "camera_validation": "timestamps",
         "strict": True,
-        "delay_ms": 80,
-        "camera_max_error_ms": 1,
-        "rgbd_max_midpoint_skew_ms": 1,
-        "camera_pair_max_skew_ms": 1,
-        "joint_max_bracket_gap_ms": 30,
+        "delay_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["delay_ms"],
+        "camera_max_error_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["camera_max_error_ms"],
+        "rgbd_max_midpoint_skew_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS[
+            "rgbd_max_midpoint_skew_ms"
+        ],
+        "camera_pair_max_skew_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS[
+            "camera_pair_max_skew_ms"
+        ],
+        "joint_max_bracket_gap_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS[
+            "joint_max_bracket_gap_ms"
+        ],
         "allow_camera_repeat": False,
         "causal": False,
         "primary_camera": "",
@@ -27,7 +41,7 @@ DEFAULT = {
     },
     "buffers": {
         "ros_assembly_bytes": 64 * 1024 * 1024,
-        "retention_ms": 250,
+        "retention_ms": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["retention_ms"],
         "cache_items_per_source": 256,
         "working_bytes": 64 * 1024 * 1024,
         "cache_bytes": 64 * 1024 * 1024,
@@ -49,10 +63,11 @@ DEFAULT = {
     },
     "sources": {},
     "requirement_status": {
-        "exposure_max_actual_us": {"value": 5000, "status": "required"},
-        "synchronization_and_grid_limits": (
-            "provisional_engineering_targets_pending_device_validation"
-        ),
+        "exposure_max_actual_us": {
+            "value": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["exposure_max_actual_us"],
+            "status": "required",
+        },
+        "synchronization_and_grid_limits": OPENARM_PROVISIONAL_ALIGNMENT_DEFAULTS["status"],
     },
     "versions": {
         "alignment": ALIGNMENT_VERSION,
@@ -232,8 +247,8 @@ def validate(value):
 
                 validate_profile(source["depth_source"])
             cameras += 1
-            number(source.get("fps", 30), ident + ".fps", 1, 240)
-            source.setdefault("fps", 30)
+            number(source.get("fps", DEFAULT_CAPTURE_FPS), ident + ".fps", 1, 240)
+            source.setdefault("fps", DEFAULT_CAPTURE_FPS)
             if (
                 source["required"]
                 and cfg["dataset"]["fps"] > source["fps"]
