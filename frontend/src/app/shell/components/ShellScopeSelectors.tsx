@@ -6,6 +6,7 @@ import type { ScopeOption } from "../context/use-shell-viewport";
 import styles from "../PlatformShell.module.css";
 
 interface ScopeSelectorsProps {
+  unscoped?: boolean;
   disabled: boolean;
   scope: Scope | null;
   scopeOptions: readonly ScopeOption[];
@@ -55,6 +56,7 @@ function storageLocationLabel(location: PlatformObjectStoreLocation): string {
 }
 
 export function ScopeSelectors({
+  unscoped = false,
   disabled,
   scope,
   scopeOptions,
@@ -64,6 +66,54 @@ export function ScopeSelectors({
   onSelect,
   onStorageOpen,
 }: ScopeSelectorsProps) {
+  if (unscoped) {
+    return (
+      <div
+        aria-label="当前作用域"
+        className={`${styles.scopePanel} ${styles.unscopedScopePanel}`}
+        role="group"
+      >
+        <label
+          className={`${styles.scopeField} ${styles.projectField}`}
+          data-scope-slot="project"
+        >
+          <FolderKanban
+            aria-hidden="true"
+            className={styles.scopeIcon}
+            size={17}
+            strokeWidth={1.8}
+          />
+          <span className={styles.srOnly}>当前项目</span>
+          <Select
+            aria-label="当前项目"
+            options={[{ value: joinProjectOption, label: "加入项目" }]}
+            placeholder="尚未加入项目"
+            value={undefined}
+            onChange={onJoinProject}
+          />
+        </label>
+        <label
+          className={`${styles.scopeField} ${styles.regionField}`}
+          data-scope-slot="storage"
+        >
+          <HardDrive
+            aria-hidden="true"
+            className={styles.scopeIcon}
+            size={17}
+            strokeWidth={1.8}
+          />
+          <span className={styles.srOnly}>当前存储地址</span>
+          <Select
+            aria-label="当前存储地址"
+            disabled
+            options={[]}
+            placeholder="请先加入并选择项目"
+          />
+        </label>
+      </div>
+    );
+  }
+
   const projectCandidates = [
     ...new Map(
       scopeOptions.flatMap((option) =>

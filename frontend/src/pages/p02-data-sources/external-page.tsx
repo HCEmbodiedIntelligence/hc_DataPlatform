@@ -2,18 +2,16 @@ import {
   Alert,
   Button,
   Flex,
-  Input,
   Select,
   Typography,
 } from "antd";
-import { Database, Plus, Radio, RefreshCw, TriangleAlert, Upload } from "lucide-react";
+import { Plus, RefreshCw, Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -30,7 +28,6 @@ import {
 } from "../../features/ingest/connectors/registry";
 import { createMutationIntentKey } from "../../features/ingest/mutation-machine";
 import { routes } from "../../features/ingest/routing";
-import { getRobotBootstrap } from "../../features/robots/api/client";
 import { useIngestScope } from "../../features/ingest/use-ingest-scope";
 import { useScopedBindRobotModelVersion } from "../../features/robot-models/api/hooks";
 import {
@@ -41,12 +38,13 @@ import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { useShellStore } from "../../shared/scope/shell-store";
 import {
   CursorPager,
-  FilterToolbar,
   PageState,
   StandardPageScaffold,
   type DangerPreflightEvidence,
 } from "../../shared/ui";
 import { DataSourceTable } from "./components/DataSourceTable";
+import { ExternalSourcesFilterBar, ExternalSourcesSummaryBar } from "./components/ExternalSourcesMetricsAndFilters";
+import { useCreateExternalSource } from "./model/useCreateExternalSource";
 import { ExternalSourceInspector } from "./components/ExternalSourceInspector";
 import {
   ConfirmSourceStateDialog,
@@ -55,7 +53,6 @@ import {
 } from "./components/SourceActionDialogs";
 import {
   SourceEditorDialog,
-  type RobotProvisioningPhase,
   type SourceDraft,
   type SourceEditorKind,
 } from "./components/SourceEditorDialog";
@@ -65,58 +62,15 @@ import {
   type DataSourcesSearch,
 } from "./query-codec";
 import {
-  compactFilterSummary,
   conflictFrom,
   filterDraft,
   listState,
-  provisioningErrorMessage,
   requestId,
   safeOperationError,
-  sourceSummaryValue,
   stateFromError,
   type FilterDraft,
-  type ProvisionedRobotAttempt,
 } from "./external-helpers";
 import styles from "./styles.module.css";
-
-function SourceMetricTile({
-  eyebrow,
-  label,
-  value,
-  detail,
-  icon,
-  tone = "default",
-}: Readonly<{
-  eyebrow: string;
-  label: string;
-  value: ReactNode;
-  detail: string;
-  icon: ReactNode;
-  tone?: "default" | "success" | "warning";
-}>) {
-  const toneClass =
-    tone === "success"
-      ? styles.sourceMetricSuccess
-      : tone === "warning"
-        ? styles.sourceMetricWarning
-        : "";
-  return (
-    <section
-      className={`${styles.sourceMetric} ${toneClass}`}
-      aria-label={label}
-    >
-      <span className={styles.sourceMetricIcon} aria-hidden="true">
-        {icon}
-      </span>
-      <div className={styles.sourceMetricCopy}>
-        <span className={styles.sourceMetricEyebrow}>{eyebrow}</span>
-        <h2>{label}</h2>
-        <strong>{value}</strong>
-        <span className={styles.sourceMetricDetail}>{detail}</span>
-      </div>
-    </section>
-  );
-}
 
 export default function ExternalDataSourcesPage() {
   const scope = useIngestScope();
@@ -228,11 +182,6 @@ export default function ExternalDataSourcesPage() {
   const [editDialog, setEditDialog] = useState(false);
   const [rotateDialog, setRotateDialog] = useState(false);
   const [connectionJobId, setConnectionJobId] = useState("");
-  const [createFlowPending, setCreateFlowPending] = useState(false);
-  const [createFlowPhase, setCreateFlowPhase] =
-    useState<RobotProvisioningPhase>("idle");
-  const [createFlowError, setCreateFlowError] = useState<string | null>(null);
-  const provisionedRobot = useRef<ProvisionedRobotAttempt | null>(null);
 
   const applySearch = useCallback(
     (patch: Partial<DataSourcesSearch>) => {
@@ -241,6 +190,20 @@ export default function ExternalDataSourcesPage() {
     },
     [search, setParams],
   );
+
+  const {
+    createFlowPending,
+    createFlowPhase,
+    createFlowError,
+    createSource,
+    resetCreateFlow,
+  } = useCreateExternalSource({
+    scope,
+    applySearch,
+    createMutation,
+    createRobotMutation,
+    bindRobotModelMutation,
+  });
 
   const resetFilters = useCallback(() => {
     const next = filterDraft({
@@ -266,133 +229,11 @@ export default function ExternalDataSourcesPage() {
   }, [applySearch, search]);
 
   const openCreateSource = (initialKind?: SourceEditorKind) => {
-    createMutation.reset();
-    createRobotMutation.reset();
-    bindRobotModelMutation.reset();
-    setCreateFlowError(null);
-    setCreateFlowPhase("idle");
+    resetCreateFlow();
     applySearch({
       intent: "create",
       ...(initialKind ? { sourceType: [initialKind] } : {}),
     });
-  };
-
-  const createSource = async (sourceDraft: SourceDraft) => {
-    if (!scope) return;
-    setCreateFlowPending(true);
-    setCreateFlowError(null);
-    let phase: RobotProvisioningPhase = "source";
-    let robotId: string | null = null;
-    try {
-      if (
-        sourceDraft.configuration.kind === "ROBOT" &&
-        sourceDraft.robotProvisioning
-      ) {
-        phase = "instance";
-        setCreateFlowPhase(phase);
-        const provisioning = sourceDraft.robotProvisioning;
-        if (provisioning.mode === "CREATE") {
-          const signature = JSON.stringify({
-            displayName: provisioning.displayName,
-            serialNo: provisioning.serialNo,
-            modelVersionId: provisioning.modelVersionId,
-          });
-          let attempt = provisionedRobot.current;
-          if (!attempt || attempt.signature !== signature) {
-            const robot = await createRobotMutation.mutateAsync({
-              displayName: provisioning.displayName,
-              serialNo: provisioning.serialNo,
-              lifecycleStatus: "ACTIVE",
-              connectivityState: "OFFLINE",
-              connectivitySource: "data-source-provisioning",
-              connectivityReasonCode: "AWAITING_DEVICE_BINDING",
-              idempotencyKey: createMutationIntentKey(),
-            });
-            attempt = {
-              signature,
-              robotId: robot.id,
-              robotEtag: robot.etag,
-              boundModelVersionId:
-                robot.effectiveModelBinding?.robotModelVersionId ?? null,
-            };
-            provisionedRobot.current = attempt;
-          }
-          robotId = attempt.robotId;
-          if (attempt.boundModelVersionId !== provisioning.modelVersionId) {
-            phase = "model";
-            setCreateFlowPhase(phase);
-            await bindRobotModelMutation.mutateAsync({
-              versionId: provisioning.modelVersionId,
-              robotId: attempt.robotId,
-              robotEtag: attempt.robotEtag,
-              idempotencyKey: createMutationIntentKey(),
-            });
-            provisionedRobot.current = {
-              ...attempt,
-              boundModelVersionId: provisioning.modelVersionId,
-            };
-          }
-        } else {
-          robotId = provisioning.robotId;
-          if (provisioning.modelVersionId) {
-            const robot = await getRobotBootstrap(
-              scope.organizationId,
-              provisioning.robotId,
-            );
-            if (
-              robot.effectiveModelBinding?.robotModelVersionId !==
-              provisioning.modelVersionId
-            ) {
-              phase = "model";
-              setCreateFlowPhase(phase);
-              await bindRobotModelMutation.mutateAsync({
-                versionId: provisioning.modelVersionId,
-                robotId: provisioning.robotId,
-                robotEtag: robot.etag,
-                idempotencyKey: createMutationIntentKey(),
-              });
-            }
-          }
-        }
-      }
-
-      phase = "source";
-      setCreateFlowPhase(phase);
-      const binding =
-        sourceDraft.configuration.kind === "ROBOT" && robotId
-          ? ({ kind: "ROBOT", robotId } satisfies WritableConnectorBinding)
-          : sourceDraft.binding;
-      const source = await createMutation.mutateAsync({
-        scope,
-        idempotencyKey: createMutationIntentKey(),
-        body: {
-          name: sourceDraft.name,
-          source_type: sourceDraft.configuration.kind,
-          source_format: sourceDraft.sourceFormat,
-          source_format_version: sourceDraft.sourceFormatVersion,
-          binding: toWritableBindingWire(binding),
-          configuration: toWritableConnectorWire(sourceDraft.configuration),
-          upload_policy_code: sourceDraft.uploadPolicyCode,
-          ...(sourceDraft.credentialToken
-            ? {
-                credential_input: {
-                  kind: "TOKEN",
-                  token: sourceDraft.credentialToken,
-                },
-              }
-            : {}),
-        },
-      });
-      provisionedRobot.current = null;
-      setCreateFlowPhase("idle");
-      applySearch({ intent: undefined, sourceId: source.id });
-    } catch (error) {
-      setCreateFlowError(
-        provisioningErrorMessage(error, phase, robotId ?? undefined),
-      );
-    } finally {
-      setCreateFlowPending(false);
-    }
   };
 
   const updateSource = (sourceDraft: SourceDraft) => {
@@ -610,153 +451,20 @@ export default function ExternalDataSourcesPage() {
           </Flex>
         }
         summary={
-          summaryState === "ready" && sourceSummary && Number(sourceSummary.totalCount) === 0 ? (
-            <div className={styles.externalZeroBar} role="status">
-              <span>
-                外部连接器 <strong>0</strong> 台（在线 0 · 停用 0 · 异常 0）— 当前项目未配置外部数据源，可通过右侧「新建外部数据源」接入，或直接使用数据上传。
-              </span>
-            </div>
-          ) : (
-          <div
-            className={`${styles.sourceMetricStrip} ${styles.externalMetrics}`}
-          >
-            <SourceMetricTile
-              eyebrow="连接器"
-              label="连接器总数"
-              value={sourceSummaryValue(
-                sourceSummary?.totalCount,
-                summaryState,
-              )}
-              detail="已接入连接器"
-              icon={<Database size={30} strokeWidth={1.65} />}
-            />
-            <SourceMetricTile
-              eyebrow="连通状态"
-              label="已观测连接"
-              value={sourceSummaryValue(
-                sourceSummary?.onlineCount,
-                summaryState,
-              )}
-              detail="凭据存储检查不代表设备在线"
-              icon={<Radio size={30} strokeWidth={1.65} />}
-              tone="success"
-            />
-            <SourceMetricTile
-              eyebrow="异常告警"
-              label="需处理连接"
-              value={sourceSummaryValue(
-                sourceSummary?.abnormalCount,
-                summaryState,
-              )}
-              detail="需要人工处理"
-              icon={<TriangleAlert size={30} strokeWidth={1.65} />}
-              tone="warning"
-            />
-          </div>
-          )
+          <ExternalSourcesSummaryBar
+            summaryState={summaryState}
+            sourceSummary={sourceSummary}
+          />
         }
         filters={
-          <FilterToolbar
-            label="数据源筛选"
-            collapsible
-            collapseOnApply
+          <ExternalSourcesFilterBar
             activeFilterCount={activeFilterCount}
-            collapsedSummary={compactFilterSummary(search)}
-            onApply={() =>
-              applySearch({
-                q: draft.q || undefined,
-                sourceType: draft.sourceType ? [draft.sourceType] : [],
-                administrativeState: draft.administrativeState
-                  ? [draft.administrativeState]
-                  : [],
-                connectivity: draft.connectivity ? [draft.connectivity] : [],
-                credentialState: draft.credentialState
-                  ? [draft.credentialState]
-                  : [],
-                sort: draft.sort,
-                limit: draft.limit,
-              })
-            }
-            onReset={resetFilters}
-          >
-            <label className={styles.filterField}>
-              <span>搜索</span>
-              <Input
-                value={draft.q}
-                placeholder="名称或稳定 ID"
-                allowClear
-                onChange={(event) =>
-                  setDraft((current) => ({ ...current, q: event.target.value }))
-                }
-              />
-            </label>
-            <label className={styles.filterField}>
-              <span>连接器</span>
-              <Select
-                value={draft.sourceType}
-                options={[
-                  { label: "全部", value: "" },
-                  { label: "边缘代理", value: "EDGE_AGENT" },
-                  { label: "OSS 导入", value: "OSS_IMPORT" },
-                ]}
-                onChange={(sourceType) =>
-                  setDraft((current) => ({ ...current, sourceType }))
-                }
-              />
-            </label>
-            <label className={styles.filterField}>
-              <span>启用状态</span>
-              <Select
-                value={draft.administrativeState}
-                options={[
-                  { label: "全部", value: "" },
-                  { label: "已启用", value: "ENABLED" },
-                  { label: "已停用", value: "DISABLED" },
-                ]}
-                onChange={(administrativeState) =>
-                  setDraft((current) => ({ ...current, administrativeState }))
-                }
-              />
-            </label>
-            <label className={styles.filterField}>
-              <span>连通状态</span>
-              <Select
-                value={draft.connectivity}
-                options={[
-                  { label: "全部", value: "" },
-                  { label: "在线", value: "ONLINE" },
-                  { label: "降级", value: "DEGRADED" },
-                  { label: "离线", value: "OFFLINE" },
-                  { label: "认证失败", value: "AUTH_FAILED" },
-                  { label: "配置错误", value: "CONFIG_ERROR" },
-                ]}
-                onChange={(connectivity) =>
-                  setDraft((current) => ({ ...current, connectivity }))
-                }
-              />
-            </label>
-            <details>
-              <summary>更多筛选</summary>
-              <label className={styles.filterField}>
-                <span>凭据状态</span>
-                <Select
-                  value={draft.credentialState}
-                  options={[
-                    { label: "全部", value: "" },
-                    { label: "已配置", value: "CONFIGURED" },
-                    { label: "缺失", value: "MISSING" },
-                    { label: "待轮换", value: "ROTATION_DUE" },
-                    { label: "已过期", value: "EXPIRED" },
-                    { label: "已撤销", value: "REVOKED" },
-                    { label: "无效", value: "INVALID" },
-                  ]}
-                  onChange={(credentialState) =>
-                    setDraft((current) => ({ ...current, credentialState }))
-                  }
-                />
-              </label>
-            </details>
-          </FilterToolbar>
+            search={search}
+            draft={draft}
+            setDraft={setDraft}
+            applySearch={applySearch}
+            resetFilters={resetFilters}
+          />
         }
         state={
           <div className={styles.contentStack}>
@@ -874,8 +582,7 @@ export default function ExternalDataSourcesPage() {
           createFlowError ?? safeOperationError(createMutation.error)
         }
         onClose={() => {
-          setCreateFlowError(null);
-          setCreateFlowPhase("idle");
+          resetCreateFlow();
           applySearch({ intent: undefined });
         }}
         onSubmit={(draft) => void createSource(draft)}

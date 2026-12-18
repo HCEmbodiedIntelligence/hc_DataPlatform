@@ -13,7 +13,7 @@ import { DiscardRecordingsModal, type DiscardTarget } from "./DiscardRecordingsM
 import { DiscardFailedMcapModal, type DiscardMcapTarget } from "./DiscardFailedMcapModal";
 import { DashboardMcapRetry } from "./DashboardMcapRetry";
 import { EntityDrawer } from "../../../shared/ui";
-import { VideoPreviewModal } from "../../../features/viewer/components/VideoPreviewModal";
+import { VideoPreviewModal } from "../../../features/viewer/components/scene/VideoPreviewModal";
 
 const OriginalSourceBrowser = lazy(
   () => import("../../../features/ingest/browser/OriginalSourceBrowser"),

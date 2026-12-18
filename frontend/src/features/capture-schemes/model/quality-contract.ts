@@ -76,7 +76,7 @@ export const qualityDefaults = {
 const ratio = z.number().min(0).max(1);
 const nonneg = z.number().min(0);
 const count = z.number().int().nonnegative();
-export const timingRules = z
+const timingRules = z
   .object({
     minimum_frequency_ratio_risk: ratio,
     minimum_frequency_ratio_reject: ratio,

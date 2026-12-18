@@ -14,15 +14,15 @@ import {
   DataVisualizationWorkbench,
 } from "../../features/viewer";
 import { useLogicalRobotScene } from "../../features/datasets/episodes/hooks/use-logical-robot-scene";
-import { AnnotationWorkbenchView } from "./components/AnnotationWorkbenchView";
+import { AnnotationWorkbenchView } from "./components/workbench/AnnotationWorkbenchView";
 import type {
   AnnotationWorkbenchPermissions,
   DataIssueReportInput,
-} from "./components/AnnotationWorkbenchView";
-import { RuntimeAutoAnnotationPanel } from "./components/RuntimeAutoAnnotationPanel";
-import { AnnotationRevisionFilesPanel } from "./components/AnnotationRevisionFilesPanel";
-import { AnnotationDeliveryPanel } from "./components/AnnotationDeliveryPanel";
-import { TagEpisodePanel } from "./components/TagEpisodePanel";
+} from "./components/workbench/AnnotationWorkbenchView";
+import { RuntimeAutoAnnotationPanel } from "./components/panels/RuntimeAutoAnnotationPanel";
+import { AnnotationRevisionFilesPanel } from "./components/panels/AnnotationRevisionFilesPanel";
+import { AnnotationDeliveryPanel } from "./components/panels/AnnotationDeliveryPanel";
+import { TagEpisodePanel } from "./components/panels/TagEpisodePanel";
 import {
   normalizeEpisodeOutcome,
   createClientMutationId,
@@ -43,15 +43,15 @@ import {
   clearTagDraftRecovery,
   loadAnnotationDraftRecovery,
   saveTagDraftRecovery,
-} from "./model/tag-draft-recovery";
-import type { TagDraftRecoveryIdentity, StoredRecovery } from "./model/tag-draft-recovery";
+} from "./model/tagging/tag-draft-recovery";
+import type { TagDraftRecoveryIdentity, StoredRecovery } from "./model/tagging/tag-draft-recovery";
 import { annotationQueueQueryCodec, annotationTaskQueryCodec } from "../../features/annotation/query-codec";
 import { annotationRoutes } from "../../features/annotation/routing";
-import { selectRobotActionStream } from "../../features/viewer/model/robot-action-stream";
+import { selectRobotActionStream } from "../../features/viewer/model/streams/robot-action-stream";
 import { buildRuntimeJointAngleStream } from "../../features/annotation/runtime/joint-angle-stream";
 import { useScopeQueryRevision } from "../../shared/api/use-scoped-query";
 import styles from "./workbench.module.css";
-import { defaultAnnotationNavigatorPreferences } from "./components/AnnotationNavigator";
+import { defaultAnnotationNavigatorPreferences } from "./components/navigator/AnnotationNavigator";
 import { annotationTaskListKey, synchronizeAnnotationBundle, taskQueryKey, taskQueryOptions } from "../../features/annotation/runtime/task-preload";
 
 function workbenchErrorKind(

@@ -11,7 +11,7 @@ import {
 } from "antd";
 import { useEffect, useState } from "react";
 import { useOrganizationCapabilities } from "../../../shared/auth/use-capabilities";
-import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/RobotSchemeAssociations";
+import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/associations/RobotSchemeAssociations";
 import {
   draftKey,
   readDraft,

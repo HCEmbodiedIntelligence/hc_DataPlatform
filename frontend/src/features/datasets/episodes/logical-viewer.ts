@@ -3,7 +3,7 @@ import type {
   ViewerStreamModality,
   ViewerWindowSource,
 } from "../../viewer";
-import { bufferJointWindows } from "../../viewer/model/buffered-joint-window-source";
+import { bufferJointWindows } from "../../viewer/model/streams/buffered-joint-window-source";
 import { getShellState } from "../../../shared/scope/shell-store";
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
 import {

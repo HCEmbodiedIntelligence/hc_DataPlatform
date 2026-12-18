@@ -5,7 +5,7 @@ import type {
   ViewerWindowSource,
 } from "../../../features/viewer";
 import { createDomainError } from "../../../shared/api/domain-error";
-import { bufferJointWindows } from "../../../features/viewer/model/buffered-joint-window-source";
+import { bufferJointWindows } from "../../../features/viewer/model/streams/buffered-joint-window-source";
 import { createSessionScopeLease } from "../../../shared/api/session-scope-lease";
 import { getShellState } from "../../../shared/scope/shell-store";
 import type { RecordingGateway, RecordingScope } from "./api";

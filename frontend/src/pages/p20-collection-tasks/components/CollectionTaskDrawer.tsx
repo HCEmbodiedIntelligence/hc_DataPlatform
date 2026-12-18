@@ -4,17 +4,13 @@ import {
   Form,
   Input,
   InputNumber,
-  Checkbox,
-  Collapse,
   Modal,
-  Select,
   Skeleton,
-  Space,
   TreeSelect,
   Typography,
 } from "antd";
 import type { InputRef } from "antd";
-import { RefreshCw, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -25,51 +21,37 @@ import {
 } from "react";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { PageState } from "../../../shared/ui/state/PageState";
-import type { PageStateKind } from "../../../shared/ui/state/contracts";
 import type {
   AssignableDataset,
   CollectionTask,
+  CollectionTaskScope,
   CreateCollectionTask,
 } from "../../../features/collection-tasks/api";
 import styles from "../styles.module.css";
-import type { CollectionTaskScope } from "../../../features/collection-tasks/api";
 import type { SetTaskPlan } from "../../../features/capture-schemes/model/contracts";
 import {
   TaskPlanSelector,
   type TaskPlanSelection,
-} from "../../../features/capture-schemes/components/TaskPlanSelector";
+} from "../../../features/capture-schemes/components/associations/TaskPlanSelector";
 import {
   clearDraft,
   draftKey,
   readDraft,
   saveDraft,
 } from "../../../features/capture-schemes/model/navigation";
-import { captureError } from "../../../features/capture-schemes/model/presentation";
-import { TaskPlanManager, type TaskPlanForm } from "../../../features/capture-schemes/components/TaskPlanManager";
-
-interface TaskFormValues {
-  name: string;
-  datasetId: string;
-  collectionDescription: string;
-  dayNotes: { day: string; note: string }[];
-  scenario: string;
-  description: string;
-  packageCount?: number | null;
-  durationHours?: number | null;
-  qualityThresholdPercent?: number | null;
-  enableGovernance?: boolean;
-  acceptanceStage?: "PILOT_FULL" | "PRODUCTION_SAMPLING";
-  samplingRatioPercent?: number | null;
-  minSampleCount?: number | null;
-  rollbackThresholdPercent?: number | null;
-  pilotSlaDays?: number | null;
-  productionSlaDays?: number | null;
-  maxVenuesPerSupplierType?: number | null;
-  variationBatchSize?: number | null;
-  minBackgroundObjects?: number | null;
-  disallowPseudoVariation?: boolean;
-  disallowConnectedPhone?: boolean;
-}
+import { TaskPlanManager, type TaskPlanForm } from "../../../features/capture-schemes/components/associations/TaskPlanManager";
+import {
+  commandFromValues,
+  datasetTreeData,
+  drawerErrorState,
+  fieldNames,
+  initialValues,
+  type TaskFormValues,
+} from "./collection-task-drawer-helpers";
+import {
+  CollectionTaskDrawerErrorAlert,
+  CollectionTaskGovernanceSection,
+} from "./CollectionTaskDrawerExtras";
 
 export interface CollectionTaskDrawerProps {
   readonly mode: "create" | "edit";
@@ -89,226 +71,6 @@ export interface CollectionTaskDrawerProps {
   readonly onSubmit: (command: CreateCollectionTask) => Promise<void>;
 }
 
-const NEW_DATASET_VALUE = "__new_dataset__";
-
-interface DatasetTreeNode {
-  title: string;
-  value: string;
-  selectable?: boolean;
-  children?: DatasetTreeNode[];
-}
-
-function datasetTreeData(
-  datasets: readonly AssignableDataset[],
-  currentDatasetId?: string,
-): DatasetTreeNode[] {
-  const roots: DatasetTreeNode[] = [
-    {
-      title: "新建专属数据集（系统生成）",
-      value: NEW_DATASET_VALUE,
-    },
-  ];
-  const folders = new Map<string, DatasetTreeNode>();
-  const sorted = [...datasets].sort((left, right) =>
-    [...left.folderPath, left.name, left.datasetId]
-      .join("/")
-      .localeCompare(
-        [...right.folderPath, right.name, right.datasetId].join("/"),
-        "zh-CN",
-      ),
-  );
-
-  for (const dataset of sorted) {
-    let children = roots;
-    const path: string[] = [];
-    for (const segment of dataset.folderPath) {
-      path.push(segment);
-      const key = path.join("\u001f");
-      let folder = folders.get(key);
-      if (!folder) {
-        folder = {
-          title: segment,
-          value: `__folder__:${key}`,
-          selectable: false,
-          children: [],
-        };
-        folders.set(key, folder);
-        children.push(folder);
-      }
-      children = folder.children as DatasetTreeNode[];
-    }
-    children.push({
-      title: `${dataset.name} · ${dataset.datasetId}`,
-      value: dataset.datasetId,
-    });
-  }
-
-  if (
-    currentDatasetId &&
-    !datasets.some((dataset) => dataset.datasetId === currentDatasetId)
-  ) {
-    roots.push({
-      title: `当前关联 · ${currentDatasetId}`,
-      value: currentDatasetId,
-    });
-  }
-  return roots;
-}
-
-function initialValues(task: CollectionTask | undefined): TaskFormValues {
-  return {
-    name: task?.name ?? "",
-    datasetId: task?.dataset_id ?? NEW_DATASET_VALUE,
-    collectionDescription: task?.collection_description ?? "",
-    dayNotes: Object.entries(task?.upload_day_notes ?? {}).sort(([a], [b]) => a.localeCompare(b))
-      .map(([day, note]) => ({ day, note })),
-    scenario: task?.scenario ?? "",
-    description: task?.description ?? "",
-    packageCount: task?.target?.package_count ?? undefined,
-    durationHours:
-      task?.target?.duration_seconds == null
-        ? undefined
-        : task.target.duration_seconds / 3_600,
-    qualityThresholdPercent:
-      task?.quality_threshold == null
-        ? undefined
-        : task.quality_threshold * 100,
-    enableGovernance: Boolean(task?.governance),
-    acceptanceStage: task?.governance?.acceptance?.stage ?? "PILOT_FULL",
-    samplingRatioPercent:
-      task?.governance?.acceptance?.sampling_ratio != null
-        ? task.governance.acceptance.sampling_ratio * 100
-        : 15,
-    minSampleCount: task?.governance?.acceptance?.min_sample_count ?? 20,
-    rollbackThresholdPercent:
-      task?.governance?.acceptance?.rollback_pass_rate_threshold != null
-        ? task.governance.acceptance.rollback_pass_rate_threshold * 100
-        : 85,
-    pilotSlaDays: task?.governance?.acceptance?.pilot_feedback_sla_days ?? 1,
-    productionSlaDays: task?.governance?.acceptance?.production_feedback_sla_days ?? 3,
-    maxVenuesPerSupplierType: task?.governance?.diversity?.max_venues_per_supplier_type ?? 8,
-    variationBatchSize: task?.governance?.diversity?.variation_batch_size ?? 20,
-    minBackgroundObjects: task?.governance?.diversity?.min_background_objects ?? 5,
-    disallowPseudoVariation:
-      task?.governance?.diversity?.disallow_tablecloth_pseudo_variation ?? true,
-    disallowConnectedPhone:
-      task?.governance?.diversity?.disallow_connected_phone_in_frame ?? true,
-  };
-}
-
-function commandFromValues(
-  values: TaskFormValues,
-  legacyType = "",
-  hadGovernance = false,
-): CreateCollectionTask {
-  const packageCount = values.packageCount;
-  const durationHours = values.durationHours;
-  const hasPackageTarget = typeof packageCount === "number";
-  const hasDurationTarget = typeof durationHours === "number";
-  const governanceField = values.enableGovernance
-    ? {
-        governance: {
-          diversity: {
-            max_venues_per_supplier_type: values.maxVenuesPerSupplierType ?? 8,
-            variation_batch_size: values.variationBatchSize ?? 20,
-            min_background_objects: values.minBackgroundObjects ?? 5,
-            disallow_tablecloth_pseudo_variation:
-              values.disallowPseudoVariation ?? true,
-            disallow_connected_phone_in_frame:
-              values.disallowConnectedPhone ?? true,
-          },
-          acceptance: {
-            stage: values.acceptanceStage ?? "PILOT_FULL",
-            sampling_ratio: (values.samplingRatioPercent ?? 15) / 100,
-            min_sample_count: values.minSampleCount ?? 20,
-            rollback_pass_rate_threshold:
-              (values.rollbackThresholdPercent ?? 85) / 100,
-            pilot_feedback_sla_days: values.pilotSlaDays ?? 1,
-            production_feedback_sla_days: values.productionSlaDays ?? 3,
-          },
-        },
-      }
-    : hadGovernance
-      ? { governance: null }
-      : {};
-  return {
-    name: values.name.trim(),
-    ...(values.datasetId === NEW_DATASET_VALUE
-      ? {}
-      : { dataset_id: values.datasetId }),
-    type: legacyType,
-    collection_description: (values.collectionDescription ?? "").trim(),
-    upload_day_notes: Object.fromEntries((values.dayNotes ?? []).map(({ day, note }) => [day, note.trim()])),
-    scenario: values.scenario.trim(),
-    description: values.description.trim(),
-    target:
-      hasPackageTarget || hasDurationTarget
-        ? {
-            ...(hasPackageTarget ? { package_count: packageCount } : {}),
-            ...(hasDurationTarget
-              ? { duration_seconds: durationHours * 3_600 }
-              : {}),
-          }
-        : null,
-    quality_threshold:
-      typeof values.qualityThresholdPercent === "number"
-        ? values.qualityThresholdPercent / 100
-        : null,
-    ...governanceField,
-  };
-}
-
-function errorTitle(error: unknown): string {
-  if (!isDomainError(error)) return "操作未完成";
-  if (
-    error.code === "VERSION_CONFLICT" ||
-    error.code === "PRECONDITION_FAILED"
-  ) {
-    return "服务器事实已变化";
-  }
-  if (error.code === "RATE_LIMITED") return "请求频率受限";
-  if (error.code === "VALIDATION_ERROR") return "请检查任务字段";
-  if (error.problemCode === "COLLECTION_TASK_DATASET_NOT_ASSIGNABLE") {
-    return "关联数据集不可用";
-  }
-  if (error.problemCode === "COLLECTION_TASK_DATASET_REASSIGNMENT_BLOCKED") {
-    return "不能更改关联数据集";
-  }
-  if (error.code === "FORBIDDEN" || error.code === "UNAUTHENTICATED") {
-    return "当前授权不允许此操作";
-  }
-  return "操作未完成";
-}
-
-function drawerErrorState(error: unknown): PageStateKind {
-  if (!isDomainError(error)) return "error";
-  if (error.code === "FORBIDDEN" || error.code === "UNAUTHENTICATED") {
-    return "forbidden";
-  }
-  if (error.code === "NOT_FOUND") return "not-found";
-  if (error.code === "RATE_LIMITED") return "rate-limited";
-  if (error.code === "NETWORK_ERROR") return "offline";
-  if (error.code === "CONTRACT_MISMATCH") return "contract-mismatch";
-  if (
-    error.code === "VERSION_CONFLICT" ||
-    error.code === "PRECONDITION_FAILED"
-  ) {
-    return "conflict";
-  }
-  return "error";
-}
-
-const fieldNames: Readonly<Record<string, keyof TaskFormValues>> = {
-  name: "name",
-  dataset_id: "datasetId",
-  collection_description: "collectionDescription",
-  upload_day_notes: "dayNotes",
-  scenario: "scenario",
-  description: "description",
-  package_count: "packageCount",
-  duration_seconds: "durationHours",
-  quality_threshold: "qualityThresholdPercent",
-};
 
 export function CollectionTaskDrawer({
   error,
@@ -812,120 +574,13 @@ export function CollectionTaskDrawer({
               />
             </Form.Item>
 
-            <Collapse
-              size="small"
-              style={{ marginBottom: 16 }}
-              items={[
-                {
-                  key: "governance",
-                  label: "采集防抖与分级抽检（选填）",
-                  children: (
-                    <div>
-                      <Form.Item name="enableGovernance" valuePropName="checked">
-                        <Checkbox>启用场景多样性检查与分级抽检配置</Checkbox>
-                      </Form.Item>
-                      <Form.Item noStyle shouldUpdate={(prev, next) => prev.enableGovernance !== next.enableGovernance}>
-                        {({ getFieldValue }) =>
-                          getFieldValue("enableGovernance") ? (
-                            <Space direction="vertical" size={8} style={{ width: "100%" }}>
-                              <Form.Item label="当前验收阶段" name="acceptanceStage">
-                                <Select
-                                  options={[
-                                    { label: "试采全检（100% 人工全检 · T+1 反馈）", value: "PILOT_FULL" },
-                                    { label: "正式抽检（机检时长 × 抽检通过率结算）", value: "PRODUCTION_SAMPLING" },
-                                  ]}
-                                />
-                              </Form.Item>
-                              <Space wrap size={12}>
-                                <Form.Item label="抽检比例（%）" name="samplingRatioPercent">
-                                  <InputNumber min={1} max={100} precision={1} suffix="%" />
-                                </Form.Item>
-                                <Form.Item label="最小抽检样本数" name="minSampleCount">
-                                  <InputNumber min={1} max={10000} precision={0} suffix="条" />
-                                </Form.Item>
-                                <Form.Item label="回退全检合格率阈值（%）" name="rollbackThresholdPercent">
-                                  <InputNumber min={0} max={100} precision={1} suffix="%" />
-                                </Form.Item>
-                              </Space>
-                              <Space wrap size={12}>
-                                <Form.Item label="试采反馈周期（天）" name="pilotSlaDays">
-                                  <InputNumber min={1} max={90} precision={0} suffix="天" />
-                                </Form.Item>
-                                <Form.Item label="正式反馈周期（天）" name="productionSlaDays">
-                                  <InputNumber min={1} max={90} precision={0} suffix="天" />
-                                </Form.Item>
-                                <Form.Item label="同类场地数量上限" name="maxVenuesPerSupplierType">
-                                  <InputNumber min={1} max={1000} precision={0} suffix="个" />
-                                </Form.Item>
-                                <Form.Item label="场景变动步长" name="variationBatchSize">
-                                  <InputNumber min={1} max={1000} precision={0} suffix="条" />
-                                </Form.Item>
-                              </Space>
-                              <Form.Item name="disallowPseudoVariation" valuePropName="checked">
-                                <Checkbox>禁止仅换桌布/背景板/固定道具桌摆拍</Checkbox>
-                              </Form.Item>
-                              <Form.Item name="disallowConnectedPhone" valuePropName="checked">
-                                <Checkbox>禁止外接设备手机入镜</Checkbox>
-                              </Form.Item>
-                            </Space>
-                          ) : null
-                        }
-                      </Form.Item>
-                    </div>
-                  ),
-                },
-              ]}
-            />
+            <CollectionTaskGovernanceSection />
 
-            {error ? (
-              <Alert
-                className={styles.formError}
-                role="alert"
-                showIcon
-                title={errorTitle(error)}
-                description={
-                  <Space orientation="vertical" size={4}>
-                    <span>{captureError(error)}</span>
-                    {isDomainError(error) && error.fieldErrors.length > 0 ? (
-                      <ul className={styles.fieldErrorList}>
-                        {error.fieldErrors.map((fieldError) => (
-                          <li key={`${fieldError.path}:${fieldError.code}`}>
-                            {fieldError.message}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {isDomainError(error) && error.requestId ? (
-                      <Typography.Text code translate="no">
-                        请求 ID：{error.requestId}
-                      </Typography.Text>
-                    ) : null}
-                    {isDomainError(error) && error.problemCode ? (
-                      <Typography.Text code translate="no">
-                        问题代码：{error.problemCode}
-                      </Typography.Text>
-                    ) : null}
-                    {isDomainError(error) ? (
-                      <span>
-                        {error.retryable
-                          ? "服务端允许重试。"
-                          : "请先核对字段、作用域或资源版本。"}
-                      </span>
-                    ) : null}
-                    {conflict && onReload ? (
-                      <Button
-                        icon={<RefreshCw aria-hidden="true" size={15} />}
-                        size="small"
-                        onClick={onReload}
-                      >
-                        重新加载最新任务
-                      </Button>
-                    ) : null}
-                  </Space>
-                }
-                type="error"
-              />
-            ) : null}
+            <CollectionTaskDrawerErrorAlert
+              error={error}
+              conflict={conflict}
+              onReload={onReload}
+            />
 
             <footer className={styles.drawerFooter}>
               <Button disabled={pending} onClick={requestClose}>

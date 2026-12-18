@@ -7,7 +7,7 @@ import {
   parameterLabel,
   parameterScale,
   type Values,
-} from "../../features/capture-schemes/components/QualityParameters";
+} from "../../features/capture-schemes/components/quality/QualityParameters";
 import { qualityFindingText } from "../../shared/lib/quality-presentation";
 import { useCurrentOrganizationId } from "../../shared/scope/current-organization";
 import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities";

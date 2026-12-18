@@ -1,4 +1,4 @@
-import type { TagEpisodeJob } from "../model/tag-episodes";
+import type { TagEpisodeJob } from "../model/tagging/tag-episodes";
 import { isDatasetId } from "../../../entities/dataset";
 import { isDatasetVersionId } from "../../../entities/dataset-version";
 import { isEpisodeId } from "../../../entities/episode";

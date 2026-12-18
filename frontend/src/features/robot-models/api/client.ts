@@ -11,7 +11,7 @@ import type { Scope } from "../../../shared/scope/model";
 import {
   authorizedModelSceneAssets,
   type ModelLoadProgress,
-} from "../../viewer/model/authorized-model-cache";
+} from "../../viewer/model/scene/authorized-model-cache";
 import {
   adaptRobotModel,
   adaptRobotModelVersion,

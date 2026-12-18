@@ -1,7 +1,7 @@
 import { Button, Descriptions, Flex, Space, Tabs, Tag } from "antd";
 import { Bot, Pencil, Trash2 } from "lucide-react";
 import type { Robot } from "../../../entities/robot";
-import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/RobotSchemeAssociations";
+import { RobotSchemeAssociations } from "../../../features/capture-schemes/components/associations/RobotSchemeAssociations";
 import { CameraCalibrationEditor } from "../../../features/robots/CameraCalibrationEditor";
 import { EntityDrawer, PageState, StatusTag } from "../../../shared/ui";
 import {

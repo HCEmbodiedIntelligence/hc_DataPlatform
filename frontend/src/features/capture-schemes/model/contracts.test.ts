@@ -1,6 +1,6 @@
 import { initialRows, parseRow } from "./rule-options";
 import { postprocessingRulesSchema } from "./contracts";
-import { robotConfigPath } from "../components/RobotProcessingLink";
+import { robotConfigPath } from "../components/associations/RobotProcessingLink";
 import { describe, expect, it } from "vitest";
 import {
   candidateFromInfo,

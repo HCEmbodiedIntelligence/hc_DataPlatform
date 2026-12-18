@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useClockText } from "../model/PlaybackClock";
+import { useClockText } from "../model/playback/PlaybackClock";
 import type { ViewerRendererContext } from "../renderer-contract";
 
 /** Extension test host consumes the same source, clock and resource ownership ports. */

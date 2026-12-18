@@ -13,9 +13,9 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AnnotationNavigator } from "./components/AnnotationNavigator";
+import { AnnotationNavigator } from "./components/navigator/AnnotationNavigator";
 import { AnnotationTaskPage, TagReviewTaskPage } from "./AnnotationTaskPage";
-import type { AnnotationWorkbenchView } from "./components/AnnotationWorkbenchView";
+import type { AnnotationWorkbenchView } from "./components/workbench/AnnotationWorkbenchView";
 import type {
   RuntimeAnnotationBundle,
 } from "../../features/annotation/runtime/contracts";
@@ -80,7 +80,7 @@ vi.mock(
   }),
 );
 
-vi.mock("./components/AnnotationWorkbenchView", () => ({
+vi.mock("./components/workbench/AnnotationWorkbenchView", () => ({
   AnnotationWorkbenchView: ({
     permissions,
     onReview,

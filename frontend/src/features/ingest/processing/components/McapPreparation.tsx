@@ -9,7 +9,7 @@ import { request } from "../../../../shared/api/http-client";
 import { isDomainError } from "../../../../shared/api/domain-error";
 import { useCapabilities } from "../../../../shared/auth/use-capabilities";
 import { captureError } from "../../../capture-schemes/model/presentation";
-import { RobotProcessingLink } from "../../../capture-schemes/components/RobotProcessingLink";
+import { RobotProcessingLink } from "../../../capture-schemes/components/associations/RobotProcessingLink";
 import { nativeRoot } from "../lerobot-processing";
 import { McapFailureChannels } from "./McapFailureChannels";
 

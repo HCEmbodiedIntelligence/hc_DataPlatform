@@ -5,7 +5,7 @@ import type { components } from "../../../shared/api/generated/platform";
 export const JOINT_MATCH_MS = 25;
 
 // Runtime response projections are checked against the generated service contract.
-export const formatSchema = z.enum(["MCAP", "LEROBOT_V3", "CAPTURE_BUNDLE"]);
+const formatSchema = z.enum(["MCAP", "LEROBOT_V3", "CAPTURE_BUNDLE"]);
 export type SourceFormat = z.infer<typeof formatSchema>;
 export const featureSchema = z.object({
   dtype: z.string().min(1),
@@ -33,7 +33,7 @@ export const featureSchema = z.object({
     .default({}),
 });
 export type Feature = z.infer<typeof featureSchema>;
-export const metadataFeatureSchema = z.enum([
+const metadataFeatureSchema = z.enum([
   "head.camera_info",
   "head.calibration",
   "head.extrinsics",
@@ -50,7 +50,7 @@ const normalizationSchema = z.object({
   invalid_action: z.literal("drop"), camera_mode: z.enum(["legacy_reference", "calibrated"]),
   hand_encoding: z.enum(["independent_gripper_command", "independent_ban_command"]),
 });
-export const outputSchema = z.object({
+const outputSchema = z.object({
   algorithm: z.enum(["capture-structure/v1", "capture-structure/v2", "capture-structure/v3"]),
   normalization: normalizationSchema.nullable().optional(),
   metadata_features: z.array(metadataFeatureSchema).default([]),
@@ -134,7 +134,7 @@ export const mcapConfigSchema = z.object({
   alignment_policy: z.enum(["PRESERVE", "FIXED_GRID"]).default("PRESERVE"),
 });
 export type McapConfig = z.infer<typeof mcapConfigSchema>;
-export const adapterSchema = z.discriminatedUnion("source_format", [
+const adapterSchema = z.discriminatedUnion("source_format", [
   z.object({
     source_format: z.literal("CAPTURE_BUNDLE"),
     parser_version: z.literal("capture-bundle/1"),
@@ -172,7 +172,7 @@ export const referenceSchema = z.object({
   content_sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type VersionReference = z.infer<typeof referenceSchema>;
-export const sampleSchema = z.object({
+const sampleSchema = z.object({
   project_id: z.string().min(1),
   region_code: z.string().min(1),
   raw_source_id: z.string().min(1),
@@ -181,13 +181,13 @@ export const sampleSchema = z.object({
   source_format: formatSchema,
 });
 export type Sample = z.infer<typeof sampleSchema>;
-export const differenceSchema = z.object({
+const differenceSchema = z.object({
   path: z.string(),
   expected: z.unknown(),
   actual: z.unknown(),
 });
 export type Difference = z.infer<typeof differenceSchema>;
-export const evidenceSchema = z.object({
+const evidenceSchema = z.object({
   status: z.enum(["PASSED", "FAILED"]),
   source_format: formatSchema,
   revision: z.number().nullable().optional(),
@@ -229,7 +229,7 @@ export const detailSchema = summarySchema
     versions: z.array(versionSchema),
   });
 export type SchemeDetail = z.infer<typeof detailSchema>;
-export const mappingSchema = z.object({
+const mappingSchema = z.object({
   sources: z.record(z.string(), z.record(z.string(), z.string())),
 });
 export type DeviceMapping = z.infer<typeof mappingSchema>;

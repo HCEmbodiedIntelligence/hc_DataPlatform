@@ -11,7 +11,7 @@ import { useShellStore } from "../../../shared/scope/shell-store";
 import type { DatasetId } from "../../../entities/dataset";
 import type { DatasetVersionId } from "../../../entities/dataset-version";
 import type { EpisodeId } from "../../../entities/episode";
-import { resolveViewerEpisode } from "./queries";
+import { resolveViewerEpisode } from "./episode-review-queries";
 vi.mock("../../../shared/api/http-client", () => ({ request: vi.fn() }));
 afterEach(() => {
   vi.resetAllMocks();

@@ -6,7 +6,7 @@ import type {
   StreamDescriptor,
   ViewerPanelRenderContext,
 } from "../../../features/viewer";
-import { AnnotationWorkbenchView } from "../components/AnnotationWorkbenchView";
+import { AnnotationWorkbenchView } from "../components/workbench/AnnotationWorkbenchView";
 import type {
   RuntimeAnnotationTag,
 } from "../../../features/annotation/runtime/contracts";

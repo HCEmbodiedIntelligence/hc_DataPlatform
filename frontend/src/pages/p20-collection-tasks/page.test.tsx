@@ -34,7 +34,7 @@ import {
 import type { components } from "../../shared/api/generated/platform";
 
 // The page tests isolate task HTTP/lifecycle behavior. Shared selection is covered by capture-schemes/flows.test.tsx.
-vi.mock("../../features/capture-schemes/components/TaskPlanSelector", async () => {
+vi.mock("../../features/capture-schemes/components/associations/TaskPlanSelector", async () => {
   const { useEffect } = await import("react");
   return {
     TaskPlanSelector: ({ onChange }: { onChange: (p: unknown) => void }) => {

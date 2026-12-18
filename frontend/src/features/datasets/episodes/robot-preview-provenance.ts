@@ -1,7 +1,7 @@
 import {
   currentBindingPreview,
   type RobotSceneProvenance,
-} from "../../viewer/model/robot-scene-provenance";
+} from "../../viewer/model/scene/robot-scene-provenance";
 
 const missingModel: RobotSceneProvenance = Object.freeze({
   kind: "current-binding-compatibility",

@@ -41,12 +41,12 @@ import {
   type SchemeDetail,
   type SchemeSummary,
 } from "../../features/capture-schemes/model/contracts";
-import { SchemeEditor } from "../../features/capture-schemes/components/SchemeEditor";
-import { DefinitionFields } from "../../features/capture-schemes/components/DefinitionFields";
+import { SchemeEditor } from "../../features/capture-schemes/components/editor/SchemeEditor";
+import { DefinitionFields } from "../../features/capture-schemes/components/editor/DefinitionFields";
 import {
   Differences,
   EvidenceView,
-} from "../../features/capture-schemes/components/EvidenceView";
+} from "../../features/capture-schemes/components/editor/EvidenceView";
 import {
   captureError,
   dataSummary,

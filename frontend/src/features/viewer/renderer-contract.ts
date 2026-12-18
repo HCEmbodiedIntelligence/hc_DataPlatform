@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { PlaybackClock } from "./model/PlaybackClock";
+import type { PlaybackClock } from "./model/playback/PlaybackClock";
 import type {
   StreamDescriptor,
   ViewerBuiltinPanelKind,

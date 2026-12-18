@@ -13,10 +13,10 @@ import {
   authorizeLogicalRobotAssets,
   type LogicalRobotScene,
 } from "../../api/logical/logical-robot-scene";
-import { selectRobotActionStream } from "../../../viewer/model/robot-action-stream";
-import { currentBindingPreview } from "../../../viewer/model/robot-scene-provenance";
+import { selectRobotActionStream } from "../../../viewer/model/streams/robot-action-stream";
+import { currentBindingPreview } from "../../../viewer/model/scene/robot-scene-provenance";
 import type { StreamDescriptor } from "../../../viewer/types";
-import type { RobotSceneAssetResolver } from "../../../viewer/model/lazy-three-loader";
+import type { RobotSceneAssetResolver } from "../../../viewer/model/scene/lazy-three-loader";
 
 const calls = vi.hoisted(() => ({
   compatibility: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock("../../api/logical/logical-robot-scene", () => ({
   loadLogicalRobotScene: vi.fn(),
   authorizeLogicalRobotAssets: vi.fn(),
 }));
-vi.mock("../../../viewer/model/use-episode-robot-scene", () => ({
+vi.mock("../../../viewer/model/scene/use-episode-robot-scene", () => ({
   useEpisodeRobotScene: (...args: unknown[]) => {
     calls.compatibility(...args);
     return {
@@ -37,7 +37,7 @@ vi.mock("../../../viewer/model/use-episode-robot-scene", () => ({
     };
   },
 }));
-vi.mock("../../../viewer/model/lazy-three-loader", () => ({
+vi.mock("../../../viewer/model/scene/lazy-three-loader", () => ({
   createLazyThreeRobotSceneLoader: (resolver: RobotSceneAssetResolver) => {
     calls.resolver = resolver;
     return vi.fn();

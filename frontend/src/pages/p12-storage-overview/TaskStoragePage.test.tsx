@@ -5,12 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskUsage } from "../../features/storage-overview/task-usage-api";
 import {
-  PersistentExportsSection,
   TaskStorageDashboard,
   StorageFlow,
   LocationOverview,
   storageBytes,
 } from "./TaskStoragePage";
+import { PersistentExportsSection } from "./components/PersistentExportsSection";
 import {
   useDeletePersistentExport,
   usePersistentExports,
@@ -340,7 +340,7 @@ describe("persistent exports management", () => {
 });
 
 it("shows OSS import label in flow and OSS 位置 when expanding an OSS raw file", async () => {
-  const { TaskFilesPanel } = await import("./TaskStoragePage");
+  const { TaskFilesPanel } = await import("./components/TaskFilesPanel");
   render(<StorageFlow data={data} />);
   expect(screen.getByText(/含上传与 OSS 导入/)).toBeVisible();
 

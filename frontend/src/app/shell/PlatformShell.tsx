@@ -14,8 +14,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Bell,
   ChevronDown,
-  FolderKanban,
-  HardDrive,
   House,
   LogOut,
   Menu as MenuIcon,
@@ -33,7 +31,6 @@ import {
   Drawer,
   Dropdown,
   Layout,
-  Select,
   Space,
 } from "antd";
 import {
@@ -59,7 +56,7 @@ import { datasetContextKind } from "./context/dataset-context";
 import { useUnreadNotificationCount } from "../../features/notifications/api";
 import { getPlatformObjectStoreLocation } from "../../features/platform-operations/api";
 import { BrandMark, NavigationMenu } from "./components/ShellNavigationMenu";
-import { joinProjectOption, ScopeSelectors } from "./components/ShellScopeSelectors";
+import { ScopeSelectors } from "./components/ShellScopeSelectors";
 import {
   e02VisualFixtureEnabled,
   e02VisualPrincipal,
@@ -270,66 +267,22 @@ export function PlatformShell({
     }
   };
 
-  const scopeSelectors =
-    showProjectFeatures && availableScopeOptions.length > 0 ? (
-      <ScopeSelectors
-        disabled={
-          scopeChanging ||
-          (authorizationLoader === undefined && !useVisualFixture)
-        }
-        scope={scope}
-        scopeOptions={availableScopeOptions}
-        storageLocation={availableStorageLocation}
-        storageLoading={objectStoreLocation.isFetching}
-        onJoinProject={() => void navigate("/account/settings?tab=memberships")}
-        onSelect={(next) => void selectScope(next)}
-        onStorageOpen={() => setStorageSelectorOpened(true)}
-      />
-    ) : (
-      <div
-        aria-label="当前作用域"
-        className={`${styles.scopePanel} ${styles.unscopedScopePanel}`}
-        role="group"
-      >
-        <label
-          className={`${styles.scopeField} ${styles.projectField}`}
-          data-scope-slot="project"
-        >
-          <FolderKanban
-            aria-hidden="true"
-            className={styles.scopeIcon}
-            size={17}
-            strokeWidth={1.8}
-          />
-          <span className={styles.srOnly}>当前项目</span>
-          <Select
-            aria-label="当前项目"
-            options={[{ value: joinProjectOption, label: "加入项目" }]}
-            placeholder="尚未加入项目"
-            value={undefined}
-            onChange={() => void navigate("/account/settings?tab=memberships")}
-          />
-        </label>
-        <label
-          className={`${styles.scopeField} ${styles.regionField}`}
-          data-scope-slot="storage"
-        >
-          <HardDrive
-            aria-hidden="true"
-            className={styles.scopeIcon}
-            size={17}
-            strokeWidth={1.8}
-          />
-          <span className={styles.srOnly}>当前存储地址</span>
-          <Select
-            aria-label="当前存储地址"
-            disabled
-            options={[]}
-            placeholder="请先加入并选择项目"
-          />
-        </label>
-      </div>
-    );
+  const scopeSelectors = (
+    <ScopeSelectors
+      unscoped={!(showProjectFeatures && availableScopeOptions.length > 0)}
+      disabled={
+        scopeChanging ||
+        (authorizationLoader === undefined && !useVisualFixture)
+      }
+      scope={scope}
+      scopeOptions={availableScopeOptions}
+      storageLocation={availableStorageLocation}
+      storageLoading={objectStoreLocation.isFetching}
+      onJoinProject={() => void navigate("/account/settings?tab=memberships")}
+      onSelect={(next) => void selectScope(next)}
+      onStorageOpen={() => setStorageSelectorOpened(true)}
+    />
+  );
 
   return (
     <Layout

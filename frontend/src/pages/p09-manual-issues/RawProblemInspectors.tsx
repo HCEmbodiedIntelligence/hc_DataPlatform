@@ -8,7 +8,7 @@ import {
 } from "../../features/cleaning/api";
 import { ActionGapPreview } from "../../features/quality/ActionGapPreview";
 import { RecordingProcessingDetails } from "../../features/quality/RecordingProcessingDetails";
-import { VideoPreviewModal } from "../../features/viewer/components/VideoPreviewModal";
+import { VideoPreviewModal } from "../../features/viewer/components/scene/VideoPreviewModal";
 import { EntityDrawer, PageState } from "../../shared/ui";
 
 const OriginalSourceBrowser = lazy(

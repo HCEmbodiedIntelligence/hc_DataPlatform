@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Space, Typography } from "antd";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useMemo } from "react";
-import type { RuntimeManifestDiscoveryProjection } from "../../viewer/model/raw-diagnostic-adapter";
+import type { RuntimeManifestDiscoveryProjection } from "../../viewer/model/playback/raw-diagnostic-adapter";
 import { Link } from "react-router-dom";
 import type { useIngestScope } from "../use-ingest-scope";
 import {

@@ -4,7 +4,7 @@ import {
   type ViewerTimelineTrack,
   type WorkbenchFinding,
 } from "../../viewer/index";
-import type { RuntimeManifestDiscoveryProjection } from "../../viewer/model/raw-diagnostic-adapter";
+import type { RuntimeManifestDiscoveryProjection } from "../../viewer/model/playback/raw-diagnostic-adapter";
 import type { StreamDescriptor } from "../../viewer/types";
 import { isDomainError } from "../../../shared/api/domain-error";
 import { qualityFindingText } from "../../../shared/lib/quality-presentation";

@@ -8,7 +8,7 @@ import { captureError } from "../../features/capture-schemes/model/presentation"
 import {
   QualityParameters,
   type Values,
-} from "../../features/capture-schemes/components/QualityParameters";
+} from "../../features/capture-schemes/components/quality/QualityParameters";
 import { qualityFindingText } from "../../shared/lib/quality-presentation";
 
 export function AddRuleDialog({

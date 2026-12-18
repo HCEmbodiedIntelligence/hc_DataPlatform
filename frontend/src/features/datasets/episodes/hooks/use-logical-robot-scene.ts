@@ -8,13 +8,13 @@ import {
   loadLogicalRobotScene,
 } from "../../api/logical/logical-robot-scene";
 import type { LogicalSelection, LogicalSnapshot } from "../../api/logical/logical-data";
-import { useEpisodeRobotScene } from "../../../viewer/model/use-episode-robot-scene";
-import type { RobotSceneProvenance } from "../../../viewer/model/robot-scene-provenance";
-import { buildJointFrameSource } from "../../../viewer/model/joint-frame-source";
-import { createLazyThreeRobotSceneLoader } from "../../../viewer/model/lazy-three-loader";
-import { authorizedModelCacheKey, authorizedModelSceneAssets } from "../../../viewer/model/authorized-model-cache";
+import { useEpisodeRobotScene } from "../../../viewer/model/scene/use-episode-robot-scene";
+import type { RobotSceneProvenance } from "../../../viewer/model/scene/robot-scene-provenance";
+import { buildJointFrameSource } from "../../../viewer/model/streams/joint-frame-source";
+import { createLazyThreeRobotSceneLoader } from "../../../viewer/model/scene/lazy-three-loader";
+import { authorizedModelCacheKey, authorizedModelSceneAssets } from "../../../viewer/model/scene/authorized-model-cache";
 import type { StreamDescriptor } from "../../../viewer/types";
-import type { RobotSceneCoreProps } from "../../../viewer/components/RobotSceneCore";
+import type { RobotSceneCoreProps } from "../../../viewer/components/scene/RobotSceneCore";
 
 export interface LogicalRobotTarget {
   readonly selection: LogicalSelection;

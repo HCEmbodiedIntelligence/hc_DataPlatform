@@ -4,7 +4,7 @@ import { Alert, Select, Space } from "antd";
 import type { IngestScope } from "../../entities/data-source";
 import { request } from "../../shared/api/http-client";
 import { qualityFindingText } from "../../shared/lib/quality-presentation";
-import type { PlaybackClock } from "../viewer/model/PlaybackClock";
+import type { PlaybackClock } from "../viewer/model/playback/PlaybackClock";
 
 export interface ReportTarget {
   report: string;

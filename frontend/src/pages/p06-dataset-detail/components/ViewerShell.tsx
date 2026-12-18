@@ -34,7 +34,7 @@ import { useLogicalRobotScene } from "../../../features/datasets/episodes/hooks/
 import { assetEpisodeViewerQueryCodec } from "../model/query-codec";
 import { EpisodeDetailPanel } from "./EpisodeDetailPanel";
 import { reviewDataReference } from "../../../features/datasets/episodes/data-reviews";
-import { selectRobotActionStream } from "../../../features/viewer/model/robot-action-stream";
+import { selectRobotActionStream } from "../../../features/viewer/model/streams/robot-action-stream";
 import { selectEpisodeJointStream } from "../../../features/datasets/episodes/logical-viewer";
 import { useLogicalViewer } from "../../../features/datasets/episodes/hooks/use-logical-viewer";
 import { useEpisodeAnnotations } from "../model/use-episode-annotations";

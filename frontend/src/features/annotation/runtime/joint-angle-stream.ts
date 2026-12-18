@@ -7,7 +7,7 @@ import {
 import { selectEpisodeJointStream } from "../../datasets/episodes/logical-viewer";
 import { episodeDataReferenceWireSchema } from "../../datasets/api/episode-package-wire";
 import { z } from "zod";
-import { bufferJointWindows } from "../../viewer/model/buffered-joint-window-source";
+import { bufferJointWindows } from "../../viewer/model/streams/buffered-joint-window-source";
 import type {
   StreamDescriptor,
   ViewerSeriesDescriptor,

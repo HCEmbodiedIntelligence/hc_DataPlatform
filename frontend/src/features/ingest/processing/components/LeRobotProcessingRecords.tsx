@@ -27,7 +27,7 @@ import {
   mcapPreparationQuery,
 } from "./McapPreparation";
 import { ProcessingTargetFields } from "./ProcessingTargetFields";
-import { VideoPreviewModal } from "../../../viewer/components/VideoPreviewModal";
+import { VideoPreviewModal } from "../../../viewer/components/scene/VideoPreviewModal";
 import { ProcessingLabels } from "./ProcessingLabels";
 
 const labels: Record<string, string> = {
