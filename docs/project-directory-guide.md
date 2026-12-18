@@ -84,16 +84,45 @@ backend/
 backend/src/hc_data_platform/
 +-- alignment/              # 多模态纳秒时间线对齐和 Arrow 分片写入
 +-- annotation/             # 标注任务、草稿/修订、排除区间、审核和权限 API
+|   `-- internal/           # 标注域内部辅助实现
++-- capture_schemes/        # 采集方案、模板、关联与校验边界
+|   `-- internal/           # 采集方案内部辅助实现
++-- continuous_recordings/  # 连续采集录制会话、切片、回放与质量管线
+|   +-- mcap/               # 连续录制 MCAP 解析与元数据
+|   +-- media/              # 连续录制视频/帧抽样处理
+|   +-- openarm_raw/        # OpenArm 原生原始包契约与校准
+|   +-- pipeline/           # 连续采集入库处理管线
+|   `-- replay/             # 切片回放与接管时间线计算
 +-- core/                   # FastAPI 装配、配置、请求上下文、错误、健康检查和合同聚合
++-- episode_store/          # 不可变 Episode 包存储、明细、导出与治理
+|   +-- capture/            # 采集媒体、帧策略与选区校验
+|   +-- detail/             # Episode 详情服务、模型与追溯
+|   +-- exports/            # 已提交/标准化 LeRobot 导出与产出
+|   +-- governance/         # 发布、审核模型与审核流程
+|   +-- holobrain/          # HoloBrain 合同、Schema 与校验
+|   +-- mcap/               # MCAP 导出源与上传命名
+|   `-- media/              # 迁移 RGB 与深度伪彩生成
 +-- ingest/                 # 采集任务、分片直传、Raw 清单提交和离线导入 CLI
 +-- lance_catalog/          # Lance Schema、逻辑版本、Rollout 血缘和稳定 Step 读取
++-- lerobot_imports/        # LeRobot 原生导入会话、批处理与诊断报告
+|   +-- mcap/               # MCAP 转码与导入处理
+|   +-- oss/                # OSS 上传/批量导入调度
+|   +-- reports/            # 导入与核验报告生成
+|   `-- sources/            # 原生/ROS 2 源包解析
 +-- aligned_media/          # 接入期逐相机固定 30 Hz H.264 MP4、发布收据和直接授权
-+-- platform_ops/           # 平台运维、实例目录、只读备份目录边界（backup_catalog.py）、维护与发布管理
++-- platform_ops/           # 平台运维、实例目录、只读备份目录（backup_catalog.py）、维护与发布管理
+|                           # （路由拆分为 router.py、router_support.py、router_config.py、router_maintenance.py）
 +-- publishing/             # 冻结审核快照并导出 Lance/LeRobot V3 发布版本
 +-- quality/                # 频率、丢帧、图像/点云等规则驱动的数据质量评估
-+-- security/               # JWT、Scope/RLS、工作单元、幂等、审计和 Outbox
++-- registry/               # 采集方案与数据资产注册表读取
+|   `-- internal/           # 注册表内部查询与装配辅助
++-- robot_ingest/           # 机器人端接入、凭据、连接与桥接
+|   `-- internal/           # 机器人接入内部辅助实现
++-- security/               # JWT、Scope/RLS、工作单元、幂等、审计、账号恢复与通知
 +-- verification/           # 流式 MCAP 结构、索引、CRC、Topic 和解码探针校验
 `-- workflow/               # 异步 Job API、管线编排、Temporal Workflow/Activity 和 Worker
+                            # （含 activity_ports/activity_runtime/bundle_staging/publication_activities、
+                            #   temporal_support/continuous_workflows 与 ingest_projection）
 
 backend/src/hc_backup/      # 与主业务解耦的独立备份/恢复/物理迁移/合库工具包
 ```
@@ -163,10 +192,12 @@ frontend/src/
 frontend/src/features/
 +-- access/                  # 成员、角色、Capability 和 ScopeGrant
 +-- annotation/              # 标注任务领取、草稿、提交、审核和 Rebase
-|   +-- drafts/              # 浏览器短期草稿恢复
-|   +-- forms/               # Schema 驱动的标注表单
-|   +-- handoff/             # 领取、继续或创建任务的入口交接
+|   +-- runtime/             # 标注运行时契约（contracts.ts）与工作台适配（workbench-adapter.ts）
 |   `-- ui/                  # 标注专用状态和确认界面
++-- capture-schemes/         # 采集方案创建、规则编辑、预览与发布
+|   +-- components/          # 采集方案界面组件与流程弹窗
+|   +-- model/               # 采集方案校验、状态与适配模型
+|   `-- testing/             # 采集方案测试辅助与夹具
 +-- audit/                   # 审计事件、筛选和字段可见性
 +-- cleaning/                # 人工问题、清洗草稿、EDL 和工作台状态
 +-- dashboard/               # 工作台指标、覆盖率、趋势和待办
@@ -197,7 +228,8 @@ frontend/src/pages/
 +-- p05-datasets/            # 数据集目录（含 components/）
 +-- p06-dataset-detail/      # 数据集详情和 Episode Viewer（含 components/）
 +-- p07-version-detail/      # 数据集版本详情与审核（含 components/）
-+-- p08-data-annotation/     # 标注队列和标注工作台
++-- auth/                    # 登录、注册、找回密码与首启引导（components/、model/、routes/）
++-- p08-data-annotation/     # 标注队列和标注工作台（components/、model/、testing/、visual/）
 +-- p09-manual-issues/       # 人工问题清单与分诊
 +-- p10-cleaning-drafts/     # 清洗草稿列表与详情
 +-- p11-manual-cleaning/     # 手动清洗工作台
@@ -207,7 +239,17 @@ frontend/src/pages/
 +-- p15-robots/              # 机器人与组件
 +-- p18-access/              # 用户与权限
 +-- p19-audit/               # 审计日志（含 components/）
-`-- ui-011e/                 # P14-P15 共用的管理工作区样式，不是独立页面
++-- p20-collection-tasks/    # 采集任务（components/、model/）
++-- p21-data-export/         # 数据导出
++-- p22-platform-operations/ # 平台运维控制台
++-- p23-recording-segmentation/ # 连续录制切片切分（components/、model/）
++-- p24-capture-schemes/     # 采集方案管理
++-- p25-remote-teleoperation/ # 远程遥操作工作台（components/、pico/、runtime/）
++-- p26-model-training/      # 模型训练
++-- p27-quality-rules/       # 质量规则模板
++-- p28-data-trace/          # 数据血缘追踪
++-- p29-tag-library/         # 标签库管理
+`-- p30-model-annotation/    # 模型辅助标注
 ```
 
 页面私有组件放在本页 `components/`；跨页面 UI 放在 `shared/ui/`；业务规则和请求放在对应 `features/`。
@@ -250,7 +292,7 @@ frontend/src/shared/
     +-- data/                # DataTable 和游标分页
     +-- forms/               # RHF/Zod 表单适配与文件选择
     +-- layout/              # 页面骨架、Header、筛选栏和 Drawer
-    `-- state/               # 页面状态、StatusTag 和 MetricCard
+    `-- state/               # 页面状态、StatusTag、MetricCard 与 domain-error-state.ts
 ```
 
 ## 11. 放置代码的快速判断

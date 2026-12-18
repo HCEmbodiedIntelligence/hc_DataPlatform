@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-
-logger = logging.getLogger(__name__)
-import logging
 from collections.abc import Iterable
 from contextlib import ExitStack
 from threading import Event
@@ -137,6 +134,8 @@ from .publication_activities import (
     update_continuous_episode_state,
     verify_export_artifact,
 )
+
+logger = logging.getLogger(__name__)
 
 @activity.defn(name=PERSIST_WORKFLOW_JOB_ACTIVITY)
 async def persist_workflow_job(
