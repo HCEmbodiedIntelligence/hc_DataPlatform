@@ -251,7 +251,7 @@ def test_parent_time_cut_keeps_original_nanoseconds_and_avoids_rounding_shift(
 
 def test_fractional_frame_rate_uses_exact_rational_pts(tmp_path):
     from hc_data_platform.continuous_recordings.openarm_raw.video import TrainingVideo
-    from hc_data_platform.publishing.export_video import inspect_depth_video
+    from hc_data_platform.data_formats.video import inspect_depth_video
 
     fps = 29.97
     video = tmp_path / "depth.mp4"

@@ -15,13 +15,13 @@ from hc_data_platform.annotation.delivery import AnnotationDeliveryService
 from hc_data_platform.annotation.delivery_models import RequestAnnotationDelivery
 from hc_data_platform.annotation.delivery_repository import PostgresAnnotationDeliveries
 from hc_data_platform.annotation.revision_files import SnapshotBusy
+from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.episode_store.derivation import freeze_tag_episode, write_tag_episode
 from hc_data_platform.episode_store.derivation_quality import evaluate_tag_quality
 from hc_data_platform.episode_store.models import canonical
 from hc_data_platform.episode_store.postgres import PackageConflict
 from hc_data_platform.episode_store.quality import read_episode_quality
 from hc_data_platform.episode_store.validation import parquet_rows
-from hc_data_platform.publishing.lerobot_export import DATA_PATH
 from hc_data_platform.quality.models import QualityCode
 from tests.episode_store.test_annotation_bindings_services import actor
 from tests.episode_store.test_annotation_revision_files_services import files  # noqa: F401

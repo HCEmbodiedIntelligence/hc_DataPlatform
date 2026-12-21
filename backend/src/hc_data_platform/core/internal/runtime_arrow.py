@@ -22,7 +22,6 @@ from hc_data_platform.lance_catalog.models import (
 )
 from hc_data_platform.lance_catalog.models import StepRecord
 from hc_data_platform.lance_catalog.service import compute_fragment_hash
-from hc_data_platform.publishing.service import DatasetPublisher
 from hc_data_platform.workflow.models import (
     AlignmentActivityInput,
     CatalogFragmentPayloadV1,
@@ -203,7 +202,7 @@ class _ArrowStepSequence(Sequence[StepRecord]):
 
 
 class PublicationReconciler:
-    def __init__(self, publisher: DatasetPublisher) -> None:
+    def __init__(self, publisher: Any) -> None:
         self._publisher = publisher
 
     def reconcile(self, request: Any) -> Any:

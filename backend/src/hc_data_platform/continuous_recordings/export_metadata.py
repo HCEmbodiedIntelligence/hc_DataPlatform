@@ -3,7 +3,11 @@
 import hashlib
 import json
 
-from hc_data_platform.publishing.export_assets import export_error
+from hc_data_platform.core.errors import problem
+
+
+def _export_error(code: str, detail: str) -> Exception:
+    return problem(status=409, code=code, title="Export source is incomplete", detail=detail)
 
 
 def frozen_metadata(cursor, storage, organization, region, manifest, rollout):
@@ -66,19 +70,19 @@ def frozen_metadata(cursor, storage, organization, region, manifest, rollout):
     if found:
         asset = found[0]
         if asset["manifest"]["size"] > 16 * 1024 * 1024:
-            raise export_error("EXPORT_SOURCE_HASH_MISMATCH", "Capture provenance exceeds limit.")
+            raise _export_error("EXPORT_SOURCE_HASH_MISMATCH", "Capture provenance exceeds limit.")
         content = bytearray()
         for chunk in storage.read_chunks(asset["object_key"]):
             content.extend(chunk)
             if len(content) > asset["manifest"]["size"]:
-                raise export_error(
+                raise _export_error(
                     "EXPORT_SOURCE_HASH_MISMATCH", "Capture provenance size changed."
                 )
         if (
             len(content) != asset["manifest"]["size"]
             or hashlib.sha256(content).hexdigest() != asset["manifest"]["sha256"]
         ):
-            raise export_error("EXPORT_SOURCE_HASH_MISMATCH", "Capture provenance hash changed.")
+            raise _export_error("EXPORT_SOURCE_HASH_MISMATCH", "Capture provenance hash changed.")
         provenance = json.loads(content)
         result.update(
             capture_context=provenance["capture_context"],

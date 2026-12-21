@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from hc_data_platform.data_formats.depth_evidence import DepthEvidenceVideo, file_hash
+from hc_data_platform.data_formats.lerobot_layout import VIDEO_PATH
 from hc_data_platform.episode_store.catalog import PostgresLegacyEntries
 from hc_data_platform.episode_store.collections import EpisodeCollections
 from hc_data_platform.episode_store.commit import EpisodePackageCommitter
@@ -35,7 +36,6 @@ from hc_data_platform.lance_catalog.models import (
     StepRecord,
 )
 from hc_data_platform.lance_catalog.service import LanceCatalogService, compute_fragment_hash
-from hc_data_platform.publishing.lerobot_export import VIDEO_PATH
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package, identity
 
@@ -269,7 +269,7 @@ def test_numeric_conversion_preserves_all_rows_and_does_not_activate(historical,
         # Alter a numeric value while retaining an otherwise valid standard package.
         import pyarrow.parquet as pq
 
-        from hc_data_platform.publishing.lerobot_export import DATA_PATH
+        from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 
         path = root / DATA_PATH
         table = pq.read_table(path)
