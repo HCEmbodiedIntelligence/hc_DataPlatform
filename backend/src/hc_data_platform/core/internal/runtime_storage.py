@@ -244,13 +244,38 @@ def build_storage_inventory(
     version_compactor = DatasetVersionCompactor(connection_factory)
 
     def _compact_dataset_versions(raw_scope: str) -> None:
+        import json
+        from uuid import uuid4
+
         org_id, project_id, region_code = raw_scope.split("/")
-        version_compactor.compact(
+        report = version_compactor.compact(
             dry_run=False,
             organization_id=org_id,
             project_id=project_id,
             region_code=region_code,
         )
+        if report.total_deleted_rows > 0:
+            details = {
+                "deleted_rows": report.total_deleted_rows,
+                "candidate_versions": report.candidate_versions,
+                "protected_versions": report.protected_versions,
+                "keep_latest_versions": report.keep_latest_versions,
+                "reclaimed_bytes": report.estimated_reclaimable_bytes,
+            }
+            with connection_factory() as conn, conn.cursor() as cur:
+                cur.execute(
+                    "SELECT set_config('app.organization_id', %s, true), "
+                    "set_config('app.project_id', %s, true)",
+                    (org_id, project_id),
+                )
+                cur.execute(
+                    """INSERT INTO storage.lifecycle_audit_events
+                        (organization_id, project_id, audit_id, policy_id, actor_id, action, request_id, details, occurred_at)
+                        VALUES (%s, %s, %s, 'system:dataset-version-compaction', 'storage-inventory-worker',
+                                'storage.dataset_version.compacted', %s, %s::jsonb, now())""",
+                    (org_id, project_id, str(uuid4()), f"compact-{uuid4().hex[:12]}", json.dumps(details)),
+                )
+                conn.commit()
 
     return StorageInventoryRuntime(
         inventory_retention=InventoryRetention(connection_factory),

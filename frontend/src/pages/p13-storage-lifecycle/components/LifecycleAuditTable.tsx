@@ -10,6 +10,9 @@ function friendlyAuditActor(actorId: string): string {
   if (/^(?:cache-lifecycle-worker|lifecycle-worker|retention-worker|system)$/iu.test(actorId.trim())) {
     return "系统自动清理";
   }
+  if (actorId.trim() === "daily-pg-backup") {
+    return "系统自动备份";
+  }
   return actorId;
 }
 function AuditIdentity({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
@@ -26,6 +29,23 @@ function AuditIdentity({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
 }
 
 function AuditChange({ event }: Readonly<{ event: LifecycleAuditEvent }>) {
+  if (event.action === "storage.database_backup.completed") {
+    const d = event.details ?? {};
+    const bytes = Number(d.backup_bytes ?? 0);
+    const totalBytes = Number(d.total_backup_bytes ?? 0);
+    return <span className={styles.cellStack}>
+      <span>已备份 {(bytes / 1024 ** 2).toFixed(1)} MiB · 保留 {String(d.kept_backups ?? "—")} 份（共 {(totalBytes / 1024 ** 3).toFixed(2)} GiB）</span>
+      <small>策略：近 {String(d.keep_daily_days ?? 7)} 天每日 + {String(d.keep_weekly_count ?? 4)} 周每周 · 清理 {String(d.deleted_backups ?? 0)} 份超期</small>
+    </span>;
+  }
+  if (event.action === "storage.dataset_version.compacted") {
+    const d = event.details ?? {};
+    const bytes = Number(d.reclaimed_bytes ?? 0);
+    return <span className={styles.cellStack}>
+      <span>已清理 {Number(d.deleted_rows ?? 0).toLocaleString()} 条冗余投影{bytes > 0 ? `（约 ${(bytes / 1024 ** 2).toFixed(1)} MiB）` : ""}</span>
+      <small>保留最近 {String(d.keep_latest_versions ?? 5)} 版 · 受保护 {String(d.protected_versions ?? "—")} 版 · 候选 {String(d.candidate_versions ?? "—")} 版</small>
+    </span>;
+  }
   if (event.action.endsWith(".expired")) {
     const detail = event.details ?? {};
     const bytes = Number(detail.reclaimed_bytes);
@@ -87,7 +107,7 @@ export function LifecycleAuditTable({
         id: "action",
         header: "事件",
         size: 142,
-        cell: ({ row }) => <span>{row.original.action.endsWith(".expired") ? (cacheRule(String(row.original.details?.cache_action ?? "CLEAN_PROCESSING_CACHE"))?.label ?? "缓存") + "已回收" : ({ "storage.lifecycle_policy.created": "创建策略", "storage.lifecycle_policy.enabled": "启用策略", "storage.lifecycle_policy.paused": "暂停策略", "storage.lifecycle_policy.updated": "修改策略" } as Record<string, string>)[row.original.action] ?? row.original.action}</span>,
+        cell: ({ row }) => <span>{row.original.action.endsWith(".expired") ? (cacheRule(String(row.original.details?.cache_action ?? "CLEAN_PROCESSING_CACHE"))?.label ?? "缓存") + "已回收" : ({ "storage.lifecycle_policy.created": "创建策略", "storage.lifecycle_policy.enabled": "启用策略", "storage.lifecycle_policy.paused": "暂停策略", "storage.lifecycle_policy.updated": "修改策略", "storage.database_backup.completed": "数据库自动备份", "storage.dataset_version.compacted": "自动压缩 · 历史版本快照" } as Record<string, string>)[row.original.action] ?? row.original.action}</span>,
       },
       {
         id: "identity",
