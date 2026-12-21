@@ -119,9 +119,6 @@ class UploadStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
-UploadSessionStatus = UploadStatus
-
-
 class UploadObjectStatus(str, Enum):
     PENDING = "PENDING"
     MULTIPART_COMPLETED = "MULTIPART_COMPLETED"
@@ -216,10 +213,6 @@ class DeviceCaptureFactRequest(BaseModel):
             if self.saved_at is not None and self.occurred_at < self.saved_at:
                 raise ValueError("occurred_at must not precede saved_at")
         return self
-
-    @property
-    def capture_duration_seconds(self) -> float:
-        return (self.capture_ended_at - self.capture_started_at).total_seconds()
 
 
 class DeviceCaptureFact(DeviceCaptureFactRequest):

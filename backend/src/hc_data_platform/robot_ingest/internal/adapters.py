@@ -36,12 +36,6 @@ class RobotFormatAdapter(Protocol):
         assets: tuple[RobotIngestAsset, ...],
     ) -> AdapterVerification: ...
 
-    def discover_episodes(self, manifest: RobotIngestUploadManifest) -> int | None: ...
-
-    def extract_capture_metrics(
-        self, manifest: RobotIngestUploadManifest
-    ) -> tuple[CameraVerification, ...]: ...
-
     def normalize_raw_source(self, manifest: RobotIngestUploadManifest) -> dict[str, Any]: ...
 
 
@@ -81,20 +75,6 @@ class _BaseAdapter:
             ),
         )
 
-    def discover_episodes(self, manifest: RobotIngestUploadManifest) -> int | None:
-        del manifest
-        return None
-
-    def extract_capture_metrics(
-        self, manifest: RobotIngestUploadManifest
-    ) -> tuple[CameraVerification, ...]:
-        del manifest
-        return ()
-
-    def extract_sample_count(self, manifest: RobotIngestUploadManifest) -> int:
-        del manifest
-        return 0
-
     def normalize_raw_source(self, manifest: RobotIngestUploadManifest) -> dict[str, Any]:
         return {
             "adapter_name": self.name,
@@ -123,12 +103,6 @@ class LeRobotAdapter(_BaseAdapter):
                 detail="Declare the number of Episodes contained in this LeRobot upload.",
             )
 
-    def discover_episodes(self, manifest: RobotIngestUploadManifest) -> int | None:
-        discovered = super().discover_episodes(manifest)
-        # Discovery from immutable LeRobot metadata runs asynchronously in production.
-        # Until that parser reports a count, the declaration remains unverified.
-        return discovered
-
 
 class ContinuousRecordingAdapter(_BaseAdapter):
     # Keep the durable Raw job adapter name compatible with the existing
@@ -140,11 +114,6 @@ class ContinuousRecordingAdapter(_BaseAdapter):
         # organization remains an independent manifest fact: most bundles are
         # continuous, while recorders may also provide pre-segmented windows.
         del manifest
-
-    def discover_episodes(self, manifest: RobotIngestUploadManifest) -> int | None:
-        if manifest.capture_mode is CaptureMode.CONTINUOUS:
-            return None
-        return super().discover_episodes(manifest)
 
 
 class McapAdapter(_BaseAdapter):
