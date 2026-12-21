@@ -137,6 +137,12 @@ from .internal.router_state import (
     configure_annotation as configure_annotation,
 )
 from .internal.router_state import (
+    configure_manifest_discovery as configure_manifest_discovery,
+)
+from .internal.router_state import (
+    get_manifest_discovery as get_manifest_discovery,
+)
+from .internal.router_state import (
     get_annotation_auth as get_annotation_auth,
 )
 from .internal.router_state import (

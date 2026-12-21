@@ -5,7 +5,6 @@ import { PageHeader } from "../../../shared/ui";
 
 export interface UploadDetailViewProps {
   readonly uploadId: string;
-  readonly pathname: string;
   readonly returnTo: string | null;
 }
 

@@ -699,3 +699,69 @@ def test_list_annotation_tasks_filters_and_pagination(api):
     assert client.get(
         "/api/v1/projects/project-a/annotation-tasks", params={"offset": -1}
     ).status_code == 422
+
+
+def test_configure_api_mounts_runtime_manifest_discovery(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import hc_data_platform.alignment.router as alignment_router
+    import hc_data_platform.runtime as runtime_mod
+    from hc_data_platform.annotation.router import configure_manifest_discovery, get_manifest_discovery
+
+    for hook in (
+        "configure_audit_projection",
+        "configure_dashboard",
+        "configure_continuous_recordings",
+        "configure_device_capture_facts",
+        "configure_collection_tasks",
+        "configure_storage_governance",
+        "configure_registry",
+        "configure_organization_robot_assets",
+        "configure_data_sources",
+        "configure_robot_ingest",
+        "configure_processing",
+        "configure_dataset_page",
+        "configure_manual_issues",
+        "configure_annotation",
+        "configure_verification_repository",
+        "configure_quality_repository",
+        "configure_aligned_media",
+    ):
+        monkeypatch.setattr(runtime_mod, hook, lambda *args, **kwargs: None)
+    monkeypatch.setattr(alignment_router, "configure_alignment_repository", lambda *args, **kwargs: None)
+
+    sentinel = object()
+    fake_runtime = SimpleNamespace(
+        audit_projection=None,
+        audit_governance=None,
+        dashboard=None,
+        continuous_recordings=None,
+        device_capture_facts=None,
+        collection_tasks=None,
+        storage=None,
+        registry=None,
+        robot_assets=None,
+        data_sources=None,
+        robot_ingest=None,
+        robot_processing=None,
+        dataset_page=None,
+        manual_issues=None,
+        annotation=None,
+        auto_annotation_jobs=None,
+        annotation_revision_files=None,
+        annotation_deliveries=None,
+        manifest_discovery=sentinel,
+        verification_repository=None,
+        quality_repository=None,
+        alignment_repository=None,
+        aligned_media=None,
+        aligned_media_store=None,
+        aligned_media_audit=None,
+    )
+    configure_manifest_discovery(None)
+    try:
+        assert get_manifest_discovery() is not sentinel
+        runtime_mod.configure_api(fake_runtime)  # type: ignore[arg-type]
+        assert get_manifest_discovery() is sentinel
+    finally:
+        configure_manifest_discovery(None)

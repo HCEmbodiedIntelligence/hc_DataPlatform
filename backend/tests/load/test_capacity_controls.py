@@ -1,18 +1,11 @@
 from __future__ import annotations
 
-import json
 import os
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hc_data_platform.core.capacity_evidence import (
     REQUIRED_BYTES_PER_SECOND as EVIDENCE_REQUIRED_BYTES_PER_SECOND,
 )
-from hc_data_platform.core.capacity_evidence import validate_capacity_evidence
 
 TARGET_BYTES_PER_DAY = 5_000_000_000_000
 HEADROOM = 1.30

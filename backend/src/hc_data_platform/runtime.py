@@ -14,7 +14,10 @@ from hc_data_platform.aligned_media.router import configure_aligned_media
 from hc_data_platform.aligned_media.service import AlignedMediaAuthorizationService
 from hc_data_platform.alignment.postgres import PostgresAlignmentRepository
 from hc_data_platform.annotation.auto_jobs import AutoAnnotationJobService
-from hc_data_platform.annotation.router import configure_annotation
+from hc_data_platform.annotation.router import (
+    configure_annotation,
+    configure_manifest_discovery,
+)
 from hc_data_platform.annotation.service import AnnotationService
 from hc_data_platform.audit_projection.governance import AuditGovernanceService
 from hc_data_platform.audit_projection.router import configure_audit_projection
@@ -426,6 +429,7 @@ def configure_api(runtime: RuntimeComponents) -> None:
         revision_files=runtime.annotation_revision_files,
         deliveries=runtime.annotation_deliveries,
     )
+    configure_manifest_discovery(runtime.manifest_discovery)
     configure_verification_repository(runtime.verification_repository)
     configure_quality_repository(runtime.quality_repository)
     from hc_data_platform.alignment.router import configure_alignment_repository
