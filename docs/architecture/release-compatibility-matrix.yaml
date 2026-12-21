@@ -23,7 +23,7 @@ current_development_baseline:
     forward_only: true
     checksum_drift_allowed: false
   api:
-    openapi_sha256: e23ea5ecc784a1b506f38a27e17437d21342db8580da321eba98f31049f16a2a
+    openapi_sha256: fa8399750ffad696139863325fab77eba2f8ba1955055f85436dd2b9f16c6c9c
     generated_client_drift_gate: enabled
     previous_to_current_compatibility_gate: enabled
   temporal:

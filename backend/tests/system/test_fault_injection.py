@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import json
-from collections.abc import Iterable
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hc_data_platform.ingest.models import CompletedPart, RolloutManifestV1
-from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1,
     DatasetSchemaSnapshot,
@@ -33,20 +27,6 @@ from tests.fakes.sync_workflows import DatasetWriterWorkflow
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
-class _FailOnceReadStorage(InMemoryObjectStorage):
-    def __init__(self) -> None:
-        super().__init__()
-        self.fail_next_read = True
-
-    def read_chunks(self, key: str, chunk_size: int = 8 * 1024 * 1024) -> Iterable[bytes]:
-        for chunk in super().read_chunks(key, max(1, min(chunk_size, 1024))):
-            if self.fail_next_read:
-                self.fail_next_read = False
-                yield chunk
-                raise ConnectionError("injected object-store network interruption")
-            yield chunk
-
-
 class _FailOnceSummarySink(FakeMetadataSink):
     def __init__(self) -> None:
         super().__init__()
@@ -58,40 +38,6 @@ class _FailOnceSummarySink(FakeMetadataSink):
             raise ConnectionError("injected metadata-store interruption")
         super().put_summary(summary)
 
-
-
-def _upload_manifest(body: bytes) -> RolloutManifestV1:
-    started = datetime(2026, 8, 14, 8, tzinfo=timezone.utc)
-    return RolloutManifestV1(
-        project_id="fault-project",
-        task_id="fault-task",
-        collection_job_id="fault-job",
-        rollout_id="fault-rollout",
-        collection_session_id="fault-session",
-        recording_request_id="fault-request",
-        data_package_id="fault-package",
-        sequence_no=1,
-        robot_id="robot-1",
-        start_time=started,
-        end_time=started + timedelta(seconds=1),
-        expected_topics=["/camera/front/image"],
-        actual_topics=["/camera/front/image"],
-        cameras=[{"camera_id": "front", "topic": "/camera/front/image"}],
-        topics=[{"name": "/camera/front/image", "required": True}],
-        files=[
-            {
-                "path": "recording.mcap",
-                "size": len(body),
-                "sha256": hashlib.sha256(body).hexdigest(),
-                "crc64": crc64_ecma(body),
-            }
-        ],
-        file_size=len(body),
-        sha256=hashlib.sha256(body).hexdigest(),
-        crc64=crc64_ecma(body),
-        compression="none",
-        recorder_version="be12-fault/1",
-    )
 
 
 def _catalog_fixture() -> tuple[
@@ -137,45 +83,6 @@ def _catalog_fixture() -> tuple[
     catalog.register_schema(snapshot)
     return catalog, manifest, steps
 
-
-
-def test_sha_network_interruption_retries_without_duplicate_raw_or_manifest() -> None:
-    body = (FIXTURES / "mcap" / "legal.mcap").read_bytes()
-    manifest = _upload_manifest(body)
-    storage = _FailOnceReadStorage()
-    service = UploadSessionService(storage)
-    session = service.create_session(
-        manifest=manifest,
-        region_code="cn-hz",
-        idempotency_key="sha-fault",
-    )
-    uploaded = storage.upload_part(
-        session.multipart_upload_id,
-        1,
-        body,
-        key=session.object_key,
-    )
-    service.complete_upload(
-        session.session_id,
-        [CompletedPart(part_number=1, etag=uploaded.etag)],
-    )
-
-    with pytest.raises(ConnectionError, match="network interruption"):
-        service.commit_manifest(
-            organization_id="org-a", session_id=session.session_id, manifest=manifest
-        )
-    assert len(storage.objects) == 1
-
-    committed = service.commit_manifest(
-        organization_id="org-a", session_id=session.session_id, manifest=manifest
-    )
-    assert (
-        service.commit_manifest(
-            organization_id="org-a", session_id=session.session_id, manifest=manifest
-        )
-        == committed
-    )
-    assert set(storage.objects) == {committed.object_key, committed.manifest_key}
 
 
 def test_qc_sink_interruption_reuses_one_immutable_report() -> None:

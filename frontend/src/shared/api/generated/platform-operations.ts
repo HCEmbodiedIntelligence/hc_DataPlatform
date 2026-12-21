@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: bf9735e1a1f16416e87d799d3028a8773c6f88412fc3e90ee1bc49a0f9dd6669
+// Runtime-OpenAPI-SHA256: e238c4ea7dab48e695ca79008b039e862eaed358562eefa02ec0b9eedf625ed1
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -263,7 +263,6 @@ export const runtimeOperations = [
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/annotation-tasks/{task_id}/tag-episodes/{job_id}/retry" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/collection-tasks:batch-progress" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}/episodes" },
   { method: "POST", path: "/projects/{project_id}/regions/{region_code}/continuous-recordings/{recording_id}/episodes/{episode_id}:discard" },
@@ -403,22 +402,6 @@ export const runtimeOperations = [
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/alignment" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/quality" },
   { method: "GET", path: "/projects/{project_id}/regions/{region_code}/rollouts/{rollout_id}/raw-verification" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-manifests:preflight" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:cancel" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:commit-manifest" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:complete" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:pause" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:renew" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:resume" },
-  { method: "POST", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:retry-parts" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/manifest" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/parts" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/processing" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/raw-media" },
-  { method: "GET", path: "/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/summary" },
   { method: "GET", path: "/projects/{project_id}/robot-ingest/attempts" },
   { method: "GET", path: "/projects/{project_id}/robot-ingest/identities" },
   { method: "POST", path: "/projects/{project_id}/robot-ingest/identities" },

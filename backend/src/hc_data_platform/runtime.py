@@ -42,10 +42,8 @@ from hc_data_platform.ingest.device_facts import (
     DeviceCaptureFactService,
     PostgresDeviceCaptureFactRepository,
 )
-from hc_data_platform.ingest.postgres import PostgresIngestPersistence
 from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
-from hc_data_platform.ingest.router import configure_device_capture_facts, configure_ingest_service
-from hc_data_platform.ingest.service import UploadSessionService
+from hc_data_platform.ingest.router import configure_device_capture_facts
 from hc_data_platform.integrations.annotation_logical import AnnotationLogicalService
 from hc_data_platform.lerobot_imports.discovery import NativeManifestDiscovery
 from hc_data_platform.lerobot_imports.mcap_processing import dispatch_bound_source
@@ -142,7 +140,7 @@ class RuntimeComponents:
     audit_projection: AuditProjectionService
     audit_governance: AuditGovernanceService
     dashboard: DashboardService
-    ingest: UploadSessionService
+    manifest_discovery: NativeManifestDiscovery
     continuous_recordings: ContinuousRecordingService
     device_capture_facts: DeviceCaptureFactService
     collection_tasks: CollectionTaskService
@@ -311,27 +309,21 @@ def build_runtime(
     _, audit_projection, audit_governance = build_audit_services(
         resolved, connection_factory, s3_client, s3_presign_client
     )
-    ingest = UploadSessionService(
+    raw_sources = PostgresRawSourceRepository(
+        connection_factory,
+        capture_snapshot_writer=bind_raw_snapshot,
+        mcap_dispatcher=dispatch_bound_source,
+    )
+    manifest_discovery = NativeManifestDiscovery(
+        connection_factory,
         object_storage,
-        persistence=PostgresIngestPersistence(connection_factory),
-        raw_sources=PostgresRawSourceRepository(
-            connection_factory,
-            capture_snapshot_writer=bind_raw_snapshot,
-            mcap_dispatcher=dispatch_bound_source,
-        ),
-        authorization_ttl_seconds=resolved.ingest_part_authorization_ttl_seconds,
-        cursor_secret=resolved.cursor_secret,
-        alternate_manifest_discovery=NativeManifestDiscovery(
-            connection_factory,
-            object_storage,
-            PostgresContinuousEpisodeManifestDiscovery(connection_factory),
-        ),
+        PostgresContinuousEpisodeManifestDiscovery(connection_factory),
     )
     # Keep durable idempotency marker visible in the production composition root contract.
     _idempotency_store_type = PsycopgIdempotencyStore
     del _idempotency_store_type
     services = build_platform_services(
-        resolved, connection_factory, s3_client, object_storage, decoder, ingest
+        resolved, connection_factory, s3_client, object_storage, decoder
     )
     verification_repository = PostgresVerificationRepository(connection_factory)
     quality_repository = PostgresQualityRepository(connection_factory)
@@ -351,7 +343,7 @@ def build_runtime(
         object_storage=object_storage,
         decoder=decoder,
         include_media=include_media,
-        ingest=ingest,
+        raw_sources=raw_sources,
         services=services,
         aligned_media_repository=aligned_media_repository,
         aligned_media_store=aligned_media_store,
@@ -378,7 +370,7 @@ def build_runtime(
         audit_projection=audit_projection,
         audit_governance=audit_governance,
         dashboard=services["dashboard"],
-        ingest=ingest,
+        manifest_discovery=manifest_discovery,
         continuous_recordings=services["continuous_recordings"],
         device_capture_facts=DeviceCaptureFactService(
             PostgresDeviceCaptureFactRepository(connection_factory)
@@ -389,7 +381,7 @@ def build_runtime(
         robot_assets=services["robot_assets"],
         capture_schemes=CaptureServices(
             connections=connection_factory,
-            samples=StoredSampleValidator(object_storage, ingest.raw_sources),
+            samples=StoredSampleValidator(object_storage, raw_sources),
             organization_exists=services["robot_asset_repository"].organization_exists,
         ),
         lerobot_uploads=built["lerobot_uploads"],
@@ -417,7 +409,6 @@ def build_runtime(
 def configure_api(runtime: RuntimeComponents) -> None:
     configure_audit_projection(runtime.audit_projection, runtime.audit_governance)
     configure_dashboard(runtime.dashboard)
-    configure_ingest_service(runtime.ingest)
     configure_continuous_recordings(runtime.continuous_recordings)
     configure_device_capture_facts(runtime.device_capture_facts)
     configure_collection_tasks(runtime.collection_tasks)

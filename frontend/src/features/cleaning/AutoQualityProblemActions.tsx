@@ -9,7 +9,7 @@ import {
   qualityProblemDescription,
   qualityProblemSummary,
 } from "../../shared/lib/quality-presentation";
-import { getFormalRolloutQuality } from "../ingest/detail/client";
+import { getFormalRolloutQuality } from "./api/rollout-quality";
 import {
   getAutoQualityProcessing,
   retryAutoQualityProcessing,

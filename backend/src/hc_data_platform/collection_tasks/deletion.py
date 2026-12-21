@@ -273,7 +273,6 @@ def verify_robot_files(cursor, plan, scope, robot_id):
     references = (
         ("ingest.raw_sources", "raw", "raw_source_id", "robot_id"),
         ("ingest.robot_ingest_uploads", "upload", "upload_id", "authenticated_robot_id"),
-        ("ingest.collection_jobs", "collection_job", "collection_job_id", "robot_id"),
         (
             "ingest.recording_uploads",
             "recording_upload",
@@ -281,21 +280,9 @@ def verify_robot_files(cursor, plan, scope, robot_id):
             "upload_document #>> '{command,robot_id}'",
         ),
     )
-    file_rollouts = {r["rollout_id"] for r in plan.rows.get("ingest.upload_sessions", ())}
-    job_origins = {
-        r["collection_job_id"]: r["robot_id"] for r in plan.rows.get("ingest.collection_jobs", ())
-    }
-    file_jobs = set()
-    for row in plan.rows.get("ingest.rollouts", ()):
-        if row["rollout_id"] in file_rollouts:
-            if job_origins.get(row["collection_job_id"]) != row["robot_id"]:
-                raise conflict("ROBOT_FILES_SHARED", "采集作业与采集记录的机器人归属不一致。")
-            file_jobs.add(row["collection_job_id"])
     verified = False
     for table, kind, key, origin in references:
         ids = [r[key] for r in plan.rows.get(table, ())]
-        if kind == "collection_job":
-            ids = [value for value in ids if value in file_jobs]
         if not ids:
             continue
         cursor.execute(
@@ -320,10 +307,7 @@ def verify_robot_files(cursor, plan, scope, robot_id):
             row["status"] not in {"COMMITTED", "FAILED"}
             for row in plan.rows.get("ingest.recording_uploads", ())
         )
-        or any(
-            row["status"] not in {"RAW_COMMITTED", "FAILED", "CANCELLED"}
-            for row in plan.rows.get("ingest.upload_sessions", ())
-        )
+
     ):
         raise conflict("ROBOT_FILES_BUSY", "仍有文件正在上传，请结束上传后重试。")
 

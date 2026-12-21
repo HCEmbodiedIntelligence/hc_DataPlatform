@@ -307,7 +307,6 @@ def build_platform_services(
     s3_client: Any,
     object_storage: Any,
     decoder: DecoderProbe,
-    ingest: Any,
 ) -> dict[str, Any]:
     dashboard = DashboardService(
         PostgresDashboardRepository(connection_factory),
@@ -316,7 +315,6 @@ def build_platform_services(
     continuous_recording_repository = PostgresContinuousRecordingRepository(connection_factory)
     continuous_recordings = ContinuousRecordingService(
         continuous_recording_repository,
-        ingest,
         PostgresRecordingAssetRepository(connection_factory),
         object_storage,
         decoder,

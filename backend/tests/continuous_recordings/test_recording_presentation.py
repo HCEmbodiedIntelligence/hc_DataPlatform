@@ -160,7 +160,7 @@ def test_service_list_filters_paginates_and_preserves_default_contract() -> None
         first.model_copy(
             update={
                 "recording_id": "rec-second",
-                "upload_session_id": "22222222-2222-4222-8222-222222222222",
+                "recording_upload_id": "22222222-2222-4222-8222-222222222222",
                 "rollout_id": "rollout-second",
                 "data_package_id": "pkg-second",
                 "collection_task_id": "task-2",

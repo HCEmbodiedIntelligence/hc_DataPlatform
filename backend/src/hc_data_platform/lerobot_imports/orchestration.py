@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from hc_data_platform.ingest.models import CollectionJob, Identifier, Rollout
+from hc_data_platform.ingest.models import Identifier
 
 from .source_profile import MAX_LEROBOT_IMPORT_EPISODES
 
@@ -134,10 +134,6 @@ class NativeStateChange:
 class NativeProcessingState(Protocol):
     def episode_ready(self, task: LeRobotEpisodeTaskV1) -> bool: ...
     def update_state(self, update: NativeStateChange) -> None: ...
-
-
-class SourceRolloutRegistration(Protocol):
-    def register_source_rollout(self, job: CollectionJob, rollout: Rollout) -> None: ...
 
 
 class NativePlanningQuery(Protocol):

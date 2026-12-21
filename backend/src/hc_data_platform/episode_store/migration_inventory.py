@@ -198,13 +198,6 @@ def capture_inventory(connections, dataset_id, *, max_rows=10000):
             where="r.raw_source_id=ANY(%s)",
             params=([r["raw_source_id"] for r in raw],),
         )
-        rows(
-            "ingest.rollout_objects",
-            regional,
-            scope[:3],
-            where="r.rollout_id=ANY(%s)",
-            params=(rollout_ids,),
-        )
         processing = rows("ingest.recording_episode_processing", exact, scope)
         windows = rows(
             "ingest.recording_episode_asset_windows",

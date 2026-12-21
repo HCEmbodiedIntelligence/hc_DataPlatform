@@ -31,7 +31,6 @@ describe("Browser Mock runtime API coverage", () => {
     const paths = [
       "/projects/prj_fx_01/collection-tasks",
       "/projects/prj_fx_01/annotation-tasks",
-      "/projects/prj_fx_01/regions/cn-shanghai/upload-sessions",
       "/organizations/org_fx_01/projects/prj_fx_01/membership-requests",
       "/organizations/org_fx_01/projects/prj_fx_01/capability-requests",
     ];
@@ -51,8 +50,6 @@ describe("Browser Mock runtime API coverage", () => {
   it("serves the current upload, annotation and collection-task detail chains", async () => {
     const paths = [
       "/projects/prj_fx_01/collection-tasks/collection-task-fx-01/progress",
-      "/projects/prj_fx_01/regions/cn-shanghai/upload-sessions/upload-session-fx-01",
-      "/projects/prj_fx_01/regions/cn-shanghai/upload-sessions/upload-session-fx-01/manifest",
       "/projects/prj_fx_01/regions/cn-shanghai/rollouts/rollout-fx-01/quality",
       "/annotation-tasks/annotation-task-0142",
       "/annotation-tasks/annotation-task-0142/draft",

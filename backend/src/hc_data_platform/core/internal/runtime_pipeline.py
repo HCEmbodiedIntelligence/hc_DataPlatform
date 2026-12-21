@@ -39,7 +39,6 @@ from hc_data_platform.core.config import Settings
 from hc_data_platform.dataset_registry.ingest_projection import PostgresDatasetIngestProjector
 from hc_data_platform.episode_store.publication_receipts import EpisodePublicationReceipts
 from hc_data_platform.ingest.manifest import ObjectStorageManifestParser
-from hc_data_platform.ingest.postgres import PostgresIngestPersistence
 from hc_data_platform.ingest.projection_metadata import build_alignment_metadata
 from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.ingest.schema_planning import build_dataset_schema
@@ -96,7 +95,7 @@ def build_media_publishing_and_activities(
     object_storage: Any,
     decoder: DecoderProbe,
     include_media: bool,
-    ingest: Any,
+    raw_sources: Any,
     services: dict[str, Any],
     aligned_media_repository: PostgresAlignedMediaRepository,
     aligned_media_store: S3AlignedMediaArtifactStore,
@@ -169,7 +168,6 @@ def build_media_publishing_and_activities(
         Path(resolved.alignment_staging_root) / "lerobot-cache",
         raw_sources=native_raw_sources,
         state=PostgresNativeProcessingState(connection_factory),
-        registrations=PostgresIngestPersistence(connection_factory),
         planning=PostgresNativePlanningQuery(
             connection_factory,
             task_datasets=task_dataset,
@@ -215,12 +213,12 @@ def build_media_publishing_and_activities(
     )
     lerobot_uploads = LeRobotWebUploadService(
         object_storage,
-        raw_sources=ingest.raw_sources,
+        raw_sources=raw_sources,
         authorization_ttl_seconds=resolved.ingest_part_authorization_ttl_seconds,
         target_validator=partial(validate_target, connection_factory=connection_factory),
         capture_plans=PostgresWebUploadPlans(connection_factory),
         delivery=NativeDeliveryProjection(
-            ingest.raw_sources,
+            raw_sources,
             PostgresTerminalWorkflowResults(connection_factory),
             PostgresAnnotationDeliveries(connection_factory),
             errors=robot_processing,

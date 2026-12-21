@@ -180,9 +180,6 @@ def test_migration_has_scope_cas_audit_and_close_association_lock() -> None:
     assert "FOR SHARE OF task" in sql
     assert "COLLECTION_TASK_CLOSED" in sql
     assert "existing rollout is an idempotent retry" in sql.lower()
-    assert "object.data_package_id" in (
-        BACKEND / "src" / "hc_data_platform" / "collection_tasks" / "postgres.py"
-    ).read_text(encoding="utf-8")
 
     migrations = load_migrations()
     versions = [migration.version for migration in migrations]

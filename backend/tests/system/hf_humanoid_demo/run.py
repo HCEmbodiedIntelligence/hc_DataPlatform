@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from hc_data_platform.ingest.cli import import_offline_bundle
 from tests.system.hf_humanoid_demo.convert import (
     ACTION_TOPIC,
     FPS,
@@ -40,7 +39,7 @@ class HfHumanoidDemoAdapter(HttpMainChainAdapter):
         schema_id = f"{scope.run_id}-tags"
         admin = self._bearers["admin"]
 
-        created_schema = self._request(
+        self._request(
             "POST",
             f"/api/v1/projects/{scope.project_id}/tag-schemas",
             expected={201},
@@ -76,14 +75,14 @@ class HfHumanoidDemoAdapter(HttpMainChainAdapter):
                 ],
             },
         )
-        published_schema = self._request(
+        self._request(
             "POST",
             (f"/api/v1/projects/{scope.project_id}/tag-schemas/{schema_id}/versions/1/publish"),
             expected={200},
             token=admin,
         )
         profile_id = f"{scope.run_id}-30hz"
-        created_profile = self._request(
+        self._request(
             "POST",
             f"/api/v1/projects/{scope.project_id}/quality-profiles",
             expected={201},
@@ -111,38 +110,9 @@ class HfHumanoidDemoAdapter(HttpMainChainAdapter):
             }
         )
 
-        committed = import_offline_bundle(
-            Path(str(evidence["conversion"]["mcap_path"])),  # type: ignore[index]
-            manifest_path,
-            api_base_url=str(self._client.base_url),
-            region_code=scope.region_code,
-            access_token=self._bearers["contractor"],
-            idempotency_key=f"{scope.run_id}-hf-upload",
+        raise RuntimeError(
+            "Gen-1 offline ingest CLI has been retired; migrate demo upload to continuous recordings or LeRobot imports."
         )
-        workflow = committed.get("workflow")
-        if not isinstance(workflow, dict) or not workflow.get("workflow_id"):
-            raise RuntimeError("Manifest commit did not return a workflow locator")
-        self._resources["ingest_workflow_id"] = str(workflow["workflow_id"])
-        if workflow.get("event_id"):
-            self._resources["ingest_outbox_event_id"] = str(workflow["event_id"])
-        return {
-            "dataset_id": dataset_id,
-            "schema_snapshot_id": snapshot_id,
-            "quality_profile_id": profile_id,
-            "tag_schema_id": schema_id,
-            "workflow": workflow,
-            "source": evidence["dataset"],
-            "bundle": evidence["conversion"],
-            "request_ids": [
-                value
-                for value in (
-                    created_schema.request_id,
-                    published_schema.request_id,
-                    created_profile.request_id,
-                )
-                if value
-            ],
-        }
 
     def fetch_completed_job(self) -> dict[str, Any]:
         workflow_id = self._resources["ingest_workflow_id"]

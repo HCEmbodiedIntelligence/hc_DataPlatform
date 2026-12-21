@@ -186,10 +186,6 @@ for (const [owner, source] of [
     'type T = import("./upload-queue-store").UploadQueueState;',
   ],
   [
-    "pages/p03-upload-jobs/page.tsx",
-    'const load = () => import("./formal-client");',
-  ],
-  [
     "app/shell/example.ts",
     'import type { Scope } from "../../entities/scope";',
   ],

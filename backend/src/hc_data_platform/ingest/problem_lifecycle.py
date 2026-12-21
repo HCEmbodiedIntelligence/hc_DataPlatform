@@ -26,11 +26,5 @@ def active_problem_sql(alias: str) -> str:
           = ({alias}.organization_id,{alias}.project_id,{alias}.region_code)
           AND removed.recording_id || ':' || removed.episode_id = {alias}.rollout_id
           AND removed.status='DISCARDED'
-    ) AND NOT EXISTS (
-        SELECT 1 FROM ingest.rollouts duplicate
-        WHERE (duplicate.organization_id,duplicate.project_id,duplicate.region_code,
-               duplicate.rollout_id)
-          = ({alias}.organization_id,{alias}.project_id,{alias}.region_code,{alias}.rollout_id)
-          AND duplicate.duplicate_of_rollout_id IS NOT NULL
     )
     """.strip()

@@ -89,7 +89,7 @@ from .internal.router_state import (
     IfMatch as IfMatch,
 )
 from .internal.router_state import (
-    IngestServiceDependency as IngestServiceDependency,
+    ManifestDiscoveryDependency,
 )
 from .internal.router_state import (
     RequestRevisionFile as RequestRevisionFile,
@@ -357,7 +357,7 @@ def get_annotation_task_manifest_discovery(
     task_id: str,
     response: Response,
     service: ServiceDependency,
-    ingest_service: IngestServiceDependency,
+    manifest_discovery: ManifestDiscoveryDependency,
     auth: AuthDependency,
 ) -> ManifestDiscoveryV1:
     """Return only the persisted discovery for this authorized task's rollout."""
@@ -371,11 +371,19 @@ def get_annotation_task_manifest_discovery(
             title="Annotation task not found",
             detail="The task does not exist in the selected project and Region.",
         )
-    return ingest_service.get_manifest_discovery_for_rollout(
+    discovery = manifest_discovery.find(
         project_id=project_id,
         region_code=region_code,
         rollout_id=task.rollout_id,
     )
+    if discovery is None:
+        raise problem(
+            status=404,
+            code="MANIFEST_DISCOVERY_NOT_FOUND",
+            title="Manifest discovery not found",
+            detail="No manifest discovery exists for this rollout in the selected Region.",
+        )
+    return discovery
 
 
 @router.post("/annotation-tasks/{task_id}/claim", response_model=AnnotationTask)

@@ -121,7 +121,6 @@ describe("P03 local upload selection", () => {
     });
 
     expect(selection.problems).toEqual([]);
-    expect(selection.units).toEqual([]);
     expect(selection.lerobot).toEqual(
       expect.objectContaining({
         format: "lerobot",
@@ -256,90 +255,8 @@ describe("P03 local upload selection", () => {
       ],
     });
 
-    expect(selection.units).toEqual([]);
     expect(selection.problems).toEqual([]);
     expect(selection.lerobot?.format).toBe("mcap");
   });
 
-  it("rejects malformed Manifest JSON during the browser-local check", async () => {
-    const selection = await inspectLocalUploadSelection({
-      ...baseInput,
-      files: [
-        folderFile(
-          ["{"],
-          "rollout_manifest.json",
-          "capture/rollout_manifest.json",
-        ),
-        folderFile(
-          [new Uint8Array(8)],
-          "recording.mcap",
-          "capture/recording.mcap",
-        ),
-      ],
-    });
-
-    expect(selection.problems).toContainEqual(
-      expect.objectContaining({ code: "MANIFEST_INVALID" }),
-    );
-  });
-
-  it("rejects multiple Manifest files in one package directory", async () => {
-    const contents = JSON.stringify(manifest());
-    const selection = await inspectLocalUploadSelection({
-      ...baseInput,
-      files: [
-        folderFile(
-          [contents],
-          "rollout_manifest.json",
-          "capture/rollout_manifest.json",
-        ),
-        folderFile([contents], "manifest-v2.json", "capture/manifest-v2.json"),
-        folderFile(
-          [new Uint8Array(8)],
-          "recording.mcap",
-          "capture/recording.mcap",
-        ),
-      ],
-    });
-
-    expect(selection.units).toEqual([]);
-    expect(selection.problems).toContainEqual(
-      expect.objectContaining({ code: "MANIFEST_AMBIGUOUS" }),
-    );
-  });
-
-  it("rejects a missing or size-mismatched Manifest RAW reference", async () => {
-    const missing = await inspectLocalUploadSelection({
-      ...baseInput,
-      files: [
-        folderFile(
-          [JSON.stringify(manifest())],
-          "rollout_manifest.json",
-          "capture/rollout_manifest.json",
-        ),
-      ],
-    });
-    expect(missing.problems).toContainEqual(
-      expect.objectContaining({ code: "RAW_FILE_MISSING" }),
-    );
-
-    const mismatched = await inspectLocalUploadSelection({
-      ...baseInput,
-      files: [
-        folderFile(
-          [JSON.stringify(manifest(9))],
-          "rollout_manifest.json",
-          "capture/rollout_manifest.json",
-        ),
-        folderFile(
-          [new Uint8Array(8)],
-          "recording.mcap",
-          "capture/recording.mcap",
-        ),
-      ],
-    });
-    expect(mismatched.problems).toContainEqual(
-      expect.objectContaining({ code: "RAW_FILE_SIZE_MISMATCH" }),
-    );
-  });
 });

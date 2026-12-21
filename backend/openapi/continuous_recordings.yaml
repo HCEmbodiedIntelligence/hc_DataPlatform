@@ -1369,15 +1369,6 @@ components:
       required:
       - sources
       type: object
-    RegisterContinuousRecordingCommand:
-      additionalProperties: false
-      properties:
-        upload_session_id:
-          format: uuid
-          type: string
-      required:
-      - upload_session_id
-      type: object
     RetryEpisodeCommand:
       additionalProperties: false
       properties:
@@ -1516,23 +1507,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ContinuousRecordingPage'
           description: Scoped continuous recordings
-      security:
-      - bearerAuth: []
-    post:
-      operationId: registerContinuousRecording
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterContinuousRecordingCommand'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ContinuousRecordingEnvelope'
-          description: Continuous recording registered
       security:
       - bearerAuth: []
   /api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/uploads:

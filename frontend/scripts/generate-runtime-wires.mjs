@@ -4,7 +4,6 @@ const responseRoots = [
   "CollectionReleasePreflight",
   "CollectionRelease",
   "LeRobotCapabilities",
-  "UploadProcessingStatusV1",
   "ProjectTaskStorage",
   "TaskStorageFilePage",
 ];

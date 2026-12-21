@@ -81,11 +81,11 @@ def test_runtime_openapi_has_public_chain_contracts_and_exposes_known_provision_
         },
         "/api/v1/projects/{project_id}/collection-tasks": {"get", "post"},
         "/api/v1/projects/{project_id}/collection-tasks/{collection_task_id}:close": {"post"},
-        "/api/v1/projects/{project_id}/regions/{region_code}/upload-manifests:preflight": {"post"},
-        "/api/v1/projects/{project_id}/regions/{region_code}/upload-sessions": {
-            "get",
+        "/api/v1/projects/{project_id}/regions/{region_code}/device-capture-facts": {"post"},
+        "/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/uploads": {
             "post",
         },
+        "/api/v1/projects/{project_id}/regions/{region_code}/lerobot-imports": {"post"},
         "/api/v1/projects/{project_id}/annotation-tasks": {"get"},
         "/api/v1/annotation-tasks/{task_id}/revisions": {"get", "post"},
         "/api/v1/annotation-tasks/{task_id}/submit": {"post"},

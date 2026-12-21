@@ -50,9 +50,7 @@ from hc_data_platform.ingest.models import (
     ManifestTopicV1,
     RolloutManifestV1,
 )
-from hc_data_platform.ingest.persistence import InMemoryIngestPersistence
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.http import require_auth_context
 from hc_data_platform.verification.ports import RegisteredDecoderProbe
@@ -120,62 +118,135 @@ def _auth() -> AuthContext:
 
 def _committed_services() -> tuple[
     ContinuousRecordingService,
-    UploadSessionService,
-    InMemoryIngestPersistence,
-    str,
+    InMemoryRecordingAssetRepository,
+    InMemoryObjectStorage,
+    CreateRecordingUploadCommand,
 ]:
-    body = b"whole-three-hour-video-and-robot-data-bundle"
-    manifest = _manifest(body)
     storage = InMemoryObjectStorage()
-    persistence = InMemoryIngestPersistence()
-    ingest = UploadSessionService(storage, persistence)
-    session = ingest.create_session(
-        manifest=manifest,
-        region_code="cn-hz",
-        idempotency_key="continuous-recording-upload",
+    assets = InMemoryRecordingAssetRepository()
+    service = ContinuousRecordingService(
+        InMemoryContinuousRecordingRepository(),
+        assets,
+        storage,
     )
-    assert session.multipart_upload_id is not None
-    part = storage.upload_part(
-        session.multipart_upload_id,
-        1,
-        body,
-        key=session.object_key,
+    started_at = datetime(2026, 8, 31, 9, tzinfo=timezone.utc)
+    video_body = b"whole-three-hour-video-stream"
+    sensor_body = b"whole-three-hour-sensor-stream"
+    config_body = json.dumps({"schema": "recording-config/v1"}).encode()
+    command = CreateRecordingUploadCommand(
+        recording_id="recording-a",
+        rollout_id="recording-rollout-a",
+        data_package_id="capture-package-a",
+        collection_task_id="task-a",
+        collection_job_id="job-a",
+        robot_id="robot-a",
+        device_id="device-a",
+        capture_started_at=started_at,
+        capture_ended_at=started_at + timedelta(hours=3),
+        recording_config=RecordingConfigurationV1(
+            recorder_version="2.3",
+            primary_clock_domain="robot-monotonic",
+            cameras=(
+                CameraRecordingConfigV1(
+                    camera_id="front",
+                    topic="/camera/front",
+                    fps=30,
+                    width=640,
+                    height=480,
+                    codec="h264",
+                    clock_domain="robot-monotonic",
+                    time_base_denominator=90_000,
+                ),
+            ),
+            sensors=(
+                SensorRecordingConfigV1(
+                    topic="/joint_states",
+                    clock_domain="robot-monotonic",
+                    timestamp_mode=SensorTimestampMode.ABSOLUTE_NS,
+                ),
+            ),
+        ),
+        assets=(
+            _asset_manifest(
+                "cameras/front.mp4",
+                RecordingAssetRole.RAW_VIDEO,
+                video_body,
+                media_type="video/mp4",
+                camera_id="front",
+            ),
+            _asset_manifest(
+                "sensors/robot.mcap",
+                RecordingAssetRole.SENSOR_DATA,
+                sensor_body,
+                media_type="application/x-mcap",
+            ),
+            _asset_manifest(
+                "recording/config.json",
+                RecordingAssetRole.RECORDING_CONFIG,
+                config_body,
+                media_type="application/json",
+            ),
+        ),
     )
-    ingest.complete_upload(
-        session.session_id,
-        [CompletedPart(part_number=part.part_number, etag=part.etag)],
-    )
-    committed = ingest.commit_manifest(
-        organization_id="org-a",
-        session_id=session.session_id,
-        manifest=manifest,
-        actor_id="operator-a",
-        request_id="request-a",
-    )
-    assert committed.processing_mode is IngestProcessingMode.CONTINUOUS_RECORDING
-    assert committed.workflow is None
-    assert persistence.get_workflow_trigger(session.session_id) is None
-    raw_source = ingest.authorize_raw_media(
-        session_id=session.session_id,
-        actor_id="operator-a",
-        request_id="request-raw-bundle",
-    )
-    assert raw_source.format == "CAPTURE_BUNDLE"
-    assert raw_source.media_type == "application/zstd"
-    service = ContinuousRecordingService(InMemoryContinuousRecordingRepository(), ingest)
-    return service, ingest, persistence, session.session_id
+    return service, assets, storage, command
 
 
-def _register(service: ContinuousRecordingService, session_id: str):  # type: ignore[no-untyped-def]
-    return service.register(
+def _register(
+    service: ContinuousRecordingService,
+    command: CreateRecordingUploadCommand,
+):  # type: ignore[no-untyped-def]
+    assert service._assets is not None
+    assert service._storage is not None
+    grant = service.begin_upload(
         auth=_auth(),
         organization_id="org-a",
         project_id="project-a",
         region_code="cn-hz",
-        upload_session_id=session_id,
+        command=command,
+        actor_id="operator-a",
+    )
+    bodies = {
+        "cameras/front.mp4": b"whole-three-hour-video-stream",
+        "sensors/robot.mcap": b"whole-three-hour-sensor-stream",
+        "recording/config.json": json.dumps({"schema": "recording-config/v1"}).encode(),
+    }
+    for asset in service._assets.list_assets(grant.upload.scope, grant.upload.upload_id):
+        part = service._storage.upload_part(
+            asset.multipart_upload_id,
+            1,
+            bodies[asset.manifest.path],
+            key=asset.object_key,
+        )
+        service.complete_asset(
+            auth=_auth(),
+            organization_id="org-a",
+            project_id="project-a",
+            region_code="cn-hz",
+            upload_id=grant.upload.upload_id,
+            asset_id=asset.asset_id,
+            command=CompleteRecordingAssetCommand(
+                parts=(CompletedPart(part_number=1, etag=part.etag),)
+            ),
+        )
+    envelope = service.commit_upload(
+        auth=_auth(),
+        organization_id="org-a",
+        project_id="project-a",
+        region_code="cn-hz",
+        upload_id=grant.upload.upload_id,
         actor_id="operator-a",
         request_id="request-register",
     )
+    legacy = envelope.data.model_copy(
+        update={
+            "ingest_mode": "SLICE_FIRST",
+            "status": RecordingStatus.READY_FOR_SLICING,
+        }
+    )
+    service._repository._recordings[(*legacy.scope.model_dump().values(), legacy.recording_id)] = (
+        legacy
+    )
+    return envelope.model_copy(update={"data": legacy})
 
 
 def test_continuous_capture_manifest_requires_one_whole_bundle() -> None:
@@ -200,8 +271,8 @@ def test_continuous_capture_manifest_requires_one_whole_bundle() -> None:
 
 
 def test_task_descriptions_default_once_and_survive_finalization(monkeypatch) -> None:
-    service, _, _, session_id = _committed_services()
-    recording = _register(service, session_id).data
+    service, assets, storage, command = _committed_services()
+    recording = _register(service, command).data
     description = "将桌面上的物体抓起，放入指定容器，最后让机械臂回到初始位置。" * 30
     monkeypatch.setattr(service._repository, "present", lambda items: tuple(
         item.model_copy(update={"default_task_labels": (description,)}) for item in items
@@ -235,8 +306,8 @@ def test_task_descriptions_default_once_and_survive_finalization(monkeypatch) ->
 
 
 def test_old_slice_drafts_inherit_full_descriptions_only_once_on_finalize(monkeypatch) -> None:
-    service, _, _, session_id = _committed_services()
-    recording = _register(service, session_id).data
+    service, assets, storage, command = _committed_services()
+    recording = _register(service, command).data
     scope = dict(
         auth=_auth(), organization_id="org-a", project_id="project-a", region_code="cn-hz",
         recording_id=recording.recording_id, actor_id="operator-a", request_id="old-draft-tags",
@@ -293,8 +364,8 @@ def test_old_slice_drafts_inherit_full_descriptions_only_once_on_finalize(monkey
 
 
 def test_manual_slice_draft_finalizes_virtual_episodes_without_copying_source() -> None:
-    service, _ingest, _persistence, session_id = _committed_services()
-    registered = _register(service, session_id)
+    service, assets, storage, command = _committed_services()
+    registered = _register(service, command)
     recording = registered.data
     assert recording.status is RecordingStatus.READY_FOR_SLICING
     assert recording.duration_ns == 3 * 60 * 60 * 1_000_000_000
@@ -376,8 +447,8 @@ def test_slice_windows_reject_overlap_and_out_of_recording_range() -> None:
             }
         )
 
-    service, _ingest, _persistence, session_id = _committed_services()
-    recording = _register(service, session_id).data
+    service, assets, storage, command = _committed_services()
+    recording = _register(service, command).data
     with pytest.raises(ProblemException) as rejected:
         service.save_draft(
             auth=_auth(),
@@ -404,7 +475,7 @@ def test_slice_windows_reject_overlap_and_out_of_recording_range() -> None:
 
 
 def test_continuous_recording_http_contract_registers_saves_and_finalizes() -> None:
-    service, _ingest, _persistence, session_id = _committed_services()
+    service, assets, storage, command = _committed_services()
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[require_auth_context] = _auth
@@ -413,10 +484,39 @@ def test_continuous_recording_http_contract_registers_saves_and_finalizes() -> N
     root = "/api/v1/projects/project-a/regions/cn-hz/continuous-recordings"
     headers = {"X-Organization-Id": "org-a"}
 
-    registered = client.post(root, headers=headers, json={"upload_session_id": session_id})
-    assert registered.status_code == 201
+    begun = client.post(f"{root}/uploads", headers=headers, json=command.model_dump(mode="json"))
+    assert begun.status_code == 201
+    upload_id = begun.json()["upload"]["upload_id"]
+    bodies = {
+        "cameras/front.mp4": b"whole-three-hour-video-stream",
+        "sensors/robot.mcap": b"whole-three-hour-sensor-stream",
+        "recording/config.json": json.dumps({"schema": "recording-config/v1"}).encode(),
+    }
+    from uuid import UUID
+
+    from hc_data_platform.continuous_recordings.models import RecordingScope
+
+    for asset in assets.list_assets(
+        RecordingScope(organization_id="org-a", project_id="project-a", region_code="cn-hz"),
+        UUID(begun.json()["upload"]["upload_id"]),
+    ):
+        part = storage.upload_part(
+            asset.multipart_upload_id, 1, bodies[asset.manifest.path], key=asset.object_key
+        )
+        completed = client.post(
+            f"{root}/uploads/{upload_id}/assets/{asset.asset_id}:complete",
+            headers=headers,
+            json={"parts": [{"part_number": 1, "etag": part.etag}]},
+        )
+        assert completed.status_code == 200
+    registered = client.post(f"{root}/uploads/{upload_id}:commit", headers=headers)
+    assert registered.status_code == 200
     assert registered.headers["ETag"] == '"v1"'
-    assert registered.json()["data"]["status"] == "READY_FOR_SLICING"
+    assert registered.json()["data"]["status"] == "PENDING_QC"
+    key = ("org-a", "project-a", "cn-hz", "recording-a")
+    service._repository._recordings[key] = service._repository._recordings[key].model_copy(
+        update={"ingest_mode": "SLICE_FIRST", "status": RecordingStatus.READY_FOR_SLICING}
+    )
 
     draft = client.put(
         f"{root}/recording-a/slice-draft",
@@ -561,12 +661,10 @@ def test_video_assets_upload_to_oss_then_human_finalizes_model_cut_for_direct_pr
         ),
     )
     storage = InMemoryObjectStorage()
-    ingest = UploadSessionService(storage, InMemoryIngestPersistence())
     recording_repository = InMemoryContinuousRecordingRepository()
     asset_repository = InMemoryRecordingAssetRepository()
     service = ContinuousRecordingService(
         recording_repository,
-        ingest,
         asset_repository,
         storage,
         RegisteredDecoderProbe(

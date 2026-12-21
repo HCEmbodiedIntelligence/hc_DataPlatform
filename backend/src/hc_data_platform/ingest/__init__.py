@@ -19,9 +19,7 @@ from .models import (
 __all__ = [
     "CollectionJob",
     "CompletedPart",
-    "InMemoryIngestPersistence",
     "InMemoryObjectStorage",
-    "IngestPersistencePort",
     "ObjectStoragePort",
     "OssObjectStorage",
     "RawObjectCommittedV1",
@@ -31,17 +29,13 @@ __all__ = [
     "UploadObject",
     "UploadPart",
     "UploadSession",
-    "UploadSessionService",
 ]
 
 _LAZY_EXPORTS = {
-    "InMemoryIngestPersistence": ("persistence", "InMemoryIngestPersistence"),
-    "IngestPersistencePort": ("persistence", "IngestPersistencePort"),
     "InMemoryObjectStorage": ("ports", "InMemoryObjectStorage"),
     "ObjectStoragePort": ("ports", "ObjectStoragePort"),
     "OssObjectStorage": ("adapters", "OssObjectStorage"),
     "S3ObjectStorage": ("adapters", "S3ObjectStorage"),
-    "UploadSessionService": ("service", "UploadSessionService"),
 }
 
 

@@ -20,8 +20,6 @@ from pydantic import (
     model_validator,
 )
 
-from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
-
 from .upload_primitives import (
     CompletedPart as CompletedPart,
 )
@@ -529,13 +527,6 @@ class UploadPart(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
-class UploadSessionGrant(BaseModel):
-    batch_number: int | None = Field(default=None, ge=1)
-    session: UploadSession
-    parts: list[PartAuthorization]
-    idempotency_outcome: IdempotencyOutcome
-
-
 class FailedPartV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -587,31 +578,6 @@ class ManifestPreflightResultV1(BaseModel):
     manifest: RolloutManifestV1
 
 
-class UploadSessionSummaryV1(BaseModel):
-    """Upload facts visible to a reader of this session's collection task."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    session_id: str
-    project_id: Identifier
-    region_code: Identifier
-    rollout_id: Identifier
-    data_package_id: Identifier
-    dataset_id: Identifier | None = None
-    manifest_fingerprint: Sha256
-    expected_size: int = Field(gt=0)
-    status: UploadStatus
-    workflow: IngestWorkflowLocator | None = None
-
-
-class UploadSessionListV1(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: tuple[UploadSession, ...]
-    total: int = Field(ge=0)
-    next_cursor: str | None = Field(min_length=16, max_length=16_384)
-
-
 class RawObjectCommittedV1(BaseModel):
     event_type: str = "rollout.raw_committed.v1"
     schema_version: int = 1
@@ -627,132 +593,6 @@ class RawObjectCommittedV1(BaseModel):
     continuous_recording_id: Identifier | None = None
     committed_at: datetime = Field(default_factory=utc_now)
     workflow: IngestWorkflowLocator | None = None
-
-
-class RawMediaSourceV1(BaseModel):
-    """A short-lived handle to one immutable MCAP or whole capture bundle."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal["raw-media-source/v1"] = "raw-media-source/v1"
-    format: Literal["MCAP", "CAPTURE_BUNDLE"] = "MCAP"
-    media_type: str = Field(default="application/x-mcap", min_length=1, max_length=128)
-    download_url: str = Field(min_length=1, max_length=8_192)
-    expires_at: datetime
-    byte_length: int = Field(gt=0)
-    sha256: Sha256
-
-
-class UploadProcessingState(str, Enum):
-    PENDING = "PENDING"
-    RUNNING = "RUNNING"
-    SUCCEEDED = "SUCCEEDED"
-    TECHNICAL_FAILED = "TECHNICAL_FAILED"
-    QUALITY_RISK = "QUALITY_RISK"
-    QUALITY_REJECTED = "QUALITY_REJECTED"
-    CANCELLED = "CANCELLED"
-
-
-class UploadAlignedMediaTargetV1(BaseModel):
-    """Bounded facts for authorizing ingest-created canonical camera MP4s."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal["upload-aligned-media-target/v1"]
-    project_id: Identifier
-    dataset_id: Identifier
-    rollout_id: Identifier
-    dataset_version: int = Field(ge=1)
-    annotation_task_id: Identifier
-    fps: Literal[30] = 30
-    start_step: int = Field(ge=0)
-    end_step: int = Field(gt=0)
-
-    @model_validator(mode="after")
-    def non_empty_window(self) -> UploadAlignedMediaTargetV1:
-        if self.end_step <= self.start_step:
-            raise ValueError("aligned media step window must be non-empty")
-        return self
-
-
-class UploadEpisodeTargetV1(BaseModel):
-    """Immutable Episode facts; the viewer target resolves its logical streams."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal["upload-episode-target/v1"] = "upload-episode-target/v1"
-    project_id: Identifier
-    region_code: Identifier
-    dataset_id: Identifier
-    episode_id: Identifier
-    rollout_id: Identifier
-    data_version_id: Identifier
-    content_hash: Sha256
-    annotation_task_id: Identifier
-    fps: float = Field(gt=0, allow_inf_nan=False)
-    frame_count: int = Field(gt=0)
-
-
-class UploadProcessingStatusV1(BaseModel):
-    """Uploader-safe processing projection; never exposes a raw Workflow result."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    schema_version: Literal["upload-processing-status/v1"]
-    session_id: UUID
-    rollout_id: Identifier
-    workflow_id: str = Field(min_length=1)
-    status: UploadProcessingState
-    stage: str = Field(min_length=1, max_length=128)
-    attempt: int = Field(ge=0)
-    aligned_media: UploadAlignedMediaTargetV1 | None
-    episode: UploadEpisodeTargetV1 | None = None
-    viewer: DatasetIngestViewerTarget | None
-    error_code: str | None = Field(max_length=128, pattern=r"^[A-Z0-9_]+$")
-    updated_at: datetime
-
-    @model_validator(mode="after")
-    def aligned_media_matches_state(self) -> UploadProcessingStatusV1:
-        targets = int(self.aligned_media is not None) + int(self.episode is not None)
-        if targets != int(self.status is UploadProcessingState.SUCCEEDED):
-            raise ValueError("successful uploads require exactly one media target")
-        if (self.status is UploadProcessingState.SUCCEEDED) != (self.viewer is not None):
-            raise ValueError("only a successful upload may expose a viewer target")
-        if self.aligned_media is not None and self.aligned_media.rollout_id != self.rollout_id:
-            raise ValueError("aligned media rollout must match processing rollout")
-        if (
-            self.aligned_media is not None
-            and self.viewer is not None
-            and (
-                self.aligned_media.dataset_id != self.viewer.dataset_id
-                or self.viewer.version_id != f"version_lance_{self.aligned_media.dataset_version}"
-            )
-        ):
-            raise ValueError("media and viewer targets must identify the same Dataset version")
-        if self.episode is not None and (
-            self.episode.rollout_id != self.rollout_id
-            or self.viewer is None
-            or self.episode.dataset_id != self.viewer.dataset_id
-            or self.episode.episode_id != self.viewer.episode_id
-            or not self.viewer.version_id.startswith("version_cv_")
-        ):
-            raise ValueError("Episode and viewer targets must identify the same data")
-        return self
-
-
-class RawMediaAccessAuditEvent(BaseModel):
-    """Internal audit payload; it deliberately excludes object keys and signed URLs."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    project_id: Identifier
-    region_code: Identifier
-    actor_id: Identifier
-    request_id: Identifier
-    session_id: Identifier
-    rollout_id: Identifier
-    byte_length: int = Field(gt=0)
-    occurred_at: datetime = Field(default_factory=utc_now)
 
 
 def raw_object_key(manifest: RolloutManifestV1) -> str:

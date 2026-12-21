@@ -159,7 +159,7 @@ def _interruption_counts(
     cursor.execute(
         """SELECT e.raw_source_id, e.status, batch.status, qc.status,
                   workflow.status, workflow.error_code, alignment.status,
-                  resolution.status, rollout.duplicate_of_rollout_id,
+                  resolution.status, NULL::text,
                   (EXISTS (SELECT 1 FROM lance_rollout_lineage lineage
                           WHERE lineage.organization_id=e.organization_id
                             AND lineage.project_id=e.project_id
@@ -176,9 +176,6 @@ def _interruption_counts(
            LEFT JOIN quality_rollout_summaries qc
              ON qc.organization_id=e.organization_id AND qc.project_id=e.project_id
             AND qc.region_code=e.region_code AND qc.rollout_id=e.episode_id
-           LEFT JOIN ingest.rollouts rollout
-             ON rollout.organization_id=e.organization_id AND rollout.project_id=e.project_id
-            AND rollout.region_code=e.region_code AND rollout.rollout_id=e.episode_id
            LEFT JOIN LATERAL (
                SELECT status, error_code FROM workflow.jobs w
                WHERE w.organization_id=e.organization_id AND w.project_id=e.project_id

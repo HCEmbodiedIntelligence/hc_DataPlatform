@@ -69,11 +69,44 @@ def test_membership_binary_and_empty_directory(source):
 
 
 def test_robot_rollout_manifest_can_be_browsed_without_native_manifest(source):
-    from hc_data_platform.ingest.models import raw_object_key
-    from tests.ingest.test_ingest import manifest_for
+    import hashlib
+    from datetime import datetime, timezone
+    from hc_data_platform.ingest.models import (
+        ManifestCameraV1,
+        ManifestFileV1,
+        ManifestTopicV1,
+        RolloutManifestV1,
+        raw_object_key,
+    )
+    from hc_data_platform.ingest.ports import crc64_ecma
 
     storage, browser, raw = source
-    manifest = manifest_for(b"robot-capture")
+    body = b"robot-capture"
+    sha = hashlib.sha256(body).hexdigest()
+    crc = crc64_ecma(body)
+    manifest = RolloutManifestV1(
+        project_id="project-a",
+        task_id="task-a",
+        collection_job_id="job-a",
+        rollout_id="rollout-a",
+        collection_session_id="session-a",
+        recording_request_id="request-a",
+        data_package_id="package-a",
+        sequence_no=1,
+        robot_id="robot-a",
+        start_time=datetime(2026, 8, 31, 1, 0, tzinfo=timezone.utc),
+        end_time=datetime(2026, 8, 31, 1, 5, tzinfo=timezone.utc),
+        cameras=[ManifestCameraV1(camera_id="front", topic="/camera/front")],
+        topics=[ManifestTopicV1(name="/camera/front", required=True)],
+        expected_topics=["/camera/front"],
+        actual_topics=["/camera/front"],
+        files=[ManifestFileV1(path="recording.mcap", size=len(body), sha256=sha, crc64=crc)],
+        file_size=len(body),
+        sha256=sha,
+        crc64=crc,
+        compression="none",
+        recorder_version="2.0",
+    )
     key = raw_object_key(manifest)
     storage.objects[key] = b"robot-capture"
     storage.put_json("robot-manifest.json", manifest.model_dump(mode="json"), if_none_match=True)

@@ -59,7 +59,6 @@ def test_native_committed_values_preserve_numeric_viewer_types(
         tmp_path,
         raw_sources=Mock(),
         state=Mock(),
-        registrations=Mock(),
         planning=Mock(),
         quality_profiles=Mock(),
         native_schemas=Mock(),

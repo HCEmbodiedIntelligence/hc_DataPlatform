@@ -14,20 +14,11 @@ import {
   formatBytes,
   selectedRelativePath,
 } from "../../../features/ingest/upload/upload-contract";
-import {
-  selectionTargetFacts,
-  type LocalUploadSelection,
-} from "../upload-flow";
+import type { LocalUploadSelection } from "../upload-flow";
 import type { LeRobotTargetBinding } from "../../../features/ingest/upload/lerobot-client";
 import styles from "../../../features/ingest/upload/upload.module.css";
 import { ProcessingTargetFields } from "../../../features/ingest/processing/components/ProcessingTargetFields";
 import { ProcessingLabels } from "../../../features/ingest/processing/components/ProcessingLabels";
-
-function joined(values: readonly string[]): string {
-  if (values.length === 0) return "未识别";
-  if (values.length <= 2) return values.join("、");
-  return `${values.slice(0, 2).join("、")} 等 ${values.length} 项`;
-}
 
 export function OriginalDatasetField(props: {
   readonly disabled?: boolean;
@@ -101,7 +92,6 @@ export function UploadConfirmationDialog(props: {
   >("PROCESS");
   const processing = supportsProcessing && processingMode === "PROCESS";
   const datasetId = processing ? taskDatasetId : archiveDatasetId;
-  const targets = selectionTargetFacts(props.selection, props.scope);
   const lerobotBindingValid =
     props.selection.lerobot === null ||
     (Boolean(datasetId.trim()) &&
@@ -114,7 +104,7 @@ export function UploadConfirmationDialog(props: {
         !capabilities.data?.storage_supported ||
         capabilities.isError)) ||
     props.selection.problems.length > 0 ||
-    (props.selection.units.length === 0 && !props.selection.lerobot) ||
+    !props.selection.lerobot ||
     !lerobotBindingValid;
   const confirm = () => {
     if (blocked) return;
@@ -298,13 +288,13 @@ export function UploadConfirmationDialog(props: {
             <dt>
               <Target size={14} aria-hidden="true" /> 项目
             </dt>
-            <dd>{targets.projectId}</dd>
+            <dd>{props.scope.projectId}</dd>
           </div>
           <div>
             <dt>
               <MapPin size={14} aria-hidden="true" /> 区域
             </dt>
-            <dd>{targets.regionCode}</dd>
+            <dd>{props.scope.regionCode}</dd>
           </div>
           {props.selection.lerobot ? (
             processing ? (
@@ -323,26 +313,7 @@ export function UploadConfirmationDialog(props: {
                 onChange={setArchiveDatasetId}
               />
             )
-          ) : (
-            <>
-              <div>
-                <dt>采集任务</dt>
-                <dd>{joined(targets.taskIds)}</dd>
-              </div>
-              <div>
-                <dt>目标机器人</dt>
-                <dd>{joined(targets.robotIds)}</dd>
-              </div>
-              <div>
-                <dt>数据包</dt>
-                <dd>{joined(targets.packageIds)}</dd>
-              </div>
-              <div>
-                <dt>正式上传单元</dt>
-                <dd>{props.selection.units.length} 个 RAW/MCAP 文件任务</dd>
-              </div>
-            </>
-          )}
+          ) : null}
         </dl>
         {processing ? (
           <ProcessingLabels scope={props.scope} datasetId={datasetId} />

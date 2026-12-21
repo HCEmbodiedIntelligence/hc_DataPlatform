@@ -197,7 +197,6 @@ def test_task_usage_reader_uses_resolved_org_bucket_for_scan_and_reports(
     empty_static = staticmethod(empty_tuple)
     monkeypatch.setattr(PostgresStorageInventoryCatalog, "entries", _spy_entries)
     monkeypatch.setattr(PostgresStorageInventoryCatalog, "_managed_entries", empty_static)
-    monkeypatch.setattr(PostgresStorageInventoryCatalog, "_ingest_entries", empty_static)
     monkeypatch.setattr(PostgresStorageInventoryCatalog, "_package_entries", empty_static)
     monkeypatch.setattr(PostgresStorageInventoryCatalog, "_collection_entries", empty_static)
     monkeypatch.setattr(PostgresStorageInventoryCatalog, "_publication_entries", empty_tuple)

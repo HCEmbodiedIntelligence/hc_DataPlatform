@@ -1,7 +1,6 @@
 import { http, HttpResponse, passthrough } from "msw";
 import { annotationFixtureScope } from "../fixtures/annotation";
 import { getAnnotationScenario } from "../scenarios/annotation";
-import { formalUploadSessionFixture } from "../fixtures/ingest";
 import { createVisualAnnotationBundle } from "../../pages/p08-data-annotation/testing/annotation-fixture";
 
 let mediaAttempt = 0;
@@ -28,7 +27,7 @@ function runtimeBundle(projectId: string, regionCode: string, taskId?: string) {
     task_id: nextTaskId,
     project_id: projectId,
     region_code: regionCode,
-    rollout_id: formalUploadSessionFixture.rollout_id,
+    rollout_id: "rollout-fx-01",
     dataset_id: "dataset_fx_01",
   });
   const tasks = source.tasks.map((task) => remapTask(task));

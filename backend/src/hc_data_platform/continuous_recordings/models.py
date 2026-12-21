@@ -178,12 +178,6 @@ class ContinuousRecording(BaseModel):
         return self
 
 
-class RegisterContinuousRecordingCommand(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    upload_session_id: UUID
-
-
 class EpisodeSliceInput(BaseModel):
     """A manual half-open interval in the source recording timeline."""
 

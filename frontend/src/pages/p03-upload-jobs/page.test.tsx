@@ -25,14 +25,10 @@ import { UploadQueuePanel } from "./components/UploadQueuePanel";
 
 const {
   nativeUploadMock,
-  createSessionMock,
   grantedCapabilities,
   ingestScopeState,
-  listSessionsMock,
-  preflightMock,
 } = vi.hoisted(() => ({
   nativeUploadMock: vi.fn(),
-  createSessionMock: vi.fn(),
   grantedCapabilities: new Set<string>(["upload.read", "upload.manage"]),
   ingestScopeState: {
     current: {
@@ -45,8 +41,6 @@ const {
       regionCode: string;
     } | null,
   },
-  listSessionsMock: vi.fn(),
-  preflightMock: vi.fn(),
 }));
 
 vi.mock("../../features/ingest/use-ingest-scope", () => ({
@@ -60,24 +54,6 @@ vi.mock("../../shared/auth/use-capabilities", () => ({
     failed: false,
   }),
 }));
-
-vi.mock(
-  "../../features/ingest/upload/formal-client",
-  async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../../features/ingest/upload/formal-client")
-      >();
-    return {
-      ...actual,
-      createFormalUploadSession: createSessionMock,
-      listFormalUploadSessions: listSessionsMock,
-      preflightUploadManifest: preflightMock,
-      getFormalUploadManifest: vi.fn(),
-      listFormalUploadParts: vi.fn(),
-    };
-  },
-);
 
 vi.mock("../../features/datasets/api/hooks", () => ({
   useDatasetsQuery: () => ({
@@ -152,7 +128,6 @@ beforeEach(() => {
   vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
     computedStyle(element),
   );
-  listSessionsMock.mockResolvedValue({ items: [], total: 0 });
   nativeUploadMock.mockReset().mockResolvedValue({ status: "RAW_COMMITTED" });
   grantedCapabilities.clear();
   grantedCapabilities.add("upload.read");
@@ -242,8 +217,6 @@ describe("P03 serial data upload page", () => {
     expect(
       within(dialog).getByRole("button", { name: "前往账户设置" }),
     ).toBeEnabled();
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
   });
 
   it("starts with only the folder gate and no precheck or processing progress", () => {
@@ -256,22 +229,6 @@ describe("P03 serial data upload page", () => {
       screen.queryByRole("heading", { name: "上传前预检" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
-  });
-
-  it("shows a server recovery failure instead of masking it with the idle state", async () => {
-    listSessionsMock.mockRejectedValueOnce(new Error("恢复服务暂不可用"));
-    renderPage();
-
-    expect(
-      await screen.findByRole("heading", { name: /上传队列/u }),
-    ).toBeVisible();
-    expect(screen.getByText("上传操作未完成")).toBeVisible();
-    expect(screen.getByRole("button", { name: "重新恢复队列" })).toBeEnabled();
-    expect(
-      screen.queryByRole("heading", { name: "选择采集数据" }),
-    ).not.toBeInTheDocument();
   });
 
   it("shows only target confirmation after local folder enumeration", async () => {
@@ -287,8 +244,6 @@ describe("P03 serial data upload page", () => {
     expect(within(dialog).getByText("cn-shanghai")).toBeInTheDocument();
     expect(within(dialog).queryByText("task-e05")).toBeNull();
     expect(within(dialog).queryByText("robot-e05")).toBeNull();
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("heading", { name: "上传前预检" }),
     ).not.toBeInTheDocument();
@@ -303,8 +258,6 @@ describe("P03 serial data upload page", () => {
     expect(
       screen.getByRole("heading", { name: "选择采集数据" }),
     ).toBeVisible();
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
   });
 
   it("stores the original folder without invoking the legacy processing precheck", async () => {
@@ -325,8 +278,6 @@ describe("P03 serial data upload page", () => {
       robotId: null,
       processingMode: "STORE_ONLY",
     });
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
   });
 
   it("keeps the project-wide OSS browser closed for a task-scoped collector", () => {
@@ -346,8 +297,6 @@ describe("P03 serial data upload page", () => {
     expect(
       within(dialog).getByRole("button", { name: "确认上传" }),
     ).toBeDisabled();
-    expect(preflightMock).not.toHaveBeenCalled();
-    expect(createSessionMock).not.toHaveBeenCalled();
   });
 
   it("accepts an MCAP without a platform Manifest", async () => {
@@ -374,17 +323,18 @@ describe("P03 serial data upload page", () => {
     expect(
       within(dialog).getByRole("button", { name: "确认上传" }),
     ).toBeEnabled();
-    expect(preflightMock).not.toHaveBeenCalled();
   });
 
-  it("loads formal records and keeps route tabs keyboard accessible", async () => {
+  it("keeps route tabs keyboard accessible", async () => {
     const user = userEvent.setup();
     renderPage();
     const newUpload = screen.getByRole("tab", { name: "新建上传" });
     newUpload.focus();
     await user.keyboard("{ArrowRight}");
-    await waitFor(() => expect(listSessionsMock).toHaveBeenCalled());
-    expect(screen.getByText("还没有上传记录")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "上传记录" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await user.keyboard("{ArrowLeft}");
     expect(screen.getByRole("tab", { name: "新建上传" })).toHaveAttribute(
       "aria-selected",

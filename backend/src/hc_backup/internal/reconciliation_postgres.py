@@ -182,17 +182,6 @@ def _database_object_reference_check(
 def _database_object_references(connection: Any) -> tuple[_ObjectReference, ...]:
     statements = (
         """
-        SELECT 'ingest'::text, object_key, false, file_size, source_sha256
-          FROM ingest.rollout_objects
-        UNION ALL
-        SELECT 'ingest', manifest_key, false, NULL::bigint, NULL::text
-          FROM ingest.rollout_objects
-        UNION ALL
-        SELECT 'ingest', object_key, false, actual_size, actual_sha256
-          FROM ingest.upload_objects
-         WHERE status = 'COMMITTED'
-        """,
-        """
         SELECT 'annotation'::text, object_key, false, size_bytes, content_sha256
           FROM annotation.frame_selection_manifests
         """,

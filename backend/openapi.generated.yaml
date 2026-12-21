@@ -8060,19 +8060,6 @@ components:
       - minimum_ratio_risk
       - minimum_ratio_reject
       type: object
-    CompleteUploadRequest:
-      additionalProperties: false
-      properties:
-        parts:
-          items:
-            $ref: '#/components/schemas/CompletedPart'
-          maxItems: 10000
-          minItems: 1
-          type: array
-          x-sorted-by: part_number
-      required:
-      - parts
-      type: object
     CompletedPart:
       additionalProperties: false
       properties:
@@ -8239,25 +8226,6 @@ components:
       required:
       - state
       title: Connectivity
-      type: object
-    ContinuousCaptureSourceV1:
-      additionalProperties: false
-      properties:
-        device_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        kind:
-          const: CONTINUOUS_CAPTURE
-          default: CONTINUOUS_CAPTURE
-          type: string
-        recorder_boot_id:
-          anyOf:
-          - $ref: '#/components/schemas/IngestIdentifier'
-          - type: 'null'
-        recording_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-      required:
-      - recording_id
-      - device_id
       type: object
     ContinuousRecording:
       additionalProperties: false
@@ -8496,12 +8464,6 @@ components:
       - items
       - total
       type: object
-    Crc64Decimal:
-      description: Unsigned CRC64 encoded as a canonical decimal string so JSON clients do not lose uint64
-        precision.
-      maxLength: 20
-      pattern: ^(?:0|[1-9][0-9]{0,19})$
-      type: string
     CreateAuditExportRequest:
       additionalProperties: false
       properties:
@@ -9139,30 +9101,6 @@ components:
       - name
       - document
       title: CreateTagSchemaVersionRequest
-      type: object
-    CreateUploadRequest:
-      additionalProperties: false
-      properties:
-        manifest:
-          $ref: '#/components/schemas/RolloutManifestV1'
-        object_storage_uri:
-          description: Exact canonical address authorized by the server's configured MinIO/S3/OSS adapter;
-            client credentials and signed query strings are rejected.
-          maxLength: 2048
-          minLength: 1
-          type:
-          - string
-          - 'null'
-        part_numbers:
-          items:
-            maximum: 10000
-            minimum: 1
-            type: integer
-          maxItems: 256
-          type: array
-          uniqueItems: true
-      required:
-      - manifest
       type: object
     CredentialState:
       enum:
@@ -16778,22 +16716,6 @@ components:
       - processing_ids
       title: FailedMcapSelection
       type: object
-    FailedPartV1:
-      additionalProperties: false
-      properties:
-        failure_code:
-          maxLength: 128
-          minLength: 1
-          pattern: ^[A-Z0-9_]+$
-          type: string
-        part_number:
-          maximum: 10000
-          minimum: 1
-          type: integer
-      required:
-      - part_number
-      - failure_code
-      type: object
     Feature:
       additionalProperties: false
       description: Semantic identity, independent of a batch's actual presence.
@@ -17164,31 +17086,6 @@ components:
       - state
       title: HeartbeatSummary
       type: object
-    HuggingFaceEpisodeSourceV1:
-      additionalProperties: false
-      properties:
-        episode_index:
-          minimum: 0
-          type: integer
-        kind:
-          const: HUGGING_FACE_EPISODE
-          default: HUGGING_FACE_EPISODE
-          type: string
-        repository:
-          maxLength: 256
-          minLength: 3
-          pattern: ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$
-          type: string
-        resolved_revision:
-          maxLength: 64
-          minLength: 7
-          pattern: ^[A-Fa-f0-9]+$
-          type: string
-      required:
-      - repository
-      - resolved_revision
-      - episode_index
-      type: object
     IceServer:
       additionalProperties: false
       properties:
@@ -17418,44 +17315,6 @@ components:
       minLength: 1
       pattern: ^[A-Za-z0-9._-]+$
       type: string
-    IngestProcessingMode:
-      enum:
-      - DIRECT_EPISODE
-      - CONTINUOUS_RECORDING
-      type: string
-    IngestWorkflowLocator:
-      additionalProperties: false
-      properties:
-        attempts:
-          minimum: 0
-          type: integer
-        event_id:
-          format: uuid
-          type: string
-        last_error_code:
-          pattern: ^[A-Z0-9_]+$
-          type:
-          - string
-          - 'null'
-        status:
-          enum:
-          - PENDING
-          - DISPATCHED
-          - RETRY_WAIT
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        workflow_id:
-          minLength: 1
-          type: string
-      required:
-      - event_id
-      - workflow_id
-      - status
-      - attempts
-      - updated_at
-      type: object
     InspectOssImport:
       additionalProperties: false
       properties:
@@ -19245,64 +19104,6 @@ components:
       - topics
       - missing_expected_topics
       type: object
-    ManifestFileV1:
-      additionalProperties: false
-      properties:
-        crc64:
-          $ref: '#/components/schemas/Crc64Decimal'
-        media_type:
-          default: application/octet-stream
-          maxLength: 128
-          minLength: 1
-          type: string
-        path:
-          maxLength: 1024
-          minLength: 1
-          pattern: ^(?!/)(?!.*(?:^|/)\.\.(?:/|$))(?!.*\\).+$
-          type: string
-        role:
-          default: RAW_MCAP
-          enum:
-          - RAW_MCAP
-          - CAPTURE_BUNDLE
-          - AUXILIARY
-          type: string
-        sha256:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        size:
-          maximum: 5497558138880
-          minimum: 1
-          type: integer
-      required:
-      - path
-      - size
-      - sha256
-      - crc64
-      - media_type
-      - role
-      type: object
-    ManifestIdentifiersV1:
-      additionalProperties: false
-      properties:
-        collection_session_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        data_package_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        pico_instance_id:
-          anyOf:
-          - $ref: '#/components/schemas/IngestIdentifier'
-          - type: 'null'
-        recording_request_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        robot_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-      required:
-      - collection_session_id
-      - recording_request_id
-      - data_package_id
-      - robot_id
-      type: object
     ManifestObservedSources:
       additionalProperties: false
       properties:
@@ -19322,59 +19123,6 @@ components:
       - device_ids
       - camera_ids
       - topic_names
-      type: object
-    ManifestPreflightResultV1:
-      additionalProperties: false
-      properties:
-        discovery:
-          $ref: '#/components/schemas/ManifestDiscoveryV1'
-        files:
-          items:
-            $ref: '#/components/schemas/ManifestFileV1'
-          type: array
-        identifiers:
-          $ref: '#/components/schemas/ManifestIdentifiersV1'
-        manifest:
-          $ref: '#/components/schemas/RolloutManifestV1'
-        manifest_fingerprint:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        schema_version:
-          const: manifest-preflight/v1
-          type: string
-        source_fingerprint:
-          anyOf:
-          - pattern: ^[a-f0-9]{64}$
-            type: string
-          - type: 'null'
-        time_range:
-          $ref: '#/components/schemas/ManifestTimeRangeV1'
-        total_file_size:
-          maximum: 5497558138880
-          minimum: 1
-          type: integer
-      required:
-      - schema_version
-      - manifest_fingerprint
-      - identifiers
-      - time_range
-      - files
-      - total_file_size
-      - discovery
-      - manifest
-      type: object
-    ManifestTimeRangeV1:
-      additionalProperties: false
-      properties:
-        end_time:
-          format: date-time
-          type: string
-        start_time:
-          format: date-time
-          type: string
-      required:
-      - start_time
-      - end_time
       type: object
     ManifestTopicV1:
       additionalProperties: false
@@ -22428,21 +22176,6 @@ components:
       - authorizations
       title: PartAuthorizationGrant
       type: object
-    PartNumbersRequest:
-      additionalProperties: false
-      properties:
-        part_numbers:
-          items:
-            maximum: 10000
-            minimum: 1
-            type: integer
-          maxItems: 256
-          minItems: 1
-          type: array
-          uniqueItems: true
-      required:
-      - part_numbers
-      type: object
     Participant:
       additionalProperties: false
       properties:
@@ -24432,103 +24165,6 @@ components:
       - status
       - report_sha256
       type: object
-    RawMediaSourceV1:
-      additionalProperties: false
-      properties:
-        byte_length:
-          minimum: 1
-          type: integer
-        download_url:
-          description: Short-lived signed GET URL; sensitive and never cacheable.
-          format: uri
-          maxLength: 8192
-          minLength: 1
-          type: string
-        expires_at:
-          format: date-time
-          type: string
-        format:
-          default: MCAP
-          enum:
-          - MCAP
-          - CAPTURE_BUNDLE
-          type: string
-        media_type:
-          default: application/x-mcap
-          maxLength: 128
-          minLength: 1
-          type: string
-        schema_version:
-          const: raw-media-source/v1
-          type: string
-        sha256:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-      required:
-      - schema_version
-      - format
-      - media_type
-      - download_url
-      - expires_at
-      - byte_length
-      - sha256
-      type: object
-    RawObjectCommittedV1:
-      properties:
-        committed_at:
-          format: date-time
-          type: string
-        continuous_recording_id:
-          anyOf:
-          - $ref: '#/components/schemas/IngestIdentifier'
-          - type: 'null'
-        data_package_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        event_type:
-          const: rollout.raw_committed.v1
-          type: string
-        file_size:
-          minimum: 1
-          type: integer
-        manifest_key:
-          pattern: /rollout_manifest.json$
-          type: string
-        object_key:
-          pattern: ^raw/v1/
-          type: string
-        processing_mode:
-          allOf:
-          - $ref: '#/components/schemas/IngestProcessingMode'
-          default: DIRECT_EPISODE
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        region_code:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        schema_version:
-          const: 1
-          type: integer
-        sha256:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        workflow:
-          oneOf:
-          - $ref: '#/components/schemas/IngestWorkflowLocator'
-          - type: 'null'
-      required:
-      - event_type
-      - schema_version
-      - project_id
-      - region_code
-      - rollout_id
-      - data_package_id
-      - object_key
-      - manifest_key
-      - sha256
-      - file_size
-      - committed_at
-      type: object
     RawOssExport:
       additionalProperties: false
       properties:
@@ -25348,15 +24984,6 @@ components:
       - token
       title: RedeemedConnection
       type: object
-    RegisterContinuousRecordingCommand:
-      additionalProperties: false
-      properties:
-        upload_session_id:
-          format: uuid
-          type: string
-      required:
-      - upload_session_id
-      type: object
     RegistrationCommand:
       additionalProperties: false
       properties:
@@ -25964,18 +25591,6 @@ components:
       - client_mutation_id
       title: RestoreRevisionRequest
       type: object
-    ResumeUploadRequest:
-      additionalProperties: false
-      properties:
-        part_numbers:
-          items:
-            maximum: 10000
-            minimum: 1
-            type: integer
-          maxItems: 256
-          type: array
-          uniqueItems: true
-      type: object
     RetryEpisodeCommand:
       additionalProperties: false
       properties:
@@ -25992,19 +25607,6 @@ components:
       - request_id
       - expected_workflow_id
       title: RetryEpisodeCommand
-      type: object
-    RetryFailedPartsRequest:
-      additionalProperties: false
-      properties:
-        failures:
-          items:
-            $ref: '#/components/schemas/FailedPartV1'
-          maxItems: 256
-          minItems: 1
-          type: array
-          x-sorted-by: part_number
-      required:
-      - failures
       type: object
     RetryProcessing:
       additionalProperties: false
@@ -28499,119 +28101,6 @@ components:
       - page_size
       - projects
       title: RobotTaskPage
-      type: object
-    RolloutManifestV1:
-      additionalProperties: false
-      properties:
-        actual_topics:
-          items:
-            $ref: '#/components/schemas/TopicName'
-          maxItems: 2048
-          type: array
-        cameras:
-          items:
-            $ref: '#/components/schemas/ManifestCameraV1'
-          maxItems: 128
-          type: array
-        collection_job_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        collection_session_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        compression:
-          enum:
-          - none
-          - zstd
-          type: string
-        crc64:
-          $ref: '#/components/schemas/Crc64Decimal'
-        data_package_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        end_time:
-          format: date-time
-          type: string
-        expected_topics:
-          items:
-            $ref: '#/components/schemas/TopicName'
-          maxItems: 2048
-          type: array
-        file_size:
-          maximum: 5497558138880
-          minimum: 1
-          type: integer
-        files:
-          items:
-            $ref: '#/components/schemas/ManifestFileV1'
-          maxItems: 256
-          minItems: 1
-          type: array
-        pico_instance_id:
-          anyOf:
-          - $ref: '#/components/schemas/IngestIdentifier'
-          - type: 'null'
-        processing_mode:
-          allOf:
-          - $ref: '#/components/schemas/IngestProcessingMode'
-          default: DIRECT_EPISODE
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        recorder_version:
-          maxLength: 256
-          minLength: 1
-          pattern: ^[A-Za-z0-9][A-Za-z0-9._/+:-]*$
-          type: string
-        recording_request_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        robot_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        schema_version:
-          const: 1
-          type: integer
-        sequence_no:
-          minimum: 1
-          type: integer
-        sha256:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        source_recording:
-          anyOf:
-          - $ref: '#/components/schemas/HuggingFaceEpisodeSourceV1'
-          - $ref: '#/components/schemas/ContinuousCaptureSourceV1'
-          - type: 'null'
-        start_time:
-          format: date-time
-          type: string
-        task_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        topics:
-          items:
-            $ref: '#/components/schemas/ManifestTopicV1'
-          maxItems: 2048
-          type: array
-      required:
-      - schema_version
-      - project_id
-      - task_id
-      - collection_job_id
-      - rollout_id
-      - collection_session_id
-      - recording_request_id
-      - data_package_id
-      - sequence_no
-      - robot_id
-      - start_time
-      - end_time
-      - cameras
-      - topics
-      - expected_topics
-      - actual_topics
-      - files
-      - file_size
-      - sha256
-      - crc64
-      - compression
-      - recorder_version
       type: object
     RotateCredentialCommand:
       additionalProperties: false
@@ -31779,43 +31268,6 @@ components:
       - reason_code
       title: UpgradePreflightCheck
       type: object
-    UploadAlignedMediaTargetV1:
-      additionalProperties: false
-      properties:
-        annotation_task_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        dataset_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        dataset_version:
-          minimum: 1
-          type: integer
-        end_step:
-          minimum: 1
-          type: integer
-        fps:
-          const: 30
-          default: 30
-          type: integer
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        schema_version:
-          const: upload-aligned-media-target/v1
-          type: string
-        start_step:
-          minimum: 0
-          type: integer
-      required:
-      - schema_version
-      - project_id
-      - dataset_id
-      - rollout_id
-      - dataset_version
-      - annotation_task_id
-      - start_step
-      - end_step
-      type: object
     UploadCandidate:
       additionalProperties: false
       properties:
@@ -31879,48 +31331,6 @@ components:
       - note
       title: UploadDayRecord
       type: object
-    UploadEpisodeTargetV1:
-      additionalProperties: false
-      properties:
-        annotation_task_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        content_hash:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        data_version_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        dataset_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        episode_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        fps:
-          exclusiveMinimum: 0
-          type: number
-        frame_count:
-          exclusiveMinimum: 0
-          type: integer
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        region_code:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        schema_version:
-          const: upload-episode-target/v1
-          default: upload-episode-target/v1
-          type: string
-      required:
-      - project_id
-      - region_code
-      - dataset_id
-      - episode_id
-      - rollout_id
-      - data_version_id
-      - content_hash
-      - annotation_task_id
-      - fps
-      - frame_count
-      type: object
     UploadExportFilter:
       additionalProperties: false
       properties:
@@ -31977,63 +31387,6 @@ components:
       - items
       title: UploadList
       type: object
-    UploadPart:
-      properties:
-        authorization_expires_at:
-          format: date-time
-          type:
-          - string
-          - 'null'
-        crc64:
-          anyOf:
-          - $ref: '#/components/schemas/Crc64Decimal'
-          - type: 'null'
-        etag:
-          type:
-          - string
-          - 'null'
-        failure_code:
-          type:
-          - string
-          - 'null'
-        part_number:
-          maximum: 10000
-          minimum: 1
-          type: integer
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        region_code:
-          $ref: '#/components/schemas/IngestIdentifier'
-        retry_count:
-          default: 0
-          maximum: 10
-          minimum: 0
-          type: integer
-        session_id:
-          format: uuid
-          type: string
-        size:
-          minimum: 0
-          type:
-          - integer
-          - 'null'
-        status:
-          enum:
-          - AUTHORIZED
-          - UPLOADED
-          - FAILED
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-      required:
-      - session_id
-      - project_id
-      - region_code
-      - part_number
-      - status
-      - updated_at
-      type: object
     UploadPolicySummary:
       additionalProperties: false
       properties:
@@ -32056,249 +31409,6 @@ components:
       - label
       - max_object_size_bytes
       title: UploadPolicySummary
-      type: object
-    UploadProcessingStatusV1:
-      additionalProperties: false
-      properties:
-        aligned_media:
-          oneOf:
-          - $ref: '#/components/schemas/UploadAlignedMediaTargetV1'
-          - type: 'null'
-        attempt:
-          minimum: 0
-          type: integer
-        episode:
-          anyOf:
-          - $ref: '#/components/schemas/UploadEpisodeTargetV1'
-          - type: 'null'
-          default: null
-        error_code:
-          maxLength: 128
-          pattern: ^[A-Z0-9_]+$
-          type:
-          - string
-          - 'null'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        schema_version:
-          const: upload-processing-status/v1
-          type: string
-        session_id:
-          format: uuid
-          type: string
-        stage:
-          maxLength: 128
-          minLength: 1
-          type: string
-        status:
-          enum:
-          - PENDING
-          - RUNNING
-          - SUCCEEDED
-          - TECHNICAL_FAILED
-          - QUALITY_RISK
-          - QUALITY_REJECTED
-          - CANCELLED
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        viewer:
-          oneOf:
-          - $ref: '#/components/schemas/DatasetIngestViewerTarget'
-          - type: 'null'
-        workflow_id:
-          minLength: 1
-          type: string
-      required:
-      - schema_version
-      - session_id
-      - rollout_id
-      - workflow_id
-      - status
-      - stage
-      - attempt
-      - aligned_media
-      - viewer
-      - error_code
-      - updated_at
-      type: object
-    UploadSession:
-      properties:
-        completed_at:
-          format: date-time
-          type:
-          - string
-          - 'null'
-        created_at:
-          format: date-time
-          type: string
-        data_package_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        etag:
-          type:
-          - string
-          - 'null'
-        expected_crc64:
-          $ref: '#/components/schemas/Crc64Decimal'
-        expected_sha256:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        expected_size:
-          minimum: 1
-          type: integer
-        failure_code:
-          type:
-          - string
-          - 'null'
-        manifest_fingerprint:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        multipart_upload_id:
-          type:
-          - string
-          - 'null'
-        object_key:
-          pattern: ^raw/v1/
-          type: string
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        region_code:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        session_id:
-          format: uuid
-          type: string
-        source_type:
-          enum:
-          - BROWSER_MULTIPART
-          - OBJECT_STORAGE_REFERENCE
-          type: string
-        status:
-          enum:
-          - REGISTERED
-          - UPLOADING
-          - PAUSED
-          - MULTIPART_COMPLETED
-          - RAW_COMMITTED
-          - FAILED
-          - CANCELLED
-          type: string
-        updated_at:
-          format: date-time
-          type: string
-        workflow:
-          oneOf:
-          - $ref: '#/components/schemas/IngestWorkflowLocator'
-          - type: 'null'
-      required:
-      - session_id
-      - project_id
-      - region_code
-      - rollout_id
-      - data_package_id
-      - object_key
-      - source_type
-      - expected_sha256
-      - expected_size
-      - expected_crc64
-      - manifest_fingerprint
-      - status
-      - created_at
-      - updated_at
-      type: object
-    UploadSessionGrant:
-      properties:
-        batch_number:
-          minimum: 1
-          type:
-          - integer
-          - 'null'
-        idempotency_outcome:
-          enum:
-          - CREATED
-          - RESUMED
-          - ALREADY_COMMITTED
-          type: string
-        parts:
-          items:
-            $ref: '#/components/schemas/PartAuthorization'
-          type: array
-        session:
-          $ref: '#/components/schemas/UploadSession'
-      required:
-      - session
-      - parts
-      - idempotency_outcome
-      type: object
-    UploadSessionListV1:
-      additionalProperties: false
-      properties:
-        items:
-          items:
-            $ref: '#/components/schemas/UploadSession'
-          type: array
-        next_cursor:
-          maxLength: 16384
-          minLength: 16
-          type:
-          - string
-          - 'null'
-        total:
-          minimum: 0
-          type: integer
-      required:
-      - items
-      - total
-      - next_cursor
-      type: object
-    UploadSessionSummaryV1:
-      additionalProperties: false
-      properties:
-        data_package_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        dataset_id:
-          oneOf:
-          - $ref: '#/components/schemas/IngestIdentifier'
-          - type: 'null'
-        expected_size:
-          minimum: 1
-          type: integer
-        manifest_fingerprint:
-          pattern: ^[a-f0-9]{64}$
-          type: string
-        project_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        region_code:
-          $ref: '#/components/schemas/IngestIdentifier'
-        rollout_id:
-          $ref: '#/components/schemas/IngestIdentifier'
-        session_id:
-          type: string
-        status:
-          enum:
-          - REGISTERED
-          - UPLOADING
-          - PAUSED
-          - MULTIPART_COMPLETED
-          - RAW_COMMITTED
-          - FAILED
-          - CANCELLED
-          type: string
-        workflow:
-          oneOf:
-          - $ref: '#/components/schemas/IngestWorkflowLocator'
-          - type: 'null'
-      required:
-      - session_id
-      - project_id
-      - region_code
-      - rollout_id
-      - data_package_id
-      - manifest_fingerprint
-      - expected_size
-      - status
       type: object
     UploadState:
       enum:
@@ -47760,23 +46870,6 @@ paths:
           description: Scoped continuous recordings
       security:
       - bearerAuth: []
-    post:
-      operationId: registerContinuousRecording
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterContinuousRecordingCommand'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ContinuousRecordingEnvelope'
-          description: Continuous recording registered
-      security:
-      - bearerAuth: []
   /api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/uploads:
     post:
       operationId: beginContinuousRecordingUpload
@@ -51229,15 +50322,13 @@ paths:
         service identity. Cloud upload registration and Raw commit events never create this fact.
       operationId: recordDeviceCaptureFact
       parameters:
-      - &id001
-        in: header
+      - in: header
         name: Authorization
         required: true
         schema:
           pattern: ^Bearer .+$
           type: string
-      - &id002
-        in: path
+      - in: path
         name: project_id
         required: true
         schema:
@@ -51245,8 +50336,7 @@ paths:
           minLength: 1
           pattern: ^[A-Za-z0-9._-]+$
           type: string
-      - &id003
-        in: path
+      - in: path
         name: region_code
         required: true
         schema:
@@ -51272,25 +50362,25 @@ paths:
               description: Device facts are never cached.
               schema:
                 type: string
-        '401': &id004
+        '401':
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
           description: Verified AuthContext is absent.
-        '403': &id005
+        '403':
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
           description: Exact service-identity organization/project/region scope is denied.
-        '409': &id007
+        '409':
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
           description: Immutable identity, content, state, or collection assignment conflict.
-        '422': &id006
+        '422':
           content:
             application/problem+json:
               schema:
@@ -56448,521 +55538,6 @@ paths:
       - bearerAuth: []
       tags:
       - verification
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-manifests:preflight:
-    post:
-      description: Parses a bounded untrusted Manifest and returns read-only package identifiers, cameras,
-        topics, files, checksums, and missing expected topics without writing P20 task configuration.
-      operationId: preflightUploadManifest
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RolloutManifestV1'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManifestPreflightResultV1'
-          description: Validated normalized Manifest discovery.
-        '401': *id004
-        '403': *id005
-        '413': &id008
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ProblemDetails'
-          description: JSON request exceeds its bounded control-plane limit.
-        '415': &id009
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ProblemDetails'
-          description: Content-Type is not application/json.
-        '422': *id006
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions:
-    get:
-      description: Lists persisted browser and object-reference upload sessions in one project and region.
-      operationId: listUploadSessions
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - in: query
-        name: status
-        schema:
-          enum:
-          - REGISTERED
-          - UPLOADING
-          - PAUSED
-          - MULTIPART_COMPLETED
-          - RAW_COMMITTED
-          - FAILED
-          - CANCELLED
-          type: string
-      - in: query
-        name: data_package_id
-        schema:
-          $ref: '#/components/schemas/IngestIdentifier'
-      - in: query
-        name: cursor
-        schema:
-          maxLength: 16384
-          minLength: 16
-          type: string
-      - in: query
-        name: limit
-        schema:
-          default: 50
-          maximum: 100
-          minimum: 1
-          type: integer
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSessionListV1'
-          description: Upload sessions ordered by most recent update.
-        '401': *id004
-        '403': *id005
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-    post:
-      description: Creates, resumes, or returns the immutable package upload; supports browser multipart
-        and an authorized canonical object-storage address.
-      operationId: createUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - in: query
-        name: upload_batch_id
-        required: false
-        schema:
-          maxLength: 128
-          minLength: 1
-          type:
-          - string
-          - 'null'
-      - in: header
-        name: Idempotency-Key
-        required: true
-        schema:
-          maxLength: 256
-          minLength: 1
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateUploadRequest'
-        required: true
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSessionGrant'
-          description: Multipart session and short-lived direct-upload authorizations.
-          headers:
-            Cache-Control:
-              description: Signed URLs are never cached.
-              schema:
-                type: string
-        '401': *id004
-        '403': *id005
-        '409': *id007
-        '413': *id008
-        '415': *id009
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:
-    get:
-      operationId: getUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - &id010
-        in: path
-        name: session_id
-        required: true
-        schema:
-          format: uuid
-          type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSession'
-          description: Persisted upload session.
-        '404': &id011
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/ProblemDetails'
-          description: Session does not exist in the authorized scope.
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/manifest:
-    get:
-      description: Returns the persisted read-only Manifest preflight and discovery facts for this package.
-      operationId: getUploadManifestDiscovery
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ManifestPreflightResultV1'
-          description: Persisted normalized Manifest discovery.
-        '404': *id011
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/parts:
-    get:
-      description: Reconciles and returns the object store's uploaded multipart parts.
-      operationId: listUploadParts
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/UploadPart'
-                type: array
-          description: Parts sorted by ascending part_number.
-        '404': *id011
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/processing:
-    get:
-      description: Returns only the durable processing state and preview lineage linked to the authorized
-        upload session. It never exposes an arbitrary Workflow result.
-      operationId: getUploadProcessingStatus
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadProcessingStatusV1'
-          description: Uploader-safe processing state. A not-yet-visible Temporal execution remains PENDING
-            while its durable dispatch is outstanding.
-          headers:
-            Cache-Control:
-              description: Processing state is never cached.
-              schema:
-                type: string
-        '401': *id004
-        '403': *id005
-        '404': *id011
-        '409': *id007
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/raw-media:
-    get:
-      description: Issues an audited, short-lived GET URL for the immutable committed Raw MCAP capture.
-        The URL and any object locator are sensitive and must not be cached or logged.
-      operationId: getUploadRawMedia
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RawMediaSourceV1'
-          description: Authorized Raw MCAP source. Browser rendering support is determined by the client
-            capability, not by this grant.
-          headers:
-            Cache-Control:
-              description: Signed URLs must not be cached.
-              schema:
-                type: string
-        '401': *id004
-        '403': *id005
-        '404': *id011
-        '409': *id007
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}/summary:
-    get:
-      operationId: getUploadSessionSummary
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSessionSummaryV1'
-          description: Task-scoped upload facts and processing locator.
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-        '403':
-          description: Upload session outside the reader's grant.
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:cancel:
-    post:
-      operationId: cancelUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSession'
-          description: Multipart state aborted and session cancelled.
-        '409': *id007
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:commit-manifest:
-    post:
-      description: Streams integrity checks, writes the immutable manifest commit marker, and atomically
-        persists the single recoverable ingest workflow trigger and audit fact. It never starts Temporal
-        before the database commit.
-      operationId: commitRolloutManifest
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RolloutManifestV1'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RawObjectCommittedV1'
-          description: Immutable raw object committed with its queryable deterministic workflow locator;
-            retries return the same resource and locator.
-        '409': *id007
-        '413': *id008
-        '415': *id009
-        '422': *id006
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:complete:
-    post:
-      description: Completes multipart only when the sorted client list exactly matches storage.
-      operationId: completeUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CompleteUploadRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSession'
-          description: Multipart object exists but is not committed until the manifest call succeeds.
-        '409': *id007
-        '413': *id008
-        '415': *id009
-        '422': *id006
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:pause:
-    post:
-      operationId: pauseUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSession'
-          description: Session paused without aborting uploaded parts.
-        '409': *id007
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:renew:
-    post:
-      description: Reissues short-lived PUT URLs; object bytes never pass through this API.
-      operationId: renewUploadPartAuthorizations
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PartNumbersRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/PartAuthorization'
-                type: array
-          description: Short-lived direct PUT authorizations.
-          headers:
-            Cache-Control:
-              description: Clients must not cache signed URLs.
-              schema:
-                type: string
-        '409': *id007
-        '413': *id008
-        '415': *id009
-        '422': *id006
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:resume:
-    post:
-      operationId: resumeUploadSession
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResumeUploadRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSessionGrant'
-          description: Resumed persisted session and optional renewed PUT URLs.
-          headers:
-            Cache-Control:
-              description: Signed URLs are never cached.
-              schema:
-                type: string
-        '409': *id007
-        '413': *id008
-        '415': *id009
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
-  /api/v1/projects/{project_id}/regions/{region_code}/upload-sessions/{session_id}:retry-parts:
-    post:
-      description: Records sorted failed parts, increments their bounded retry counters, and returns fresh
-        short-lived PUT authorizations.
-      operationId: retryFailedUploadParts
-      parameters:
-      - *id001
-      - *id002
-      - *id003
-      - *id010
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RetryFailedPartsRequest'
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/PartAuthorization'
-                type: array
-          description: Fresh direct-upload part authorizations.
-          headers:
-            Cache-Control:
-              description: Clients must not cache signed URLs.
-              schema:
-                type: string
-        '409': *id007
-        '413': *id008
-        '415': *id009
-        '422': *id006
-      security:
-      - bearerAuth: []
-      tags:
-      - ingest
   /api/v1/projects/{project_id}/robot-ingest/attempts:
     get:
       operationId: listRobotIngestAttempts

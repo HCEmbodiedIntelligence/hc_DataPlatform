@@ -20,11 +20,7 @@ from hc_data_platform.core.context import current_request_context
 from hc_data_platform.episode_store.ingest_ports import NativeSampleCatalog, NativeSchemaRegistry
 from hc_data_platform.ingest.manifest import ObjectStorageManifestParser, preflight_manifest
 from hc_data_platform.ingest.models import (
-    CollectionJob,
-    CollectionJobStatus,
-    Rollout,
     RolloutManifestV1,
-    RolloutStatus,
 )
 from hc_data_platform.ingest.projection_metadata import (
     AlignmentMetadataBuilder,
@@ -59,7 +55,6 @@ from .orchestration import (
     NativePlanningQuery,
     NativeProcessingState,
     NativeStateChange,
-    SourceRolloutRegistration,
 )
 from .reader import read_episode, required_episode_files
 from .sources.schema_diagnostics import schema_conflict_detail
@@ -141,7 +136,6 @@ class LeRobotPipeline:
         *,
         raw_sources: RawSourceRepositoryPort,
         state: NativeProcessingState,
-        registrations: SourceRolloutRegistration,
         planning: NativePlanningQuery,
         quality_profiles: QualityProfileWriter,
         cache_max_bytes: int = 5 * 1024**3,
@@ -157,7 +151,6 @@ class LeRobotPipeline:
         self.sampler_factory = sampler_factory
         self.metadata_builder = metadata_builder
         self.state = state
-        self.registrations = registrations
         self.planning = planning
         self.quality_profiles = quality_profiles
         self.storage = storage
@@ -480,29 +473,6 @@ class LeRobotPipeline:
             processing_mode="NATIVE_LEROBOT",
         )
         preflight = preflight_manifest(package)
-        self.registrations.register_source_rollout(
-            CollectionJob(
-                project_id=task.project_id,
-                region_code=task.region_code,
-                task_id=task.collection_task_id,
-                collection_job_id=raw.raw_source_id,
-                robot_id=task.robot_id,
-                status=CollectionJobStatus.COMPLETED,
-            ),
-            Rollout(
-                project_id=task.project_id,
-                region_code=task.region_code,
-                collection_job_id=raw.raw_source_id,
-                rollout_id=rollout_id,
-                collection_session_id=raw.raw_source_id,
-                recording_request_id=raw.raw_source_id,
-                data_package_id=rollout_id,
-                sequence_no=task.source.episode_index + 1,
-                robot_id=task.robot_id,
-                source_sha256=digest,
-                status=RolloutStatus.RAW_COMMITTED,
-            ),
-        )
         from hc_data_platform.capture_schemes.quality import from_snapshot
 
         profile = from_snapshot(frozen, native_profile.topics, episode.fps,

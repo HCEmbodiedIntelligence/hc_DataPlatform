@@ -338,7 +338,7 @@ describe("scoped HTTP requests", () => {
 
     await request({
       method: "GET",
-      path: "/projects/project-a/regions/region-a/upload-sessions",
+      path: "/projects/project-a/regions/region-a/data-sources/page",
       scope: activeScope,
     });
 
@@ -401,7 +401,7 @@ describe("scoped HTTP requests", () => {
     await expect(
       request({
         method: "GET",
-        path: "/projects/project-b/regions/region-b/upload-sessions",
+        path: "/projects/project-b/regions/region-b/data-sources/page",
         scope: otherScope,
       }),
     ).rejects.toMatchObject({

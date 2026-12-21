@@ -1,9 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle2, FolderTree } from "lucide-react";
 import { OssBatchRecords } from "./components/OssBatchRecords";
 import { OssImportPanel } from "./components/OssImportPanel";
 import { SuccessfulVolume } from "../../features/robot-ingest/SuccessfulVolume";
 import { CaptureProgressPanel } from "../../features/collection-tasks/CaptureProgressPanel";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Modal } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -18,21 +18,13 @@ import {
   UploadMethodPanel,
   type BrowserSelectionMode,
 } from "./components/UploadMethodPanel";
-import { UploadPrecheckPanel } from "./components/UploadPrecheckPanel";
 import { UploadQueuePanel } from "./components/UploadQueuePanel";
-import { UploadRecordsPanel } from "./components/UploadRecordsPanel";
 import { LeRobotProcessingRecords } from "../../features/ingest/processing/components/LeRobotProcessingRecords";
 import { RobotUploadRecordsPanel } from "./components/RobotUploadRecordsPanel";
-import {
-  listFormalUploadSessions,
-  preflightUploadManifest,
-  type UploadStatus,
-} from "../../features/ingest/upload/formal-client";
 import styles from "../../features/ingest/upload/upload.module.css";
 import {
   inspectLocalUploadSelection,
   type LocalUploadSelection,
-  type ServerCheckedUploadUnit,
   type UploadFlowState,
 } from "./upload-flow";
 import { uploadProblemCopy } from "../../features/ingest/upload/upload-contract";
@@ -121,29 +113,12 @@ export default function UploadJobsPage() {
   const online = useNetworkStatus();
 
   const [flow, setFlow] = useState<UploadFlowState>({ phase: "idle" });
-  const [packageFilter, setPackageFilter] = useState("");
-  const [debouncedPackageFilter, setDebouncedPackageFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState<UploadStatus>();
-
-  useEffect(() => {
-    const trimmed = packageFilter.trim();
-    if (!trimmed) {
-      setDebouncedPackageFilter("");
-      return;
-    }
-    const timer = window.setTimeout(() => setDebouncedPackageFilter(trimmed), 300);
-    return () => window.clearTimeout(timer);
-  }, [packageFilter]);
   const [scopeRequiredOpen, setScopeRequiredOpen] = useState(false);
 
   const queueItems = useUploadQueueStore((state) => state.items);
   const recovering = useUploadQueueStore((state) => state.recovering);
   const recoveryProblem = useUploadQueueStore((state) => state.recoveryProblem);
   const recoverQueue = useUploadQueueStore((state) => state.recover);
-  const prepareUpload = useUploadQueueStore((state) => state.prepare);
-  const beginPreparedUpload = useUploadQueueStore(
-    (state) => state.beginPrepared,
-  );
   const startLeRobotUpload = useUploadQueueStore((state) => state.startLeRobot);
   const folderBatch = useUploadQueueStore((state) => state.folderBatch);
   const pauseUpload = useUploadQueueStore((state) => state.pause);
@@ -165,12 +140,7 @@ export default function UploadJobsPage() {
   }, [canRead, recoverQueue, scope]);
 
   useEffect(() => {
-    if (
-      flow.phase === "folder_selected" ||
-      flow.phase === "confirming" ||
-      flow.phase === "prechecking" ||
-      flow.phase === "precheck_failed"
-    )
+    if (flow.phase === "folder_selected" || flow.phase === "confirming")
       return;
     const next = queueFlowPhase(queueItems);
     if (next && next !== flow.phase) setFlow({ phase: next });
@@ -193,34 +163,6 @@ export default function UploadJobsPage() {
     return () => window.removeEventListener("beforeunload", warnBeforeUnload);
   }, [queueItems]);
 
-  const records = useQuery({
-    queryKey: [
-      "p03-formal-upload-sessions",
-      scope?.projectId,
-      scope?.regionCode,
-      debouncedPackageFilter,
-      statusFilter,
-    ],
-    enabled:
-      activeTab === "records" &&
-      Boolean(scope) &&
-      canRead &&
-      !robotIdFilter &&
-      !capturesFocused,
-    staleTime: 10_000,
-    queryFn: ({ signal }) => {
-      if (!scope) throw new Error("INGEST_SCOPE_UNAVAILABLE");
-      return listFormalUploadSessions(
-        scope,
-        {
-          limit: 100,
-          status: statusFilter,
-          data_package_id: debouncedPackageFilter || undefined,
-        },
-        signal,
-      );
-    },
-  });
   const robotRecords = useRobotUploadHistory(
     scope,
     robotIdFilter,
@@ -234,34 +176,6 @@ export default function UploadJobsPage() {
     localInspectionNonce.current += 1;
     setFlow({ phase: "idle" });
   }, []);
-
-  const abandonPreparedItems = useCallback(
-    async (itemIds: readonly string[]) => {
-      await Promise.allSettled(itemIds.map((itemId) => cancelUpload(itemId)));
-      clearSettled();
-      resetSelection();
-    },
-    [cancelUpload, clearSettled, resetSelection],
-  );
-
-  const confirmResetSelection = useCallback(
-    (itemIds: readonly string[] = []) => {
-      if (itemIds.length === 0) {
-        resetSelection();
-        return;
-      }
-      Modal.confirm({
-        title: "取消已创建的上传任务？",
-        content:
-          "平台已创建部分上传任务，但尚未开始传输。返回重新选择将调用服务端取消接口并中止这些任务，且不能直接恢复。",
-        okText: "取消任务并重新选择",
-        cancelText: "继续处理",
-        okButtonProps: { danger: true },
-        onOk: () => abandonPreparedItems(itemIds),
-      });
-    },
-    [abandonPreparedItems, resetSelection],
-  );
 
   const inspectFiles = useCallback(
     async (nextFiles: readonly File[], mode: BrowserSelectionMode) => {
@@ -314,30 +228,7 @@ export default function UploadJobsPage() {
         files: selection.files,
         objectStorageUri: selection.objectStorageUri,
       });
-      if (confirmedSelection.lerobot) {
-        if (!lerobotBinding) {
-          setFlow({
-            phase: "confirming",
-            selection: confirmedSelection,
-            preparedItemIds: previouslyPreparedItemIds,
-          });
-          return;
-        }
-        setFlow({ phase: "queue_ready" });
-        void startLeRobotUpload({
-          batchId: (submissionId.current ??= crypto.randomUUID()),
-          scope,
-          selection: confirmedSelection.lerobot,
-          binding: lerobotBinding,
-        }).then(() =>
-          queryClient.invalidateQueries({ queryKey: ["native-processing"] }),
-        );
-        return;
-      }
-      if (
-        confirmedSelection.problems.length > 0 ||
-        confirmedSelection.units.length === 0
-      ) {
+      if (!confirmedSelection.lerobot || !lerobotBinding) {
         setFlow({
           phase: "confirming",
           selection: confirmedSelection,
@@ -345,86 +236,20 @@ export default function UploadJobsPage() {
         });
         return;
       }
-      setFlow({
-        phase: "prechecking",
-        selection: confirmedSelection,
-        stage: "submitting_manifest",
-        completedUnits: 0,
-      });
-      const checked: ServerCheckedUploadUnit[] = [];
-      const preparedIds = [...previouslyPreparedItemIds];
-      try {
-        for (const local of confirmedSelection.units) {
-          setFlow({
-            phase: "prechecking",
-            selection: confirmedSelection,
-            stage: "validating_manifest",
-            completedUnits: checked.length,
-          });
-          const preflight = await preflightUploadManifest(
-            scope,
-            local.manifest,
-          );
-          checked.push({ local, preflight });
-          setFlow({
-            phase: "prechecking",
-            selection: confirmedSelection,
-            stage: "validating_manifest",
-            completedUnits: checked.length,
-          });
-        }
-
-        const batchId = (submissionId.current ??= crypto.randomUUID());
-        for (const [unitIndex, unit] of checked.entries()) {
-          setFlow({
-            phase: "prechecking",
-            selection: confirmedSelection,
-            stage: "creating_queue",
-            completedUnits: unitIndex,
-          });
-          const itemId = await prepareUpload({
-            scope,
-            preflight: unit.preflight,
-            batchId,
-            sourceType: confirmedSelection.sourceType,
-            files: unit.local.rawFile
-              ? [unit.local.manifestFile, unit.local.rawFile]
-              : [unit.local.manifestFile],
-            objectStorageUri: confirmedSelection.objectStorageUri,
-            idempotencyKey: `confirmed-upload:${unit.preflight.manifest_fingerprint}`,
-            deferPartAuthorization: true,
-          });
-          if (!preparedIds.includes(itemId)) preparedIds.push(itemId);
-          setFlow({
-            phase: "prechecking",
-            selection: confirmedSelection,
-            stage: "creating_queue",
-            completedUnits: unitIndex + 1,
-          });
-        }
-
-        setFlow({ phase: "queue_ready" });
-        void (async () => {
-          for (const itemId of preparedIds) {
-            await beginPreparedUpload(itemId);
-          }
-        })();
-      } catch (error) {
-        const problem = uploadProblemCopy(error);
-        setFlow({
-          phase: "precheck_failed",
-          selection: confirmedSelection,
-          problem,
-          preparedItemIds: preparedIds,
-        });
-      }
+      setFlow({ phase: "queue_ready" });
+      void startLeRobotUpload({
+        batchId: (submissionId.current ??= crypto.randomUUID()),
+        scope,
+        selection: confirmedSelection.lerobot,
+        binding: lerobotBinding,
+      }).then(() =>
+        queryClient.invalidateQueries({ queryKey: ["native-processing"] }),
+      );
     },
     [
       queryClient,
-      beginPreparedUpload,
       canManage,
       online,
-      prepareUpload,
       scope,
       startLeRobotUpload,
       unscopedAccount,
@@ -475,15 +300,11 @@ export default function UploadJobsPage() {
     (flow.phase === "idle" ||
       flow.phase === "folder_selected" ||
       flow.phase === "confirming");
-  const precheckVisible =
-    flow.phase === "prechecking" || flow.phase === "precheck_failed";
   const queueVisible =
     flow.phase === "queue_ready" ||
     flow.phase === "uploading" ||
     flow.phase === "completed" ||
     recoveryFailureVisible;
-  const failedPrecheckItemIds =
-    flow.phase === "precheck_failed" ? flow.preparedItemIds : [];
   const capturesPanel =
     activeTab === "records" && scope && canRead ? (
       <CaptureProgressPanel
@@ -586,7 +407,7 @@ export default function UploadJobsPage() {
                       scope={scope}
                       canManage={canManage}
                       online={online}
-                      onCancel={() => confirmResetSelection(flow.preparedItemIds)}
+                      onCancel={resetSelection}
                       onConfirm={(binding) =>
                         void performServerPrecheck(
                           flow.selection,
@@ -599,29 +420,7 @@ export default function UploadJobsPage() {
                 </div>
               ) : null}
 
-              {precheckVisible ? (
-                <div className={styles.serialWorkspace}>
-                  <UploadPrecheckPanel
-                    state={flow}
-                    onRetry={() =>
-                      void performServerPrecheck(
-                        flow.selection,
-                        failedPrecheckItemIds,
-                      )
-                    }
-                    onModify={() =>
-                      setFlow({
-                        phase: "confirming",
-                        selection: flow.selection,
-                        preparedItemIds: failedPrecheckItemIds,
-                      })
-                    }
-                    onBack={() => confirmResetSelection(failedPrecheckItemIds)}
-                  />
-                </div>
-              ) : null}
-
-              {queueVisible && !precheckVisible && !selectionVisible ? (
+              {queueVisible && !selectionVisible ? (
                 <div className={styles.serialWorkspace}>
                   <UploadQueuePanel
                     scope={scope}
@@ -786,25 +585,7 @@ export default function UploadJobsPage() {
                 title="当前账号无权查看机器人上传记录"
               />
             )
-          ) : (
-            <UploadRecordsPanel
-              items={records.data?.items ?? []}
-              total={records.data?.total ?? 0}
-              loading={
-                Boolean(scope) && (records.isPending || records.isFetching)
-              }
-              problem={
-                records.isError ? uploadProblemCopy(records.error) : null
-              }
-              packageFilter={packageFilter}
-              statusFilter={statusFilter}
-              onPackageFilterChange={setPackageFilter}
-              onStatusFilterChange={setStatusFilter}
-              onRefresh={() => {
-                if (scope) void records.refetch();
-              }}
-            />
-          )}
+          ) : null}
           {!capturesFocused && capturesPanel}
           {scope && canRead && !capturesFocused ? (
             <LeRobotProcessingRecords

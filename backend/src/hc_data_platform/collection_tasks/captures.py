@@ -157,12 +157,6 @@ def read_captures(
                 AND direct.project_id=s.project_id AND direct.region_code=s.region_code
                 AND (direct.raw_source_id=s.raw_source_id OR direct.upload_id=s.upload_id)
             )
-            AND NOT EXISTS (
-              SELECT 1 FROM ingest.rollout_objects legacy
-              WHERE legacy.organization_id=s.organization_id
-                AND legacy.project_id=s.project_id AND legacy.region_code=s.region_code
-                AND legacy.manifest_key=s.manifest_key
-            )
         ), mcap_latest AS MATERIALIZED (
           SELECT DISTINCT ON (m.raw_source_id, m.source_path)
                  m.raw_source_id, m.processing_id, m.recording_id,

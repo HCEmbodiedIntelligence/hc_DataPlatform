@@ -84,9 +84,7 @@ from hc_data_platform.continuous_recordings.service import ContinuousRecordingSe
 from hc_data_platform.core.events import DomainEventEnvelope
 from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
 from hc_data_platform.ingest.models import CompletedPart
-from hc_data_platform.ingest.persistence import InMemoryIngestPersistence
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1,
     DatasetSchemaSnapshot,
@@ -796,7 +794,6 @@ async def test_continuous_v2_four_camera_real_media_temporal_vertical(
     asset_repository = InMemoryRecordingAssetRepository()
     service = ContinuousRecordingService(
         recording_repository,
-        UploadSessionService(storage, InMemoryIngestPersistence()),
         asset_repository,
         storage,
     )

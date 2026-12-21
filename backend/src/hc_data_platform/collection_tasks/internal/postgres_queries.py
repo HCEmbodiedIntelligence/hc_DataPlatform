@@ -191,18 +191,12 @@ class _PostgresCollectionTaskQueryMixin:
                     SELECT * FROM unnest(%s::text[], %s::text[], %s::text[])
                         AS t(collection_task_id, dataset_id, version_id)
                 ), received AS (
-                    SELECT DISTINCT job.task_id AS collection_task_id,
-                                    rollout.project_id, rollout.region_code,
-                                    rollout.rollout_id, object.data_package_id
-                    FROM ingest.collection_jobs job
-                    JOIN targets t ON t.collection_task_id = job.task_id
-                    JOIN ingest.rollouts rollout
-                      ON rollout.project_id = job.project_id
-                     AND rollout.collection_job_id = job.collection_job_id
-                    JOIN ingest.rollout_objects object
-                      ON object.project_id = rollout.project_id
-                     AND object.rollout_id = rollout.rollout_id
-                    WHERE job.project_id = %s AND job.region_code = %s
+                    SELECT NULL::text AS collection_task_id,
+                           NULL::text AS project_id,
+                           NULL::text AS region_code,
+                           NULL::text AS rollout_id,
+                           NULL::text AS data_package_id
+                    WHERE false
                 ), counts AS (
                     SELECT received.collection_task_id,
                            count(*)::bigint AS received_count,
@@ -389,8 +383,6 @@ class _PostgresCollectionTaskQueryMixin:
                     target_tids,
                     target_dids,
                     target_vids,
-                    project_id,
-                    region_code,
                     organization_id,
                     project_id,
                     region_code,
@@ -461,25 +453,5 @@ class _PostgresCollectionTaskQueryMixin:
     def has_received_packages(
         self, organization_id: str, project_id: str, collection_task_id: str
     ) -> bool:
-        with self._db() as (connection, cursor):
-            cursor.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1
-                      FROM ingest.collection_jobs job
-                      JOIN ingest.rollouts rollout
-                        ON rollout.organization_id = job.organization_id
-                       AND rollout.project_id = job.project_id
-                       AND rollout.collection_job_id = job.collection_job_id
-                      JOIN ingest.rollout_objects object
-                        ON object.organization_id = rollout.organization_id
-                       AND object.project_id = rollout.project_id
-                       AND object.rollout_id = rollout.rollout_id
-                     WHERE job.organization_id = %s AND job.project_id = %s
-                       AND job.task_id = %s
-                )
-                """,
-                (organization_id, project_id, collection_task_id),
-            )
-            row = cursor.fetchone()
-            return bool(row and row[0])
+        del organization_id, project_id, collection_task_id
+        return False

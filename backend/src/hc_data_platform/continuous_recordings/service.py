@@ -8,12 +8,9 @@ from typing import NoReturn
 from hc_data_platform.core.context import select_request_scope
 from hc_data_platform.core.errors import problem
 from hc_data_platform.ingest.models import (
-    ContinuousCaptureSourceV1,
-    IngestProcessingMode,
-    UploadStatus,
     utc_now,
 )
-from hc_data_platform.ingest.service import UploadSessionService
+from hc_data_platform.object_storage.memory import InMemoryObjectStorage
 from hc_data_platform.object_storage.ports import ObjectStoragePort
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.scope import ScopeGuard
@@ -44,7 +41,6 @@ from .models import (
     SliceRevisionEnvelope,
     SliceRevisionStatus,
     absolute_recording_time,
-    recording_duration_ns,
     resolve_task_labels,
 )
 from .pipeline.upload_lifecycle import _RecordingUploadMixin
@@ -96,7 +92,6 @@ class ContinuousRecordingService(_RecordingUploadMixin, _RecordingMediaMixin):
     def __init__(
         self,
         repository: ContinuousRecordingRepository,
-        ingest: UploadSessionService,
         asset_repository: RecordingAssetRepository | None = None,
         storage: ObjectStoragePort | None = None,
         decoder: DecoderProbe | None = None,
@@ -109,20 +104,20 @@ class ContinuousRecordingService(_RecordingUploadMixin, _RecordingMediaMixin):
         if not 1 <= preview_authorization_ttl_seconds <= 3600:
             raise ValueError("preview authorization TTL must be between 1 and 3600 seconds")
         self._repository = repository
-        self._ingest = ingest
         self._assets = asset_repository
-        self._storage = storage or ingest.storage
+        self._storage = storage or InMemoryObjectStorage()
         self._decoder = decoder
         self._upload_ttl = upload_authorization_ttl_seconds
         self._preview_ttl = preview_authorization_ttl_seconds
 
     @classmethod
-    def in_memory(cls, ingest: UploadSessionService) -> ContinuousRecordingService:
+    def in_memory(
+        cls, storage: ObjectStoragePort | None = None
+    ) -> ContinuousRecordingService:
         return cls(
             InMemoryContinuousRecordingRepository(),
-            ingest,
             InMemoryRecordingAssetRepository(),
-            ingest.storage,
+            storage,
         )
 
 
@@ -142,88 +137,6 @@ class ContinuousRecordingService(_RecordingUploadMixin, _RecordingMediaMixin):
             region_code=region_code, capabilities=("quality.manage",),
         )
         return self._envelope(self._repository.retry_quality(scope, recording_id, request_id))
-
-    def register(
-        self,
-        *,
-        auth: AuthContext,
-        organization_id: str,
-        project_id: str,
-        region_code: str,
-        upload_session_id: str,
-        actor_id: str,
-        request_id: str,
-    ) -> ContinuousRecordingEnvelope:
-        scope = self._authorize(
-            auth,
-            organization_id=organization_id,
-            project_id=project_id,
-            region_code=region_code,
-            capabilities=("upload.manage", "role.collector"),
-        )
-        existing = self._repository.get_by_upload_session(scope, upload_session_id)
-        if existing is not None:
-            action = auth.resource_action(
-                "upload.manage", (existing.collection_task_id,), project_id, organization_id
-            )
-            auth.require_capability(action, project_id, organization_id)
-            return self._envelope(existing)
-        session = self._ingest.get_session(upload_session_id)
-        if session.project_id != project_id or session.region_code != region_code:
-            self._not_found()
-        if session.status is not UploadStatus.RAW_COMMITTED:
-            raise problem(
-                status=409,
-                code="CONTINUOUS_RECORDING_UPLOAD_NOT_COMMITTED",
-                title="Capture bundle is not committed",
-                detail="Complete and commit the whole capture bundle before registering it.",
-            )
-        preflight = self._ingest.get_manifest_preflight(upload_session_id)
-        manifest = preflight.manifest
-        action = auth.resource_action(
-            "upload.manage", (manifest.task_id,), project_id, organization_id
-        )
-        auth.require_capability(action, project_id, organization_id)
-        source = manifest.source_recording
-        if (
-            manifest.processing_mode is not IngestProcessingMode.CONTINUOUS_RECORDING
-            or not isinstance(source, ContinuousCaptureSourceV1)
-        ):
-            raise problem(
-                status=409,
-                code="UPLOAD_IS_NOT_CONTINUOUS_RECORDING",
-                title="Upload is not a continuous recording",
-                detail=(
-                    "The committed Manifest must use CONTINUOUS_RECORDING mode and a "
-                    "CONTINUOUS_CAPTURE source."
-                ),
-            )
-        now = utc_now()
-        recording = ContinuousRecording(
-            scope=scope,
-            recording_id=source.recording_id,
-            upload_session_id=session.session_id,
-            rollout_id=manifest.rollout_id,
-            data_package_id=manifest.data_package_id,
-            collection_task_id=manifest.task_id,
-            collection_job_id=manifest.collection_job_id,
-            robot_id=manifest.robot_id,
-            device_id=source.device_id,
-            capture_started_at=manifest.start_time,
-            capture_ended_at=manifest.end_time,
-            duration_ns=recording_duration_ns(manifest.start_time, manifest.end_time),
-            source_sha256=manifest.sha256,
-            manifest_fingerprint=preflight.manifest_fingerprint,
-            etag='"v1"',
-            created_at=now,
-            updated_at=now,
-        )
-        persisted = self._repository.create(
-            recording,
-            actor_id=actor_id,
-            request_id=request_id,
-        )
-        return self._envelope(persisted)
 
     def list(
         self,

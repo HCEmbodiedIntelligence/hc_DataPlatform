@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hc_data_platform.core.context import select_request_scope
 from hc_data_platform.core.errors import ProblemDetails, problem
-from hc_data_platform.ingest.router import get_service as get_ingest_service
-from hc_data_platform.ingest.service import UploadSessionService
+from typing import Protocol
+from hc_data_platform.ingest.models import ManifestDiscoveryV1
 from hc_data_platform.security import AuthContext, ScopeGuard
 
 from ..auto_jobs import (
@@ -148,7 +148,35 @@ async def get_annotation_auth(request: Request) -> AuthContext:
 
 
 ServiceDependency = Annotated[AnnotationService, Depends(get_annotation_service)]
-IngestServiceDependency = Annotated[UploadSessionService, Depends(get_ingest_service)]
+class ManifestDiscoveryReader(Protocol):
+    def find(
+        self, *, project_id: str, region_code: str, rollout_id: str
+    ) -> ManifestDiscoveryV1 | None: ...
+
+
+class _EmptyManifestDiscovery:
+    def find(
+        self, *, project_id: str, region_code: str, rollout_id: str
+    ) -> ManifestDiscoveryV1 | None:
+        del project_id, region_code, rollout_id
+        return None
+
+
+_configured_manifest_discovery: ManifestDiscoveryReader | None = None
+
+
+def configure_manifest_discovery(reader: ManifestDiscoveryReader | None) -> None:
+    global _configured_manifest_discovery
+    _configured_manifest_discovery = reader
+
+
+def get_manifest_discovery() -> ManifestDiscoveryReader:
+    if _configured_manifest_discovery is not None:
+        return _configured_manifest_discovery
+    return _EmptyManifestDiscovery()
+
+
+ManifestDiscoveryDependency = Annotated[ManifestDiscoveryReader, Depends(get_manifest_discovery)]
 AuthDependency = Annotated[AuthContext, Depends(get_annotation_auth)]
 AutoJobDependency = Annotated[
     AutoAnnotationJobService,

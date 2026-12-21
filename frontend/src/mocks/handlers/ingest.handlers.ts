@@ -4,30 +4,14 @@ import {
   asyncJobFixture,
   dataSourceFixture,
   dataSourcePageFixture,
-  formalManifestFixture,
   formalQualityFixture,
-  formalUploadSessionListFixture,
-  formalUploadSessionFixture,
   ingestFixtureScope,
   internalUploadJobFixture,
-  uploadBootstrapFixture,
-  uploadCreationOptionsFixture,
-  uploadEventPageFixture,
-  uploadObjectPageFixture,
-  uploadSessionFixture,
-  uploadingBootstrapFixture,
-  uploadingEventPageFixture,
-  uploadingObjectPageFixture,
-  uploadingSessionFixture,
-  uploadingVerificationRunPageFixture,
-  verificationRunFixture,
-  verificationRunPageFixture,
 } from '../fixtures/ingest';
 
 const api = '*/api/v1/projects/:projectId/regions/:regionCode';
 let rateLimitAttempts = 0;
-const ingestJobIds = new Set(['job_connection_fx_01', 'job_verify_retry']);
-const uploadNotFoundMessage = '\u8d44\u6e90\u4e0d\u5b58\u5728\u3002';
+const ingestJobIds = new Set(['job_connection_fx_01']);
 
 function error(status: number, code: string, message: string, blockedReasons: readonly { code: string; message: string }[] = []) {
   return HttpResponse.json({ error: { code, message, field_errors: [], operation_errors: [], blocked_reasons: blockedReasons, request_id: `req_fx_${code.toLowerCase()}`, retryable: status >= 500 } }, { status });
@@ -51,23 +35,6 @@ function validateWrite(request: Request, params: Record<string, string | readonl
   if (!request.headers.get('Idempotency-Key')) return error(400, 'IDEMPOTENCY_KEY_REQUIRED', '写操作必须提供 Idempotency-Key');
   if (etag && !request.headers.get('If-Match')) return error(428, 'PRECONDITION_REQUIRED', '写操作必须提供 If-Match');
   return null;
-}
-
-function filterUploadSessions(
-  request: Request,
-  sessions: readonly {
-    readonly status: string;
-    readonly data_package_id: string;
-  }[],
-) {
-  const query = new URL(request.url).searchParams;
-  const status = query.get('status');
-  const dataPackageId = query.get('data_package_id');
-
-  return sessions.filter((session) =>
-    (status === null || status === session.status)
-    && (dataPackageId === null || dataPackageId === session.data_package_id),
-  );
 }
 
 function rejectClientManagedRobotEndpoint(body: unknown): Response | null {
@@ -147,59 +114,6 @@ export const ingestHandlers = [
     if (getIngestScenario() === 'etag-conflict' || getIngestScenario() === 'conflict') return error(412, 'VERSION_CONFLICT', 'ETag 已变化');
     return HttpResponse.json({ data: { ...dataSourceFixture, administrative_state: operation === 'enable' ? 'ENABLED' : 'DISABLED', etag: 'source-rv-10' }, scope: ingestFixtureScope, request_id: 'req_fx_source_state', contract_version: 'ingest.v1alpha1' });
   })),
-  http.get(`${api}/upload-sessions`, async ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    const queryFields = new Set(new URL(request.url).searchParams.keys());
-    const supportedQueryFields = new Set(['status', 'data_package_id', 'cursor', 'limit']);
-    const unsupportedQueryFields = [...queryFields].filter((field) => !supportedQueryFields.has(field));
-    if (unsupportedQueryFields.length > 0) return error(422, 'REQUEST_VALIDATION_FAILED', '查询包含不支持的字段');
-    await scenarioDelay(); const failed = scenarioFailure('list'); if (failed) return failed;
-    const scenario = getIngestScenario();
-    if (scenario === 'empty' || scenario === 'filtered-empty') return HttpResponse.json({ ...formalUploadSessionListFixture, items: [], total: 0 });
-    if (scenario === 'contract-mismatch') return HttpResponse.json({ ...formalUploadSessionListFixture, security_token: 'fixture-only-leak' });
-    if (scenario === 'unknown-enum') return HttpResponse.json({ ...formalUploadSessionListFixture, items: [{ ...formalUploadSessionFixture, status: 'FUTURE_TRANSFER' }] });
-    const current = scenario === 'job-failed'
-      ? { ...formalUploadSessionFixture, status: 'FAILED', failure_code: 'QC_REJECTED' }
-      : formalUploadSessionFixture;
-    const items = filterUploadSessions(request, [current]);
-    return HttpResponse.json({ ...formalUploadSessionListFixture, items, total: items.length });
-  }),
-  http.get(`${api}/upload-sessions:creation-options`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    if (getIngestScenario() === 'preflight-blocked') return HttpResponse.json({ ...uploadCreationOptionsFixture, data: { ...uploadCreationOptionsFixture.data, allowed_actions: [], blocked_reasons: [{ code: 'POLICY_BLOCKED', message: '当前策略阻止创建上传。' }] } });
-    return HttpResponse.json(uploadCreationOptionsFixture);
-  }),
-  http.post(`${api}/upload-sessions`, async ({ request, params }) => {
-    const invalid = validateWrite(request, params, false); if (invalid) return invalid;
-    await scenarioDelay();
-    return HttpResponse.json({ data: { upload_session: uploadingSessionFixture, secret: { authorization: { authorization_id: 'auth_fx_01', issued_at: '2026-08-11T08:00:00Z', expires_at: '2026-08-11T08:15:00Z', refresh_after: '2026-08-11T08:10:00Z', oss_region: 'oss-cn-shanghai', endpoint: 'https://oss-cn-shanghai.example.test', bucket: 'fixture-upload-bucket', object_prefix: 'sessions/upload_fx_uploading/', credentials: { access_key_id: 'fixture-only-access-key', access_key_secret: 'fixture-only-secret', security_token: 'fixture-only-token' } }, policy: null, object_plans: [] } }, scope: ingestFixtureScope, request_id: 'req_fx_upload_create', contract_version: 'ingest.v1alpha1' }, { status: 201, headers: { 'Cache-Control': 'private, no-store' } });
-  }),
-  http.get(`${api}/upload-sessions/:uploadId/bootstrap`, async ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    await scenarioDelay(); const failed = scenarioFailure('detail'); if (failed) return failed;
-    const uploadId = String(params.uploadId);
-    const fixture = uploadId === uploadingSessionFixture.upload_id
-      ? uploadingBootstrapFixture
-      : uploadId === uploadSessionFixture.upload_id
-        ? uploadBootstrapFixture
-        : null;
-    if (!fixture) return error(404, 'NOT_FOUND', uploadNotFoundMessage);
-    if (getIngestScenario() === 'contract-mismatch') return HttpResponse.json({ ...fixture, signed_url: 'https://fixture.invalid/leak' });
-    return HttpResponse.json(fixture);
-  }),
-  http.get(`${api}/upload-sessions/:uploadId/manifest`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    const failed = scenarioFailure('detail'); if (failed) return failed;
-    return HttpResponse.json(formalManifestFixture);
-  }),
-  http.get(`${api}/upload-sessions/:uploadId`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    const failed = scenarioFailure('detail'); if (failed) return failed;
-    return HttpResponse.json({
-      ...formalUploadSessionFixture,
-      session_id: String(params.uploadId),
-    }, { headers: { ETag: formalUploadSessionFixture.etag } });
-  }),
   http.get(`${api}/rollouts/:rolloutId/quality`, ({ request, params }) => {
     const invalid = validateRead(request, params); if (invalid) return invalid;
     return HttpResponse.json({
@@ -207,53 +121,9 @@ export const ingestHandlers = [
       rollout_id: String(params.rolloutId),
     });
   }),
-  http.get(`${api}/upload-sessions/:uploadId/objects`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    if (getIngestScenario() === 'partial-error') return error(500, 'INTERNAL_ERROR', '对象区域不可用');
-    if (getIngestScenario() === 'empty') return HttpResponse.json({ ...uploadObjectPageFixture, items: [] });
-    const uploadId = String(params.uploadId);
-    if (uploadId === uploadingSessionFixture.upload_id) return HttpResponse.json(uploadingObjectPageFixture);
-    if (uploadId === uploadSessionFixture.upload_id) return HttpResponse.json(uploadObjectPageFixture);
-    return error(404, 'NOT_FOUND', uploadNotFoundMessage);
-  }),
-  http.get(`${api}/upload-sessions/:uploadId/verification-runs`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    const uploadId = String(params.uploadId);
-    if (uploadId === uploadingSessionFixture.upload_id) return HttpResponse.json(uploadingVerificationRunPageFixture);
-    if (uploadId === uploadSessionFixture.upload_id) return HttpResponse.json(verificationRunPageFixture);
-    return error(404, 'NOT_FOUND', uploadNotFoundMessage);
-  }),
-  http.get(`${api}/upload-sessions/:uploadId/events`, ({ request, params }) => {
-    const invalid = validateRead(request, params); if (invalid) return invalid;
-    if (getIngestScenario() === 'partial-error') return error(500, 'INTERNAL_ERROR', '事件区域不可用');
-    const uploadId = String(params.uploadId);
-    if (uploadId === uploadingSessionFixture.upload_id) return HttpResponse.json(uploadingEventPageFixture);
-    if (uploadId === uploadSessionFixture.upload_id) {
-      return HttpResponse.json(getIngestScenario() === 'empty' ? { ...uploadEventPageFixture, items: [] } : uploadEventPageFixture);
-    }
-    return error(404, 'NOT_FOUND', uploadNotFoundMessage);
-  }),
-  http.post(`${api}/upload-sessions/:uploadId\\:pause`, ({ request, params }) => {
-    const invalid = validateWrite(request, params, true); if (invalid) return invalid;
-    if (getIngestScenario() === 'etag-conflict' || getIngestScenario() === 'conflict') return error(412, 'VERSION_CONFLICT', 'ETag 已变化');
-    return HttpResponse.json({ data: { ...uploadingSessionFixture, upload_id: String(params.uploadId), lifecycle_status: 'PAUSED', allowed_actions: ['RESUME', 'CANCEL'], etag: 'upload-rv-9', resource_version: '9' }, scope: ingestFixtureScope, request_id: 'req_fx_pause', contract_version: 'ingest.v1alpha1' });
-  }),
-  http.post(`${api}/upload-sessions/:uploadId\\:cancel`, ({ request, params }) => {
-    const invalid = validateWrite(request, params, true); if (invalid) return invalid;
-    if (getIngestScenario() === 'etag-conflict' || getIngestScenario() === 'conflict') return error(412, 'VERSION_CONFLICT', 'ETag 已变化');
-    const job = { ...asyncJobFixture, job_id: `job_cancel_${String(params.uploadId)}`, job_type: 'UPLOAD_CANCEL', resource_type: 'UPLOAD_SESSION', resource_id: String(params.uploadId) };
-    const internal = { ...internalUploadJobFixture, id: job.job_id, type: 'UPLOAD_CANCEL', resource_ref: { resource_type: 'UPLOAD_SESSION', resource_id: String(params.uploadId) } };
-    return HttpResponse.json({ data: internal, job, scope: ingestFixtureScope, request_id: 'req_fx_cancel', contract_version: 'ingest.v1alpha1' }, { status: 202 });
-  }),
-  http.post(`${api}/upload-sessions/:uploadId\\:retry-verification`, ({ request, params }) => {
-    const invalid = validateWrite(request, params, true); if (invalid) return invalid;
-    if (getIngestScenario() === 'etag-conflict' || getIngestScenario() === 'conflict') return error(412, 'VERSION_CONFLICT', 'ETag 已变化');
-    const run = { ...verificationRunFixture, verification_run_id: 'verification_run_fx_retry', supersedes_run_id: verificationRunFixture.verification_run_id, status: 'QUEUED', resource_version: '6' };
-    return HttpResponse.json({ data: { verification_run: run }, job: asyncJobFixture, scope: ingestFixtureScope, request_id: 'req_fx_retry', contract_version: 'ingest.v1alpha1' }, { status: 202 });
-  }),
   http.get('*/api/v1/jobs/:jobId', ({ request, params }) => {
     const jobId = String(params.jobId);
-    if (!ingestJobIds.has(jobId) && !jobId.startsWith('job_cancel_')) return undefined;
+    if (!ingestJobIds.has(jobId)) return undefined;
     if (!request.headers.get('X-Client-Version')) return error(400, 'MISSING_HEADER', '缺少 X-Client-Version');
     return HttpResponse.json({ ...asyncJobFixture, job_id: jobId });
   }),

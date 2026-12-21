@@ -8,7 +8,13 @@ from typing import Any
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.ingest.manifest import ObjectStorageManifestParser
 from hc_data_platform.ingest.models import ManifestDiscoveryV1
-from hc_data_platform.ingest.service import AlternateManifestDiscoveryPort
+from typing import Protocol
+
+
+class ManifestDiscoveryPort(Protocol):
+    def find(
+        self, *, project_id: str, region_code: str, rollout_id: str
+    ) -> ManifestDiscoveryV1 | None: ...
 from hc_data_platform.object_storage.ports import ObjectReader
 
 
@@ -17,7 +23,7 @@ class NativeManifestDiscovery:
         self,
         connections: Callable[[], Any],
         storage: ObjectReader,
-        fallback: AlternateManifestDiscoveryPort,
+        fallback: ManifestDiscoveryPort,
     ) -> None:
         self.connections, self.parser, self.fallback = (
             connections,

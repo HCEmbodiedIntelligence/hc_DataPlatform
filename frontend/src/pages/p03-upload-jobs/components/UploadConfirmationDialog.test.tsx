@@ -48,7 +48,6 @@ const selection: LocalUploadSelection = {
   files: [],
   manifestFiles: [],
   rawFiles: [],
-  units: [],
   lerobot: {
     format: "lerobot",
     version: "v3.0",

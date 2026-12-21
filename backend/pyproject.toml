@@ -63,7 +63,6 @@ lerobot-v3-validation = [
 hc-mcap-to-lerobot = "hc_data_platform.hc_lerobot.dataset:main"
 hc-data-api = "hc_data_platform.core.app:run"
 hc-data-migrate = "hc_data_platform.core.migrations:main"
-hc-offline-import = "hc_data_platform.ingest.cli:main"
 hc-openapi = "hc_data_platform.core.openapi:main"
 hc-capacity-gate = "hc_data_platform.core.capacity_gate:main"
 hc-data-worker = "hc_data_platform.workflow.worker:main"

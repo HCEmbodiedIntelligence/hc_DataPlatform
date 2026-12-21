@@ -19,7 +19,7 @@ from hc_data_platform.annotation.router import (
 )
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.ingest.models import ManifestDiscoveryV1
-from hc_data_platform.ingest.router import get_service as get_ingest_service
+from hc_data_platform.annotation.internal.router_state import get_manifest_discovery
 from hc_data_platform.security import AuthContext
 
 ANNOTATOR_CAPABILITIES = (
@@ -447,7 +447,7 @@ def test_task_manifest_discovery_is_task_bound_and_sanitized(
         def __init__(self) -> None:
             self.calls: list[tuple[str, str, str]] = []
 
-        def get_manifest_discovery_for_rollout(
+        def find(
             self,
             *,
             project_id: str,
@@ -458,7 +458,7 @@ def test_task_manifest_discovery_is_task_bound_and_sanitized(
             return ManifestDiscoveryV1(cameras=(), topics=())
 
     reader = TaskBoundManifestReader()
-    client.app.dependency_overrides[get_ingest_service] = lambda: reader
+    client.app.dependency_overrides[get_manifest_discovery] = lambda: reader
     path = "/api/v1/projects/project-a/regions/cn-hz/annotation-tasks/task-api/manifest-discovery"
 
     response = client.get(path)

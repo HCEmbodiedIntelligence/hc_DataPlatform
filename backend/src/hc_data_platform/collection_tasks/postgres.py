@@ -19,10 +19,8 @@ from .models import (
     CollectionTarget,
     CollectionTaskGovernance,
     CollectionTaskPackage,
-    CollectionTaskPackageState,
     CollectionTaskRecord,
     CollectionTaskStatus,
-    QcOutcome,
     dataset_id_for_collection_task,
 )
 from .repository import task_cancelled, task_closed, task_not_found, version_conflict
@@ -56,154 +54,10 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
         region_code: str,
         assigned_dataset_id: str,
     ) -> tuple[CollectionTaskPackage, ...]:
-        """Return every committed package plus its workflow and Episode lineage."""
+        """Gen-1 ingest.rollouts/rollout_objects packages have been retired."""
 
-        connection = self._connection_factory()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    WITH received AS (
-                        SELECT DISTINCT object.data_package_id,
-                               rollout.rollout_id, rollout.robot_id,
-                               object.committed_at AS received_at,
-                               rollout.updated_at
-                          FROM ingest.collection_jobs job
-                          JOIN ingest.rollouts rollout
-                            ON rollout.organization_id = job.organization_id
-                           AND rollout.project_id = job.project_id
-                           AND rollout.collection_job_id = job.collection_job_id
-                          JOIN ingest.rollout_objects object
-                            ON object.organization_id = rollout.organization_id
-                           AND object.project_id = rollout.project_id
-                           AND object.rollout_id = rollout.rollout_id
-                         WHERE job.organization_id = %s
-                           AND job.project_id = %s
-                           AND job.task_id = %s
-                           AND job.region_code = %s
-                           AND rollout.region_code = %s
-                    ), publications AS MATERIALIZED (
-                        SELECT DISTINCT ON (binding.rollout_id)
-                               binding.rollout_id, revision.dataset_id, revision.version_id,
-                               revision.episode_id, revision.revision_id,
-                               version.created_at AS updated_at
-                          FROM dataset_registry.dataset_version_episode_revisions revision
-                          JOIN dataset_registry.dataset_versions version
-                            ON version.organization_id = revision.organization_id
-                           AND version.project_id = revision.project_id
-                           AND version.region_code = revision.region_code
-                           AND version.dataset_id = revision.dataset_id
-                           AND version.version_id = revision.version_id
-                          CROSS JOIN LATERAL jsonb_array_elements(
-                              COALESCE(revision.revision_document -> 'streams', '[]'::jsonb)
-                          ) stream
-                          CROSS JOIN LATERAL (VALUES
-                              (stream -> 'aligned_media_binding' ->> 'rollout_id'),
-                              (stream -> 'data_binding' ->> 'rollout_id')
-                          ) binding(rollout_id)
-                          JOIN received ON received.rollout_id = binding.rollout_id
-                         WHERE revision.organization_id = %s
-                           AND revision.project_id = %s
-                           AND revision.region_code = %s
-                         ORDER BY binding.rollout_id, version.created_at DESC,
-                                  revision.ordinal DESC
-                    )
-                    SELECT received.data_package_id, received.rollout_id,
-                           received.robot_id, summary.status,
-                           workflow.status, workflow.stage, workflow.error_code,
-                           publication.dataset_id, publication.version_id,
-                           publication.episode_id, publication.revision_id,
-                           received.received_at,
-                           greatest(
-                               received.updated_at,
-                               COALESCE(workflow.updated_at, received.updated_at),
-                               COALESCE(publication.updated_at, received.updated_at)
-                           ) AS updated_at
-                      FROM received
-                      LEFT JOIN quality_rollout_summaries summary
-                        ON summary.organization_id = %s
-                       AND summary.project_id = %s
-                       AND summary.region_code = %s
-                       AND summary.rollout_id = received.rollout_id
-                      LEFT JOIN LATERAL (
-                          SELECT job.status, job.stage, job.error_code, job.updated_at
-                            FROM workflow.jobs job
-                           WHERE job.organization_id = %s
-                             AND job.project_id = %s
-                             AND job.resource_id = received.rollout_id
-                             AND job.job_type = 'IngestRolloutWorkflow'
-                           ORDER BY job.updated_at DESC, job.job_id DESC
-                           LIMIT 1
-                      ) workflow ON true
-                      LEFT JOIN publications publication
-                        ON publication.rollout_id = received.rollout_id
-                     ORDER BY received.received_at, received.data_package_id
-                    """,
-                    (
-                        organization_id,
-                        project_id,
-                        collection_task_id,
-                        region_code,
-                        region_code,
-                        organization_id,
-                        project_id,
-                        region_code,
-                        organization_id,
-                        project_id,
-                        region_code,
-                        organization_id,
-                        project_id,
-                    ),
-                )
-                rows = tuple(cursor.fetchall())
-        finally:
-            connection.close()
-
-        items: list[CollectionTaskPackage] = []
-        for row in rows:
-            qc_outcome = None if row[3] is None else QcOutcome(str(row[3]))
-            published_dataset_id = None if row[7] is None else str(row[7])
-            if published_dataset_id is not None:
-                state = (
-                    CollectionTaskPackageState.PUBLISHED
-                    if published_dataset_id == assigned_dataset_id
-                    else CollectionTaskPackageState.DATASET_MISMATCH
-                )
-            elif qc_outcome is QcOutcome.RISK:
-                state = CollectionTaskPackageState.QUALITY_RISK
-            elif qc_outcome is QcOutcome.REJECT:
-                state = CollectionTaskPackageState.QUALITY_REJECTED
-            elif str(row[4] or "") == "CANCELLED":
-                state = CollectionTaskPackageState.CANCELLED
-            elif str(row[4] or "") in {"PENDING", "RUNNING"} and row[5] == "retry_wait":
-                state = CollectionTaskPackageState.RETRY_PENDING
-            elif str(row[4] or "") in {"TECHNICAL_FAILED", "FAILED"}:
-                state = CollectionTaskPackageState.TECHNICAL_FAILED
-            elif qc_outcome is None:
-                state = CollectionTaskPackageState.PENDING_QC
-            else:
-                state = CollectionTaskPackageState.PROCESSING
-            visualizable = state is CollectionTaskPackageState.PUBLISHED
-            items.append(
-                CollectionTaskPackage(
-                    data_package_id=str(row[0]),
-                    rollout_id=str(row[1]),
-                    robot_id=str(row[2]),
-                    state=state,
-                    qc_outcome=qc_outcome,
-                    workflow_status=None if row[4] is None else str(row[4]),
-                    workflow_stage=None if row[5] is None else str(row[5]),
-                    error_code=None if row[6] is None else str(row[6]),
-                    dataset_id=published_dataset_id,
-                    version_id=None if row[8] is None else str(row[8]),
-                    episode_id=None if row[9] is None else str(row[9]),
-                    revision_id=None if row[10] is None else str(row[10]),
-                    visualizable=visualizable,
-                    received_at=row[11],
-                    updated_at=row[12],
-                )
-            )
-        return tuple(items)
+        del organization_id, project_id, collection_task_id, region_code, assigned_dataset_id
+        return ()
 
     def create(
         self, task: CollectionTaskRecord, *, capture_plan: SetTaskPlan | None = None

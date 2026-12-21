@@ -169,12 +169,10 @@ def prepare(scope, number, storage):
 MEMBERS = """
 WITH members AS (
     SELECT u.batch_key,u.upload_id, src.raw_source_id, src.manifest_key, src.processing_status,
-           sess.rollout_id, sess.object_key, sess.status AS session_status, sess.failure_code
+           NULL::text AS rollout_id, NULL::text AS object_key,
+           NULL::text AS session_status, NULL::text AS failure_code
     FROM ingest.upload_batch_members u
     LEFT JOIN ingest.raw_sources src USING (organization_id,project_id,region_code,upload_id)
-    LEFT JOIN ingest.upload_sessions sess ON
-      (sess.organization_id,sess.project_id,sess.region_code,sess.session_id::text)=
-      (u.organization_id,u.project_id,u.region_code,u.upload_id)
     WHERE (u.organization_id,u.project_id,u.region_code)=(%(org)s,%(project)s,%(region)s) AND u.batch_key=ANY(%(batches)s)
 ), sources AS (
     SELECT u.*, m.source_path, m.configuration, m.status AS processing, m.error,

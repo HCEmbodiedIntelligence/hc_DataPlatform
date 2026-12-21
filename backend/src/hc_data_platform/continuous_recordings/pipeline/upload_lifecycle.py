@@ -15,7 +15,6 @@ from hc_data_platform.ingest.models import (
     PartAuthorization,
     utc_now,
 )
-from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.object_storage.ports import ObjectStoragePort
 from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.security.auth import AuthContext
@@ -55,7 +54,6 @@ class _RecordingUploadMixin:
     _repository: ContinuousRecordingRepository
     _assets: RecordingAssetRepository | None
     _storage: ObjectStoragePort
-    _upload_sessions: UploadSessionService
     _upload_ttl: int
     _authorize: Any
     _not_found: Any

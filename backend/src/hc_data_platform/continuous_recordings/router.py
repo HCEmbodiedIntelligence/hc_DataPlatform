@@ -5,7 +5,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from hc_data_platform.ingest.router import get_service as get_ingest_service
 from hc_data_platform.security.http import VerifiedAuth
 
 from .asset_models import (
@@ -30,7 +29,6 @@ from .models import (
     FinalizeSliceCommand,
     ProposeModelSlicesCommand,
     RecordingStatus,
-    RegisterContinuousRecordingCommand,
     RetryRecordingQualityCommand,
     SaveSliceDraftCommand,
     SliceRevisionEnvelope,
@@ -65,12 +63,9 @@ def configure_continuous_recordings(service: ContinuousRecordingService | None) 
 def get_continuous_recording_service() -> ContinuousRecordingService:
     if _service is not None:
         return _service
-    ingest = get_ingest_service()
     return ContinuousRecordingService(
         _default_repository,
-        ingest,
         _default_asset_repository,
-        ingest.storage,
     )
 
 
@@ -221,36 +216,6 @@ def commit_continuous_recording_upload(
         project_id=project_id,
         region_code=region_code,
         upload_id=upload_id,
-        actor_id=auth.subject_id,
-        request_id=_request_id(request),
-    )
-    _recording_headers(response, etag=result.data.etag)
-    return result
-
-
-@router.post(
-    "",
-    operation_id="registerContinuousRecording",
-    response_model=ContinuousRecordingEnvelope,
-    status_code=201,
-    responses=PROBLEM_RESPONSES,
-)
-def register_continuous_recording(
-    project_id: str,
-    region_code: str,
-    command: RegisterContinuousRecordingCommand,
-    request: Request,
-    response: Response,
-    auth: VerifiedAuth,
-    organization_id: OrganizationHeader,
-    service: Service,
-) -> ContinuousRecordingEnvelope:
-    result = service.register(
-        auth=auth,
-        organization_id=organization_id,
-        project_id=project_id,
-        region_code=region_code,
-        upload_session_id=str(command.upload_session_id),
         actor_id=auth.subject_id,
         request_id=_request_id(request),
     )

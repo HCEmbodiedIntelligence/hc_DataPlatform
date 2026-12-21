@@ -23,9 +23,7 @@ from hc_data_platform.annotation import (
     ReviewDecision,
 )
 from hc_data_platform.ingest.models import CompletedPart, RolloutManifestV1
-from hc_data_platform.ingest.persistence import InMemoryIngestPersistence
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifest,
     DatasetSchemaSnapshot,
@@ -189,59 +187,32 @@ def test_complete_pipeline_and_duplicate_recovery_invariants(tmp_path: Path) -> 
     manifest = _manifest(raw)
 
     storage = InMemoryObjectStorage()
-    persistence = InMemoryIngestPersistence()
-    upload = UploadSessionService(storage, persistence)
-    session = upload.create_session(
-        manifest=manifest,
-        region_code=REGION_CODE,
-        idempotency_key="e2e-upload",
-    )
-    replayed_session = upload.create_session(
-        manifest=manifest,
-        region_code=REGION_CODE,
-        idempotency_key="e2e-upload-duplicate-message",
-    )
-    assert replayed_session == session
-    assert persistence.get_rollout(PROJECT_ID, ROLLOUT_ID) is not None
-    assert persistence.find_session(PROJECT_ID, ROLLOUT_ID) == session
-    uploaded = storage.upload_part(
-        session.multipart_upload_id,
-        1,
-        raw,
-        key=session.object_key,
-    )
-    upload.complete_upload(
-        session.session_id,
+    object_key = f"raw/v1/project={PROJECT_ID}/rollout={ROLLOUT_ID}/recording.mcap"
+    multipart_id = storage.create_multipart(object_key)
+    uploaded = storage.upload_part(multipart_id, 1, raw, key=object_key)
+    storage.complete_multipart(
+        object_key,
+        multipart_id,
         [CompletedPart(part_number=1, etag=uploaded.etag)],
     )
-    committed = upload.commit_manifest(
-        organization_id="org-a", session_id=session.session_id, manifest=manifest
-    )
-    assert (
-        upload.commit_manifest(
-            organization_id="org-a", session_id=session.session_id, manifest=manifest
-        )
-        == committed
-    )
-    assert len(storage.objects) == 2  # immutable Raw plus the manifest commit marker
 
     verification = McapVerifier(
         _ReadableIngestStorage(storage),
         FakeDecoderProbe(),
     ).verify(
         rollout_id=ROLLOUT_ID,
-        object_key=committed.object_key,
-        source_sha256=committed.sha256,
+        object_key=object_key,
+        source_sha256=manifest.sha256,
         required_topics=TOPICS,
         known_optional_topics=set(),
     )
     assert verification.status.value == "RAW_VERIFIED"
 
-    quality_data, quality_profile = _quality_input(committed.sha256)
+    quality_data, quality_profile = _quality_input(manifest.sha256)
     quality = QualityEngine().evaluate(quality_data, quality_profile)
     assert quality.status.value == "PASS"
 
-    alignment_data, alignment_profile = _alignment_input(committed.sha256)
+    alignment_data, alignment_profile = _alignment_input(manifest.sha256)
     staged, aligned_rows = AlignmentEngine().align_in_memory(alignment_data, alignment_profile)
     assert staged.row_count == 30
     assert all(row.sample_valid for row in aligned_rows)
@@ -266,7 +237,7 @@ def test_complete_pipeline_and_duplicate_recovery_invariants(tmp_path: Path) -> 
         schema_fingerprint=snapshot.fingerprint,
         frequency_hz=30,
         rollout_id=ROLLOUT_ID,
-        source_sha256=committed.sha256,
+        source_sha256=manifest.sha256,
         converter_version=staged.converter_version,
         attempt_id=staged.attempt_id,
         fragment_uri=staged.staging_uri,

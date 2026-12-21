@@ -69,8 +69,6 @@ def local_inventory_scopes(postgres_dsn: str) -> tuple[str, ...]:
                 SELECT organization_id, project_id, region_code FROM dataset_registry.datasets
                 UNION
                 SELECT organization_id, project_id, region_code FROM ingest.raw_sources
-                UNION
-                SELECT organization_id, project_id, region_code FROM ingest.rollout_objects
             ) s JOIN registry.organization_projects p USING (organization_id, project_id)
             WHERE s.region_code IS NOT NULL
             ORDER BY 1, 2, 3
