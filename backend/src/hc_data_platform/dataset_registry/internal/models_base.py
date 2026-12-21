@@ -85,6 +85,7 @@ class DatasetPageMetadata(_DatasetPageModel):
     robot_model_id: str | None = Field(default=None, min_length=1, max_length=256)
     robot_id: str | None = Field(default=None, min_length=1, max_length=256)
     collection_task_id: str | None = Field(default=None, min_length=1, max_length=128)
+    task_code: str | None = Field(default=None, min_length=1, max_length=128)
     task: str | None = Field(default=None, min_length=1, max_length=256)
     scene: str | None = Field(default=None, min_length=1, max_length=256)
     asset_state: str = Field(min_length=1, max_length=64)

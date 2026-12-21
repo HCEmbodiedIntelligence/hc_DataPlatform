@@ -337,3 +337,10 @@ def test_p06_detail_fails_closed_for_capability_unknown_version_and_cursor() -> 
     )
     assert invalid_cursor.status_code == 400
     assert invalid_cursor.json()["code"] == "INVALID_CURSOR"
+
+
+def test_dataset_page_record_accepts_legacy_metadata_task_code() -> None:
+    payload = _record().model_dump(mode="python")
+    payload["metadata"]["task_code"] = "00000005"
+    validated = DatasetPageRecord.model_validate(payload)
+    assert validated.metadata.task_code == "00000005"
