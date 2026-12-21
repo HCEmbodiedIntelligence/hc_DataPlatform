@@ -98,6 +98,9 @@ class ScopedObjectStore:
         select = getattr(type(storage), "immutable_write_target", None)
         return select(storage, key, size, sha256) if select else None
 
+    def read_range(self, key: str, start: int, end: int) -> bytes:
+        return self.directory.resolve(self.kind)[0].read_range(key, start, end)
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)

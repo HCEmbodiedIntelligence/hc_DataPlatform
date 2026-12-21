@@ -112,3 +112,38 @@ def test_persisted_legacy_bucket_is_reserved_and_scoped_revisions_apply_immediat
     assert not second.save(unique,actor_id="test",request_id="test").activation_required
     with pytest.raises(ObjectStoreConfigurationError): service.for_organization("03").save(unique,actor_id="test",request_id="test")
     assert not service.for_organization("03").current().configured
+
+
+def test_scoped_object_store_satisfies_range_readable_protocol_and_forwards():
+    from hc_data_platform.continuous_recordings.media.raw_sensor import (
+        RangeReadableObjectStorage,
+    )
+    from hc_data_platform.ingest.ports import InMemoryObjectStorage
+
+    mem = InMemoryObjectStorage()
+    mem.put_bytes("raw/sensor.mcap", b"0123456789", if_none_match=False)
+    settings = Settings(
+        environment="test",
+        runtime_backend="memory",
+        object_store_owner_organization_id="01",
+        object_store_provider="oss",
+        object_store_endpoint="https://oss-cn-beijing.aliyuncs.com",
+        object_store_public_endpoint="https://oss-cn-beijing.aliyuncs.com",
+        object_store_bucket="range-bucket",
+        object_store_access_key="ak",
+        object_store_secret_key="sk",
+        _env_file=None,
+    )
+    resolver = OrganizationStorage(
+        settings,
+        InMemoryObjectStoreConfigurationRepository(),
+        lambda _: None,
+        lambda _cfg: (None, None, mem),
+    )
+    objects = ScopedObjectStore(resolver, 2)
+    assert isinstance(objects, RangeReadableObjectStorage)
+    token = bind_request_context(RequestContext(organization_id="01"))
+    try:
+        assert objects.read_range("raw/sensor.mcap", 2, 6) == b"2345"
+    finally:
+        reset_request_context(token)
