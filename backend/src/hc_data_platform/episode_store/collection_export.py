@@ -22,6 +22,7 @@ from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.data_formats.lerobot_format import make_task_table
 from hc_data_platform.data_formats.lerobot_layout import EPISODES_PATH, VIDEO_PATH
 
+from .exports.lerobot_language import LANGUAGE_FEATURES, normalize_clean_video_feature_info
 from .exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
 from .exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
 from .exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
@@ -124,11 +125,21 @@ def write_collection(
     info = metadata.info
     annotated = any(s.annotation_file is not None for s in sources)
     if annotated:
-        info["features"].update(
-            {k: v for k, v in ANNOTATION_FEATURES.items() if not (strip_hc_columns and k.startswith("hc."))}
-        )
+        if clean_dataset:
+            info["features"].pop("subtask_index", None)
+            info["features"].pop("hc.annotation.excluded", None)
+            info["features"].update(LANGUAGE_FEATURES)
+        else:
+            info["features"].update(
+                {k: v for k, v in ANNOTATION_FEATURES.items() if not (strip_hc_columns and k.startswith("hc."))}
+            )
+    elif clean_dataset:
+        info["features"].pop("subtask_index", None)
+        info["features"].pop("hc.annotation.excluded", None)
     numeric = {
-        k: Moments() for k, v in info["features"].items() if v["dtype"] not in {"video", "string"}
+        k: Moments()
+        for k, v in info["features"].items()
+        if v["dtype"] not in {"video", "string", "language"}
     }
     videos = {k: [] for k, v in info["features"].items() if v["dtype"] == "video"}
     episodes, members, subtask_rows = [], [], []
@@ -157,7 +168,15 @@ def write_collection(
             from .normalized_export import frame_selection
             selected_tasks = set()
             for source in sources:
-                if uses_selected_views(source, metadata.processor_version):
+                if clean_dataset:
+                    if uses_selected_views(source, metadata.processor_version) or source.annotation_file is not None:
+                        selected_tasks.update(row["task"] for row in frame_selection(
+                            source, split_annotations=False, apply_tag_tasks=False
+                        ).values())
+                    else:
+                        with source.package.file("meta/tasks.parquet") as path:
+                            selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
+                elif uses_selected_views(source, metadata.processor_version):
                     selected_tasks.update(row["task"] for row in frame_selection(
                         source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
                     ).values())
@@ -207,7 +226,8 @@ def write_collection(
             for selection in sources:
                 checkpoint()
                 source_selected = selected_by_source[id(selection)]
-                with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version) as views:
+                view_kwargs = {'clean_dataset': True} if clean_dataset else {}
+                with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
                     for view in views:
                         append_view(selection, view, source_selected)
         else:
@@ -217,7 +237,8 @@ def write_collection(
 
             def produce_views(sel, q: queue.Queue):
                 try:
-                    with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version) as views:
+                    view_kwargs = {'clean_dataset': True} if clean_dataset else {}
+                    with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
                         for view in views:
                             if abort.is_set():
                                 return
@@ -295,6 +316,18 @@ def write_collection(
             ),
         }
     )
+    if clean_dataset:
+        for feature_spec in info["features"].values():
+            if feature_spec.get("dtype") == "video":
+                normalize_clean_video_feature_info(feature_spec, info["fps"])
+        if info.get("robot_type") in {None, "", "unknown"}:
+            robot_ids = {
+                s.package.manifest.input.robot_id
+                for s in sources
+                if getattr(s.package.manifest.input, "robot_id", None) not in {None, "", "unknown"}
+            }
+            if len(robot_ids) == 1:
+                info["robot_type"] = next(iter(robot_ids))
     if strip_hc_columns:
         for hc_key in [k for k in info if k.startswith("hc.")]:
             info.pop(hc_key, None)
@@ -357,7 +390,7 @@ def write_collection(
         write_json(root, path, document)
     manifest = {
         "format": metadata.processor_version,
-        "reader_version": "lerobot/0.6.1",
+        "reader_version": "lerobot/0.7.1" if clean_dataset else "lerobot/0.6.1",
         "modalities": modalities,
         "members": members,
         "total_frames": offset,

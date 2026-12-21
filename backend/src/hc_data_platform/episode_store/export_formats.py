@@ -189,10 +189,10 @@ def hc_lerobot(root, selections, **kwargs):
 
 
 register(ExportFormat("lerobot", "lerobot_collection_zip/3", "LeRobot（RGB）", False, clean_lerobot,
-                      reader_version="lerobot/0.6.1", standalone_dataset=True,
+                      reader_version="lerobot/0.7.1", standalone_dataset=True,
                       transforms=CLEAN_LEROBOT_TRANSFORMS))
 register(ExportFormat("lerobot_rgbd", "lerobot_rgbd_collection_zip/1", "LeRobot（RGB-D）", False,
-                      clean_lerobot, reader_version="lerobot/0.6.1", standalone_dataset=True,
+                      clean_lerobot, reader_version="lerobot/0.7.1", standalone_dataset=True,
                       transforms=CLEAN_LEROBOT_TRANSFORMS))
 register(ExportFormat("mcap", MCAP_PAYLOAD_ARCHIVE, "MCAP", False,
                       partial(mcap, aligned_x1=True, committed_rows=True,

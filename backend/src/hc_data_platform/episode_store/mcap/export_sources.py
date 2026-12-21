@@ -94,7 +94,7 @@ def selected_source(package, *, holobrain=False, storage=None):
     return NativeFile.model_validate(found[0]), provenance
 
 
-def frame_selection(selection, *, compact_invalid=False, split_annotations=True):
+def frame_selection(selection, *, compact_invalid=False, split_annotations=True, apply_tag_tasks=True):
     """Select source frames, optionally keeping a task across invalid samples."""
     package = selection.package
     with package.file(DATA_PATH) as path:
@@ -129,7 +129,7 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True)
     task_indexes = table["task_index"].to_pylist()
     labels, annotation_segments = {}, {}
     selected_only = bool(
-        split_annotations and selection.track and selection.track.annotation_ids
+        apply_tag_tasks and split_annotations and selection.track and selection.track.annotation_ids
     )
     excluded = (
         {i for i, value in enumerate(table["hc.annotation.excluded"].to_pylist()) if value}
@@ -137,7 +137,7 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True)
         else set()
     )
     if selection.annotation_file is not None:
-        from hc_data_platform.annotation.subtasks import SubtaskProjection
+        from hc_data_platform.annotation.subtasks import SubtaskProjection, verify_snapshot
 
         if (
             hashlib.sha256(selection.annotation_file.content).hexdigest()
@@ -145,16 +145,19 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True)
         ):
             raise ValueError("EXPORT_ANNOTATION_HASH_MISMATCH")
         annotation = json.loads(selection.annotation_file.content)
-        projection = SubtaskProjection.freeze(
-            annotation,
-            package.receipt.data,
-            selection.annotation_file.file.content_sha256,
-            selection.track,
-        )
-        for tag_index, segment in enumerate(projection.segments):
-            for index in range(segment.start_step, segment.end_step):
-                labels[index] = segment.label or segment.tag_id
-                annotation_segments[index] = (tag_index, segment.annotation_id)
+        if apply_tag_tasks:
+            projection = SubtaskProjection.freeze(
+                annotation,
+                package.receipt.data,
+                selection.annotation_file.file.content_sha256,
+                selection.track,
+            )
+            for tag_index, segment in enumerate(projection.segments):
+                for index in range(segment.start_step, segment.end_step):
+                    labels[index] = segment.label or segment.tag_id
+                    annotation_segments[index] = (tag_index, segment.annotation_id)
+        else:
+            verify_snapshot(annotation, package.receipt.data)
         for span in annotation["effective_exclusions"]:
             if not 0 <= span["start_step"] < span["end_step"] <= len(stamps):
                 raise ValueError("annotation exclusion outside parent")

@@ -11,6 +11,14 @@ import pyarrow.parquet as pq
 
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
 
+from ..exports.lerobot_language import (
+    LANGUAGE_EVENTS,
+    LANGUAGE_EVENTS_ARROW_TYPE,
+    LANGUAGE_FEATURES,
+    LANGUAGE_PERSISTENT,
+    LANGUAGE_PERSISTENT_ARROW_TYPE,
+    build_persistent_subtasks,
+)
 from ..exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
 from ..exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
 from ..exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
@@ -37,8 +45,18 @@ def uses_selected_views(selection, processor):
 
 
 @contextmanager
-def collection_views(selection, parent, checkpoint, modalities, processor):
-    if uses_selected_views(selection, processor):
+def collection_views(selection, parent, checkpoint, modalities, processor, *, clean_dataset=False):
+    if clean_dataset:
+        if uses_selected_views(selection, processor) or selection.annotation_file is not None:
+            from ..exports.normalized_lerobot import views
+            yield views(selection, parent, checkpoint, modalities,
+                        compact_invalid=True,
+                        split_annotations=False,
+                        apply_tag_tasks=False)
+        else:
+            with prepared(selection, parent, checkpoint, compact_invalid=True) as view:
+                yield (view,)
+    elif uses_selected_views(selection, processor):
         from ..exports.normalized_lerobot import views
         yield views(selection, parent, checkpoint, modalities,
                     compact_invalid=processor != LEGACY_SELECTED_PROCESSOR,
@@ -111,21 +129,22 @@ def _write_member(
             r["task_index"]: tasks.index(r["task"]) for r in pq.read_table(path).to_pylist()
         }
     segments = []
-    if hasattr(view, "segments"):
-        segments = [{**s, "episode_index": index, "source_subtask_index": s["subtask_index"],
-                     "subtask_index": subtask_offset + s["subtask_index"]} for s in view.segments]
-    elif selection.annotation_file is not None and selection.track.annotation_ids:
-        with view.file("hc/subtasks.jsonl") as path:
-            for line in path.read_bytes().splitlines():
-                original = json.loads(line)
-                segments.append(
-                    {
-                        **original,
-                        "episode_index": index,
-                        "source_subtask_index": original["subtask_index"],
-                        "subtask_index": subtask_offset + original["subtask_index"],
-                    }
-                )
+    if not clean_dataset:
+        if hasattr(view, "segments"):
+            segments = [{**s, "episode_index": index, "source_subtask_index": s["subtask_index"],
+                         "subtask_index": subtask_offset + s["subtask_index"]} for s in view.segments]
+        elif selection.annotation_file is not None and selection.track.annotation_ids:
+            with view.file("hc/subtasks.jsonl") as path:
+                for line in path.read_bytes().splitlines():
+                    original = json.loads(line)
+                    segments.append(
+                        {
+                            **original,
+                            "episode_index": index,
+                            "source_subtask_index": original["subtask_index"],
+                            "subtask_index": subtask_offset + original["subtask_index"],
+                        }
+                    )
     episode_stats = {key: Moments() for key in numeric}
     relative_data = DATA_TEMPLATE.format(chunk_index=index // 1000, file_index=index % 1000)
     destination = root / relative_data
@@ -142,8 +161,29 @@ def _write_member(
             )
             for f in parquet.schema_arrow
             if f.name not in excluded_columns
+            and not (strip_hc_columns and f.name.startswith("hc."))
+            and not (clean_dataset and f.name == "subtask_index")
+            and not (clean_dataset and annotated and f.name in LANGUAGE_FEATURES)
         ])
-        if annotated and selection.annotation_file is None:
+        persistent_rows = []
+        if clean_dataset and annotated:
+            schema = schema.append(pa.field(LANGUAGE_PERSISTENT, LANGUAGE_PERSISTENT_ARROW_TYPE))
+            schema = schema.append(pa.field(LANGUAGE_EVENTS, LANGUAGE_EVENTS_ARROW_TYPE))
+            if selection.annotation_file is not None:
+                ts_col = parquet.read(columns=["timestamp"])["timestamp"]
+                if cast_float64_to_float32 and pa.types.is_float64(ts_col.type):
+                    output_timestamps = [float(t) for t in ts_col.cast(pa.float32()).to_pylist()]
+                else:
+                    output_timestamps = [float(t) for t in ts_col.to_pylist()]
+                parent_frame_indices = (
+                    [view.frames[n][1]["parent_frame_index"] for n in range(len(output_timestamps))]
+                    if hasattr(view, "frames")
+                    else list(range(len(output_timestamps)))
+                )
+                persistent_rows = build_persistent_subtasks(
+                    selection, parent_frame_indices, output_timestamps
+                )
+        elif annotated and selection.annotation_file is None:
             schema = schema.append(pa.field("subtask_index", pa.int64()))
             if not strip_hc_columns:
                 schema = schema.append(pa.field("hc.annotation.excluded", pa.bool_()))
@@ -151,11 +191,13 @@ def _write_member(
             for batch in parquet.iter_batches(batch_size=1024):
                 checkpoint()
                 raw_table = pa.Table.from_batches([batch])
-                table = raw_table.select(
-                    schema.names
-                    if not (annotated and selection.annotation_file is None)
-                    else [n for n in schema.names if n not in ANNOTATION_FEATURES]
-                )
+                if clean_dataset and annotated:
+                    select_names = [n for n in schema.names if n not in LANGUAGE_FEATURES]
+                elif annotated and selection.annotation_file is None:
+                    select_names = [n for n in schema.names if n not in ANNOTATION_FEATURES]
+                else:
+                    select_names = schema.names
+                table = raw_table.select(select_names)
                 frames = list(range(seen, seen + len(batch)))
                 if table["frame_index"].to_pylist() != frames or table[
                     "episode_index"
@@ -167,7 +209,10 @@ def _write_member(
                     "task_index": [task_map[t] for t in table["task_index"].to_pylist()],
                 }
                 used_tasks.update(replacements["task_index"])
-                if annotated:
+                if clean_dataset and annotated:
+                    replacements[LANGUAGE_PERSISTENT] = [persistent_rows] * len(batch)
+                    replacements[LANGUAGE_EVENTS] = [[]] * len(batch)
+                elif annotated:
                     original = (
                         table["subtask_index"].to_pylist()
                         if "subtask_index" in table.column_names

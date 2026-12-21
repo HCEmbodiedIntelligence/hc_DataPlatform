@@ -68,11 +68,12 @@ class SelectedView:
 
 
 def views(selection, parent_directory, checkpoint, modalities, *, compact_invalid=True,
-          split_annotations=True):
+          split_annotations=True, apply_tag_tasks=True):
     parent = selection.package
     parent_entries = {entry.path: entry for entry in parent.manifest.files}
     selected = frame_selection(selection, compact_invalid=compact_invalid,
-                               split_annotations=split_annotations)
+                               split_annotations=split_annotations,
+                               apply_tag_tasks=apply_tag_tasks)
     with parent.file(DATA_PATH) as path:
         original = pq.read_table(path)
     for _, items in groupby(selected.items(), key=lambda item: item[1]["segment"]):
@@ -98,7 +99,7 @@ def views(selection, parent_directory, checkpoint, modalities, *, compact_invali
                 replacements.update({"hc.video_frame_index": list(range(count)),
                                      "hc.video_timestamp": [i / fps for i in range(count)]})
             segments = []
-            if selection.annotation_file is not None:
+            if selection.annotation_file is not None and apply_tag_tasks:
                 segments = [{"subtask_index": 0, "label": task, "start_step": 0, "end_step": count,
                              "parent_start_step": indexes[0], "parent_end_step": indexes[-1] + 1,
                              **({"annotation_id": frames[0][1]["annotation_id"]}
