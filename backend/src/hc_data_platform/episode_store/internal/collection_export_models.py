@@ -100,6 +100,7 @@ class CollectionSource:
     track: object = None
     review_document: object = None
     camera_calibration: object = None
+    robot_type: str | None = None
 
     def __post_init__(self):
         if (self.annotation_file is None) != (self.track is None):

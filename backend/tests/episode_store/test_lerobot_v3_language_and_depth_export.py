@@ -381,3 +381,44 @@ def test_unannotated_clean_export_omits_language_columns(tmp_path):
     assert LANGUAGE_EVENTS not in table.column_names
     assert "hc.annotation.excluded" not in table.column_names
     assert "subtask_index" not in table.column_names
+
+
+def test_robot_type_prefers_resolved_model_code_and_blocks_opaque_robot_id(tmp_path):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    from hc_data_platform.episode_store.collection_delivery import _resolve_robot_types
+
+    opaque_id = "robot_fa73724c028e571795e06eba838738fa"
+    r1, s1, m1, _ = build_rgbd_package(tmp_path, task="料框物品抓取")
+    s1 = s1.model_copy(update={"robot_id": opaque_id})
+    p1 = _package_reader(r1, s1, m1)
+    p1.manifest = m1.model_copy(update={"input": s1})
+
+    # Without resolved robot_type, opaque robot_<32hex> must NOT leak into meta/info.json.
+    out_opaque, _ = _export_clean(tmp_path, s1, [CollectionSource(p1)], "lerobot", "opaque")
+    info_opaque = json.loads((out_opaque / "meta/info.json").read_bytes())
+    assert info_opaque["robot_type"] == "unknown"
+
+    # With resolved robot_type (e.g. from registry.robot_models.model_code), write "x1".
+    out_model, _ = _export_clean(
+        tmp_path, s1, [CollectionSource(p1, robot_type="x1")], "lerobot", "model_code"
+    )
+    info_model = json.loads((out_model / "meta/info.json").read_bytes())
+    assert info_model["robot_type"] == "x1"
+
+    # Helper reads from DB repository and safely returns {} for Mock() owner.
+    assert _resolve_robot_types(Mock(), "org", {opaque_id}) == {}
+
+    class _FakeCursor:
+        def execute(self, sql, params):
+            assert params == ("org", [opaque_id])
+        def fetchall(self):
+            return [(opaque_id, "x1")]
+
+    class _FakeRepo:
+        @contextmanager
+        def transaction(self):
+            yield _FakeCursor()
+
+    assert _resolve_robot_types(_FakeRepo(), "org", {opaque_id}) == {opaque_id: "x1"}

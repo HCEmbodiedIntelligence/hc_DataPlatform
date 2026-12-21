@@ -23,6 +23,49 @@ from .errors import PackageConflict
 from .models import canonical, digest
 
 
+def _resolve_robot_types(repository, organization_id: str, robot_ids: set[str]) -> dict[str, str]:
+    ids = sorted(rid for rid in robot_ids if isinstance(rid, str) and rid and rid != "unknown")
+    if not ids or repository is None:
+        return {}
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return {}
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return {}
+    with cm as cursor:
+        cursor.execute(
+            """
+            SELECT r.robot_id,
+                   COALESCE(
+                       NULLIF(BTRIM(m.model_code), ''),
+                       NULLIF(BTRIM(m.display_name), ''),
+                       NULLIF(BTRIM(r.display_name), ''),
+                       NULLIF(BTRIM(h.snapshot->>'display_name'), '')
+                   ) AS robot_type
+            FROM robotics.robot_assets r
+            LEFT JOIN registry.robot_model_versions v
+              ON v.organization_id = r.organization_id AND v.version_id = r.robot_model_version_id
+            LEFT JOIN registry.robot_models m
+              ON m.organization_id = v.organization_id AND m.model_id = v.robot_model_id
+            LEFT JOIN robotics.robot_history_anchors h
+              ON h.organization_id = r.organization_id AND h.robot_id = r.robot_id
+            WHERE r.organization_id = %s AND r.robot_id = ANY(%s)
+            """,
+            (organization_id, ids),
+        )
+        rows = cursor.fetchall()
+    if not isinstance(rows, (list, tuple)):
+        return {}
+    return {
+        robot_id: robot_type.strip()
+        for row in rows
+        if isinstance(row, (list, tuple)) and len(row) == 2
+        for robot_id, robot_type in (row,)
+        if isinstance(robot_id, str) and isinstance(robot_type, str) and robot_type.strip()
+    }
+
+
 class CollectionDelivery:
     def __init__(self, owner):
         self.owner = owner
@@ -223,6 +266,23 @@ class CollectionDelivery:
             result.append(
                 CollectionSource(package, annotation, track, review, member.camera_calibration)
             )
+        robot_types = _resolve_robot_types(
+            getattr(self.owner, "repository", None),
+            organization,
+            {s.package.manifest.input.robot_id for s in result},
+        )
+        if robot_types:
+            result = [
+                CollectionSource(
+                    s.package,
+                    s.annotation_file,
+                    s.track,
+                    s.review_document,
+                    s.camera_calibration,
+                    robot_type=robot_types.get(s.package.manifest.input.robot_id),
+                )
+                for s in result
+            ]
         if adapter.homogeneous:
             _, _, metadata = preflight(
                 result,

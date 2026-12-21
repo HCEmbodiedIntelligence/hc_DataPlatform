@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import queue
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -321,13 +322,22 @@ def write_collection(
             if feature_spec.get("dtype") == "video":
                 normalize_clean_video_feature_info(feature_spec, info["fps"])
         if info.get("robot_type") in {None, "", "unknown"}:
-            robot_ids = {
-                s.package.manifest.input.robot_id
+            resolved_types = {
+                s.robot_type.strip()
                 for s in sources
-                if getattr(s.package.manifest.input, "robot_id", None) not in {None, "", "unknown"}
+                if getattr(s, "robot_type", None) and s.robot_type.strip() not in {"", "unknown"}
             }
-            if len(robot_ids) == 1:
-                info["robot_type"] = next(iter(robot_ids))
+            if len(resolved_types) == 1:
+                info["robot_type"] = next(iter(resolved_types))
+            else:
+                robot_ids = {
+                    rid
+                    for s in sources
+                    if (rid := getattr(s.package.manifest.input, "robot_id", None)) not in {None, "", "unknown"}
+                    and not re.fullmatch(r"robot_[0-9a-f]{32}", rid)
+                }
+                if len(robot_ids) == 1:
+                    info["robot_type"] = next(iter(robot_ids))
     if strip_hc_columns:
         for hc_key in [k for k in info if k.startswith("hc.")]:
             info.pop(hc_key, None)
