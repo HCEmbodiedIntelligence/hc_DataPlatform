@@ -48,6 +48,9 @@ if TYPE_CHECKING:
     from .delivery import NativeDeliveryProjection
 
 
+_INITIAL_GRANT_PART_BUDGET = 64
+
+
 class LeRobotWebUploadService:
     def __init__(
         self,
@@ -127,18 +130,24 @@ class LeRobotWebUploadService:
             )
         started: list[tuple[str, str]] = []
         grants: list[LeRobotAssetUploadGrantV1] = []
+        remaining_part_budget = _INITIAL_GRANT_PART_BUDGET
         try:
             for source in manifest.files:
                 key = f"{root}/source/{source.path}"
                 upload_id = self._storage.create_multipart(key)
                 started.append((key, upload_id))
+                initial_count = min(source.part_count, remaining_part_budget)
+                initial_parts = (
+                    self._parts(key, upload_id, tuple(range(1, initial_count + 1)))
+                    if initial_count > 0
+                    else ()
+                )
+                remaining_part_budget -= initial_count
                 grants.append(
                     LeRobotAssetUploadGrantV1(
                         path=source.path,
                         multipart_upload_id=upload_id,
-                        # Authorize just in time per file so unused URLs do not expire
-                        # while an earlier large source object is still transferring.
-                        parts=(),
+                        parts=initial_parts,
                     )
                 )
             self._storage.put_json(

@@ -58,7 +58,7 @@ router = APIRouter(
     tags=["lerobot-imports"],
 )
 OrganizationHeader = Annotated[str, Header(alias="X-Organization-Id", min_length=1, max_length=128)]
-_PART_MEMORY_SPOOL_BYTES = 8 * 1024**2
+_PART_MEMORY_SPOOL_BYTES = 36 * 1024**2
 _MAX_PROXY_PART_BYTES = 600 * 1024**2
 
 
@@ -886,7 +886,10 @@ async def upload_lerobot_asset_part(
                     title="LeRobot part is too large",
                     detail="The proxied multipart body exceeds the platform transfer limit.",
                 )
-            await asyncio.to_thread(body.write, chunk)
+            if received <= _PART_MEMORY_SPOOL_BYTES and not getattr(body, "_rolled", False):
+                body.write(chunk)
+            else:
+                await asyncio.to_thread(body.write, chunk)
         if declared_length is not None and received != int(declared_length):
             raise problem(
                 status=400,

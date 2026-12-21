@@ -1,6 +1,9 @@
 """Bounded immutable streaming publication shared by server-side consumers."""
 
+import io
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, nullcontext, suppress
 from contextvars import ContextVar
 from functools import wraps
@@ -127,12 +130,16 @@ def _source_digests(source: BinaryIO, size: int, check: Callable[[], None]) -> t
         check()
         block = source.read(min(8 * 1024**2, remaining))
         if not block or len(block) > remaining:
-            raise ObjectIntegrityError("source differs from its frozen size")
+            raise ObjectIntegrityError(
+                                        "source differs from its frozen size"
+                                    )
         checksum.update(block)
         crc = crc64_ecma(block, crc)
         remaining -= len(block)
     if source.read(1):
-        raise ObjectIntegrityError("source differs from its frozen size")
+        raise ObjectIntegrityError(
+                                        "source differs from its frozen size"
+                                    )
     return checksum.hexdigest(), crc
 
 
@@ -177,7 +184,9 @@ class MultipartImmutableWriter:
                 check()
                 block = source.read(min(1024**2, remaining))
                 if not block or len(block) > remaining:
-                    raise ObjectIntegrityError("source differs from its frozen size")
+                    raise ObjectIntegrityError(
+                                        "source differs from its frozen size"
+                                    )
                 blocks.append(block)
                 remaining -= len(block)
             body = b"".join(blocks)
@@ -210,32 +219,95 @@ class MultipartImmutableWriter:
             report(size)
             return result
         try:
-            checksum, crc, transferred = new_digest(), 0, 0
+            checksum, crc, transferred, reported = new_digest(), 0, 0, 0
             parts: list[CompletedPart] = []
             part_size = max(8 * 1024**2, (size + 9998) // 9999)
-            while transferred < size or not parts:
-                length = min(part_size, size - transferred)
-                with SpooledTemporaryFile(max_size=8 * 1024**2) as part:
-                    remaining = length
-                    while remaining:
+            parallel_parts = size > part_size and part_size <= 16 * 1024**2
+            if not parallel_parts:
+                while transferred < size or not parts:
+                    length = min(part_size, size - transferred)
+                    with SpooledTemporaryFile(max_size=8 * 1024**2) as part:
+                        remaining = length
+                        while remaining:
+                            check()
+                            block = source.read(min(1024**2, remaining))
+                            if not block or len(block) > remaining:
+                                raise ObjectIntegrityError(
+                                        "source differs from its frozen size"
+                                    )
+                            with span("UPLOAD_SOURCE_HASH"):
+                                checksum.update(block)
+                                crc = crc64_ecma(block, crc)
+                            part.write(block)
+                            remaining -= len(block)
+                        part.seek(0)
                         check()
-                        block = source.read(min(1024**2, remaining))
-                        if not block or len(block) > remaining:
-                            raise ObjectIntegrityError("source differs from its frozen size")
-                        with span("UPLOAD_SOURCE_HASH"):
-                            checksum.update(block)
-                            crc = crc64_ecma(block, crc)
-                        part.write(block)
-                        remaining -= len(block)
-                    part.seek(0)
-                    check()
-                    with span("UPLOAD_PART"):
-                        uploaded = self.storage.upload_part_stream(
-                            key, upload, len(parts) + 1, cast(BinaryIO, part), length
-                        )
-                parts.append(CompletedPart(len(parts) + 1, uploaded.etag))
-                transferred += length
-                report(transferred)
+                        with span("UPLOAD_PART"):
+                            uploaded = self.storage.upload_part_stream(
+                                key, upload, len(parts) + 1, cast(BinaryIO, part), length
+                            )
+                    parts.append(CompletedPart(len(parts) + 1, uploaded.etag))
+                    transferred += length
+                    report(transferred)
+            else:
+                max_workers = 4
+                in_flight: deque[tuple[int, int, Future[Any]]] = deque()
+                next_part = 1
+                with ThreadPoolExecutor(
+                    max_workers=max_workers, thread_name_prefix="oss-part"
+                ) as pool:
+                    try:
+                        while transferred < size:
+                            length = min(part_size, size - transferred)
+                            buf = bytearray()
+                            remaining = length
+                            while remaining:
+                                check()
+                                block = source.read(min(1024**2, remaining))
+                                if not block or len(block) > remaining:
+                                    raise ObjectIntegrityError(
+                                        "source differs from its frozen size"
+                                    )
+                                with span("UPLOAD_SOURCE_HASH"):
+                                    checksum.update(block)
+                                    crc = crc64_ecma(block, crc)
+                                buf.extend(block)
+                                remaining -= len(block)
+                            transferred += length
+                            part_no = next_part
+                            next_part += 1
+                            check()
+                            payload = io.BytesIO(buf)
+                            fut = pool.submit(
+                                self.storage.upload_part_stream,
+                                key,
+                                upload,
+                                part_no,
+                                payload,
+                                length,
+                            )
+                            in_flight.append((part_no, length, fut))
+                            if len(in_flight) >= max_workers:
+                                done_no, done_len, done_fut = in_flight.popleft()
+                                with span("UPLOAD_PART"):
+                                    uploaded = done_fut.result()
+                                parts.append(CompletedPart(done_no, uploaded.etag))
+                                reported += done_len
+                                report(reported)
+                        while in_flight:
+                            check()
+                            done_no, done_len, done_fut = in_flight.popleft()
+                            with span("UPLOAD_PART"):
+                                uploaded = done_fut.result()
+                            parts.append(CompletedPart(done_no, uploaded.etag))
+                            reported += done_len
+                            report(reported)
+                    except BaseException:
+                        for _, _, fut in in_flight:
+                            fut.cancel()
+                        with suppress(Exception):
+                            wait([fut for _, _, fut in in_flight])
+                        raise
             if source.read(1) or checksum.hexdigest() != sha256:
                 raise ObjectIntegrityError("source differs from its frozen length or SHA-256")
             check()

@@ -212,6 +212,7 @@ describe("P21 data export page", () => {
     await waitFor(() => expect(screen.getByTestId("selected-batches")).toHaveTextContent(/^3$/));
     await user.click(screen.getByText("2026-09-03 · 1 个批次", { selector: ".ant-select-item-option-content" }));
     expect(await screen.findByText("请选择要纳入的上传日期或批次。")).toBeVisible();
+    expect(screen.getByRole("button", { name: "显示全部上传批次" })).toBeVisible();
   });
 
   it("selects raw batches across pages and downloads all selected files in one archive request", async () => {
@@ -465,7 +466,7 @@ describe("P21 data export page", () => {
     let releaseFirstPart!: () => void;
     const firstPart = new Promise<void>(resolve => { releaseFirstPart = resolve; });
     rawDownloadSession();
-    const { close: download } = mockSavePicker();
+    const { close: download, browserDownloads, picker } = mockSavePicker();
     server.use(
       http.get("*/episode-deliveries/formats", () => HttpResponse.json([
         { id: "original", title: "原始文件", archive_format: "original_collection_zip/1", supports_annotations: true, requires_originals: true },
@@ -552,7 +553,8 @@ describe("P21 data export page", () => {
         ? { kind: "job", job_id: jobId, export_filter: { stage: "qc_passed", all_batches: true, ...timeFilter } }
         : { stage: "qc_passed", all_batches: true, ...timeFilter },
     ));
-    if (destination === "zip") await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    if (destination === "zip") await waitFor(() => expect(browserDownloads).toHaveLength(1));
+    expect(picker).not.toHaveBeenCalled();
     await user.click(screen.getByRole("link", { name: "返回数据导出" }));
     if (destination === "oss") {
       expect(await screen.findByText(ossUri)).toBeVisible();
@@ -569,7 +571,8 @@ describe("P21 data export page", () => {
       expect(download).not.toHaveBeenCalled();
       return;
     }
-    expect(await screen.findByText(/已保存到所选位置/)).toBeVisible();
+    expect(await screen.findByText(/已开始浏览器直连下载/)).toBeVisible();
+    expect(screen.getByRole("tab", { name: "新建导出" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("link", { name: "下载 ZIP" })).toBeNull();
   });
 

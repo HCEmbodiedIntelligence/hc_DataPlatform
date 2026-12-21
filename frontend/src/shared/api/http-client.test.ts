@@ -1258,3 +1258,103 @@ describe("HTTP response handling", () => {
     expect(isDomainError(error)).toBe(true);
   });
 });
+
+
+describe("binaryBody upload progress transport", () => {
+  beforeEach(() => {
+    configureTestRuntime();
+    installExplicitGrants();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetTestRuntime();
+    useShellStore.getState().setSession(null, null);
+  });
+
+  it("streams binaryBody via XHR with headers, progress events, and DomainError handling", async () => {
+    const capturedHeaders: Record<string, string> = {};
+    let shouldFail = false;
+
+    class MockXhr {
+      status = 200;
+      statusText = "OK";
+      response: unknown = "";
+      responseType = "";
+      upload = {
+        onprogress: null as ((event: ProgressEvent) => void) | null,
+      };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+
+      open(): void {}
+      setRequestHeader(name: string, value: string): void {
+        capturedHeaders[name.toLowerCase()] = value;
+      }
+      getAllResponseHeaders(): string {
+        return shouldFail
+          ? "content-type: application/problem+json\r\nx-request-id: req-xhr-500\r\n"
+          : "content-type: application/json\r\netag: \"etag-1\"\r\n";
+      }
+      send(): void {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 4,
+          total: 8,
+        } as ProgressEvent);
+        if (shouldFail) {
+          this.status = 500;
+          this.statusText = "Internal Server Error";
+          this.response = JSON.stringify({
+            code: "INTERNAL_SERVER_ERROR",
+            detail: "Upstream failed",
+            request_id: "req-xhr-500",
+          });
+        } else {
+          this.status = 200;
+          this.response = JSON.stringify({ ok: true });
+        }
+        this.onload?.();
+      }
+      abort(): void {
+        this.onabort?.();
+      }
+    }
+
+    vi.stubGlobal("XMLHttpRequest", MockXhr as unknown as typeof XMLHttpRequest);
+    const seen: number[] = [];
+    const okResponse = await requestWithResponse<{ ok: boolean }>({
+      method: "PUT",
+      path: "/projects/project-a/regions/region-a/lerobot-imports/imp-1/assets:upload-part",
+      scopeMode: "explicit",
+      scope: activeScope,
+      binaryBody: new Blob(["12345678"]),
+      onUploadProgress: (loaded) => seen.push(loaded),
+    });
+
+    expect(okResponse.status).toBe(200);
+    expect(okResponse.data).toEqual({ ok: true });
+    expect(okResponse.headers.get("etag")).toBe('"etag-1"');
+    expect(seen).toEqual([4]);
+    expect(capturedHeaders["content-type"]).toBe("application/octet-stream");
+    expect(capturedHeaders["x-project-id"]).toBe("project-a");
+
+    shouldFail = true;
+    await expect(
+      request({
+        method: "PUT",
+        path: "/projects/project-a/regions/region-a/lerobot-imports/imp-1/assets:upload-part",
+        scopeMode: "explicit",
+        scope: activeScope,
+        binaryBody: new Blob(["12345678"]),
+        onUploadProgress: () => {},
+      }),
+    ).rejects.toMatchObject({
+      httpStatus: 500,
+      problemCode: "INTERNAL_SERVER_ERROR",
+      requestId: "req-xhr-500",
+    });
+  });
+});

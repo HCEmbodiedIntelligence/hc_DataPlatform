@@ -95,6 +95,22 @@ function QueueItemCard(props: {
             {isLeRobot ? `Dataset ${item.dataPackageId}` : item.dataPackageId}
           </span>
         </div>
+        {isLeRobot &&
+        item.transferMode &&
+        ["uploading", "finalizing"].includes(item.transferStatus) ? (
+          <Tag
+            variant="outlined"
+            color={item.transferMode === "direct" ? "success" : "gold"}
+            style={queueStatusTagStyle}
+            title={
+              item.transferMode === "direct"
+                ? "浏览器正在直传对象存储"
+                : "对象存储尚未放行当前域名跨域 PUT，已自动通过平台网关中转上传"
+            }
+          >
+            {item.transferMode === "direct" ? "OSS 直传" : "平台中转"}
+          </Tag>
+        ) : null}
         <Tag
           variant="outlined"
           color={statusTone(item.transferStatus)}

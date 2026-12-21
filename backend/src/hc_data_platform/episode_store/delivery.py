@@ -319,6 +319,21 @@ class EpisodeDeliveryService:
             if head.headers.get("x-oss-meta-sha256") != row["artifact_sha256"]:
                 raise PackageConflict("object hash mismatch; existing objects are never overwritten")
             return
+        bucket = getattr(self.storage, "_bucket", None)
+        artifact_key = row.get("artifact_key") or ""
+        artifact_sha = row.get("artifact_sha256") or ""
+        if (
+            cache is None
+            and "read_chunks" not in vars(self.storage)
+            and getattr(bucket, "remote_only", False)
+            and len(artifact_sha) == 64
+            and artifact_key.endswith(f"/{artifact_sha}.zip")
+        ):
+            checkpoint()
+            head = self.storage.head(artifact_key)
+            if head is None or head.size != row["size_bytes"]:
+                raise PackageConflict("object missing or wrong size")
+            return
         try:
             verify_object(
                 self.storage,

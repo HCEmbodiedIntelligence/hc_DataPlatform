@@ -6,12 +6,15 @@ import {
   AUTHORIZATION_BATCH_SIZE,
   MAX_MULTIPART_PARTS,
   type LeRobotFolderSelection,
+  type LeRobotSourceFile,
 } from "./upload-contract";
 
 export const LEROBOT_MULTIPART_BYTES = 32 * 1024 ** 2;
-const MAX_PARALLEL_PARTS = 4;
-export const MAX_SAME_ORIGIN_PROXY_PARTS = 2;
+const MAX_PARALLEL_PARTS = 6;
+export const MAX_PARALLEL_FILES = 4;
+export const MAX_SAME_ORIGIN_PROXY_PARTS = 4;
 const PART_TIMEOUT_MS = 12 * 60 * 1_000;
+const INITIAL_AUTHORIZATION_EXPIRY_MARGIN_MS = 60_000;
 export const LEROBOT_PROXY_PART_MAX_ATTEMPTS = 4;
 export const LEROBOT_PROXY_RETRY_BASE_DELAY_MS = 500;
 const LEROBOT_PROXY_RETRY_MAX_DELAY_MS = 30_000;
@@ -138,6 +141,29 @@ export function buildLeRobotImportManifest(
   };
 }
 
+function usableInitialAuthorizations(
+  asset: AssetGrant,
+  partCount: number,
+  nowMs: number,
+): Map<number, PartAuthorization> | null {
+  if (asset.parts.length !== partCount || partCount === 0) return null;
+  const map = new Map<number, PartAuthorization>();
+  for (const part of asset.parts) {
+    const expiresAtMs = Date.parse(part.expires_at);
+    if (
+      !Number.isNaN(expiresAtMs) &&
+      expiresAtMs - nowMs <= INITIAL_AUTHORIZATION_EXPIRY_MARGIN_MS
+    ) {
+      return null;
+    }
+    map.set(part.part_number, part);
+  }
+  for (let partNumber = 1; partNumber <= partCount; partNumber += 1) {
+    if (!map.has(partNumber)) return null;
+  }
+  return map;
+}
+
 function putPart(
   authorization: PartAuthorization,
   blob: Blob,
@@ -190,6 +216,7 @@ async function putPartThroughPlatform(
   partNumber: number,
   blob: Blob,
   signal?: AbortSignal,
+  onProgress?: (loaded: number) => void,
 ): Promise<void> {
   await request({
     method: "PUT",
@@ -202,6 +229,7 @@ async function putPartThroughPlatform(
       partNumber,
     },
     binaryBody: blob,
+    onUploadProgress: onProgress,
     cache: "no-store",
     signal,
   });
@@ -258,12 +286,14 @@ async function putPartThroughPlatformWithRetry(
   partNumber: number,
   blob: Blob,
   signal?: AbortSignal,
+  onProgress?: (loaded: number) => void,
 ): Promise<void> {
   for (
     let attempt = 1;
     attempt <= LEROBOT_PROXY_PART_MAX_ATTEMPTS;
     attempt += 1
   ) {
+    if (attempt > 1) onProgress?.(0);
     try {
       await putPartThroughPlatform(
         scope,
@@ -275,6 +305,7 @@ async function putPartThroughPlatformWithRetry(
         partNumber,
         blob,
         signal,
+        onProgress,
       );
       return;
     } catch (error) {
@@ -388,99 +419,136 @@ export async function uploadNativeLeRobot(
   });
   options.onSession?.(uploadResume());
   const grants = new Map(grant.assets.map((asset) => [asset.path, asset]));
-  let completedBytes = 0;
-  let completedFiles = 0;
+  const isFreshServerGrant =
+    !resume && grant.assets.some((asset) => asset.parts.length > 0);
+  const grantReceivedAtMs = Date.now();
 
-  // Keep source paths stable and put meta/info.json last. The Raw source graph is
-  // committed only after every source object completes, so it is never observed half-built.
   const orderedFiles = [...selection.sourceFiles].sort((left, right) => {
     if (left.path === "meta/info.json") return 1;
     if (right.path === "meta/info.json") return -1;
     return left.path.localeCompare(right.path);
   });
-  let currentPath: string | null = null;
-  const progress = (
-    stage: LeRobotUploadProgress["stage"],
-    uploadedBytes: number,
-  ) =>
+  const primaryFiles = orderedFiles.filter(
+    (source) => source.path !== "meta/info.json",
+  );
+  const trailingFiles = orderedFiles.filter(
+    (source) => source.path === "meta/info.json",
+  );
+
+  const bytesByFile = new Map<string, number>();
+  const activePaths = new Set<string>();
+  let completedFiles = 0;
+  let lastFailedPath: string | null = null;
+
+  const totalUploadedBytes = () => {
+    let total = 0;
+    for (const value of bytesByFile.values()) total += value;
+    return total;
+  };
+  const currentActivePath = () => {
+    for (const path of activePaths) return path;
+    return null;
+  };
+  const emitProgress = (stage: LeRobotUploadProgress["stage"]) => {
     onProgress({
       stage,
       transferMode,
-      currentPath,
+      currentPath: stage === "committing" ? null : currentActivePath(),
       completedFiles,
       totalFiles: orderedFiles.length,
-      uploadedBytes,
+      uploadedBytes: totalUploadedBytes(),
       totalBytes: selection.sourceBytes,
     });
+  };
 
-  try {
-    for (const source of orderedFiles) {
-      currentPath = source.path;
-      const asset = grants.get(source.path);
-      if (!asset?.multipart_upload_id) {
-        throw new Error(`服务端没有为原始文件 ${source.path} 创建上传授权。`);
-      }
-      if (asset.completed) {
-        completedBytes += source.file.size;
-        completedFiles += 1;
-        progress("uploading", completedBytes);
-        continue;
-      }
+  const runDirectPart = concurrencyGate(MAX_PARALLEL_PARTS);
+  const runProxyPart = concurrencyGate(MAX_SAME_ORIGIN_PROXY_PARTS);
+  let directVerified = false;
+  let directProbe: Promise<boolean> | null = null;
+
+  const transferController = new AbortController();
+  const abortAll = () => transferController.abort();
+  if (options.signal?.aborted) abortAll();
+  else options.signal?.addEventListener("abort", abortAll, { once: true });
+
+  const uploadFile = async (source: LeRobotSourceFile): Promise<void> => {
+    const asset = grants.get(source.path);
+    if (!asset?.multipart_upload_id) {
+      lastFailedPath = source.path;
+      throw new Error(`服务端没有为原始文件 ${source.path} 创建上传授权。`);
+    }
+    if (asset.completed) {
+      bytesByFile.set(source.path, source.file.size);
+      completedFiles += 1;
+      emitProgress("uploading");
+      return;
+    }
+    activePaths.add(source.path);
+    try {
       const multipartUploadId = asset.multipart_upload_id;
       const plan = partPlan(source.file.size);
-      // Renew URLs just in time. On retry this call also tells us whether the
-      // immutable object already completed before the previous response failed.
-      const authorizations = new Map<number, PartAuthorization>();
+      const preauthorized = !resume
+        ? usableInitialAuthorizations(asset, plan.partCount, grantReceivedAtMs)
+        : null;
+      const authorizations = preauthorized ?? new Map<number, PartAuthorization>();
       const uploadedPartNumbers = new Set<number>();
       let alreadyCompleted = false;
-      for (
-        let start = 1;
-        start <= plan.partCount;
-        start += AUTHORIZATION_BATCH_SIZE
+
+      if (
+        preauthorized === null &&
+        !(transferMode === "proxy" && isFreshServerGrant)
       ) {
-        const partNumbers = Array.from(
-          {
-            length: Math.min(
-              AUTHORIZATION_BATCH_SIZE,
-              plan.partCount - start + 1,
-            ),
-          },
-          (_, index) => start + index,
-        );
-        const renewed = await request<{
-          readonly path: string;
-          readonly parts: readonly PartAuthorization[];
-          readonly uploaded_part_numbers?: readonly number[];
-          readonly completed: boolean;
-        }>({
-          method: "POST",
-          path: `${root}/${encodeURIComponent(grant.import_id)}/assets:authorize-parts`,
-          scope,
-          body: {
-            dataset_id: binding.datasetId,
-            path: source.path,
-            multipart_upload_id: multipartUploadId,
-            part_numbers: partNumbers,
-          },
-          cache: "no-store",
-          signal: options.signal,
-        });
-        if (renewed.completed) {
-          alreadyCompleted = true;
-          break;
+        // Renew URLs just in time (and inspect resume progress on retries).
+        for (
+          let start = 1;
+          start <= plan.partCount;
+          start += AUTHORIZATION_BATCH_SIZE
+        ) {
+          const partNumbers = Array.from(
+            {
+              length: Math.min(
+                AUTHORIZATION_BATCH_SIZE,
+                plan.partCount - start + 1,
+              ),
+            },
+            (_, index) => start + index,
+          );
+          const renewed = await request<{
+            readonly path: string;
+            readonly parts: readonly PartAuthorization[];
+            readonly uploaded_part_numbers?: readonly number[];
+            readonly completed: boolean;
+          }>({
+            method: "POST",
+            path: `${root}/${encodeURIComponent(grant.import_id)}/assets:authorize-parts`,
+            scope,
+            body: {
+              dataset_id: binding.datasetId,
+              path: source.path,
+              multipart_upload_id: multipartUploadId,
+              part_numbers: partNumbers,
+            },
+            cache: "no-store",
+            signal: transferController.signal,
+          });
+          if (renewed.completed) {
+            alreadyCompleted = true;
+            break;
+          }
+          renewed.parts.forEach((part) =>
+            authorizations.set(part.part_number, part),
+          );
+          renewed.uploaded_part_numbers?.forEach((partNumber) =>
+            uploadedPartNumbers.add(partNumber),
+          );
         }
-        renewed.parts.forEach((part) =>
-          authorizations.set(part.part_number, part),
-        );
-        renewed.uploaded_part_numbers?.forEach((partNumber) =>
-          uploadedPartNumbers.add(partNumber),
-        );
       }
+
       if (alreadyCompleted) {
-        completedBytes += source.file.size;
+        bytesByFile.set(source.path, source.file.size);
         completedFiles += 1;
-        progress("uploading", completedBytes);
-        continue;
+        emitProgress("uploading");
+        return;
       }
 
       const loadedByPart = new Map<number, number>(
@@ -492,97 +560,154 @@ export async function uploadNativeLeRobot(
           ];
         }),
       );
+      const syncFileBytes = () => {
+        let sum = 0;
+        for (const value of loadedByPart.values()) sum += value;
+        bytesByFile.set(source.path, sum);
+      };
+      syncFileBytes();
+      emitProgress("uploading");
+
       const pendingPartNumbers = Array.from(
         { length: plan.partCount },
         (_, index) => index + 1,
       ).filter((partNumber) => !uploadedPartNumbers.has(partNumber));
-      const runProxyPart = concurrencyGate(MAX_SAME_ORIGIN_PROXY_PARTS);
-      const partController = new AbortController();
-      const abortPartBatch = () => partController.abort();
-      if (options.signal?.aborted) abortPartBatch();
-      else
-        options.signal?.addEventListener("abort", abortPartBatch, {
-          once: true,
-        });
-      progress(
-        "uploading",
-        completedBytes +
-          [...loadedByPart.values()].reduce((total, value) => total + value, 0),
-      );
-      try {
-        await inParallel(
-          pendingPartNumbers,
-          MAX_PARALLEL_PARTS,
-          async (partNumber) => {
-            const authorization = authorizations.get(partNumber);
-            if (!authorization)
-              throw new Error(
-                `原始文件 ${source.path} 缺少分片 ${partNumber} 授权。`,
-              );
-            const start = (partNumber - 1) * plan.partSize;
-            const blob = source.file.slice(
-              start,
-              Math.min(source.file.size, start + plan.partSize),
-            );
-            const reportPartProgress = (loaded: number) => {
-              if (partController.signal.aborted) return;
-              loadedByPart.set(partNumber, loaded);
-              progress(
-                "uploading",
-                completedBytes +
-                  [...loadedByPart.values()].reduce(
-                    (total, value) => total + value,
-                    0,
-                  ),
-              );
-            };
-            if (transferMode === "direct") {
-              try {
-                await putPart(
-                  authorization,
-                  blob,
-                  reportPartProgress,
-                  partController.signal,
+
+      await inParallel(
+        pendingPartNumbers,
+        MAX_PARALLEL_PARTS,
+        async (partNumber) => {
+          const start = (partNumber - 1) * plan.partSize;
+          const blob = source.file.slice(
+            start,
+            Math.min(source.file.size, start + plan.partSize),
+          );
+          const reportPartProgress = (loaded: number) => {
+            if (transferController.signal.aborted) return;
+            loadedByPart.set(partNumber, loaded);
+            syncFileBytes();
+            emitProgress("uploading");
+          };
+
+          if (transferMode === "direct" && !directVerified) {
+            if (directProbe === null) {
+              const probeAuth = authorizations.get(partNumber);
+              if (!probeAuth) {
+                throw new Error(
+                  `原始文件 ${source.path} 缺少分片 ${partNumber} 授权。`,
                 );
+              }
+              directProbe = (async () => {
+                try {
+                  await runDirectPart(() =>
+                    putPart(
+                      probeAuth,
+                      blob,
+                      reportPartProgress,
+                      transferController.signal,
+                    ),
+                  );
+                  directVerified = true;
+                  reportPartProgress(blob.size);
+                  return true;
+                } catch {
+                  if (transferController.signal.aborted) {
+                    throw new Error("LeRobot 分片传输已暂停。");
+                  }
+                  transferMode = "proxy";
+                  options.onSession?.(uploadResume());
+                  loadedByPart.set(partNumber, 0);
+                  syncFileBytes();
+                  emitProgress("uploading");
+                  return false;
+                }
+              })();
+              const probeSucceeded = await directProbe;
+              if (probeSucceeded) return;
+            } else {
+              await directProbe;
+            }
+          }
+
+          if (transferMode === "direct") {
+            let authorization = authorizations.get(partNumber);
+            if (!authorization) {
+              const renewed = await request<{
+                readonly path: string;
+                readonly parts: readonly PartAuthorization[];
+                readonly uploaded_part_numbers?: readonly number[];
+                readonly completed: boolean;
+              }>({
+                method: "POST",
+                path: `${root}/${encodeURIComponent(grant.import_id)}/assets:authorize-parts`,
+                scope,
+                body: {
+                  dataset_id: binding.datasetId,
+                  path: source.path,
+                  multipart_upload_id: multipartUploadId,
+                  part_numbers: [partNumber],
+                },
+                cache: "no-store",
+                signal: transferController.signal,
+              });
+              if (
+                renewed.completed ||
+                renewed.uploaded_part_numbers?.includes(partNumber)
+              ) {
                 reportPartProgress(blob.size);
                 return;
-              } catch {
-                if (partController.signal.aborted) {
-                  throw new Error("LeRobot 分片传输已暂停。");
-                }
-                transferMode = "proxy";
-                options.onSession?.(uploadResume());
-                loadedByPart.set(partNumber, 0);
-                progress(
-                  "uploading",
-                  completedBytes +
-                    [...loadedByPart.values()].reduce(
-                      (total, value) => total + value,
-                      0,
-                    ),
+              }
+              authorization = renewed.parts.find(
+                (item) => item.part_number === partNumber,
+              );
+              if (!authorization) {
+                throw new Error(
+                  `原始文件 ${source.path} 缺少分片 ${partNumber} 授权。`,
                 );
               }
             }
-            await runProxyPart(() =>
-              putPartThroughPlatformWithRetry(
-                scope,
-                root,
-                grant.import_id,
-                binding,
-                source.path,
-                multipartUploadId,
-                partNumber,
-                blob,
-                partController.signal,
-              ),
-            );
-            reportPartProgress(blob.size);
-          },
-          abortPartBatch,
-        );
-      } finally {
-        options.signal?.removeEventListener("abort", abortPartBatch);
-      }
+            try {
+              await runDirectPart(() =>
+                putPart(
+                  authorization!,
+                  blob,
+                  reportPartProgress,
+                  transferController.signal,
+                ),
+              );
+              reportPartProgress(blob.size);
+              return;
+            } catch {
+              if (transferController.signal.aborted) {
+                throw new Error("LeRobot 分片传输已暂停。");
+              }
+              transferMode = "proxy";
+              options.onSession?.(uploadResume());
+              loadedByPart.set(partNumber, 0);
+              syncFileBytes();
+              emitProgress("uploading");
+            }
+          }
+
+          await runProxyPart(() =>
+            putPartThroughPlatformWithRetry(
+              scope,
+              root,
+              grant.import_id,
+              binding,
+              source.path,
+              multipartUploadId,
+              partNumber,
+              blob,
+              transferController.signal,
+              reportPartProgress,
+            ),
+          );
+          reportPartProgress(blob.size);
+        },
+        abortAll,
+      );
+
       await request({
         method: "POST",
         path: `${root}/${encodeURIComponent(grant.import_id)}/assets:complete`,
@@ -594,26 +719,43 @@ export async function uploadNativeLeRobot(
           size: source.file.size,
           part_count: plan.partCount,
         },
-        signal: options.signal,
+        signal: transferController.signal,
       });
-      completedBytes += source.file.size;
+      bytesByFile.set(source.path, source.file.size);
       completedFiles += 1;
+      emitProgress("uploading");
+    } catch (error) {
+      if (lastFailedPath === null) lastFailedPath = source.path;
+      throw error;
+    } finally {
+      activePaths.delete(source.path);
     }
-    currentPath = null;
-    progress("committing", completedBytes);
+  };
+
+  try {
+    if (primaryFiles.length > 0) {
+      await inParallel(primaryFiles, MAX_PARALLEL_FILES, uploadFile, abortAll);
+    }
+    for (const source of trailingFiles) {
+      await uploadFile(source);
+    }
+    emitProgress("committing");
     return await request<LeRobotImportAccepted>({
       method: "POST",
       path: `${root}/${encodeURIComponent(grant.import_id)}:commit`,
       scope,
       body: { manifest },
-      signal: options.signal,
+      signal: transferController.signal,
     });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "未知上传错误";
+    const failingPath = lastFailedPath ?? currentActivePath();
     throw new LeRobotUploadFailure(
-      `${currentPath ? `文件 ${currentPath}` : "LeRobot 数据"}上传中断：${detail}`,
+      `${failingPath ? `文件 ${failingPath}` : "LeRobot 数据"}上传中断：${detail}`,
       uploadResume(),
       error,
     );
+  } finally {
+    options.signal?.removeEventListener("abort", abortAll);
   }
 }

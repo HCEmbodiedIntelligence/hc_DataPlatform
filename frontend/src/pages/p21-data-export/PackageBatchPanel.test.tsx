@@ -83,7 +83,7 @@ function mount(annotated = false, canDownload = true, filter?: PackageExportFilt
     url: "https://objects.example/export.zip",
     expires_seconds: 300,
   });
-  const { close, picker } = mockSavePicker();
+  const { close, picker, browserDownloads } = mockSavePicker();
   vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(f.job.size_bytes!))));
   const overview = episodeDetailFixture().view;
   vi.mocked(loadEpisodeOverview).mockResolvedValue({
@@ -125,7 +125,7 @@ function mount(annotated = false, canDownload = true, filter?: PackageExportFilt
       />
     </QueryClientProvider>,
   );
-  return { ...f, client, close, picker, unmount: rendered.unmount };
+  return { ...f, client, close, picker, browserDownloads, unmount: rendered.unmount };
 }
 it("publishes the ready collection to the chosen destination and displays the OSS URI", async () => {
   const f = mount();
@@ -235,25 +235,24 @@ it("exports the entire QC selection as one HoloBrain collection", async () => {
   expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });
 
-it("preserves the QC selection when the save picker closes and reports transfer failures on retry", async () => {
+it("preserves the QC selection on failure and triggers direct browser download on retry without picker", async () => {
   const f = mount(false, true, { stage: "qc_passed", batch_numbers: [882] });
   const user = userEvent.setup();
   const episode = await screen.findByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) });
   await user.click(episode);
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   const button = screen.getByRole("button", { name: "导出" });
-  f.picker.mockRejectedValueOnce(new DOMException("cancel", "AbortError"));
   vi.mocked(createPackageBatch)
     .mockRejectedValueOnce(new Error("连接中断"))
     .mockResolvedValueOnce(f.job);
   await user.click(button);
-  expect(await screen.findByText(/尚未选择保存位置/)).toBeVisible();
-  expect(createPackageBatch).not.toHaveBeenCalled();
-  expect(episode).toBeChecked();
-  await user.click(button);
   expect(await screen.findByText("连接中断")).toBeVisible();
+  expect(episode).toBeChecked();
+  expect(f.picker).not.toHaveBeenCalled();
   await user.click(button);
-  expect(await screen.findByText(/已保存到所选位置/)).toBeVisible();
+  expect(await screen.findByText(/已开始浏览器直连下载/)).toBeVisible();
+  expect(f.picker).not.toHaveBeenCalled();
+  expect(f.browserDownloads).toEqual([{ url: "https://objects.example/export.zip", name: expect.stringMatching(/^mcap_.*\.zip$/) }]);
   expect(vi.mocked(createPackageBatch).mock.calls.map((c) => c[2])).toEqual(["mcap", "mcap"]);
   expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });
@@ -299,7 +298,7 @@ it("continues the same Episode bundle across page visits and retains the finishe
     await act(async () => complete(first.job));
 
     mount(false, true, filter);
-    expect(await screen.findByText(/已保存到所选位置：mcap_.*\.zip/)).toBeVisible();
+    expect(await screen.findByText(/已开始浏览器直连下载：mcap_.*\.zip/)).toBeVisible();
     expect(screen.queryByRole("link", { name: "下载 ZIP" })).toBeNull();
     expect(downloadEpisodeBundle).not.toHaveBeenCalled();
   } finally {
@@ -498,10 +497,11 @@ it("exports the current RGB selection and automatically downloads that job once,
       undefined,
     ),
   );
-  expect(f.close).toHaveBeenCalledTimes(1);
+  expect(f.picker).not.toHaveBeenCalled();
+  expect(f.browserDownloads).toHaveLength(1);
   expect(
     await screen.findByText(
-      /已保存到所选位置：.+\.zip/,
+      /已开始浏览器直连下载：.+\.zip/,
     ),
   ).toBeVisible();
   await user.click(screen.getByRole("button", { name: "刷新状态" }));
@@ -517,16 +517,21 @@ it("exports the current RGB selection and automatically downloads that job once,
   );
 });
 
-it("does not queue, authorize, or download when the file picker is cancelled", async () => {
+it("queues and downloads directly without popping up a directory picker, and supports select-all/clear in unfiltered mode", async () => {
   const f = mount();
   const user = userEvent.setup();
-  f.picker.mockRejectedValueOnce(new DOMException("cancel", "AbortError"));
-  await user.click(await screen.findByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) }));
+  vi.mocked(createPackageBatch).mockResolvedValue(f.job);
+  const selectAllLoaded = await screen.findByRole("checkbox", { name: "全选当前列表" });
+  await user.click(selectAllLoaded);
+  expect(screen.getByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) })).toBeChecked();
+  await user.click(screen.getByRole("button", { name: "清空已选" }));
+  expect(screen.getByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) })).not.toBeChecked();
+  await user.click(selectAllLoaded);
   await user.click(screen.getByRole("button", { name: "导出" }));
-  expect(f.picker).toHaveBeenCalledOnce();
-  expect(createPackageBatch).not.toHaveBeenCalled();
-  expect(downloadPackageJob).not.toHaveBeenCalled();
-  expect(f.close).not.toHaveBeenCalled();
+  await waitFor(() => expect(f.browserDownloads).toHaveLength(1));
+  expect(f.picker).not.toHaveBeenCalled();
+  expect(createPackageBatch).toHaveBeenCalledOnce();
+  expect(downloadPackageJob).toHaveBeenCalledOnce();
 });
 
 it("automatically downloads an already prepared export and offers a retry if download authorization fails", async () => {
@@ -546,9 +551,9 @@ it("automatically downloads an already prepared export and offers a retry if dow
   expect(
     await screen.findByText(/下载授权暂时失败/),
   ).toBeVisible();
-  expect(f.close).not.toHaveBeenCalled();
+  expect(f.browserDownloads).toHaveLength(0);
   await user.click(await screen.findByRole("button", { name: "重新下载" }));
-  await waitFor(() => expect(f.close).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(f.browserDownloads).toHaveLength(1));
   expect(createPackageBatch).toHaveBeenCalledTimes(1);
   expect(downloadPackageJob).toHaveBeenCalledTimes(2);
 });
@@ -608,7 +613,7 @@ it("continues a selected download when leaving the page", async () => {
   await act(async () => {
     complete(f.job);
   });
-  await waitFor(() => expect(f.close).toHaveBeenCalledOnce());
+  await waitFor(() => expect(f.browserDownloads).toHaveLength(1));
   expect(downloadPackageJob).toHaveBeenCalledOnce();
 });
 it.each(["success", "failure"])("starts a second selection before the first settles (%s), keeping its format and destination", async (outcome) => {
@@ -636,7 +641,7 @@ it.each(["success", "failure"])("starts a second selection before the first sett
   await user.click(screen.getByRole("radio", { name: /MCAP/ }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
   await waitFor(() => expect(started).toEqual(["original", "mcap"]));
-  expect(await screen.findByText(/已保存到所选位置：mcap_.*\.zip/)).toBeVisible();
+  expect(await screen.findByText(/已开始浏览器直连下载：mcap_.*\.zip/)).toBeVisible();
   await act(async () => {
     if (outcome === "failure") rejectFirst(new Error("第一项失败"));
     else settleFirst(origJob);

@@ -218,6 +218,8 @@ export function PackageBatchPanel({
   const selectedPageBatches = useRef(new Map<string, number[]>());
   const selectedPageFileNames = useRef(new Map<string, string>());
   const [selectingAll, setSelectingAll] = useState(false);
+  const [creatingCount, setCreatingCount] = useState(0);
+  const [downloadingJobId, setDownloadingJobId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const exportDestination = useExportDestination();
   const receipts = useExportHistory(scope);
@@ -382,8 +384,17 @@ export function PackageBatchPanel({
       pending.current = { signature, key: crypto.randomUUID() };
     const key = pending.current.key;
     const title = job ? formatName(job) : deliveryFormats.find(format => format.value === mode)?.title ?? mode;
+    if (action === "create") setCreatingCount(c => c + 1);
+    if (action === "download" && job) setDownloadingJobId(job.job_id);
+    let settledRequest = false;
+    const settleRequest = () => {
+      if (settledRequest) return;
+      settledRequest = true;
+      if (action === "create") setCreatingCount(c => Math.max(0, c - 1));
+    };
     void startPackageExport({
       scope, mode, selections: members, filter, datasetNumbers, destination, action, job, key,
+      onSettledRequest: settleRequest,
       label: `${title} · ${job?.plan.members.length ?? members.length} 条`,
       onJob: updated => {
         if (pending.current?.key === key) pending.current = null;
@@ -394,7 +405,28 @@ export function PackageBatchPanel({
             : page.map(item => item.job_id === updated.job_id ? updated : item)) };
         });
       },
+    }).finally(() => {
+      settleRequest();
+      if (action === "download" && job) setDownloadingJobId(curr => (curr === job.job_id ? null : curr));
     }).then(() => queryClient.invalidateQueries({ queryKey: ["package-batch-jobs", scope] }));
+  }
+
+  const loadedDownloadable = useMemo(() => items.filter(canDownloadData), [items, canDownloadData]);
+  const allLoadedSelected = loadedDownloadable.length > 0 && loadedDownloadable.every(d => Boolean(selected[d.data_version_id]));
+  const someLoadedSelected = !allLoadedSelected && loadedDownloadable.some(d => Boolean(selected[d.data_version_id]));
+
+  function selectLoaded() {
+    setSelectionError(null);
+    const next: Record<string, PackageData> = {};
+    for (const data of loadedDownloadable) {
+      if (selectionLimit !== undefined && Object.keys(next).length >= selectionLimit) {
+        setSelectionError(`每个压缩包最多选择 ${selectionLimit} 条 Episode。`);
+        break;
+      }
+      next[data.data_version_id] = data;
+    }
+    if (Object.keys(next).length) setSelected(next);
+    else resetSelection();
   }
   async function selectFiltered() {
     if (!scope || !filter) return;
@@ -473,8 +505,28 @@ export function PackageBatchPanel({
       return next;
     });
   }
+  const submitDisabled =
+    !scope || !canCreate || selectingAll ||
+    !selections.length || !selections.every(canDownloadData) ||
+    missingAnnotations || incompatibleFormat ||
+    ((annotated || labelFilter.active) && !canReadAnnotations);
+  const submitHint = !scope
+    ? "请先选择项目与区域作用域"
+    : !canCreate
+      ? "当前账号缺少导出创建权限"
+      : !selections.length
+        ? "请先在左侧勾选要导出的 Episode"
+        : incompatibleFormat
+          ? "按标签筛选导出仅支持 LeRobot、MCAP 或 HoloBrain"
+          : missingAnnotations
+            ? "正在加载或等待确认标注分段"
+            : exportDestination[0] === "oss"
+              ? "打包完成后将直接转存至云端 OSS，无需本地下载等待"
+              : "打包就绪后将通过浏览器直连 OSS 下载，无需手动选文件夹";
+
   return (
     <div className={styles.panel}>
+      <ExportTaskList scope={scope} serverTasks={activeServerTasks} />
       {!historyOnly && <section
         className={styles.composer}
         aria-label="导出数据和格式"
@@ -542,13 +594,40 @@ export function PackageBatchPanel({
                   description="标准包不包含这些历史存储数据。"
                 />
               )}
-              {filter && items.length > 0 && (
-                <Checkbox checked={selections.length === uploadCandidates.data?.pages[0]?.total}
-                  indeterminate={selections.length > 0 && selections.length !== uploadCandidates.data?.pages[0]?.total}
-                  disabled={!canDownload || selectingAll || mutation.isPending}
-                  onChange={event => event.target.checked ? void selectFiltered() : resetSelection()}>
-                  {selectingAll ? "正在读取全部 Episode…" : "全选筛选结果"}
-                </Checkbox>
+              {items.length > 0 && (
+                <div className={styles.candidateToolbar}>
+                  <Space size={8} wrap>
+                    {filter ? (
+                      <>
+                        <Checkbox checked={selections.length === uploadCandidates.data?.pages[0]?.total}
+                          indeterminate={selections.length > 0 && selections.length !== uploadCandidates.data?.pages[0]?.total}
+                          disabled={!canDownload || selectingAll || mutation.isPending}
+                          onChange={event => event.target.checked ? void selectFiltered() : resetSelection()}>
+                          {selectingAll ? "正在读取全部 Episode…" : "全选筛选结果"}
+                        </Checkbox>
+                        {(uploadCandidates.data?.pages[0]?.total ?? 0) > loadedDownloadable.length && loadedDownloadable.length > 0 && (
+                          <Button type="link" size="small" disabled={!canDownload || selectingAll || mutation.isPending} onClick={selectLoaded}>
+                            选中已加载（{loadedDownloadable.length}）
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <Checkbox
+                        checked={allLoadedSelected}
+                        indeterminate={someLoadedSelected}
+                        disabled={!canDownload || selectingAll || mutation.isPending || !loadedDownloadable.length}
+                        onChange={event => event.target.checked ? selectLoaded() : resetSelection()}
+                      >
+                        全选当前列表
+                      </Checkbox>
+                    )}
+                  </Space>
+                  {selections.length > 0 && (
+                    <Button type="link" size="small" onClick={resetSelection}>
+                      清空已选
+                    </Button>
+                  )}
+                </div>
               )}
               <div className={styles.candidateList}>
                 {items.map((data) => {
@@ -679,9 +758,16 @@ export function PackageBatchPanel({
         >
           <div className={styles.configHeader}>
             <h3 id="package-format-title">导出配置</h3>
-            <span className={styles.selectedPill} aria-live="polite">
-              已选 {selections.length} 条
-            </span>
+            <div className={styles.configSelectionActions}>
+              {selections.length > 0 && (
+                <Button type="link" size="small" onClick={resetSelection}>
+                  清空
+                </Button>
+              )}
+              <span className={styles.selectedPill} aria-live="polite">
+                已选 {selections.length} 条
+              </span>
+            </div>
           </div>
           <div className={styles.formatGroup}>
             <span className={styles.configSubLabel}>交付格式</span>
@@ -743,17 +829,13 @@ export function PackageBatchPanel({
               标注尚未就绪，请查看上方读取状态或分段提示。
             </span>
           )}
+          <p className={styles.submitHint}>{submitHint}</p>
           <ExportControls
             stacked
             selection={exportDestination}
             canPublish={canCreate}
-            busy={false}
-            disabled={
-              !scope || !canCreate || selectingAll ||
-              !selections.length || !selections.every(canDownloadData) ||
-              missingAnnotations || incompatibleFormat ||
-              ((annotated || labelFilter.active) && !canReadAnnotations)
-            }
+            busy={creatingCount > 0}
+            disabled={submitDisabled}
             onExport={destination => {
               if (!scope) return;
               mutation.reset();
@@ -765,7 +847,6 @@ export function PackageBatchPanel({
         </div>
         {mutation.error && <Alert type="error" title="取消导出失败" description={mutation.error.message} />}
       </section>}
-      <ExportTaskList scope={scope} serverTasks={activeServerTasks} />
       <div className={styles.historyWrap} hidden={activeView === "compose"}>
       <Card
         className={styles.jobsCard}
@@ -850,6 +931,7 @@ export function PackageBatchPanel({
                     <Button
                       type="link"
                       size="small"
+                      loading={downloadingJobId === job.job_id}
                       onClick={() => void startJob("download", "zip", job)}
                     >
                       重新下载

@@ -193,7 +193,7 @@ def episode_delivery_candidates(
 @router.get(BASE + "/upload-batches", response_model=list[ExportUploadBatch])
 def list_export_upload_batches(project_id: str, region_code: str, auth: VerifiedAuth,
                               packages: PackageServices, response: Response, before: int | None = Query(None, ge=1),
-                              limit: int = Query(100, ge=1, le=100)):
+                              limit: int = Query(100, ge=1, le=500)):
     response.headers["Cache-Control"] = "no-store"
     with delivery_service(packages, auth, project_id, region_code) as service:
         service.authorize(auth)

@@ -513,3 +513,44 @@ def test_same_origin_part_fallback_accepts_binary_body() -> None:
     assert storage_thread_ids[0] != app.state.event_loop_thread_id
     key = f"raw/org-a/dataset-a/{grant['import_id']}/source/{asset['path']}"
     assert storage.list_parts(key, asset["multipart_upload_id"])[0].size == 1
+
+
+def test_begin_preauthorizes_initial_parts_within_budget_while_resume_defers() -> None:
+    base_files = _source_files()
+    files = tuple(
+        LeRobotSourceFileV1(path=item.path, size=32 * 1024**2 * 64, part_count=64)
+        if item.path == "data/chunk-000/file-000.parquet"
+        else item
+        for item in base_files
+    )
+    manifest = CreateLeRobotImportV1(
+        dataset_id="dataset-a",
+        collection_task_id="task-a",
+        robot_id="robot-a",
+        info=_info(),
+        files=files,
+    )
+    storage = InMemoryObjectStorage()
+    service = LeRobotWebUploadService(storage)
+
+    initial = service.begin(
+        auth=_auth(),
+        organization_id="org-a",
+        project_id="project-a",
+        region_code="cn-hz",
+        manifest=manifest,
+    )
+    by_path = {asset.path: asset for asset in initial.assets}
+    assert len(by_path["meta/info.json"].parts) == 1
+    assert len(by_path["meta/episodes/chunk-000/file-000.parquet"].parts) == 1
+    assert len(by_path["data/chunk-000/file-000.parquet"].parts) == 62
+    assert len(by_path[files[3].path].parts) == 0
+
+    resumed = LeRobotWebUploadService(storage).begin(
+        auth=_auth(),
+        organization_id="org-a",
+        project_id="project-a",
+        region_code="cn-hz",
+        manifest=manifest,
+    )
+    assert all(asset.parts == () for asset in resumed.assets)

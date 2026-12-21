@@ -272,10 +272,10 @@ export async function loadUploadBatches(scope: Scope, signal?: AbortSignal) {
   for (;;) {
     const page = z.array(row).parse(await request({
       method: "GET", path: base(scope) + "/upload-batches", scope, signal,
-      query: { before, limit: 100 }, cache: "no-store",
+      query: { before, limit: 500 }, cache: "no-store",
     }));
     batches.push(...page);
-    if (page.length < 100) return batches;
+    if (page.length < 500) return batches;
     const last = page[page.length - 1]!.batch_number;
     if (before !== undefined && last >= before) throw new Error("上传批次分页没有前进。");
     before = last;

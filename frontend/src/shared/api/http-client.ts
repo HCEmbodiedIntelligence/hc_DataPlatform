@@ -60,6 +60,8 @@ export type RequestOptions = {
   body?: unknown;
   /** Raw request body for same-origin streamed uploads. Mutually exclusive with body. */
   binaryBody?: Blob;
+  /** Optional byte-progress callback for binaryBody uploads (uses XHR upload.onprogress). */
+  onUploadProgress?: (loadedBytes: number) => void;
   idempotencyKey?: string;
   ifMatch?: string;
   /**
@@ -346,6 +348,86 @@ function assertRuntimeOperation(method: RequestMethod, path: string): void {
   });
 }
 
+function parseXhrHeaders(rawHeaders: string): Headers {
+  const result = new Headers();
+  for (const line of rawHeaders.trim().split(/\r?\n/)) {
+    const separator = line.indexOf(":");
+    if (separator <= 0) continue;
+    result.append(
+      line.slice(0, separator).trim(),
+      line.slice(separator + 1).trim(),
+    );
+  }
+  return result;
+}
+
+function sendBinaryWithProgress(
+  url: string,
+  method: string,
+  headers: Headers,
+  body: Blob,
+  signal: AbortSignal,
+  responseType: "json" | "blob" | undefined,
+  onUploadProgress: (loadedBytes: number) => void,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Request aborted", "AbortError"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener("abort", abort);
+      xhr.upload.onprogress = null;
+      xhr.onload = null;
+      xhr.onerror = null;
+      xhr.onabort = null;
+      xhr.ontimeout = null;
+    };
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    xhr.open(method, url, true);
+    xhr.responseType = responseType === "blob" ? "blob" : "text";
+    headers.forEach((value, key) => {
+      xhr.setRequestHeader(key, value);
+    });
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onUploadProgress(event.loaded);
+    };
+    xhr.onload = () => {
+      settle(() => {
+        const emptyStatus =
+          xhr.status === 204 || xhr.status === 205 || xhr.status === 304;
+        resolve(
+          new Response(emptyStatus ? null : xhr.response, {
+            status: xhr.status,
+            statusText: xhr.statusText,
+            headers: parseXhrHeaders(xhr.getAllResponseHeaders()),
+          }),
+        );
+      });
+    };
+    xhr.onerror = () =>
+      settle(() => reject(new TypeError("Network request failed")));
+    xhr.onabort = () =>
+      settle(() => reject(new DOMException("Request aborted", "AbortError")));
+    xhr.ontimeout = () =>
+      settle(() => reject(new TypeError("Network request timed out")));
+    try {
+      xhr.send(body);
+    } catch (error) {
+      settle(() => reject(error));
+    }
+  });
+}
+
 export async function request<T>(opts: RequestOptions): Promise<T> {
   return (await requestWithResponse<T>(opts)).data;
 }
@@ -518,17 +600,32 @@ export async function requestWithResponse<T>(
   }
   try {
     assertExplicitResponse();
-    const response = await globalThis.fetch(
-      `${joinUrl(config.apiBaseUrl, opts.path)}${buildQuery(opts.query)}`,
-      {
-        method: opts.method,
-        headers,
-        signal: controller.signal,
-        ...(opts.cache === undefined ? {} : { cache: opts.cache }),
-        ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
-        ...(opts.binaryBody === undefined ? {} : { body: opts.binaryBody }),
-      },
-    );
+    const requestUrl = `${joinUrl(config.apiBaseUrl, opts.path)}${buildQuery(opts.query)}`;
+    const response =
+      opts.binaryBody !== undefined &&
+      opts.onUploadProgress !== undefined &&
+      typeof globalThis.XMLHttpRequest === "function"
+        ? await sendBinaryWithProgress(
+            requestUrl,
+            opts.method,
+            headers,
+            opts.binaryBody,
+            controller.signal,
+            opts.responseType,
+            opts.onUploadProgress,
+          )
+        : await globalThis.fetch(requestUrl, {
+            method: opts.method,
+            headers,
+            signal: controller.signal,
+            ...(opts.cache === undefined ? {} : { cache: opts.cache }),
+            ...(opts.body === undefined
+              ? {}
+              : { body: JSON.stringify(opts.body) }),
+            ...(opts.binaryBody === undefined
+              ? {}
+              : { body: opts.binaryBody }),
+          });
     assertExplicitResponse();
     if (activeScoped && getShellState().scopeKey !== requestScopeKey) {
       throw scopeTransitionError("SCOPE_CHANGED", "请求所属作用域已失效");

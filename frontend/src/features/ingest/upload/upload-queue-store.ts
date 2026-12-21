@@ -91,6 +91,7 @@ export interface UploadQueueItem {
   readonly remainingSeconds: number | null;
   readonly transferStatus: QueueTransferStatus;
   readonly serverStatus: FormalUploadSession["status"] | null;
+  readonly transferMode?: "direct" | "proxy";
   readonly failedParts: readonly number[];
   readonly failedPartTransfers: readonly FailedPartTransfer[];
   readonly failureCode: string | null;
@@ -1309,6 +1310,8 @@ async function runLeRobotUpload(
   runtime.intent = "run";
   let acceptingProgress = true;
   let lastProgressPaint = Number.NEGATIVE_INFINITY;
+  const startedAt = performance.now();
+  const startingBytes = item.uploadedBytes;
   updateItem(set, itemId, (current) => ({
     ...current,
     transferStatus: "uploading",
@@ -1337,13 +1340,28 @@ async function runLeRobotUpload(
         )
           return;
         lastProgressPaint = now;
+        const transferredThisRun = Math.max(
+          0,
+          progress.uploadedBytes - startingBytes,
+        );
+        const elapsed = Math.max(0.25, (now - startedAt) / 1000);
+        const speed =
+          transferredThisRun > 0 ? transferredThisRun / elapsed : null;
         updateItem(set, itemId, (current) => ({
           ...current,
           transferStatus:
             progress.stage === "committing" ? "finalizing" : "uploading",
+          transferMode: progress.transferMode,
           uploadedBytes: progress.uploadedBytes,
           completedParts: progress.completedFiles,
           totalParts: progress.totalFiles,
+          speedBytesPerSecond: speed,
+          remainingSeconds:
+            progress.stage === "committing"
+              ? 0
+              : speed && speed > 0
+                ? Math.max(0, (current.totalBytes - progress.uploadedBytes) / speed)
+                : current.remainingSeconds,
         }));
       },
       runtime.resume,
@@ -1356,6 +1374,7 @@ async function runLeRobotUpload(
             ...current,
             sessionId: resume.importId,
             batchNumber: resume.batchNumber,
+            transferMode: resume.transferMode,
           }));
         },
       },

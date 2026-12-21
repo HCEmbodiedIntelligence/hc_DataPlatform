@@ -4,7 +4,7 @@ import { formatBytes } from "../ingest/upload/upload-contract";
 import { exportArchiveName } from "./archive-name";
 import { runExportTask } from "./export-tasks";
 import { saveExportRecord } from "./export-history";
-import { chooseExportFile, streamPackageArchive, writeExportFile } from "./save-file";
+import { chooseExportFile, streamPackageArchive, triggerBrowserDownload, writeExportFile } from "./save-file";
 import { exportToOss, type ExportDestination } from "./oss-export";
 import { commandPackageJob, createPackageBatch, downloadPackageJob, loadPackageJob,
   type BatchMode, type PackageExportFilter, type PackageJob, type PackageSelection } from "./package-deliveries";
@@ -18,6 +18,8 @@ interface Options {
   datasetNumbers?: ReadonlyMap<string, string>;
   destination: ExportDestination;
   action: "create" | "retry" | "download";
+  saveMode?: "browser" | "picker";
+  onSettledRequest?: () => void;
   job?: PackageJob;
   onJob: (job: PackageJob) => void;
   key: string;
@@ -32,7 +34,7 @@ const serverPhases: Record<string, string> = {
 };
 
 export function startPackageExport(options: Options) {
-  const { scope, mode, selections, destination, filter, action, onJob } = options;
+  const { scope, mode, selections, destination, filter, action, onJob, saveMode = "browser", onSettledRequest } = options;
   const data = options.job ? options.job.plan.members.map(member => member.data) : selections.map(item => item.data);
   const format = options.job
     ? options.job.plan.archive_format === "lerobot_collection_zip/1" ? options.job.plan.modalities : options.job.plan.archive_format === "lerobot_rgbd_collection_zip/1" ? "lerobot_rgbd" : options.job.plan.archive_format.split("_")[0]!
@@ -40,11 +42,20 @@ export function startPackageExport(options: Options) {
   const name = exportArchiveName(format, data.map(({ identity }) => options.datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id));
   return runExportTask(scope, transferLabel(options.label, data.length), destination, async control => {
     const { signal, checkpoint, report } = control;
-    const file = destination === "zip" ? await chooseExportFile(name) : null;
-    if (destination === "zip" && !file) return { kind: "cancelled" };
-    await checkpoint();
-    let job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter)
-      : action === "retry" ? await commandPackageJob(scope, options.job!, "retry", signal) : options.job!;
+    const usePicker = destination === "zip" && saveMode === "picker";
+    const file = usePicker ? await chooseExportFile(name) : null;
+    if (usePicker && !file) {
+      onSettledRequest?.();
+      return { kind: "cancelled" };
+    }
+    let job: PackageJob;
+    try {
+      await checkpoint();
+      job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter)
+        : action === "retry" ? await commandPackageJob(scope, options.job!, "retry", signal) : options.job!;
+    } finally {
+      onSettledRequest?.();
+    }
     control.setJobId(job.job_id);
     let pollErrors = 0;
     while (true) {
@@ -82,7 +93,7 @@ export function startPackageExport(options: Options) {
     if (job.status !== "READY") throw new Error(`服务端任务${job.status === "CANCELLED" ? "已取消" : "失败"} · ${job.error_code ?? job.status}`);
     await checkpoint();
     const exportFilter = action !== "download" ? filter : undefined;
-    if (!file) {
+    if (destination === "oss") {
       const result = await exportToOss(scope, { kind: "job", job_id: job.job_id, ...(exportFilter && { export_filter: exportFilter }) },
         signal, bytes => report(`已上传到 OSS ${formatBytes(bytes)}`));
       signal.throwIfAborted();
@@ -91,6 +102,11 @@ export function startPackageExport(options: Options) {
     }
     const authorize = () => downloadPackageJob(scope, job, signal, exportFilter?.stage === "qc_passed" ? exportFilter : undefined);
     const grant = await authorize();
+    signal.throwIfAborted();
+    if (!file) {
+      const savedName = triggerBrowserDownload(grant.url, name);
+      return { kind: "saved", message: `已开始浏览器直连下载：${savedName}（${formatBytes(grant.size_bytes)}）` };
+    }
     let lastReport = 0;
     await writeExportFile(file, signal, writer => streamPackageArchive(writer, grant, job.plan.members.length, authorize, signal, bytes => {
       if (performance.now() - lastReport > 150 || bytes === grant.size_bytes) {

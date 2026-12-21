@@ -13,6 +13,29 @@ export type ExportFile = {
   createWritable: () => Promise<ExportWriter>;
 };
 
+export function sanitizeDownloadName(suggestedName: string): string {
+  const basename = suggestedName.split(/[\\/]/u).at(-1)?.replace(/[<>:"|?*]/gu, "_").replace(/\p{Cc}/gu, "_");
+  const name = basename?.slice(0, 220).replace(/[. ]+$/u, "") || "download";
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name) ? "_" + name : name;
+}
+
+export function triggerBrowserDownload(rawUrl: string, suggestedName = "download.zip"): string {
+  const url = new URL(localObjectStorageUrl(rawUrl), window.location.href);
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error("下载授权地址无效。");
+  }
+  const name = sanitizeDownloadName(suggestedName);
+  const anchor = document.createElement("a");
+  anchor.href = url.href;
+  anchor.download = name;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  queueMicrotask(() => anchor.remove());
+  return name;
+}
+
 // Call from the click handler, before waiting for packaging or authorization.
 export async function chooseExportFile(suggestedName: string): Promise<ExportFile | null> {
   const browser = window as Window & {
@@ -21,10 +44,8 @@ export async function chooseExportFile(suggestedName: string): Promise<ExportFil
   if (!browser.showDirectoryPicker)
     throw new Error("当前页面无法选择保存位置。请用 Chrome 或 Edge 直接打开平台的 HTTPS 地址后重试。");
   try {
-    const basename = suggestedName.split(/[\\/]/u).at(-1)?.replace(/[<>:"|?*]/gu, "_").replace(/\p{Cc}/gu, "_");
     const directory = await browser.showDirectoryPicker({ id: "hc-downloads", mode: "readwrite" });
-    const name = basename?.slice(0, 220).replace(/[. ]+$/u, "") || "download";
-    return stagedExportFile(directory, /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name) ? "_" + name : name);
+    return stagedExportFile(directory, sanitizeDownloadName(suggestedName));
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return null;
     if (error instanceof DOMException && error.name === "SecurityError")

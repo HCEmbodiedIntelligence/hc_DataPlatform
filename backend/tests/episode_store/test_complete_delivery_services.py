@@ -397,3 +397,42 @@ def test_verify_artifact_uses_local_cache_metadata_without_readback(tmp_path):
     (cache.directory(key) / "payload").unlink()
     with pytest.raises(PackageConflict, match="missing or wrong size"):
         service._verify_artifact(row)
+
+
+
+def test_verify_artifact_uses_head_only_on_remote_only_immutable_key():
+    from types import SimpleNamespace
+    from hc_data_platform.episode_store.delivery import EpisodeDeliveryService
+    from hc_data_platform.object_storage.models import ObjectMetadata
+
+    sha = "a" * 64
+    key = f"episode-deliveries/org/ed_job/{sha}.zip"
+
+    class RemoteOnlyStorage:
+        def __init__(self, size: int | None):
+            self._bucket = SimpleNamespace(remote_only=True)
+            self._size = size
+            self.head_calls = 0
+
+        def head(self, requested_key: str):
+            self.head_calls += 1
+            if self._size is None:
+                return None
+            return ObjectMetadata(key=requested_key, size=self._size, crc64=123, etag="etag")
+
+        def read_chunks(self, _key):
+            raise AssertionError("read_chunks must not be called for remote_only immutable zip")
+
+    service = EpisodeDeliveryService.__new__(EpisodeDeliveryService)
+    service.storage = RemoteOnlyStorage(128)
+    row = {"artifact_key": key, "size_bytes": 128, "artifact_sha256": sha}
+    service._verify_artifact(row)
+    assert service.storage.head_calls == 1
+
+    service.storage = RemoteOnlyStorage(999)
+    with pytest.raises(PackageConflict, match="wrong size"):
+        service._verify_artifact(row)
+
+    service.storage = RemoteOnlyStorage(None)
+    with pytest.raises(PackageConflict, match="missing or wrong size"):
+        service._verify_artifact(row)

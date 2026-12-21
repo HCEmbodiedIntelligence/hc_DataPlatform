@@ -430,9 +430,12 @@ def write_x1_aligned_episodes(
     json_encoders: dict[str, object] = {}
     records: dict[str, list[tuple[int, int]]] = {}
     topic_counts: Counter = Counter()
+    source_file = Path(source_path)
+    stash_cdr_blobs = source_file.stat().st_size <= 512 * 1024**2
+    stashed_blobs: dict[tuple[str, int], bytes] = {}
 
-    # Phase 1: index timestamps and schemas without full message decoding or SQLite staging.
-    with Path(source_path).open("rb") as stream:
+    # Phase 1: index timestamps/schemas and stash <=512 MiB CDR payloads to skip a 2nd pass.
+    with source_file.open("rb") as stream:
         reader = make_reader(stream, validate_crcs=True)
         for schema, channel, msg in reader.iter_messages(log_time_order=False):
             checkpoint()
@@ -463,12 +466,17 @@ def write_x1_aligned_episodes(
                     )
                 else:
                     raise ValueError(f"MCAP_ROS_SCHEMA_REQUIRED: {topic}")
+            if channel.message_encoding == "json" and stash_cdr_blobs:
+                stash_cdr_blobs = False
+                stashed_blobs.clear()
             stamp = fast_cdr_header_stamp(
                 schema, channel, msg, decoder, metadata=(topic in metadata_topics)
             )
             idx = topic_counts[topic]
             topic_counts[topic] = idx + 1
             records.setdefault(topic, []).append((stamp, idx))
+            if stash_cdr_blobs:
+                stashed_blobs[(topic, idx)] = msg.data
 
     if action_labels and "/action/joint_states" not in schemas:
         defn = _ROS_DEFINITIONS["sensor_msgs/msg/JointState"]
@@ -591,9 +599,14 @@ def write_x1_aligned_episodes(
         if kind == "blob"
     }
 
-    # Phase 2: extract only the matched payloads from the already CRC-verified local MCAP.
+    # Phase 2: reuse Phase 1 CDR payloads when available, else scan the verified MCAP.
     payloads: dict[tuple[str, int], bytes] = {}
-    if needed_blobs:
+    if needed_blobs and stash_cdr_blobs:
+        for key_pair in needed_blobs:
+            payloads[key_pair] = stashed_blobs[key_pair]
+        stashed_blobs.clear()
+    elif needed_blobs:
+        stashed_blobs.clear()
         pass2_counts: Counter = Counter()
         with Path(source_path).open("rb") as stream:
             reader = make_reader(stream, validate_crcs=False)

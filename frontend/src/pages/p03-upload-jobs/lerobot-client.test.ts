@@ -383,7 +383,7 @@ describe("native LeRobot upload contract", () => {
     );
     const file = new File(["raw"], "video.mp4");
     Object.defineProperty(file, "size", {
-      value: LEROBOT_MULTIPART_BYTES * 4,
+      value: LEROBOT_MULTIPART_BYTES * 6,
     });
     const selection: LeRobotFolderSelection = {
       ...oneFileSelection(),
@@ -446,7 +446,7 @@ describe("native LeRobot upload contract", () => {
       uploadNativeLeRobot(scope, selection, binding, () => {}),
     ).resolves.toEqual(accepted());
 
-    expect(proxyRequestCount).toBe(4);
+    expect(proxyRequestCount).toBe(6);
     expect(maximumActiveProxyRequests).toBe(MAX_SAME_ORIGIN_PROXY_PARTS);
   });
 
@@ -523,5 +523,157 @@ describe("native LeRobot upload contract", () => {
           (options as { path: string }).path === root,
       ),
     ).toHaveLength(1);
+  });
+
+  it("skips authorize-parts when begin grant already includes valid part URLs", async () => {
+    let directCalls = 0;
+    class OkDirectUpload {
+      status = 200;
+      timeout = 0;
+      upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      open(): void {}
+      send(blob: Blob): void {
+        directCalls += 1;
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: blob.size,
+          total: blob.size,
+        } as ProgressEvent);
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", OkDirectUpload as unknown as typeof XMLHttpRequest);
+    requestMock.mockImplementation(async (options: { method: string; path: string }) => {
+      if (options.method === "POST" && options.path === root) {
+        return {
+          schema_version: "lerobot-web-import-grant/v1",
+          import_id: importId,
+          assets: [
+            {
+              path: "meta/info.json",
+              multipart_upload_id: "upload-a",
+              parts: [
+                {
+                  part_number: 1,
+                  url: "https://oss.invalid/preauthorized-1",
+                  expires_at: new Date(Date.now() + 600_000).toISOString(),
+                },
+              ],
+              completed: false,
+            },
+          ],
+        };
+      }
+      if (options.path.endsWith("assets:authorize-parts")) {
+        throw new Error("authorize-parts must not be called when initial grant is valid");
+      }
+      if (options.path.endsWith("assets:complete")) return undefined;
+      if (options.path.endsWith(":commit")) return accepted();
+      throw new Error(`Unexpected request ${options.method} ${options.path}`);
+    });
+
+    await expect(
+      uploadNativeLeRobot(scope, oneFileSelection(), binding, () => {}),
+    ).resolves.toEqual(accepted());
+    expect(directCalls).toBe(1);
+    expect(
+      requestMock.mock.calls.some(([opts]) =>
+        (opts as { path: string }).path.endsWith("assets:authorize-parts"),
+      ),
+    ).toBe(false);
+  });
+
+  it("uploads non-info files concurrently with single direct probe and emits proxy byte progress", async () => {
+    let directProbeAttempts = 0;
+    class SingleProbeFailXhr {
+      status = 0;
+      timeout = 0;
+      upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      open(): void {}
+      send(): void {
+        directProbeAttempts += 1;
+        this.onerror?.();
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", SingleProbeFailXhr as unknown as typeof XMLHttpRequest);
+
+    const files = [
+      { file: new File(["info"], "info.json"), path: "meta/info.json" },
+      { file: new File(["aaaa"], "ep1.mcap"), path: "ep1.mcap" },
+      { file: new File(["bbbb"], "ep2.mcap"), path: "ep2.mcap" },
+      { file: new File(["cccc"], "ep3.mcap"), path: "ep3.mcap" },
+    ];
+    const selection: LeRobotFolderSelection = {
+      ...oneFileSelection(),
+      sourceFiles: files,
+      sourceBytes: files.reduce((sum, item) => sum + item.file.size, 0),
+    };
+
+    const completionOrder: string[] = [];
+    let activePuts = 0;
+    let maxActivePuts = 0;
+    const progressEvents: LeRobotUploadProgress[] = [];
+
+    requestMock.mockImplementation(
+      async (options: {
+        method: string;
+        path: string;
+        body?: { path?: string };
+        query?: { path?: string };
+        onUploadProgress?: (loaded: number) => void;
+      }) => {
+        if (options.method === "POST" && options.path === root) {
+          return {
+            schema_version: "lerobot-web-import-grant/v1",
+            import_id: importId,
+            assets: files.map((item) => ({
+              path: item.path,
+              multipart_upload_id: `u-${item.path}`,
+              parts: [
+                {
+                  part_number: 1,
+                  url: `https://oss.invalid/${item.path}`,
+                  expires_at: new Date(Date.now() + 600_000).toISOString(),
+                },
+              ],
+              completed: false,
+            })),
+          };
+        }
+        if (options.method === "PUT") {
+          activePuts += 1;
+          maxActivePuts = Math.max(maxActivePuts, activePuts);
+          options.onUploadProgress?.(2);
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+          activePuts -= 1;
+          return undefined;
+        }
+        if (options.path.endsWith("assets:complete")) {
+          if (options.body?.path) completionOrder.push(options.body.path);
+          return undefined;
+        }
+        if (options.path.endsWith(":commit")) return accepted();
+        throw new Error(`Unexpected request ${options.method} ${options.path}`);
+      },
+    );
+
+    await expect(
+      uploadNativeLeRobot(scope, selection, binding, (p) =>
+        progressEvents.push(p),
+      ),
+    ).resolves.toEqual(accepted());
+
+    expect(directProbeAttempts).toBe(1);
+    expect(maxActivePuts).toBe(3);
+    expect(completionOrder.at(-1)).toBe("meta/info.json");
+    expect(progressEvents.some((p) => p.transferMode === "proxy" && p.uploadedBytes > 0 && p.uploadedBytes < selection.sourceBytes)).toBe(true);
   });
 });

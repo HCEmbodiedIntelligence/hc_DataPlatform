@@ -1,4 +1,4 @@
-export { chooseExportFile, writeExportFile, streamAuthorizedFile, saveAuthorizedFile as saveAuthorizedArchive, type ExportFile } from "../../shared/lib/save-file";
+export { chooseExportFile, triggerBrowserDownload, writeExportFile, streamAuthorizedFile, saveAuthorizedFile as saveAuthorizedArchive, type ExportFile } from "../../shared/lib/save-file";
 
 import { streamAuthorizedFile, type ExportFile } from "../../shared/lib/save-file";
 import { transferWidth } from "../../shared/lib/ordered-transfer";

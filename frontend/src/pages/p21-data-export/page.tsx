@@ -495,7 +495,7 @@ export function DataExportPage() {
                     className={styles.filterSection}
                   >
                     <div className={styles.filterGrid}>
-                      <div className={styles.filterField}>
+                      <div className={`${styles.filterField} ${styles.filterFieldPrimary}`}>
                         <label htmlFor="export-dataset-filter">数据集</label>
                         <Select
                           allowClear
@@ -536,7 +536,7 @@ export function DataExportPage() {
                           }
                         />
                       </div>
-                      <div className={styles.filterField}>
+                      <div className={`${styles.filterField} ${styles.filterFieldPrimary}`}>
                         <label htmlFor="export-task-filter">任务</label>
                         <Select
                           allowClear
@@ -577,7 +577,7 @@ export function DataExportPage() {
                           }
                         />
                       </div>
-                      <div className={styles.filterField}>
+                      <div className={`${styles.filterField} ${styles.filterFieldSecondary}`}>
                         <label htmlFor="export-upload-start">上传时间</label>
                         <DatePicker.RangePicker
                           id={{
@@ -606,7 +606,7 @@ export function DataExportPage() {
                           }
                         />
                       </div>
-                      <div className={styles.filterField}>
+                      <div className={`${styles.filterField} ${styles.filterFieldSecondary}`}>
                         <label htmlFor="export-upload-days">按上传日期选择批次（北京时间）</label>
                         <Select id="export-upload-days" mode="multiple" allowClear showSearch
                           placeholder="选择要纳入的日期" optionFilterProp="label" maxTagCount="responsive"
@@ -625,7 +625,7 @@ export function DataExportPage() {
                           }}
                         />
                       </div>
-                      <div className={styles.filterField}>
+                      <div className={`${styles.filterField} ${styles.filterFieldSecondary}`}>
                         <label htmlFor="export-upload-batch">上传批次</label>
                         <Select
                           allowClear
@@ -702,7 +702,12 @@ export function DataExportPage() {
 
                   {scope && emptyBatchSelection ? (
                     <>
-                      <p role="status">请选择要纳入的上传日期或批次。</p>
+                      <div className={styles.emptyBatchBanner}>
+                        <p role="status">请选择要纳入的上传日期或批次。</p>
+                        <Button size="small" type="primary" ghost onClick={() => updateSourceFilter("uploadBatch", [])}>
+                          显示全部上传批次
+                        </Button>
+                      </div>
                       {scope && canRead && <ExportTaskList scope={scope} />}
                     </>
                   ) : dataStage === "raw" ? (
@@ -751,7 +756,6 @@ export function DataExportPage() {
                   ) : (
                     <PackageBatchPanel
                       activeView={exportTab}
-                      onExportStarted={() => setExportTab("history")}
                       datasetNumbers={datasetNumbers}
                       key={`${scopeKey}:${dataStage}:${uploadedFrom ?? ""}:${uploadedBefore ?? ""}:${batchTags.join(",")}:${appliedDatasetIds.join(",")}:${requestedSources.map((s) => s.datasetId).join(",")}:${appliedTasks.join(",")}:${activeSourceFilterCount}`}
                       scope={scope}

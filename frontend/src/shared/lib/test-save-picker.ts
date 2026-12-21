@@ -71,5 +71,16 @@ export function mockSavePicker() {
   const mock = testDownloadFolder({ write, close, abort });
   const picker = vi.fn(async () => mock.directory);
   vi.stubGlobal("showDirectoryPicker", picker);
-  return { write, close, abort, picker, ...mock };
+  const browserDownloads: Array<{ url: string; name: string }> = [];
+  if (typeof HTMLAnchorElement !== "undefined") {
+    const nativeClick = HTMLAnchorElement.prototype.click;
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      if (this.hasAttribute("download")) {
+        browserDownloads.push({ url: this.getAttribute("href") ?? this.href, name: this.download });
+        return;
+      }
+      return nativeClick.apply(this);
+    });
+  }
+  return { write, close, abort, picker, browserDownloads, ...mock };
 }

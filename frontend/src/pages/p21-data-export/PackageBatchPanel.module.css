@@ -80,21 +80,52 @@
   overflow: auto;
 }
 
+.candidateToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hc-color-border-subtle, #EDF2F7);
+  background: #f8fafc;
+}
+
 .candidate:global(.ant-checkbox-wrapper) {
   display: flex;
   width: 100%;
   align-items: center;
-  padding: 8px 12px;
+  padding: 10px 14px;
   margin: 0;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease;
 }
 
 .candidate + .candidate {
   border-top: 1px solid var(--hc-color-border-subtle, #EDF2F7);
 }
 
-.candidate:hover,
+.candidate:hover {
+  background: #f8fafc;
+}
+
 .candidate:global(.ant-checkbox-wrapper-checked) {
-  background: #f6f7ff;
+  background: #eff6ff;
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.configSelectionActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.submitHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--hc-color-text-muted, #475569);
+  line-height: 1.4;
 }
 
 .candidate > span:last-child {
@@ -418,6 +449,9 @@
   background: #ffffff;
   text-align: left;
   line-height: 1.35;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .configCard .formatOptions :global(.ant-radio-button-wrapper:hover) {
