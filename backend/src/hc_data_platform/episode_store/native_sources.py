@@ -74,8 +74,7 @@ def native_source(
 @contextmanager
 def staged_native(package, storage, checkpoint=lambda: None):
     from .mcap.export_sources import selected_source
-    from .original_export import copy_original
-    from .selected_cache import materialize_selected
+    from .selected_cache import materialize_audit, materialize_selected
 
     source = package.document("hc/source.json")
     file, provenance = selected_source(package)
@@ -90,7 +89,15 @@ def staged_native(package, storage, checkpoint=lambda: None):
                 e for e in source["inventory"] if e["relative_path"] == "source/normalization.json"
             )
             audit = root / "normalization.json"
-            copy_original(storage, NativeFile.model_validate(ref), audit, checkpoint)
+            materialize_audit(
+                storage,
+                NativeFile.model_validate(ref),
+                file,
+                provenance,
+                selected,
+                audit,
+                checkpoint,
+            )
         entries = build_native(
             root,
             selected,
@@ -202,7 +209,9 @@ def resolve_mcap_source_and_frames(
         if audit is not None:
             audit_path = temp_dir / "audit.json"
             audit_path.unlink(missing_ok=True)
-            original_export.copy_original(storage, audit, audit_path, checkpoint)
+            selected_cache.materialize_audit(
+                storage, audit, file, provenance, local, audit_path, checkpoint
+            )
         frames = frame_selection(
             selected, compact_invalid=compact_invalid, split_annotations=split_annotations
         )

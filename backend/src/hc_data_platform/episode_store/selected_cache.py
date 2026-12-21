@@ -8,6 +8,7 @@ from .native_plan import NativeFile
 
 RETENTION = "rebuild-on-demand/v1"
 SELECTED_PATH = "source/selected.mcap"
+AUDIT_PATH = "source/normalization.json"
 
 
 def freeze_selection(provenance, prefix):
@@ -58,6 +59,7 @@ def materialize_selected(
     from .original_export import copy_original
 
     destination = Path(destination)
+    destination.with_suffix(".audit.json").unlink(missing_ok=True)
     if not rebuild and storage.head(file.object.key) is not None:
         try:
             copy_original(storage, file, destination, checkpoint)
@@ -105,3 +107,59 @@ def materialize_selected(
     if destination.stat().st_size != file.object.size or h.hexdigest() != file.object.sha256:
         destination.unlink()
         raise ValueError("MCAP_REBUILD_HASH_MISMATCH: frozen parser output changed")
+
+
+def _matches_object(path, descriptor, checkpoint=lambda: None) -> bool:
+    if path.stat().st_size != descriptor.size:
+        return False
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024**2), b""):
+            checkpoint()
+            h.update(block)
+    return h.hexdigest() == descriptor.sha256
+
+
+def materialize_audit(
+    storage,
+    audit,
+    file,
+    provenance,
+    selected_path,
+    destination,
+    checkpoint=lambda: None,
+):
+    """Materialize a frozen normalization audit, reusing or rebuilding it if evicted."""
+    from .original_export import copy_original
+
+    destination = Path(destination)
+    sibling = Path(selected_path).with_suffix(".audit.json")
+    is_evictable = (
+        getattr(audit, "relative_path", None) == AUDIT_PATH
+        and getattr(audit, "object", None) is not None
+    )
+    if is_evictable and sibling.is_file() and _matches_object(sibling, audit.object, checkpoint):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        sibling.replace(destination)
+        return
+    if not is_evictable or storage.head(audit.object.key) is not None:
+        try:
+            copy_original(storage, audit, destination, checkpoint)
+            return
+        except Exception:
+            if not is_evictable or storage.head(audit.object.key) is not None:
+                raise
+            destination.unlink(missing_ok=True)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="audit-rebuild-", dir=destination.parent) as directory:
+        rebuilt_selected = Path(directory) / "selected.mcap"
+        materialize_selected(
+            storage, file, provenance, rebuilt_selected, checkpoint, rebuild=True
+        )
+        rebuilt_audit = rebuilt_selected.with_suffix(".audit.json")
+        if not rebuilt_audit.is_file() or not _matches_object(
+            rebuilt_audit, audit.object, checkpoint
+        ):
+            rebuilt_audit.unlink(missing_ok=True)
+            raise ValueError("MCAP_REBUILD_AUDIT_MISMATCH: frozen parser audit changed")
+        rebuilt_audit.replace(destination)

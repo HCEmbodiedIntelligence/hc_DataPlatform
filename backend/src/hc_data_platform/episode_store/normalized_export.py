@@ -36,7 +36,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
     from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
     from .models import canonical
-    from .original_export import copy_original, inventory
+    from .original_export import inventory
 
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
@@ -95,7 +95,12 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
             outcome = selection_outcome(selected)
             file, provenance, native_audit = export_source(selected.package, storage, checkpoint)
             from .committed_mcap import matches, source_contract, write_episodes
-            from .selected_cache import RETENTION, SELECTED_PATH, materialize_selected
+            from .selected_cache import (
+                RETENTION,
+                SELECTED_PATH,
+                materialize_audit,
+                materialize_selected,
+            )
 
             cfg = McapProcessingConfig.model_validate(provenance["config"])
             # A physical LeRobot action and the frozen HC-TJ business action can have different values.
@@ -138,7 +143,9 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
                 audit_path = Path(temporary) / "audit.json"
                 if audit_path.exists():
                     audit_path.unlink()
-                copy_original(storage, native_audit, audit_path, checkpoint)
+                materialize_audit(
+                    storage, native_audit, file, provenance, local, audit_path, checkpoint
+                )
                 audit = json.loads(audit_path.read_bytes())
             for span in windows(kept):
                 target = root / f"episode-{len(members):06d}.mcap"

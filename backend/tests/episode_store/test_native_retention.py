@@ -7,10 +7,13 @@ import pytest
 
 from hc_data_platform.episode_store.holobrain_export import write_dataset
 from hc_data_platform.episode_store.native_capture import AUDIT, MANIFEST, MCAP, build_native
+from hc_data_platform.episode_store.native_plan import NativeFile
 from hc_data_platform.episode_store.native_sources import native_source
 from hc_data_platform.episode_store.original_export import copy_original
 from hc_data_platform.episode_store.selected_cache import (
+    AUDIT_PATH,
     freeze_selection,
+    materialize_audit,
     materialize_selected,
     selected_reference,
 )
@@ -266,3 +269,71 @@ def test_both_exports_read_only_episode_owned_bytes(tmp_path, raw_reference, out
         assert sum(e.size for e in entries) < 16_384
     else:
         assert all(key.startswith(prefix + "/") for key in store.objects)
+
+
+def _audit_ref(src, key="derived-mcap/o/p/r/id/source/normalization.json", *, sha256=None):
+    audit_bytes = src["audit_path"].read_bytes()
+    return NativeFile.model_validate(
+        {
+            "relative_path": AUDIT_PATH,
+            "object": {
+                "key": key,
+                "size": len(audit_bytes),
+                "sha256": sha256 or hashlib.sha256(audit_bytes).hexdigest(),
+            },
+        }
+    )
+
+
+def test_materialize_audit_reuses_sibling_when_both_evicted(tmp_path):
+    src, store = fixture(tmp_path)
+    file_ref = selected_reference(src["provenance"])
+    audit_ref = _audit_ref(src)
+    expected_audit = src["audit_path"].read_bytes()
+    before = dict(store.objects)
+    work = tmp_path / "work"
+    work.mkdir()
+    selected_path = work / "selected.mcap"
+    audit_dest = work / "audit.json"
+
+    materialize_selected(store, file_ref, src["provenance"], selected_path)
+    assert selected_path.with_suffix(".audit.json").is_file()
+    materialize_audit(store, audit_ref, file_ref, src["provenance"], selected_path, audit_dest)
+
+    assert audit_dest.read_bytes() == expected_audit
+    assert not selected_path.with_suffix(".audit.json").exists()
+    assert store.objects == before
+
+
+def test_materialize_audit_rebuilds_when_selected_cached_but_audit_evicted(tmp_path):
+    src, store = fixture(tmp_path)
+    file_ref = selected_reference(src["provenance"])
+    audit_ref = _audit_ref(src)
+    expected_audit = src["audit_path"].read_bytes()
+    store.objects[file_ref.object.key] = src["path"].read_bytes()
+    before = dict(store.objects)
+    work = tmp_path / "work"
+    work.mkdir()
+    selected_path = work / "selected.mcap"
+    audit_dest = work / "audit.json"
+
+    materialize_selected(store, file_ref, src["provenance"], selected_path)
+    assert not selected_path.with_suffix(".audit.json").exists()
+    materialize_audit(store, audit_ref, file_ref, src["provenance"], selected_path, audit_dest)
+
+    assert audit_dest.read_bytes() == expected_audit
+    assert store.objects == before
+
+
+def test_materialize_audit_rejects_mismatched_rebuilt_hash(tmp_path):
+    src, store = fixture(tmp_path)
+    file_ref = selected_reference(src["provenance"])
+    bad_audit = _audit_ref(src, sha256="0" * 64)
+    work = tmp_path / "work"
+    work.mkdir()
+    selected_path = work / "selected.mcap"
+    audit_dest = work / "audit.json"
+
+    materialize_selected(store, file_ref, src["provenance"], selected_path)
+    with pytest.raises(ValueError, match="MCAP_REBUILD_AUDIT_MISMATCH"):
+        materialize_audit(store, bad_audit, file_ref, src["provenance"], selected_path, audit_dest)
