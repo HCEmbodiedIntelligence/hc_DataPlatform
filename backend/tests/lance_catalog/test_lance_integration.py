@@ -259,7 +259,12 @@ def test_real_lance_step_window_http_wire_is_precise_scoped_and_audited(tmp_path
     app.include_router(lance_catalog_router)
 
     from fastapi.responses import JSONResponse
-    from hc_data_platform.core.context import RequestContext, bind_request_context, reset_request_context
+
+    from hc_data_platform.core.context import (
+        RequestContext,
+        bind_request_context,
+        reset_request_context,
+    )
     from hc_data_platform.core.errors import ProblemException
 
     @app.exception_handler(ProblemException)

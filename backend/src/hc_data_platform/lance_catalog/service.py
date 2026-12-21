@@ -9,8 +9,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from threading import Lock, RLock
 
-from hc_data_platform.core.ingest_timing import dataset_episode_id, episode_stage
 from hc_data_platform.alignment.canonical import normalize_for_json
+from hc_data_platform.core.ingest_timing import dataset_episode_id, episode_stage
 
 from .models import (
     AlignedFragmentManifestV1,
@@ -482,15 +482,6 @@ class InMemoryLanceCatalog:
                 dataset_uri=selected.dataset_uri,
                 lance_version=selected.lance_version,
             )
-
-    def rewrite_storage_layout(self, dataset_id: str, *, project_id: str | None = None) -> None:
-        """Simulate compaction by changing physical iteration order only."""
-
-        key = self._resolve_key(dataset_id, project_id)
-        with self._lock_for(key):
-            for index_key, snapshot in tuple(self._indexed_steps.items()):
-                if index_key[:2] == key:
-                    self._indexed_steps[index_key] = dict(reversed(tuple(snapshot.items())))
 
     def _resolve_version(self, key: DatasetKey, version: int | None) -> DatasetVersionRef:
         versions = self._versions.get(key, {})

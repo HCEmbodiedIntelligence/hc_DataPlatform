@@ -213,19 +213,21 @@ def test_twenty_parallel_rollouts_are_serialized_without_duplicate_steps() -> No
         assert [step.step_index for step in window.steps] == [0, 1, 2, 3, 4]
 
 
-def test_version_is_immutable_and_step_identity_survives_rewrite() -> None:
+def test_version_is_immutable_across_subsequent_commits() -> None:
     catalog = InMemoryLanceCatalog()
     catalog.register_schema(schema())
     first, first_steps = fragment("rollout-1")
     second, second_steps = fragment("rollout-2")
     catalog.commit_fragment(first, first_steps)
+    v1_steps = catalog.read_steps("dataset-a", "rollout-1", 0, 3, version=1).steps
     catalog.commit_fragment(second, second_steps)
 
     assert catalog.read_steps("dataset-a", "rollout-2", 0, 3, version=1).steps == ()
-    before = catalog.read_steps("dataset-a", "rollout-1", 0, 3).steps
-    catalog.rewrite_storage_layout("dataset-a")
-    after = catalog.read_steps("dataset-a", "rollout-1", 0, 3).steps
-    assert before == after == first_steps
+    assert (
+        catalog.read_steps("dataset-a", "rollout-1", 0, 3, version=1).steps
+        == v1_steps
+        == first_steps
+    )
 
 
 def test_project_is_part_of_dataset_and_writer_scope() -> None:

@@ -29,7 +29,6 @@ if TYPE_CHECKING:
     from .ports import (
         CatalogRepositoryPort,
         DatasetWriterLockPort,
-        FakeStepReader,
         LanceCatalogPort,
         LanceStoragePort,
         StepReaderPort,
@@ -60,7 +59,6 @@ __all__ = [
     "DatasetSchemaSnapshot",
     "DatasetVersionRef",
     "DerivedReadyV1",
-    "FakeStepReader",
     "InMemoryCatalogRepository",
     "InMemoryDatasetWriterLock",
     "InMemoryLanceCatalog",
@@ -103,7 +101,6 @@ _EXPORTS = {
     "StorageCommitReceipt": (".models", "StorageCommitReceipt"),
     "CatalogRepositoryPort": (".ports", "CatalogRepositoryPort"),
     "DatasetWriterLockPort": (".ports", "DatasetWriterLockPort"),
-    "FakeStepReader": (".ports", "FakeStepReader"),
     "LanceCatalogPort": (".ports", "LanceCatalogPort"),
     "LanceStoragePort": (".ports", "LanceStoragePort"),
     "StepReaderPort": (".ports", "StepReaderPort"),

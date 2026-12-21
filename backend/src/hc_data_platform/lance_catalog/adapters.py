@@ -6,13 +6,9 @@ import gc
 import hashlib
 import importlib
 import json
-import math
 import shutil
-from base64 import b64encode
 from collections.abc import Iterator, Sequence
 from ctypes import CDLL
-from datetime import date, datetime, time
-from decimal import Decimal
 from pathlib import Path
 from threading import Lock, RLock
 from types import ModuleType
@@ -36,7 +32,6 @@ from .service import (
     CatalogConflictError,
     DatasetReconciliationRequired,
     SchemaIncompatibleError,
-    _dump_json,
     _manifest_semantic_hash,
     _same_idempotent_content,
     _storage_commit_id,
@@ -92,48 +87,11 @@ def build_dataset_uri(root_uri: str | Path, snapshot: DatasetSchemaSnapshot) -> 
     return "/".join((root, *components))
 
 
-def _normalize_arrow_value(value: object) -> object:
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    if isinstance(value, float):
-        if math.isnan(value):
-            return {"$float": "nan"}
-        if math.isinf(value):
-            return {"$float": "inf" if value > 0 else "-inf"}
-        return {"$float": value.hex()}
-    if isinstance(value, bytes):
-        return {"$binary": b64encode(value).decode("ascii")}
-    if isinstance(value, Decimal):
-        return {"$decimal": str(value)}
-    if isinstance(value, (date, datetime, time)):
-        return {"$temporal": value.isoformat()}
-    if isinstance(value, dict):
-        return {str(key): _normalize_arrow_value(item) for key, item in sorted(value.items())}
-    if isinstance(value, (list, tuple)):
-        return [_normalize_arrow_value(item) for item in value]
-    raise TypeError(f"unsupported Arrow scalar value {type(value).__name__}")
-
-
 def _arrow_rows(table: Any, *, batch_rows: int = 4_096) -> Iterator[dict[str, object]]:
     """Materialize at most one bounded RecordBatch as Python objects."""
 
     for batch in table.to_batches(max_chunksize=batch_rows):
         yield from cast(list[dict[str, object]], batch.to_pylist())
-
-
-def _arrow_table_hash(table: Any) -> str:
-    """Hash logical rows incrementally, independent of Arrow chunk boundaries."""
-
-    digest = hashlib.sha256()
-    digest.update(b"[")
-    first = True
-    for row in _arrow_rows(table):
-        if not first:
-            digest.update(b",")
-        digest.update(_dump_json(_normalize_arrow_value(row)).encode())
-        first = False
-    digest.update(b"]")
-    return digest.hexdigest()
 
 
 def _table_from_steps(snapshot: DatasetSchemaSnapshot, steps: Sequence[StepRecord]) -> Any:
