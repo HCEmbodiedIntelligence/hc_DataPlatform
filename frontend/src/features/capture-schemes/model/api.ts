@@ -29,7 +29,7 @@ const linksPath = (org: string, robot: string) =>
   `${root(org)}/robots/${encodeURIComponent(robot)}/capture-schemes`;
 async function call(
   org: string,
-  method: "GET" | "PUT" | "POST",
+  method: "GET" | "PUT" | "POST" | "DELETE",
   path: string,
   body?: unknown,
   query?: Record<string, unknown>,
@@ -82,6 +82,40 @@ export function useCreateLibraryTag(org: string) {
   return useCaptureMutation(org, async (name: string) =>
     z.object({ name: z.string() }).parse(await call(org, "POST", root(org) + "/annotation-tags", { name })),
   );
+}
+
+const tagSchemeSchema = z.object({
+  name: z.string(),
+  description: z.string().default(""),
+  tags: z.array(z.string()),
+});
+export type TagScheme = z.infer<typeof tagSchemeSchema>;
+
+export function useTagSchemes(org: string, enabled = true) {
+  return useCaptureQuery(
+    org,
+    "annotation-tag-schemes",
+    null,
+    async (signal) =>
+      z.array(tagSchemeSchema).parse(
+        await call(org, "GET", root(org) + "/annotation-tag-schemes", undefined, undefined, signal),
+      ),
+    enabled,
+  );
+}
+
+export function useSaveTagScheme(org: string) {
+  return useCaptureMutation(org, async (scheme: TagScheme) =>
+    tagSchemeSchema.parse(
+      await call(org, "POST", root(org) + "/annotation-tag-schemes", scheme),
+    ),
+  );
+}
+
+export function useDeleteTagScheme(org: string) {
+  return useCaptureMutation(org, async (name: string) => {
+    await call(org, "DELETE", root(org) + "/annotation-tag-schemes/" + encodeURIComponent(name));
+  });
 }
 
 export const captureApi = {

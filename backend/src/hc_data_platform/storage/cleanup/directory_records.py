@@ -29,6 +29,7 @@ SCOPE_CATALOGS = {
     "episode_store": ("export_file_names", "qc_retired_versions"),
     "ingest": (
         "annotation_tag_library",
+        "annotation_tag_schemes",
         "capture_legacy_references",
         "capture_mapping_validations",
         "capture_mapping_versions",

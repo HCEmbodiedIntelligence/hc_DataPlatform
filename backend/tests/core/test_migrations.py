@@ -280,6 +280,7 @@ EXPECTED_MANIFEST = (
     "ingest/043_mcap_processing_discard.sql",
     "collection_tasks/0011_governance_and_acceptance.sql",
     "episode_store/0023_media_preview_rebuild_receipt.sql",
+    "ingest/044_annotation_tag_schemes.sql",
 )
 
 

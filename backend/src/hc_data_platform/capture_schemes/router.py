@@ -91,6 +91,37 @@ def create_library_tag(
         return tag_library.create(db, organization_id, command, auth.subject_id)
 
 
+TAG_SCHEMES = "/organizations/{organization_id}/annotation-tag-schemes"
+
+
+@router.get(TAG_SCHEMES, operation_id="listTagSchemes", response_model=list[tag_library.TagScheme])
+def list_tag_schemes(organization_id: Identifier, auth: VerifiedAuth, services: Services):
+    services = authorize(services, auth, organization_id)
+    with services.connections() as db:
+        return tag_library.list_schemes(db, organization_id)
+
+
+@router.post(TAG_SCHEMES, operation_id="saveTagScheme", response_model=tag_library.TagScheme)
+def save_tag_scheme(
+    organization_id: Identifier, command: tag_library.TagScheme, auth: VerifiedAuth, services: Services
+):
+    services = authorize(services, auth, organization_id, capability="tag.manage")
+    with services.connections() as db:
+        return tag_library.save_scheme(db, organization_id, command, auth.subject_id)
+
+
+@router.delete(TAG_SCHEMES + "/{scheme_name}", operation_id="deleteTagScheme", status_code=204)
+def delete_tag_scheme(
+    organization_id: Identifier,
+    scheme_name: Annotated[str, Path(min_length=1, max_length=100)],
+    auth: VerifiedAuth,
+    services: Services,
+):
+    services = authorize(services, auth, organization_id, capability="tag.manage")
+    with services.connections() as db:
+        tag_library.delete_scheme(db, organization_id, scheme_name)
+
+
 RULES = "/organizations/{organization_id}/quality-rules"
 
 

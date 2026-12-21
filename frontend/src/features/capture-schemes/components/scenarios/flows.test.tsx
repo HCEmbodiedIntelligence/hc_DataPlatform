@@ -194,6 +194,7 @@ beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
   vi.mocked(request).mockReset();
   vi.mocked(request).mockImplementation(async (options) => {
+    if (options.path.endsWith("/annotation-tag-schemes")) return [];
     if (options.path.endsWith("/annotation-tags")) return ["抓取", "放置"];
     if (options.path.endsWith("/quality-rules"))
       return {engine_rules: [], custom_rules: [], recording_checks: {}, verification_checks: {}};
@@ -849,6 +850,7 @@ it("reuses an older definition as an optional shortcut while keeping the new sch
       .mocked(request)
       .mock.calls.every(([options]) =>
         options.path.startsWith("/organizations/org/capture-schemes") ||
+        (options.method === "GET" && options.path === "/organizations/org/annotation-tag-schemes") ||
         (options.method === "GET" && options.path === "/organizations/org/annotation-tags") ||
         (options.method === "GET" && options.path === "/organizations/org/quality-rules"),
       ),

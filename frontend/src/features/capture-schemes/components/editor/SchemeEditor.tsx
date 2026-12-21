@@ -14,7 +14,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useScopedRobotModels } from "../../../robot-models/api/hooks";
 import { isDomainError } from "../../../../shared/api/domain-error";
 import { CompareServerDraft } from "./CompareServerDraft";
-import { captureApi, useCaptureMutation, useLibraryTags } from "../../model/api";
+import { captureApi, useCaptureMutation, useLibraryTags, useTagSchemes } from "../../model/api";
 import {
   documentSchema,
   type Sample,
@@ -95,6 +95,7 @@ export function SchemeEditor({
   const [sample, setSample] = useState<Sample | null>(null);
   const models = useScopedRobotModels(organizationId);
   const tags = useLibraryTags(organizationId);
+  const tagSchemes = useTagSchemes(organizationId);
   const [baseRevision, setBaseRevision] = useState(
     (saved?.document ? saved.revision : detail?.revision) ?? 0,
   );
@@ -285,7 +286,26 @@ export function SchemeEditor({
                 }
               />
             </Form.Item>
-            <Form.Item label="标注标签" extra={<span>任务只能使用这里选中的标签。 <Link to="/settings/annotation-tags" target="_blank" rel="noreferrer">打开标签库</Link></span>}>
+            <Form.Item label="标注标签" extra={<span>可先套用标注方案，再按需增删单个标签。任务只能使用这里选中的标签。 <Link to="/settings/annotation-tags" target="_blank" rel="noreferrer">打开标签库</Link></span>}>
+              {(tagSchemes.data?.length ?? 0) > 0 && (
+                <Select
+                  aria-label="套用标注方案"
+                  allowClear
+                  style={{ marginBottom: 8 }}
+                  placeholder="可选：从标注方案一键套用"
+                  value={undefined}
+                  options={(tagSchemes.data ?? []).map((scheme) => ({
+                    value: scheme.name,
+                    label: `${scheme.name}（${scheme.tags.length} 个标签）`,
+                  }))}
+                  onSelect={(schemeName: string | undefined) => {
+                    const matched = tagSchemes.data?.find((item) => item.name === schemeName);
+                    if (matched) {
+                      change({ ...doc, annotation_tags: Array.from(new Set(matched.tags)) });
+                    }
+                  }}
+                />
+              )}
               <Select
                 aria-label="标注标签"
                 mode="multiple"
