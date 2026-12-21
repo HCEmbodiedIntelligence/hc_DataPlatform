@@ -9,11 +9,7 @@ from collections.abc import Iterable
 from fractions import Fraction
 from itertools import pairwise
 
-from ..boundaries import (
-    BOUNDARY_ENGINE_VERSIONS,
-    EXTENDED_QUALITY_ENGINE_VERSION,
-    common_window,
-)
+from ..boundaries import common_window
 from ..models import (
     NANOSECONDS_PER_SECOND,
     FindingSeverity,
@@ -35,8 +31,8 @@ class _StreamQualityMixin:
         data: QualityInputV1,
         profile: QualityProfileV1,
     ) -> None:
-        engine_ver = self._engine_version or profile.engine_version
-        if engine_ver not in BOUNDARY_ENGINE_VERSIONS:
+        caps = self._engine_capabilities(profile)
+        if not caps.boundary:
             return
         start, end = common_window(data.start_ns, data.end_ns, findings)
         hz = profile.default_timing.target_frequency_hz
@@ -57,7 +53,7 @@ class _StreamQualityMixin:
             common_coverage = 0.0
         else:
             common_coverage = max(0.0, (end - start) / (data.end_ns - data.start_ns))
-        if engine_ver == EXTENDED_QUALITY_ENGINE_VERSION and len(profile.required_topics) >= 2:
+        if caps.extended and len(profile.required_topics) >= 2:
             cov_severity = self._lower_is_worse(
                 common_coverage,
                 profile.default_timing.minimum_coverage_ratio_risk,
@@ -699,7 +695,7 @@ class _StreamQualityMixin:
                         threshold=threshold,
                     )
                 )
-            if (self._engine_version or profile.engine_version) == EXTENDED_QUALITY_ENGINE_VERSION:
+            if self._engine_capabilities(profile).extended:
                 drift = _clock_drift_ms_per_min(values, data.end_ns - data.start_ns)
                 if drift is not None:
                     drift_sev = self._higher_is_worse(

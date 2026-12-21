@@ -9,12 +9,7 @@ import tempfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from .boundaries import (
-    BOUNDARY_ENGINE_VERSIONS,
-    ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
-    EXTENDED_QUALITY_ENGINE_VERSION,
-    active_topic_timing,
-)
+from .boundaries import active_topic_timing, engine_capabilities
 from .evidence import QcEvaluation
 from .internal.image_detectors import (
     _accumulate_image_observation,
@@ -22,7 +17,7 @@ from .internal.image_detectors import (
     _ImageQualityMixin,
     _new_image_state,
 )
-from .internal.policy import LEGACY_QUALITY_ENGINE_VERSION, approved_risk_findings
+from .internal.policy import approved_risk_findings
 from .internal.stream_detectors import _StreamQualityMixin
 from .models import (
     FindingSeverity,
@@ -144,22 +139,15 @@ class QualityEngine(_ImageQualityMixin, _StreamQualityMixin):
                 profile.timing_for(topic),
                 expected_frames.get(topic),
             )
-            engine_ver = self._engine_version or profile.engine_version
-            if engine_ver in BOUNDARY_ENGINE_VERSIONS:
-                topic_metrics, topic_findings = active_topic_timing(
-                    topic=topic,
-                    timestamps=sorted(set(data.topic_timestamps_ns.get(topic, ()))),
-                    data=data,
-                    thresholds=profile.timing_for(topic),
-                    metrics=topic_metrics,
-                    findings=topic_findings,
-                    required=topic in profile.required_topics,
-                    strict_thresholds=engine_ver
-                    in {ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION, EXTENDED_QUALITY_ENGINE_VERSION},
-                    check_coverage=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
-                    check_drop_rate=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
-                    expected_frames=expected_frames.get(topic),
-                )
+            topic_metrics, topic_findings = self._apply_boundary_timing(
+                topic=topic,
+                timestamps=sorted(set(data.topic_timestamps_ns.get(topic, ()))),
+                data=data,
+                profile=profile,
+                metrics=topic_metrics,
+                findings=topic_findings,
+                expected_frames=expected_frames.get(topic),
+            )
             metrics.append(topic_metrics)
             findings.extend(topic_findings)
 
@@ -282,30 +270,20 @@ class QualityEngine(_ImageQualityMixin, _StreamQualityMixin):
                         profile.timing_for(topic),
                         expected_frames.get(topic),
                     )
-                    engine_ver = self._engine_version or profile.engine_version
-                    if engine_ver in BOUNDARY_ENGINE_VERSIONS:
-                        topic_metrics, topic_findings = active_topic_timing(
-                            topic=topic,
-                            timestamps=(
-                                int(row[0])
-                                for row in database.execute(
-                                    "SELECT ts FROM timestamps WHERE topic=? ORDER BY ts", (topic,)
-                                )
-                            ),
-                            data=data,
-                            thresholds=profile.timing_for(topic),
-                            metrics=topic_metrics,
-                            findings=topic_findings,
-                            required=topic in profile.required_topics,
-                            strict_thresholds=engine_ver
-                            in {
-                                ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
-                                EXTENDED_QUALITY_ENGINE_VERSION,
-                            },
-                            check_coverage=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
-                            check_drop_rate=engine_ver == EXTENDED_QUALITY_ENGINE_VERSION,
-                            expected_frames=expected_frames.get(topic),
-                        )
+                    topic_metrics, topic_findings = self._apply_boundary_timing(
+                        topic=topic,
+                        timestamps=(
+                            int(row[0])
+                            for row in database.execute(
+                                "SELECT ts FROM timestamps WHERE topic=? ORDER BY ts", (topic,)
+                            )
+                        ),
+                        data=data,
+                        profile=profile,
+                        metrics=topic_metrics,
+                        findings=topic_findings,
+                        expected_frames=expected_frames.get(topic),
+                    )
                     metrics.append(topic_metrics)
                     findings.extend(topic_findings)
                 findings.extend(self._online_images(images, data, profile))
@@ -349,15 +327,40 @@ class QualityEngine(_ImageQualityMixin, _StreamQualityMixin):
         if profile.enabled_codes is not None:
             enabled = set(profile.enabled_codes)
             findings = [finding for finding in findings if finding.code in enabled]
-        # Archived v1 profiles remain reproducible for historical workflow replay.
-        if (self._engine_version or profile.engine_version) in {
-            LEGACY_QUALITY_ENGINE_VERSION,
-            "be06-qc/4",
-            ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
-            EXTENDED_QUALITY_ENGINE_VERSION,
-        }:
+        if self._engine_capabilities(profile).full_policy:
             return findings
         return approved_risk_findings(findings, profile)
+
+    def _engine_capabilities(self, profile: QualityProfileV1):
+        return engine_capabilities(self._engine_version or profile.engine_version)
+
+    def _apply_boundary_timing(
+        self,
+        *,
+        topic: str,
+        timestamps: Iterable[int],
+        data: QualityInputV1,
+        profile: QualityProfileV1,
+        metrics: TopicTimingMetricsV1,
+        findings: list[QcFinding],
+        expected_frames: int | None,
+    ) -> tuple[TopicTimingMetricsV1, list[QcFinding]]:
+        caps = self._engine_capabilities(profile)
+        if not caps.boundary:
+            return metrics, findings
+        return active_topic_timing(
+            topic=topic,
+            timestamps=timestamps,
+            data=data,
+            thresholds=profile.timing_for(topic),
+            metrics=metrics,
+            findings=findings,
+            required=topic in profile.required_topics,
+            strict_thresholds=caps.strict_thresholds,
+            check_coverage=caps.extended,
+            check_drop_rate=caps.extended,
+            expected_frames=expected_frames,
+        )
 
 
     def _persist(self, report: QcReportV1) -> None:

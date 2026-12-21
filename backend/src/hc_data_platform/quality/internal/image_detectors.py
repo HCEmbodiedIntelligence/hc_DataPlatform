@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..boundaries import EXTENDED_QUALITY_ENGINE_VERSION
 from ..models import (
     V6_DEFAULTS,
     FindingSeverity,
@@ -70,7 +69,7 @@ class _ImageQualityMixin:
                         threshold=threshold,
                     )
                 )
-            if (self._engine_version or profile.engine_version) == EXTENDED_QUALITY_ENGINE_VERSION:
+            if self._engine_capabilities(profile).extended:
                 result.extend(self._extended_image_findings(topic, state, thresholds, data))
         return result
 
@@ -334,7 +333,7 @@ class _ImageQualityMixin:
                         threshold=threshold,
                     )
                 )
-            if (self._engine_version or profile.engine_version) == EXTENDED_QUALITY_ENGINE_VERSION:
+            if self._engine_capabilities(profile).extended:
                 state = _new_image_state()
                 for item in images:
                     _accumulate_image_observation(state, item, thresholds)

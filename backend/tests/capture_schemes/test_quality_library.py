@@ -6,13 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from hc_data_platform import continuous_recordings
 from hc_data_platform.capture_schemes.components import CaptureServices
 from hc_data_platform.capture_schemes.quality_library import (
     INACTIVE_ENGINE_CODES,
     ThresholdRule,
     library,
 )
-from hc_data_platform.continuous_recordings import capture_quality, processing
 from hc_data_platform.continuous_recordings.quality_checks import RECORDING_CHECKS
 from hc_data_platform.quality.models import QualityCode
 
@@ -22,8 +22,8 @@ from .test_transactions import environment as environment
 
 def test_recording_catalog_covers_emitted_checks():
     codes = set()
-    for module in (capture_quality, processing):
-        tree = ast.parse(Path(module.__file__).read_text())
+    for path in sorted(Path(continuous_recordings.__file__).parent.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)

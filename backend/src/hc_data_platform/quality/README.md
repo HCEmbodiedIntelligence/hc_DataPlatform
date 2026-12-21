@@ -6,7 +6,7 @@
 连续录制、原生 LeRobot 和历史 MCAP 工作流共用 `capture_schemes.quality.from_snapshot`；
 不再根据项目、话题集合或帧率另选一份 QC 配置。
 
-新编译产物使用 `capture-scheme-qc/3` 和 `be06-qc/4`，执行方案配置的全部检查项，
+新编译产物使用 `capture-scheme-qc/6` 和 `be06-qc/6`，执行方案配置的全部检查项，
 保留风险/拒绝阈值及逐规则证据。帧率比例基于实际输入频率；话题由方案字段映射决定。
 `quality_profiles` 仅保存不可变执行证据和历史报告引用；创建独立 QC 配置的旧 HTTP 接口返回
 `409 CAPTURE_SCHEME_REQUIRED`，查询历史证据继续可用。旧快照不会随编辑而改变。

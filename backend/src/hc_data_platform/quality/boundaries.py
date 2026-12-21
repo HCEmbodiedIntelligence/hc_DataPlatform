@@ -1,6 +1,7 @@
 """Separate normal recording boundaries from gaps inside an active topic."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from fractions import Fraction
 
 from .models import (
@@ -15,16 +16,63 @@ from .models import (
 )
 
 BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/3"
+LEGACY_BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/4"
 ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION = "be06-qc/5"
 EXTENDED_QUALITY_ENGINE_VERSION = "be06-qc/6"
 BOUNDARY_ENGINE_VERSIONS = frozenset(
     {
         BOUNDARY_QUALITY_ENGINE_VERSION,
-        "be06-qc/4",
+        LEGACY_BOUNDARY_QUALITY_ENGINE_VERSION,
         ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
         EXTENDED_QUALITY_ENGINE_VERSION,
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class EngineCapabilities:
+    """Feature flags per engine version; be06-qc/6 is the single active execution path."""
+
+    known: bool = False
+    boundary: bool = False
+    strict_thresholds: bool = False
+    extended: bool = False
+    full_policy: bool = False
+    include_common_window_without_full_policy: bool = False
+
+
+_ENGINE_CAPABILITIES: dict[str, EngineCapabilities] = {
+    "be06-qc/1": EngineCapabilities(known=True, full_policy=True),
+    "be06-qc/2": EngineCapabilities(known=True),
+    BOUNDARY_QUALITY_ENGINE_VERSION: EngineCapabilities(
+        known=True,
+        boundary=True,
+        include_common_window_without_full_policy=True,
+    ),
+    LEGACY_BOUNDARY_QUALITY_ENGINE_VERSION: EngineCapabilities(
+        known=True,
+        boundary=True,
+        full_policy=True,
+    ),
+    ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION: EngineCapabilities(
+        known=True,
+        boundary=True,
+        strict_thresholds=True,
+        full_policy=True,
+    ),
+    EXTENDED_QUALITY_ENGINE_VERSION: EngineCapabilities(
+        known=True,
+        boundary=True,
+        strict_thresholds=True,
+        extended=True,
+        full_policy=True,
+    ),
+}
+
+
+def engine_capabilities(version: str) -> EngineCapabilities:
+    """Return rule/boundary capabilities for active be06-qc/6 and archived 1..5."""
+    return _ENGINE_CAPABILITIES.get(version, EngineCapabilities())
 BOUNDARY_CODES = frozenset({QualityCode.LEADING_IDLE, QualityCode.TRAILING_IDLE})
 _SECOND = 1_000_000_000
 

@@ -777,21 +777,43 @@ def _fetch_covered_rollout_ids(
     return covered
 
 
+def _to_auto_quality_problem(
+    document: Any,
+    digest: object,
+    recording_id: str,
+    package: str,
+    created: Any,
+    task_id: str | None,
+    source_path: str | None,
+    progress: str,
+) -> AutoQualityProblemV1:
+    return AutoQualityProblemV1.from_recording_report(
+        document,
+        report_sha256=str(digest),
+        recording_id=recording_id,
+        data_package_id=package,
+        updated_at=created,
+        collection_task_id=task_id,
+    ).model_copy(
+        update={
+            "progress": progress,
+            "discarded": progress == "DISCARDED",
+            "source_file_name": decoded_source_name(source_path),
+        }
+    )
+
+
 def _build_recording_problems(surviving, hydrated_docs):
     return [
-        AutoQualityProblemV1.from_recording_report(
+        _to_auto_quality_problem(
             hydrated_docs[(source_kind, recording_id, report_id)],
-            report_sha256=str(digest),
-            recording_id=recording_id,
-            data_package_id=package,
-            updated_at=created,
-            collection_task_id=task_id,
-        ).model_copy(
-            update={
-                "progress": progress,
-                "discarded": progress == "DISCARDED",
-                "source_file_name": decoded_source_name(source_path),
-            }
+            digest,
+            recording_id,
+            package,
+            created,
+            task_id,
+            source_path,
+            progress,
         )
         for (
             source_kind,
@@ -815,13 +837,9 @@ def _recording_problems(reports, captures):
     """Reconcile failed reports with the same current MCAP member used by the dashboard."""
     selected = _reconcile_recording_rows(reports, captures, recording_index=2, discarded_index=6)
     return [
-        AutoQualityProblemV1.from_recording_report(
-            document, report_sha256=str(digest), recording_id=recording_id,
-            data_package_id=package, updated_at=created, collection_task_id=task_id,
-        ).model_copy(update={
-            "progress": progress, "discarded": progress == "DISCARDED",
-            "source_file_name": decoded_source_name(source_path),
-        })
+        _to_auto_quality_problem(
+            document, digest, recording_id, package, created, task_id, source_path, progress
+        )
         for (
             document, digest, recording_id, package, created, task_id, _, source_path, _
         ), progress in selected

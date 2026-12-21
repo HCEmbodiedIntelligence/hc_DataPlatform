@@ -15,15 +15,11 @@ from hc_data_platform.capabilities.registry import ImplementationUnavailable
 
 from .boundaries import (
     BOUNDARY_CODES,
-    BOUNDARY_ENGINE_VERSIONS,
-    BOUNDARY_QUALITY_ENGINE_VERSION,
-    ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
-    EXTENDED_QUALITY_ENGINE_VERSION,
+    engine_capabilities,
 )
-from .internal.policy import APPROVED_RISK_CODES, LEGACY_QUALITY_ENGINE_VERSION
+from .internal.policy import APPROVED_RISK_CODES
 from .internal.rule_sets import BASE_RULE_CODES, BUILTIN_EVIDENCE_RULE_SETS, EVIDENCE_VERSION
 from .models import (
-    CURRENT_QUALITY_ENGINE_VERSION,
     V6_DEFAULTS,
     QcFinding,
     QcReportV1,
@@ -232,21 +228,13 @@ class RuleEvidenceCollector:
             raw_by_target[(finding.code, finding.topic)].append(finding)
         for index, finding in enumerate(report.findings):
             report_by_target[(finding.code, finding.topic)].append(index)
-        known_engine = report.engine_version in (
-            {LEGACY_QUALITY_ENGINE_VERSION, CURRENT_QUALITY_ENGINE_VERSION}
-            | BOUNDARY_ENGINE_VERSIONS
-        )
+        caps = engine_capabilities(report.engine_version)
+        known_engine = caps.known
         active = (
             evidence_rule_codes(report.engine_version)
-            if report.engine_version
-            in {
-                LEGACY_QUALITY_ENGINE_VERSION,
-                "be06-qc/4",
-                ENHANCED_BOUNDARY_QUALITY_ENGINE_VERSION,
-                EXTENDED_QUALITY_ENGINE_VERSION,
-            }
+            if caps.full_policy
             else APPROVED_RISK_CODES | {QualityCode.NO_COMMON_WINDOW}
-            if report.engine_version == BOUNDARY_QUALITY_ENGINE_VERSION
+            if caps.include_common_window_without_full_policy
             else APPROVED_RISK_CODES
         )
 
@@ -321,7 +309,7 @@ class RuleEvidenceCollector:
             ),
             (C.COVERAGE_LOW, "coverage_ratio", "minimum_coverage_ratio"),
         )
-        is_v6 = report.engine_version == EXTENDED_QUALITY_ENGINE_VERSION
+        is_v6 = caps.extended
         timing_rules = timing + (
             ((C.VIDEO_DROP_RATE, "unique_frame_count", "maximum_drop_rate"),) if is_v6 else ()
         )
@@ -602,7 +590,7 @@ class RuleEvidenceCollector:
             profile.complete_step.model_dump(),
             None if measured_ratio else "COMPLETE_STEP_RATIO_NOT_MEASURED",
         )
-        if report.engine_version in BOUNDARY_ENGINE_VERSIONS:
+        if caps.boundary:
             metrics = {metric.topic: metric for metric in report.topic_metrics}
             for code in sorted(BOUNDARY_CODES, key=lambda item: item.value):
                 for topic in sorted(profile.required_topics) or [None]:
