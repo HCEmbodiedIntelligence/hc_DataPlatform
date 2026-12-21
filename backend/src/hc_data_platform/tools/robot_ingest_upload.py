@@ -15,7 +15,7 @@ from typing import Any, cast
 from urllib.parse import quote
 from uuid import uuid4
 
-from hc_data_platform.ingest.cli import (
+from hc_data_platform.ingest.upload_http import (
     DEFAULT_MAX_PART_RETRIES,
     DEFAULT_RETRY_BASE_SECONDS,
     HttpResponse,

@@ -22,12 +22,24 @@ from pydantic import (
 
 from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
 
+from .upload_primitives import (
+    CompletedPart as CompletedPart,
+)
+from .upload_primitives import (
+    Etag as Etag,
+)
+from .upload_primitives import (
+    PartAuthorization as PartAuthorization,
+)
+from .upload_primitives import (
+    PartNumber,
+)
+
 Identifier = Annotated[
     str,
     StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$"),
 ]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
-Etag = Annotated[str, StringConstraints(min_length=1, max_length=512)]
 TopicName = Annotated[
     str,
     StringConstraints(min_length=1, max_length=512, pattern=r"^/?[A-Za-z0-9_./-]+$"),
@@ -506,7 +518,7 @@ class UploadPart(BaseModel):
     session_id: str
     project_id: Identifier
     region_code: Identifier
-    part_number: int = Field(ge=1, le=10_000)
+    part_number: PartNumber
     status: UploadPartStatus
     etag: str | None = None
     size: int | None = Field(default=None, ge=0)
@@ -515,17 +527,6 @@ class UploadPart(BaseModel):
     failure_code: str | None = Field(default=None, max_length=128)
     authorization_expires_at: datetime | None = None
     updated_at: datetime = Field(default_factory=utc_now)
-
-
-class CompletedPart(BaseModel):
-    part_number: int = Field(ge=1, le=10_000)
-    etag: Etag
-
-
-class PartAuthorization(BaseModel):
-    part_number: int = Field(ge=1, le=10_000)
-    url: str
-    expires_at: datetime
 
 
 class UploadSessionGrant(BaseModel):
@@ -538,7 +539,7 @@ class UploadSessionGrant(BaseModel):
 class FailedPartV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    part_number: int = Field(ge=1, le=10_000)
+    part_number: PartNumber
     failure_code: str = Field(min_length=1, max_length=128, pattern=r"^[A-Z0-9_]+$")
 
 

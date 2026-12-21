@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hc_data_platform.ingest.cli import HttpResponse
+from hc_data_platform.ingest.upload_http import HttpResponse
 from hc_data_platform.tools.robot_ingest_upload import (
     RobotUploadAssetInput,
     upload_robot_ingest,

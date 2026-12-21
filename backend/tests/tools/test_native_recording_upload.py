@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from hc_data_platform.ingest.cli import HttpResponse
+from hc_data_platform.ingest.upload_http import HttpResponse
 from hc_data_platform.tools.native_recording_upload import upload_native_recording
 from hc_data_platform.tools.native_unitree_g1_recording import (
     CameraInput,

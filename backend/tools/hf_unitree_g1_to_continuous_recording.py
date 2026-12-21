@@ -35,7 +35,7 @@ from hc_data_platform.continuous_recordings.asset_models import (
     SensorRecordingConfigV1,
     SensorTimestampMode,
 )
-from hc_data_platform.ingest.cli import DEFAULT_PART_SIZE, effective_part_size
+from hc_data_platform.ingest.upload_http import DEFAULT_PART_SIZE, effective_part_size
 from hc_data_platform.object_storage.checksums import crc64_ecma
 from hc_data_platform.tools.hf_unitree_g1_to_mcap import (
     ACTION_SCHEMA,

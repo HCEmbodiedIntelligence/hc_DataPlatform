@@ -18,7 +18,7 @@ from hc_data_platform.continuous_recordings.asset_models import (
     CreateRecordingUploadCommand,
     RecordingAssetStatus,
 )
-from hc_data_platform.ingest.cli import (
+from hc_data_platform.ingest.upload_http import (
     DEFAULT_MAX_PART_RETRIES,
     DEFAULT_RETRY_BASE_SECONDS,
     HttpResponse,

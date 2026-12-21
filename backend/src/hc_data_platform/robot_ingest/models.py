@@ -19,6 +19,17 @@ from pydantic import (
 
 from hc_data_platform.capture_schemes.references import CaptureReference
 from hc_data_platform.episode_store.models import DataVersionRef
+from hc_data_platform.ingest.upload_primitives import (
+    MAX_MULTIPART_PARTS,
+    PartUrl,
+    validate_part_numbers,
+)
+from hc_data_platform.ingest.upload_primitives import (
+    CompletedPart as _SharedCompletedPart,
+)
+from hc_data_platform.ingest.upload_primitives import (
+    PartAuthorization as _SharedPartAuthorization,
+)
 
 Identifier = Annotated[
     str,
@@ -420,10 +431,8 @@ class UploadedPart(StrictModel):
     crc64: Crc64 | None = None
 
 
-class RobotPartAuthorization(StrictModel):
-    part_number: int = Field(ge=1, le=10_000)
-    url: str = Field(min_length=1, max_length=8192)
-    expires_at: datetime
+class RobotPartAuthorization(StrictModel, _SharedPartAuthorization):
+    url: PartUrl
 
 
 class AuthorizePartsCommand(StrictModel):
@@ -431,12 +440,7 @@ class AuthorizePartsCommand(StrictModel):
 
     @model_validator(mode="after")
     def validate_numbers(self) -> AuthorizePartsCommand:
-        if list(self.part_numbers) != sorted(self.part_numbers) or len(self.part_numbers) != len(
-            set(self.part_numbers)
-        ):
-            raise ValueError("part_numbers must be unique and ascending")
-        if any(not 1 <= value <= 10_000 for value in self.part_numbers):
-            raise ValueError("part_numbers must be between 1 and 10000")
+        validate_part_numbers(self.part_numbers, field_name="part_numbers")
         return self
 
 
@@ -447,19 +451,16 @@ class PartAuthorizationGrant(StrictModel):
     authorizations: tuple[RobotPartAuthorization, ...]
 
 
-class CompletedPart(StrictModel):
-    part_number: int = Field(ge=1, le=10_000)
-    etag: str = Field(min_length=1, max_length=512)
+class CompletedPart(StrictModel, _SharedCompletedPart):
+    pass
 
 
 class CompleteAssetCommand(StrictModel):
-    parts: tuple[CompletedPart, ...] = Field(min_length=1, max_length=10_000)
+    parts: tuple[CompletedPart, ...] = Field(min_length=1, max_length=MAX_MULTIPART_PARTS)
 
     @model_validator(mode="after")
     def validate_parts(self) -> CompleteAssetCommand:
-        numbers = [part.part_number for part in self.parts]
-        if numbers != sorted(numbers) or len(numbers) != len(set(numbers)):
-            raise ValueError("parts must be unique and ascending")
+        validate_part_numbers([part.part_number for part in self.parts], field_name="parts")
         return self
 
 
