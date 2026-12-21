@@ -8,6 +8,16 @@ import { chooseExportFile, streamPackageArchive, triggerBrowserDownload, writeEx
 import { exportToOss, type ExportDestination } from "./oss-export";
 import { commandPackageJob, createPackageBatch, downloadPackageJob, loadPackageJob,
   type BatchMode, type PackageExportFilter, type PackageJob, type PackageSelection } from "./package-deliveries";
+import {
+  isPermanentDomainError,
+  isTransientDeliveryError,
+  MAX_NON_DOMAIN_POLL_ERRORS,
+  MAX_TRANSIENT_AUTHORIZE_ERRORS,
+  MAX_TRANSIENT_POLL_ERRORS,
+  pollRetryDelayMs,
+  sleepAbortable,
+  withTransientDeliveryRetry,
+} from "./poll-retry";
 
 interface Options {
   scope: Scope;
@@ -78,17 +88,26 @@ export function startPackageExport(options: Options) {
       } else {
         report(`服务器正在${serverPhases[job.phase] ?? "处理"}…`);
       }
+      let pollDelayMs = 1500;
       try {
         await checkpoint();
         job = await loadPackageJob(scope, job, signal);
         pollErrors = 0;
       } catch (error) {
         signal.throwIfAborted();
-        if (++pollErrors >= 3) throw error;
-        report("暂时无法读取导出进度，正在重试");
+        if (isPermanentDomainError(error)) throw error;
+        const transient = isTransientDeliveryError(error);
+        const limit = transient ? MAX_TRANSIENT_POLL_ERRORS : MAX_NON_DOMAIN_POLL_ERRORS;
+        if (++pollErrors >= limit) throw error;
+        pollDelayMs = transient ? pollRetryDelayMs(pollErrors, error) : 1500;
+        report(
+          transient
+            ? `服务短暂不可用，正在重试读取导出进度（${pollErrors}/${limit - 1}）…`
+            : "暂时无法读取导出进度，正在重试",
+        );
       }
       if (job.status === "RUNNING" || job.status === "PENDING")
-        await new Promise(resolve => setTimeout(resolve, 1500));
+        await sleepAbortable(pollDelayMs, signal);
     }
     if (job.status !== "READY") throw new Error(`服务端任务${job.status === "CANCELLED" ? "已取消" : "失败"} · ${job.error_code ?? job.status}`);
     await checkpoint();
@@ -101,7 +120,12 @@ export function startPackageExport(options: Options) {
       return result;
     }
     const authorize = () => downloadPackageJob(scope, job, signal, exportFilter?.stage === "qc_passed" ? exportFilter : undefined);
-    const grant = await authorize();
+    const grant = await withTransientDeliveryRetry(authorize, {
+      signal,
+      checkpoint,
+      onRetry: (attempt) =>
+        report(`服务短暂不可用，正在重试获取下载链接（${attempt}/${MAX_TRANSIENT_AUTHORIZE_ERRORS}）…`),
+    });
     signal.throwIfAborted();
     if (!file) {
       const savedName = triggerBrowserDownload(grant.url, name);
