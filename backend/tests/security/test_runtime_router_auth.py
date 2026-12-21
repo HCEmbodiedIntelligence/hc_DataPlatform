@@ -19,7 +19,6 @@ from hc_data_platform.lance_catalog.router import (
 from hc_data_platform.lance_catalog.router import (
     router as lance_catalog_router,
 )
-from hc_data_platform.publishing.router import router as publishing_router
 from hc_data_platform.security import AuthContext
 from hc_data_platform.workflow.router import router as workflow_router
 
@@ -52,7 +51,6 @@ def _auth(*capabilities: str, projects: tuple[str, ...] = ("project-a",)) -> Aut
 def protected_api() -> Iterator[tuple[TestClient, dict[str, AuthContext | None]]]:
     app = FastAPI()
     app.include_router(aligned_media_router)
-    app.include_router(publishing_router)
     app.include_router(workflow_router)
     app.include_router(lance_catalog_router)
     current: dict[str, AuthContext | None] = {"auth": None}
@@ -84,15 +82,6 @@ def _aligned_media_request(project_id: str = "project-a") -> dict[str, object]:
     }
 
 
-def _publication_request() -> dict[str, str]:
-    return {
-        "project_id": "project-a",
-        "dataset_id": "dataset-a",
-        "dataset_version": "v1",
-        "base_lance_version": "1",
-    }
-
-
 def test_aligned_media_rejects_anonymous_and_cross_project_requests(
     protected_api: tuple[TestClient, dict[str, AuthContext | None]],
 ) -> None:
@@ -112,16 +101,6 @@ def test_aligned_media_rejects_anonymous_and_cross_project_requests(
     )
     assert denied.status_code == 403
     assert denied.json()["code"] == "ORGANIZATION_SCOPE_DENIED"
-
-
-def test_publication_requires_publish_permission_before_accessing_adapters(
-    protected_api: tuple[TestClient, dict[str, AuthContext | None]],
-) -> None:
-    client, current = protected_api
-    current["auth"] = _auth("upload.read")
-    denied = client.post("/api/v1/datasets/publication-preflight", json=_publication_request())
-    assert denied.status_code == 403
-    assert denied.json()["code"] == "CAPABILITY_REQUIRED"
 
 
 def test_job_listing_requires_an_unambiguous_project_scope(

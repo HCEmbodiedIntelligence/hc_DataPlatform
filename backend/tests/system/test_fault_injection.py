@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from unittest.mock import Mock
 
 import pytest
 
@@ -21,32 +20,11 @@ from hc_data_platform.lance_catalog import (
     StepRecord,
     compute_fragment_hash,
 )
-from hc_data_platform.publishing.export_assets import ExportAssetsPort
-from hc_data_platform.publishing.exporters import LeRobotV3Exporter
-from hc_data_platform.publishing.models import (
-    ApprovedAnnotationSnapshotV1,
-    CatalogRolloutSnapshotV1,
-    DerivedStatus,
-    ExportFormat,
-    ExportStepV1,
-    PublishDatasetRequestV1,
-)
-from hc_data_platform.publishing.models import (
-    QualityStatus as PublishingQualityStatus,
-)
-from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
 from hc_data_platform.quality import QualityEngine, QualityInputV1, QualityProfileV1
 from hc_data_platform.quality.ports import (
     FakeMetadataSink,
     FakeReportSink,
     QualityPersistenceError,
-)
-from tests.fakes.publishing_memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryPublishedManifestRepository,
 )
 from tests.fakes.sync_workflows import DatasetWriterWorkflow
 
@@ -78,28 +56,6 @@ class _FailOnceSummarySink(FakeMetadataSink):
             raise ConnectionError("injected metadata-store interruption")
         super().put_summary(summary)
 
-
-class _FailAfterPublishSink(InMemoryArtifactSink):
-    def __init__(self) -> None:
-        super().__init__()
-        self.fail_after_publish = True
-
-    def publish_attempt(
-        self,
-        *,
-        attempt_id: str,
-        artifact_uri: str,
-        expected_sha256: str,
-    ) -> str:
-        result = super().publish_attempt(
-            attempt_id=attempt_id,
-            artifact_uri=artifact_uri,
-            expected_sha256=expected_sha256,
-        )
-        if self.fail_after_publish:
-            self.fail_after_publish = False
-            raise ConnectionError("injected worker death after export promotion")
-        return result
 
 
 def _upload_manifest(body: bytes) -> RolloutManifestV1:
@@ -179,56 +135,6 @@ def _catalog_fixture() -> tuple[
     catalog.register_schema(snapshot)
     return catalog, manifest, steps
 
-
-def _published_fixture() -> tuple[Any, tuple[ExportStepV1, ...]]:
-    steps = tuple(
-        ExportStepV1(
-            rollout_id="fault-rollout",
-            step_index=index,
-            timestamp_ns=index * 33_333_333,
-            modalities={"camera": f"frame-{index}", "action": [float(index)]},
-            source_timestamps_ns={
-                "camera": (index * 33_333_333,),
-                "action": (index * 33_333_333,),
-            },
-            time_error_ns={"camera": 0, "action": 0},
-            valid={"camera": True, "action": True},
-            repeated={"camera": False, "action": False},
-        )
-        for index in range(3)
-    )
-    publisher = DatasetPublisher(
-        catalog=InMemoryCatalogSnapshot(
-            [
-                CatalogRolloutSnapshotV1(
-                    rollout_id="fault-rollout",
-                    source_mcap_sha256="a" * 64,
-                    total_steps=3,
-                    quality_status=PublishingQualityStatus.PASS,
-                    derived_status=DerivedStatus.DERIVED_READY,
-                    quality_profile_version="quality-v1",
-                    alignment_profile_version="alignment-v1",
-                    alignment_frequency_hz=30,
-                    converter_version="converter-v1",
-                )
-            ]
-        ),
-        annotations=InMemoryAnnotationSnapshot(
-            [ApprovedAnnotationSnapshotV1(rollout_id="fault-rollout", annotation_revision=1)]
-        ),
-        repository=InMemoryPublishedManifestRepository(),
-        artifact_sink=InMemoryArtifactSink(),
-        clock=lambda: datetime(2026, 8, 14, 8, tzinfo=timezone.utc),
-    )
-    manifest = publisher.publish(
-        PublishDatasetRequestV1(
-            project_id="fault-project",
-            dataset_id="fault-dataset",
-            dataset_version="v1",
-            base_lance_version="1",
-        )
-    )
-    return manifest, steps
 
 
 def test_sha_network_interruption_retries_without_duplicate_raw_or_manifest() -> None:
@@ -324,37 +230,3 @@ def test_worker_death_after_lance_side_effect_replays_without_duplicate_steps() 
     assert result == {"version": 1, "steps": 3}
     assert len(catalog.list_versions("fault-dataset")) == 1
 
-
-def test_worker_death_after_export_promotion_recovers_one_downloadable_version() -> None:
-    manifest, steps = _published_fixture()
-    sink = _FailAfterPublishSink()
-    assets = Mock(spec=ExportAssetsPort)
-    assets.episode_metadata.return_value = {
-        "tags": [],
-        "task": "Fault recovery demonstration",
-        "robot_type": "test-robot",
-    }
-    coordinator = ExportCoordinator(
-        source=InMemoryExportSource(steps),
-        sink=sink,
-        exporters=[LeRobotV3Exporter(assets)],
-    )
-
-    with pytest.raises(ConnectionError, match="worker death"):
-        coordinator.export(
-            manifest,
-            format=ExportFormat.LEROBOT_V3,
-            attempt_id="fault-export-attempt",
-        )
-    assert len(sink.artifacts) == 1
-    assert len(sink.download_authorizations) == 1
-
-    recovered = coordinator.export(
-        manifest,
-        format=ExportFormat.LEROBOT_V3,
-        attempt_id="fault-export-attempt",
-    )
-    assert recovered.row_count == 3
-    assert len(sink.attempts) == 1
-    assert len(sink.artifacts) == 1
-    assert len(sink.download_authorizations) == 1

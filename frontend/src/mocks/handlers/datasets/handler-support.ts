@@ -13,10 +13,6 @@ export const returnReviewPath =
   /.*\/projects\/(?<projectId>[^/]+)\/datasets\/(?<datasetId>[^/]+)\/versions\/(?<versionId>[^/]+):return$/u;
 export const approveReviewPath =
   /.*\/projects\/(?<projectId>[^/]+)\/datasets\/(?<datasetId>[^/]+)\/versions\/(?<versionId>[^/]+):approve$/u;
-export const exportCancelPath =
-  /.*\/datasets\/(?<datasetId>[^/]+)\/versions\/(?<versionId>[^/]+)\/exports\/(?<jobId>[^/]+):cancel$/u;
-export const exportRetryPath =
-  /.*\/datasets\/(?<datasetId>[^/]+)\/versions\/(?<versionId>[^/]+)\/exports\/(?<jobId>[^/]+):retry$/u;
 
 export const idempotency = new Map<string, string>();
 export const datasetJobIds = new Set([
@@ -24,52 +20,12 @@ export const datasetJobIds = new Set([
   "job_fx_version_diff",
 ]);
 
-export type MockExportStatus =
-  | "PENDING"
-  | "RUNNING"
-  | "SUCCEEDED"
-  | "FAILED"
-  | "CANCELLED";
-export type MockExportFormat = "lance_snapshot" | "lerobot_v3";
-export type MockExportJob = {
-  job_id: string;
-  project_id: string;
-  dataset_id: string;
-  dataset_version: string;
-  format: MockExportFormat;
-  attempt_id: string;
-  status: MockExportStatus;
-  stage: string;
-  progress: { phase: string; completed_phases: number; total_phases: number };
-  cancellation_requested: boolean;
-  result?: null | {
-    format: MockExportFormat;
-    project_id: string;
-    dataset_id: string;
-    dataset_version: string;
-    manifest_content_hash: string;
-    attempt_id: string;
-    artifact_content_hash: string;
-    row_count: number;
-    media_type: string;
-  };
-  error_code?: string | null;
-  error_message?: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export const exportJobs = new Map<string, MockExportJob>();
-export const exportPolls = new Map<string, number>();
-
 export const handlerState: {
   jobPoll: number;
   reviewOutcome: "APPROVED" | "RETURNED" | null;
-  exportSequence: number;
 } = {
   jobPoll: 0,
   reviewOutcome: null,
-  exportSequence: 0,
 };
 
 export function error(
@@ -164,65 +120,6 @@ export function validateQuery(
   }
   return null;
 }
-export function validateExportScope(
-  request: Request,
-  params: Record<string, string | readonly string[] | undefined>,
-): Response | null {
-  if (!request.headers.get("X-Client-Version"))
-    return error(400, "MISSING_HEADER", "缺少 X-Client-Version");
-  if (
-    request.headers.get("X-Organization-Id") !==
-    datasetFixtureScope.organization_id
-  )
-    return error(400, "SCOPE_HEADER_MISMATCH", "Organization Header 不一致");
-  if (request.headers.get("X-Project-Id") !== datasetFixtureScope.project_id)
-    return error(400, "SCOPE_HEADER_MISMATCH", "Project Header 不一致");
-  if (request.headers.get("X-Region-Code") !== datasetFixtureScope.region_code)
-    return error(400, "SCOPE_HEADER_MISMATCH", "Region Header 不一致");
-  const projectId = new URL(request.url).searchParams.get("project_id");
-  if (projectId !== null && projectId !== datasetFixtureScope.project_id)
-    return error(404, "NOT_FOUND", "导出任务不属于当前项目");
-  return validateKnownPath(params);
-}
-export function mockExportJob(
-  datasetId: string,
-  versionId: string,
-  format: MockExportFormat,
-): MockExportJob {
-  handlerState.exportSequence += 1;
-  const attemptId = `attempt_fx_${handlerState.exportSequence}`;
-  const jobId = `export:v1:${datasetFixtureScope.project_id}:${encodeURIComponent(
-    `${datasetId}/${versionId}/${format}/${attemptId}`,
-  )}`;
-  const createdAt = new Date(
-    Date.UTC(2026, 7, 26, 2, handlerState.exportSequence),
-  ).toISOString();
-  return {
-    job_id: jobId,
-    project_id: datasetFixtureScope.project_id,
-    dataset_id: datasetId,
-    dataset_version: versionId,
-    format,
-    attempt_id: attemptId,
-    status: "PENDING",
-    stage: "QUEUED",
-    progress: { phase: "等待执行", completed_phases: 0, total_phases: 4 },
-    cancellation_requested: false,
-    result: null,
-    error_code: null,
-    error_message: null,
-    created_at: createdAt,
-    updated_at: createdAt,
-  };
-}
-export function resolveExportJobId(raw: string): string {
-  if (exportJobs.has(raw)) return raw;
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
 export async function recordIdempotency(request: Request): Promise<Response | null> {
   const key = request.headers.get("Idempotency-Key");
   if (!key)
@@ -275,8 +172,5 @@ export function resetDatasetHandlerState() {
   idempotency.clear();
   handlerState.jobPoll = 0;
   handlerState.reviewOutcome = null;
-  exportJobs.clear();
-  exportPolls.clear();
-  handlerState.exportSequence = 0;
   resetDatasetScenario();
 }

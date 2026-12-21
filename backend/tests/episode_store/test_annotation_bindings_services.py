@@ -25,9 +25,7 @@ from hc_data_platform.annotation.models import (
 )
 from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
 from hc_data_platform.annotation.validation import revision_content_hash
-from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
-from hc_data_platform.publishing.adapters import ApprovedAnnotationSnapshotAdapter
 from hc_data_platform.workflow.models import AutomaticAnnotationActivityInput
 from tests.episode_store.test_commit_services import scoped
 
@@ -278,14 +276,6 @@ def test_rgbd_automatic_task_retry_concurrency_edit_submit_review_and_restore(ta
             if_match=service.get_task(task.task_id).etag,
         )
         assert approval.data_ref == request.data_ref and approval.base_lance_version is None
-        with pytest.raises(ProblemException) as denied_export:
-            ApprovedAnnotationSnapshotAdapter(annotations=service).get_approved_revision(
-                project_id=source.identity.project_id,
-                dataset_id=source.identity.dataset_id,
-                rollout_id=source.identity.rollout_id,
-                lance_version=str(request.dataset_version),
-            )
-        assert denied_export.value.problem.code == "ANNOTATION_DATA_BINDING_MISMATCH"
         assert (
             packages.repository.get(source.identity, request.data_ref.data_version_id).data
             == request.data_ref

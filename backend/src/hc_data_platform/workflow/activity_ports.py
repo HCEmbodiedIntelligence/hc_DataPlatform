@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Protocol
 
-
 from hc_data_platform.aligned_media.models import (
     AlignedMediaArtifactV1,
     AlignedMediaGenerationRequestV1,
@@ -38,12 +37,6 @@ from hc_data_platform.lance_catalog.models import (
 from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1, StepRecord
 from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.object_storage.artifacts import StagedArtifactStore
-from hc_data_platform.publishing.models import (
-    ExportFormatKey,
-    ExportResultV1,
-    PublishDatasetRequestV1,
-    PublishedDatasetManifestV1,
-)
 from hc_data_platform.quality.models import (
     QcReportV1,
     QualityInputV1,
@@ -61,6 +54,12 @@ from .ingest_guard import (
     PostgresIngestCommitGuard,
     PostgresIngestDispatchGuard,
 )
+from .internal.publication_contracts import (
+    ExportFormatKey,
+    ExportResultV1,
+    PublishDatasetRequestV1,
+    PublishedDatasetManifestV1,
+)
 from .models import (
     AlignedBundleCommitActivityOutput,
     AlignmentActivityInput,
@@ -74,6 +73,7 @@ from .models import (
     IngestProjectionSourceV1,
     WorkflowJobPersistenceActivityInput,
 )
+
 
 class FragmentWriterFactoryPort(Protocol):
     def create(self, request: AlignmentActivityInput) -> FragmentWriterPort: ...

@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: f75246563d9746675ba4400e9d491ec198b81ec5929b5b719564405f018f7535
+// Runtime-OpenAPI-SHA256: 9d2c65ddca8c9ceec4b57376e6bedf031ed47a8b2cc2fb33c1b17868e0f83072
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -72,16 +72,6 @@ export const runtimeOperations = [
   { method: "GET", path: "/auth/session/bootstrap" },
   { method: "POST", path: "/auth/sessions" },
   { method: "GET", path: "/capabilities/auto-annotation" },
-  { method: "GET", path: "/datasets/{dataset_id}/versions/{dataset_version}" },
-  { method: "GET", path: "/datasets/{dataset_id}/versions/{dataset_version}/export-eligibility" },
-  { method: "POST", path: "/datasets/{dataset_id}/versions/{dataset_version}/exports" },
-  { method: "GET", path: "/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}" },
-  { method: "POST", path: "/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:cancel" },
-  { method: "POST", path: "/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:retry" },
-  { method: "GET", path: "/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}/download" },
-  { method: "GET", path: "/datasets/export-formats" },
-  { method: "POST", path: "/datasets/publication-preflight" },
-  { method: "POST", path: "/datasets/publications" },
   { method: "GET", path: "/jobs" },
   { method: "GET", path: "/jobs/{job_id}" },
   { method: "POST", path: "/jobs/{job_id}:cancel" },

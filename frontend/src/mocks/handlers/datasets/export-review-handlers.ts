@@ -18,22 +18,13 @@ import {
   approveReviewPath,
   datasetJobIds,
   error,
-  exportCancelPath,
-  exportJobs,
-  exportPolls,
-  exportRetryPath,
   handlerState,
-  mockExportJob,
   recordIdempotency,
-  resolveExportJobId,
   returnReviewPath,
   validate,
-  validateExportScope,
   validateKnownPath,
   validateReturnBody,
   waitScenario,
-  type MockExportFormat,
-  type MockExportJob,
 } from "./handler-support";
 
 export const exportAndReviewHandlers = [
@@ -188,152 +179,6 @@ export const exportAndReviewHandlers = [
       return HttpResponse.json(asyncJobAcceptedFixture, { status: 202 });
     },
   ),
-  http.post(
-    "*/datasets/:datasetId/versions/:versionId/exports",
-    async ({ request, params }) => {
-      const invalid =
-        validateExportScope(request, params) ??
-        (await recordIdempotency(request));
-      if (invalid) return invalid;
-      const body = (await request
-        .clone()
-        .json()
-        .catch(() => null)) as {
-        project_id?: string;
-        format?: string;
-      } | null;
-      if (body?.project_id !== datasetFixtureScope.project_id)
-        return error(404, "NOT_FOUND", "导出项目与当前 Scope 不一致");
-      if (body.format !== "lance_snapshot" && body.format !== "lerobot_v3")
-        return error(422, "VALIDATION_ERROR", "不支持的导出格式");
-      const job = mockExportJob(
-        String(params.datasetId),
-        String(params.versionId),
-        body.format,
-      );
-      exportJobs.set(job.job_id, job);
-      exportPolls.set(job.job_id, 0);
-      return HttpResponse.json(job, { status: 202 });
-    },
-  ),
-  http.get(
-    "*/datasets/:datasetId/versions/:versionId/exports/:jobId/download",
-    ({ request, params }) => {
-      const invalid = validateExportScope(request, params);
-      if (invalid) return invalid;
-      const jobId = resolveExportJobId(String(params.jobId));
-      const job = exportJobs.get(jobId);
-      if (!job) return error(404, "NOT_FOUND", "导出任务不存在");
-      if (job.status !== "SUCCEEDED" || !job.result)
-        return error(409, "EXPORT_NOT_READY", "导出产物尚未生成");
-      return HttpResponse.json({
-        job_id: job.job_id,
-        format: job.format,
-        download_url: `https://download.fixture.invalid/${encodeURIComponent(job.job_id)}.zip`,
-        expires_at: "2026-08-26T03:30:00Z",
-        artifact_content_hash: job.result.artifact_content_hash,
-        media_type: job.result.media_type,
-      });
-    },
-  ),
-  http.get(
-    "*/datasets/:datasetId/versions/:versionId/exports/:jobId",
-    ({ request, params }) => {
-      const invalid = validateExportScope(request, params);
-      if (invalid) return invalid;
-      const jobId = resolveExportJobId(String(params.jobId));
-      const current = exportJobs.get(jobId);
-      if (!current) return error(404, "NOT_FOUND", "导出任务不存在");
-      if (["SUCCEEDED", "FAILED", "CANCELLED"].includes(current.status))
-        return HttpResponse.json(current);
-      const poll = (exportPolls.get(jobId) ?? 0) + 1;
-      exportPolls.set(jobId, poll);
-      const failed = getDatasetScenario() === "job-failed";
-      const next: MockExportJob = failed
-        ? {
-            ...current,
-            status: "FAILED",
-            stage: "PACKAGE_FAILED",
-            progress: {
-              phase: "生成数据包失败",
-              completed_phases: 2,
-              total_phases: 4,
-            },
-            error_code: "EXPORT_PACKAGE_FAILED",
-            error_message: "Fixture 模拟的导出任务失败。",
-            updated_at: "2026-08-26T02:03:00Z",
-          }
-        : poll < 2
-          ? {
-              ...current,
-              status: "RUNNING",
-              stage: "BUILDING_PACKAGE",
-              progress: {
-                phase: "生成数据包",
-                completed_phases: 2,
-                total_phases: 4,
-              },
-              updated_at: "2026-08-26T02:02:00Z",
-            }
-          : {
-              ...current,
-              status: "SUCCEEDED",
-              stage: "COMPLETED",
-              progress: {
-                phase: "导出完成",
-                completed_phases: 4,
-                total_phases: 4,
-              },
-              result: {
-                format: current.format,
-                project_id: current.project_id,
-                dataset_id: current.dataset_id,
-                dataset_version: current.dataset_version,
-                manifest_content_hash: "d".repeat(64),
-                attempt_id: current.attempt_id,
-                artifact_content_hash: "e".repeat(64),
-                row_count: 1,
-                media_type: "application/zip",
-              },
-              updated_at: "2026-08-26T02:04:00Z",
-            };
-      exportJobs.set(jobId, next);
-      return HttpResponse.json(next);
-    },
-  ),
-  http.post(exportCancelPath, ({ request, params }) => {
-    const invalid = validateExportScope(request, params);
-    if (invalid) return invalid;
-    const jobId = resolveExportJobId(String(params.jobId));
-    const current = exportJobs.get(jobId);
-    if (!current) return error(404, "NOT_FOUND", "导出任务不存在");
-    const cancelled: MockExportJob = {
-      ...current,
-      status: "CANCELLED",
-      stage: "CANCELLED",
-      cancellation_requested: true,
-      updated_at: "2026-08-26T02:02:30Z",
-    };
-    exportJobs.set(jobId, cancelled);
-    return HttpResponse.json(cancelled);
-  }),
-  http.post(exportRetryPath, async ({ request, params }) => {
-    const invalid =
-      validateExportScope(request, params) ??
-      (await recordIdempotency(request));
-    if (invalid) return invalid;
-    const jobId = resolveExportJobId(String(params.jobId));
-    const current = exportJobs.get(jobId);
-    if (!current) return error(404, "NOT_FOUND", "导出任务不存在");
-    const retried = mockExportJob(
-      current.dataset_id,
-      current.dataset_version,
-      current.format,
-    );
-    exportJobs.set(retried.job_id, retried);
-    exportPolls.set(retried.job_id, 0);
-    return HttpResponse.json(retried, { status: 202 });
-  }),
   http.get("*/api/v1/jobs/:jobId", ({ request, params }) => {
     const jobId = String(params.jobId);
     if (!datasetJobIds.has(jobId)) return undefined;

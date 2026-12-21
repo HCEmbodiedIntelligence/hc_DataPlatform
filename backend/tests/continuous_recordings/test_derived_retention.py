@@ -135,7 +135,7 @@ def test_pause_after_rebuild_prevents_cache_deletion(monkeypatch):
 
 def test_x1_replay_v3_derived_cache_recovers_rgb_and_selected_mcap(tmp_path):
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
-    from tests.publishing.test_hc_logical_grip_projection import archive
+    from tests.episode_store.hc_recorder_sample import archive
 
     raw = tmp_path / "raw_x1.mcap"
     archive(raw, with_camera=True)

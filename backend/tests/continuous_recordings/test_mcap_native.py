@@ -265,7 +265,7 @@ def test_openarm_replay_keeps_physical_depth_and_exact_cold_selection(tmp_path):
         selected_reference,
     )
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY
-    from tests.publishing.test_hc_logical_grip_projection import ORIGIN, archive
+    from tests.episode_store.hc_recorder_sample import ORIGIN, archive
 
     rgb = tmp_path / "rgb.mcap"
     archive(rgb, with_camera=True)
@@ -595,7 +595,7 @@ def test_x1_replay_v3_prepare_and_rebuild(tmp_path):
         selected_reference,
     )
     from hc_data_platform.hc_lerobot.recording_time import LEROBOT_RECORD_REPLAY_V3
-    from tests.publishing.test_hc_logical_grip_projection import ORIGIN, archive
+    from tests.episode_store.hc_recorder_sample import ORIGIN, archive
 
     rgb = tmp_path / "rgb.mcap"
     archive(rgb, with_camera=True)

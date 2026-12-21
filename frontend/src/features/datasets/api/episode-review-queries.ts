@@ -13,7 +13,6 @@ import {
   adaptVersionBootstrap,
   adaptVersionSchema,
 } from "./adapters";
-import { publishedDatasetManifestWireSchema } from "./schemas/primitives";
 import {
   episodePageEnvelopeWireSchema,
   episodeRevisionHistoryWireSchema,

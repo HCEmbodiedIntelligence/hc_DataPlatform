@@ -60,13 +60,6 @@ from hc_data_platform.logical_data.service import LogicalDataService
 from hc_data_platform.manual_cleaning.router import configure_manual_issues
 from hc_data_platform.manual_cleaning.service import ManualIssueService
 from hc_data_platform.object_storage.providers import OssObjectStorage, S3ObjectStorage
-from hc_data_platform.publishing.audit import PostgresExportAuditRecorder
-from hc_data_platform.publishing.router import (
-    configure_dataset_publisher,
-    configure_export_audit_recorder,
-    configure_export_coordinator,
-)
-from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
 from hc_data_platform.quality.postgres import PostgresQualityRepository
 from hc_data_platform.quality.router import configure_quality_repository
 from hc_data_platform.registry.router import configure_registry
@@ -96,9 +89,6 @@ from .core.internal.runtime_arrow import (
 )
 from .core.internal.runtime_arrow import (
     ArrowFragmentWriterFactory as ArrowFragmentWriterFactory,
-)
-from .core.internal.runtime_arrow import (
-    PublicationReconciler as PublicationReconciler,
 )
 from .core.internal.runtime_arrow import (
     _ArrowStepSequence as _ArrowStepSequence,
@@ -186,9 +176,6 @@ class RuntimeComponents:
     aligned_media: AlignedMediaAuthorizationService
     aligned_media_store: AlignedMediaArtifactStorePort
     aligned_media_audit: AlignedMediaAuditRecorder
-    publisher: DatasetPublisher
-    exporter: ExportCoordinator
-    export_audit: PostgresExportAuditRecorder
     activities: ActivityDependencies
     episode_packages: Any = None
     annotation_revision_files: Any = None
@@ -439,9 +426,6 @@ def build_runtime(
         aligned_media=built["aligned_media"],
         aligned_media_store=aligned_media_store,
         aligned_media_audit=built["aligned_media_audit"],
-        publisher=built["publisher"],
-        exporter=built["exporter"],
-        export_audit=built["export_audit"],
         activities=built["activities"],
     )
 
@@ -479,9 +463,6 @@ def configure_api(runtime: RuntimeComponents) -> None:
         runtime.aligned_media_store,
         runtime.aligned_media_audit,
     )
-    configure_dataset_publisher(runtime.publisher)
-    configure_export_coordinator(runtime.exporter)
-    configure_export_audit_recorder(runtime.export_audit)
 
 
 def activity_dependencies() -> ActivityDependencies:

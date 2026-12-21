@@ -19,12 +19,9 @@ const TABS = [
   "manifest",
   "schema",
   "capacity",
-  "exports",
 ] as const;
 const VERSION_ID = /^version_[A-Za-z0-9][A-Za-z0-9_-]{1,95}$/;
 const REVISION_ID = /^revision_[A-Za-z0-9][A-Za-z0-9_-]{1,95}$/;
-const EXPORT_JOB_ID =
-  /^export:v1:[A-Za-z0-9._~%-]{1,256}:[A-Za-z0-9._~%-]{1,1024}$/;
 const DATASET_DETAIL_PATH =
   /^\/datasets\/dataset_[A-Za-z0-9][A-Za-z0-9_-]{1,95}$/;
 
@@ -49,7 +46,6 @@ export type VersionDetailSearch = Readonly<{
   changeType?: readonly string[];
   compareTo?: DatasetVersionId;
   revisionId?: EpisodeRevisionId;
-  exportJobId?: string;
   sort?: string;
   after?: string;
   before?: string;
@@ -123,12 +119,6 @@ function parseVersionDetail(
     const compare = cleanId(params.get("compareTo"), VERSION_ID);
     return { ...common, compareTo: compare as DatasetVersionId | undefined };
   }
-  if (tab === "exports") {
-    return {
-      ...common,
-      exportJobId: cleanId(params.get("exportJobId"), EXPORT_JOB_ID, 1024),
-    };
-  }
   return common;
 }
 
@@ -154,8 +144,6 @@ function buildVersionDetail(
   }
   if (tab === "changes" && input.compareTo)
     params.set("compareTo", input.compareTo);
-  if (tab === "exports" && input.exportJobId)
-    params.set("exportJobId", input.exportJobId);
   if (input.after && !input.before) params.set("after", input.after);
   if (input.before && !input.after) params.set("before", input.before);
   if (input.limit && input.limit !== 20)

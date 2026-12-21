@@ -30,14 +30,14 @@ from hc_data_platform.annotation.models import (
 )
 from hc_data_platform.capabilities.registry import VERSION_PATTERN
 from hc_data_platform.lance_catalog.models import DatasetVersionRef
-from hc_data_platform.publishing.models import (
+
+from .base_models import AlignmentActivityInput
+from .publication_contracts import (
     ExportFormatKey,
     ExportResultV1,
     PublishDatasetRequestV1,
     PublishedDatasetManifestV1,
 )
-
-from .base_models import AlignmentActivityInput
 
 
 class AlignedMediaActivityInput(BaseModel):

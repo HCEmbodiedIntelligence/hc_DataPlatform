@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from threading import Event
+from typing import TypeVar
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -16,12 +17,22 @@ from hc_data_platform.annotation.automation import (
     AutomaticAnnotationBlocked,
     AutomaticAnnotationRequest,
 )
-from hc_data_platform.publishing.contracts import LEGACY_EXPORT_VERSIONS
-from hc_data_platform.publishing.models import (
+from hc_data_platform.workflow.internal.publication_contracts import (
+    LEGACY_EXPORT_VERSIONS,
     ExportFormatKey,
     export_format_key,
 )
 
+from .activity_runtime import (
+    _MEDIA_ACTIVITY_SLOTS,
+    _heartbeat,
+    _invoke,
+    _media_attempt_scope,
+    _require,
+    _worker_scope,
+    current_activity_dependencies,
+)
+from .bundle_staging import _commit_aligned_bundle, _ingest_dataset_version
 from .ingest_guard import (
     IngestCommitPending,
     IngestDatasetBusy,
@@ -80,16 +91,6 @@ from .names import (
     VERIFY_EXPORT_ARTIFACT_ACTIVITY,
 )
 
-from .activity_runtime import (
-    _MEDIA_ACTIVITY_SLOTS,
-    _heartbeat,
-    _invoke,
-    _media_attempt_scope,
-    _require,
-    _worker_scope,
-    current_activity_dependencies,
-)
-from .bundle_staging import _commit_aligned_bundle, _ingest_dataset_version
 
 @activity.defn(name=UPDATE_CONTINUOUS_EPISODE_STATE_ACTIVITY)
 async def update_continuous_episode_state(
@@ -515,6 +516,19 @@ async def cleanup_alignment_staging(
         return await _invoke("alignment_staging_cleanup", cleanup)
 
 
+_T = TypeVar("_T")
+
+
+def _require_gen1_port(dependency: _T | None, name: str) -> _T:
+    if dependency is None:
+        raise ApplicationError(
+            f"Gen-1 publishing/export ({name}) has been retired; use episode_store collection deliveries.",
+            type="GEN1_PUBLISHING_RETIRED",
+            non_retryable=True,
+        )
+    return dependency
+
+
 @activity.defn(name=PUBLISH_DATASET_ACTIVITY)
 async def publish_dataset(request: PublishActivityInput) -> PublishActivityOutput:
     publish_request = request.request
@@ -525,7 +539,7 @@ async def publish_dataset(request: PublishActivityInput) -> PublishActivityOutpu
     organization_id=getattr(publish_request, "organization_id", None),):
         manifest = await _invoke(
             "publishing",
-            lambda: _require(current_activity_dependencies().publisher, "publishing.DatasetPublisher").publish(
+            lambda: _require_gen1_port(current_activity_dependencies().publisher, "publishing.DatasetPublisher").publish(
                 publish_request
             ),
         )
@@ -553,7 +567,7 @@ async def export_dataset(request: ExportActivityInput) -> ExportActivityOutput:
     organization_id=getattr(manifest, "organization_id", None),):
         result = await _invoke(
             "export",
-            lambda: _require(current_activity_dependencies().exporter, "publishing.ExportCoordinator").export(
+            lambda: _require_gen1_port(current_activity_dependencies().exporter, "publishing.ExportCoordinator").export(
                 manifest,
                 format=request.format,
                 attempt_id=request.attempt_id,
@@ -577,7 +591,7 @@ async def preflight_export(
     organization_id=getattr(manifest, "organization_id", None),):
         row_count = await _invoke(
             "export_preflight",
-            lambda: _require(current_activity_dependencies().exporter, "publishing.ExportCoordinator").preflight(
+            lambda: _require_gen1_port(current_activity_dependencies().exporter, "publishing.ExportCoordinator").preflight(
                 manifest,
                 format=request.format,
                 implementation_version=_export_implementation_version(
@@ -600,7 +614,7 @@ async def verify_export_artifact(
     organization_id=getattr(result, "organization_id", None),):
         await _invoke(
             "export_artifact_verification",
-            lambda: _require(
+            lambda: _require_gen1_port(
                 current_activity_dependencies().exporter, "publishing.ExportCoordinator"
             ).verify_artifact(result),
         )
@@ -631,8 +645,8 @@ async def reconcile_publication(
     publisher = current_activity_dependencies().publisher
     if reconciler is None and publisher is None:
         raise ApplicationError(
-            "neither the publication reconciler nor DatasetPublisher is configured",
-            type="WORKFLOW_PORT_NOT_CONFIGURED",
+            "Gen-1 publishing reconciliation has been retired; use episode_store collection deliveries.",
+            type="GEN1_PUBLISHING_RETIRED",
             non_retryable=True,
         )
     publish_request = request.request
@@ -646,7 +660,7 @@ async def reconcile_publication(
             lambda: (
                 reconciler.reconcile(publish_request)
                 if reconciler is not None
-                else _require(publisher, "publishing.DatasetPublisher").publish(publish_request)
+                else _require_gen1_port(publisher, "publishing.DatasetPublisher").publish(publish_request)
             ),
         )
     return PublishReconciliationActivityOutput(manifest=manifest)

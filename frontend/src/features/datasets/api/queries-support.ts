@@ -63,12 +63,6 @@ export type EpisodeRevisionHistoryApiFilters = Readonly<{
   limit?: 10 | 20 | 50;
 }>;
 
-export type PublishDatasetVersionCommand = Readonly<{
-  datasetId: DatasetId;
-  datasetVersion: string;
-  baseLanceVersion: string;
-}>;
-
 export const datasetSort = {
   activityDesc: "activity_at:desc,dataset_id:desc",
   createdDesc: "created_at:desc,dataset_id:desc",

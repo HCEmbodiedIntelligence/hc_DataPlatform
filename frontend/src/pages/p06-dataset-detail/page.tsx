@@ -23,7 +23,6 @@ import {
   useDatasetVersionCapacityQuery,
   useDatasetVersionSourceProvenanceQuery,
   useDatasetVersionsQuery,
-  usePublishDatasetVersionMutation,
   useVersionEpisodesQuery,
 } from "../../features/datasets/api";
 import { routes, type DatasetDetailTab } from "../../features/datasets/model/routing";
@@ -53,7 +52,6 @@ import styles from "./styles.module.css";
 import { CollectionReleaseDialog } from "./components/CollectionReleaseDialog";
 import { DatasetDetailTabContent } from "./components/DatasetDetailTabContent";
 import { EpisodeInspector } from "./components/EpisodeInspector";
-import { ManualPublishModal } from "./components/ManualPublishModal";
 import { workingCollectionId } from "../../features/datasets/api/releases/collection-releases";
 
 const invalidDataset = "dataset_invalid" as DatasetId;
@@ -80,7 +78,6 @@ export function DatasetDetailPage() {
   const authorizationRevision = useShellStore(
     (state) => state.authorization?.roleVersion,
   );
-  const [publicationVersion, setPublicationVersion] = useState("");
   const search = datasetDetailQueryCodec.parse(params);
   const rawCollectionTaskId = params.get("collectionTaskId");
   const collectionTaskParamInvalid =
@@ -93,7 +90,6 @@ export function DatasetDetailPage() {
     datasetId,
     validRequest && capabilities.has("dataset.read"),
   );
-  const publishVersion = usePublishDatasetVersionMutation();
   const chosenVersionId =
     search.versionId ??
     bootstrap.data?.workingVersionId ??
@@ -481,41 +477,6 @@ export function DatasetDetailPage() {
           }}
         />
       ) : null}
-      <ManualPublishModal
-        open={
-          publishOpen &&
-          !collectionId &&
-          capabilities.has("dataset_version.publish")
-        }
-        workingVersionId={workingVersionId}
-        publicationVersion={publicationVersion}
-        baseLanceVersion={baseLanceVersion}
-        isPending={publishVersion.isPending}
-        isError={publishVersion.isError}
-        error={publishVersion.error}
-        onChangeVersion={setPublicationVersion}
-        onResetError={() => publishVersion.reset()}
-        onCancel={() => {
-          if (publishVersion.isPending) return;
-          setPublishContext(null);
-          publishVersion.reset();
-        }}
-        onConfirm={() => {
-          if (!baseLanceVersion || !publicationVersion.trim()) return;
-          void publishVersion
-            .mutateAsync({
-              datasetId,
-              datasetVersion: publicationVersion.trim(),
-              baseLanceVersion,
-            })
-            .then(() => {
-              setPublishContext(null);
-              setPublicationVersion("");
-              publishVersion.reset();
-            })
-            .catch(() => undefined);
-        }}
-      />
     </div>
   );
 }

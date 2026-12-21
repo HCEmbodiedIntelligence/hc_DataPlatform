@@ -184,24 +184,6 @@ export const datasetBootstrapDataWireSchema = z
     summary: datasetDetailSummaryWireSchema,
   });
 
-export const publishedDatasetManifestWireSchema = z
-  .object({
-    schema_version: z.literal("published-dataset-manifest/v1"),
-    data_stage: z.enum(["annotated", "dataset"]).optional(),
-    project_id: z.string().min(1),
-    dataset_id: datasetIdWireSchema,
-    dataset_version: z.string().min(1),
-    base_lance_version: z.string().min(1),
-    created_at: isoDateTimeWireSchema,
-    content_hash: sha256WireSchema,
-    annotations_uri: z.string().min(1),
-    annotations_content_sha256: sha256WireSchema,
-    training_manifest_uri: z.string().min(1),
-    training_manifest_content_sha256: sha256WireSchema,
-    rollouts: z.array(z.unknown()),
-    excluded_rollouts: z.array(z.unknown()),
-  });
-
 export const responseMetaWireSchema = z
   .object({
     request_id: z.string().min(1),

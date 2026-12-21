@@ -60,7 +60,6 @@ import {
   SchemaChannelTable,
   VersionCursorPager,
 } from "./components/VersionDetailTables";
-import { VersionExportsTab } from "./components/VersionExportsTab";
 import { VersionReviewSection } from "./components/VersionReviewSection";
 import versionDetailQueryCodec, {
   type VersionDetailSearch,
@@ -76,7 +75,6 @@ const tabs: readonly { id: VersionDetailTab; label: string }[] = [
   { id: "manifest", label: "数据清单" },
   { id: "schema", label: "数据结构" },
   { id: "capacity", label: "容量" },
-  { id: "exports", label: "导出" },
 ];
 
 export function VersionDetailPage() {
@@ -157,8 +155,6 @@ export function VersionDetailPage() {
   const [diffIntentKey, setDiffIntentKey] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [compareTo, setCompareTo] = useState("");
-  const [exportsFetching, setExportsFetching] = useState(false);
-  const [exportsRefreshSignal, setExportsRefreshSignal] = useState(0);
   const [historyEpisodeId, setHistoryEpisodeId] = useState<EpisodeId | null>(
     null,
   );
@@ -206,9 +202,6 @@ export function VersionDetailPage() {
     const base = routes.versionDetail.build({ datasetId, versionId });
     void navigate(serialized ? `${base}?${serialized}` : base);
   };
-
-  const canExport =
-    capabilities.has("dataset_version.publish") && Boolean(scope?.projectId);
 
   if (!valid)
     return (
@@ -295,8 +288,7 @@ export function VersionDetailPage() {
     (search.tab === "manifest" && manifest.isFetching) ||
     (search.tab === "schema" && schema.isFetching) ||
     (search.tab === "capacity" &&
-      (requiredStorage.isFetching || inventory.isFetching)) ||
-    (search.tab === "exports" && exportsFetching);
+      (requiredStorage.isFetching || inventory.isFetching));
 
   const handleRefresh = () => {
     void bootstrap.refetch();
@@ -324,8 +316,6 @@ export function VersionDetailPage() {
     ) {
       void requiredStorage.refetch();
       void inventory.refetch();
-    } else if (search.tab === "exports" && canExport) {
-      setExportsRefreshSignal((value) => value + 1);
     }
   };
 
@@ -694,22 +684,6 @@ export function VersionDetailPage() {
             </section>
           ) : null}
 
-          <VersionExportsTab
-            key={`${scopeKey}:${datasetId}:${versionId}`}
-            active={search.tab === "exports"}
-            valid={valid}
-            canExport={canExport}
-            scopeKey={scopeKey}
-            projectId={scope?.projectId}
-            datasetId={datasetId}
-            versionId={versionId}
-            exportJobId={search.exportJobId}
-            refreshSignal={exportsRefreshSignal}
-            onSelectExportJob={(createdJobId) =>
-              applySearch({ tab: "exports", exportJobId: createdJobId })
-            }
-            onFetchingChange={setExportsFetching}
-          />
         </div>
       </DetailPageScaffold>
 

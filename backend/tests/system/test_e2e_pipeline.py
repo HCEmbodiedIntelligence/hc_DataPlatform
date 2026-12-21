@@ -3,14 +3,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import zipfile
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
-
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from hc_data_platform.alignment import (
     AlignmentEngine,
@@ -39,34 +35,10 @@ from hc_data_platform.lance_catalog import (
     StepRecord,
     compute_fragment_hash,
 )
-from hc_data_platform.publishing.exporters import LeRobotV3Exporter
-from hc_data_platform.publishing.models import (
-    ApprovedAnnotationSnapshotV1,
-    CatalogRolloutSnapshotV1,
-    DerivedStatus,
-    ExportFormat,
-    ExportStepV1,
-    PublishDatasetRequestV1,
-)
-from hc_data_platform.publishing.models import (
-    QualityStatus as PublishingQualityStatus,
-)
-from hc_data_platform.publishing.models import (
-    StepRangeV1 as PublishingStepRange,
-)
-from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
 from hc_data_platform.quality import QualityEngine, QualityInputV1, QualityProfileV1
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.scope import ScopeGuard
 from hc_data_platform.verification import FakeDecoderProbe, McapVerifier
-from tests.fakes.publishing_memory import (
-    InMemoryAnnotationSnapshot,
-    InMemoryArtifactSink,
-    InMemoryCatalogSnapshot,
-    InMemoryExportSource,
-    InMemoryPublishedManifestRepository,
-)
-from tests.publishing.export_fixtures import portable_export_source
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 PROJECT_ID = "be12-project"
@@ -201,9 +173,6 @@ def _catalog_steps(rows: Sequence[Any]) -> tuple[StepRecord, ...]:
     return tuple(result)
 
 
-def _export_steps(steps: Sequence[StepRecord]) -> tuple[ExportStepV1, ...]:
-    return tuple(ExportStepV1.model_validate(step.model_dump(mode="python")) for step in steps)
-
 
 def test_complete_pipeline_and_duplicate_recovery_invariants(tmp_path: Path) -> None:
     operator = AuthContext(
@@ -216,10 +185,6 @@ def test_complete_pipeline_and_duplicate_recovery_invariants(tmp_path: Path) -> 
     from dataclasses import replace
 
     reviewer = replace(operator, subject_id="reviewer", scoped_capabilities=frozenset({(PROJECT_ID, "role.reviewer")}))
-    publisher_actor = replace(operator, subject_id="publisher", scoped_capabilities=frozenset({(PROJECT_ID, "role.publisher")}))
-    delivery_actor = replace(operator, subject_id="delivery", scoped_capabilities=frozenset({
-        (PROJECT_ID, "export.create"), (PROJECT_ID, "export.download"),
-    }))
     ScopeGuard.require(operator, PROJECT_ID, REGION_CODE)
     operator.require_capability("upload.manage", PROJECT_ID)
     raw = (FIXTURES / "mcap" / "legal.mcap").read_bytes()
@@ -380,99 +345,3 @@ def test_complete_pipeline_and_duplicate_recovery_invariants(tmp_path: Path) -> 
     assert submitted.submitted_by == operator.subject_id
     assert reviews[0].reviewer_id == reviewer.subject_id != submitted.submitted_by
 
-    excluded = tuple(
-        PublishingStepRange(start_step=item.start_step, end_step=item.end_step)
-        for item in annotations.effective_exclusions(task.task_id, revision=revision.revision)
-    )
-    publication_sink = InMemoryArtifactSink()
-    repository = InMemoryPublishedManifestRepository()
-    publisher = DatasetPublisher(
-        catalog=InMemoryCatalogSnapshot(
-            [
-                CatalogRolloutSnapshotV1(
-                    rollout_id=ROLLOUT_ID,
-                    source_mcap_sha256=committed.sha256,
-                    total_steps=ready.step_count,
-                    quality_status=PublishingQualityStatus.PASS,
-                    derived_status=DerivedStatus.DERIVED_READY,
-                    quality_profile_version=quality.profile_id,
-                    alignment_profile_version=staged.profile_id,
-                    alignment_frequency_hz=staged.frequency_hz,
-                    converter_version=staged.converter_version,
-                )
-            ]
-        ),
-        annotations=InMemoryAnnotationSnapshot(
-            [
-                ApprovedAnnotationSnapshotV1(
-                    rollout_id=ROLLOUT_ID,
-                    annotation_revision=revision.revision,
-                    annotation_task_id=task.task_id,
-                    excluded_step_ranges=excluded,
-                )
-            ]
-        ),
-        repository=repository,
-        artifact_sink=publication_sink,
-        clock=lambda: datetime(2026, 8, 14, 8, tzinfo=timezone.utc),
-    )
-    publish_request = PublishDatasetRequestV1(
-        project_id=PROJECT_ID,
-        dataset_id=DATASET_ID,
-        dataset_version="pilot-v1",
-        base_lance_version=str(version.version),
-    )
-    publisher_actor.require_capability("dataset_version.publish", PROJECT_ID)
-    published = publisher.publish(publish_request)
-    assert publisher.publish(publish_request) == published
-    assert (
-        repository.get(
-            project_id=PROJECT_ID,
-            dataset_id=DATASET_ID,
-            dataset_version="pilot-v1",
-        )
-        == published
-    )
-    assert len(publication_sink.artifacts) == 2
-    assert published.rollouts[0].included_step_ranges == (
-        PublishingStepRange(start_step=0, end_step=2),
-        PublishingStepRange(start_step=4, end_step=30),
-    )
-
-    export_sink = InMemoryArtifactSink()
-    export_assets, export_steps = portable_export_source(
-        _export_steps(steps), tmp_path, tags=[tag.model_dump(mode="json") for tag in revision.tags]
-    )
-    coordinator = ExportCoordinator(
-        source=InMemoryExportSource(export_steps),
-        sink=export_sink,
-        exporters=[LeRobotV3Exporter(export_assets)],
-    )
-    delivery_actor.require_capability("export.create", PROJECT_ID)
-    exported = coordinator.export(
-        published,
-        format=ExportFormat.LEROBOT_V3,
-        attempt_id="export-attempt-1",
-    )
-    replay_export = coordinator.export(
-        published,
-        format=ExportFormat.LEROBOT_V3,
-        attempt_id="export-attempt-1",
-    )
-    assert replay_export == exported
-    assert exported.row_count == 28
-    assert len(export_sink.artifacts) == 1
-    assert len(export_sink.download_authorizations) == 1
-    delivery_actor.require_capability("export.download", PROJECT_ID)
-
-    artifact = export_sink.artifacts[exported.artifact_uri]
-    assert artifact.startswith(b"PK\x03\x04"), (exported, artifact[:80])
-    with zipfile.ZipFile(io.BytesIO(artifact)) as archive:
-        info = json.loads(archive.read("meta/info.json"))
-        table = pq.read_table(pa.BufferReader(archive.read("data/chunk-000/file-000.parquet")))
-    assert info["total_frames"] == 28
-    assert info["features"]["action"]["dtype"] == "float32"
-    assert info["features"]["observation.state"]["shape"] == [1]
-    assert info["features"]["observation.images.front"]["dtype"] == "video"
-    assert table.num_rows == 28
-    assert table.column("hc.source_step_index").to_pylist() == [*range(2), *range(4, 30)]

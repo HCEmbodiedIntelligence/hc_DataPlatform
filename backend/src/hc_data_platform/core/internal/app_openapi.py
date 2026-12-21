@@ -31,32 +31,6 @@ _OPERATION_ID_OVERRIDES = {
         "/api/v1/projects/{project_id}/datasets/{dataset_id}/lance-versions/{version}",
         "get",
     ): "getLanceCatalogVersionSnapshot",
-    ("/api/v1/datasets/publication-preflight", "post"): "preflightDatasetPublication",
-    ("/api/v1/datasets/publications", "post"): "publishDatasetVersion",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}",
-        "get",
-    ): "getPublishedDatasetVersion",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports",
-        "post",
-    ): "exportPublishedDatasetVersion",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}",
-        "get",
-    ): "getPublishedDatasetExportJob",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:cancel",
-        "post",
-    ): "cancelPublishedDatasetExportJob",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}:retry",
-        "post",
-    ): "retryPublishedDatasetExportJob",
-    (
-        "/api/v1/datasets/{dataset_id}/versions/{dataset_version}/exports/{job_id}/download",
-        "get",
-    ): "authorizePublishedDatasetExportDownload",
     (
         "/api/v1/projects/{project_id}/quality-profiles",
         "post",

@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterator, Sequence
 from itertools import islice
 from pathlib import Path
-from typing import Any, overload
+from typing import overload
 from urllib.parse import unquote, urlparse
 
 from hc_data_platform.aligned_media.models import (
@@ -199,11 +199,3 @@ class _ArrowStepSequence(Sequence[StepRecord]):
         if normalized < 0 or normalized >= self._row_count:
             raise IndexError(index)
         return next(islice(self, normalized, normalized + 1))
-
-
-class PublicationReconciler:
-    def __init__(self, publisher: Any) -> None:
-        self._publisher = publisher
-
-    def reconcile(self, request: Any) -> Any:
-        return self._publisher.publish(request)

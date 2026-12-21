@@ -14,7 +14,6 @@ import {
   etagWireSchema,
   isoDateTimeWireSchema,
   pageInfoWireSchema,
-  publishedDatasetManifestWireSchema,
   responseMetaWireSchema,
   reviewDecisionIdWireSchema,
   reviewFindingIdWireSchema,

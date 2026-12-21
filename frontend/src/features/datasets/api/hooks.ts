@@ -19,12 +19,10 @@ import {
   fetchDatasetVersionSchemaSummary,
   fetchDatasetVersionSourceProvenance,
   fetchDatasetVersions,
-  publishDatasetVersion,
   type DatasetListApiFilters,
   type EpisodeListApiFilters,
   type EpisodeRevisionHistoryApiFilters,
   type VersionListApiFilters,
-  type PublishDatasetVersionCommand,
 } from "./queries";
 import {
   approveVersionReview,
@@ -151,15 +149,6 @@ export function useDatasetVersionsQuery(
     queryFn: ({ signal }) => fetchDatasetVersions(datasetId, filters, signal),
     enabled,
     placeholderData: keepPreviousData,
-  });
-}
-
-export function usePublishDatasetVersionMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (command: PublishDatasetVersionCommand) =>
-      publishDatasetVersion(command),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["datasets"] }),
   });
 }
 

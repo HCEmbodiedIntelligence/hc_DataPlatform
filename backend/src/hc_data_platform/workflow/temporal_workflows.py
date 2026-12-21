@@ -27,9 +27,9 @@ with workflow.unsafe.imports_passed_through():
         revision_content_hash,
         validate_tag_revision,
     )
-    from hc_data_platform.publishing.models import export_format_key
     from hc_data_platform.quality.models import QualityStatus
     from hc_data_platform.verification.models import VerificationStatus
+    from hc_data_platform.workflow.internal.publication_contracts import export_format_key
 
     from .continuous_workflows import (
         ContinuousRecordingEpisodeWorkflow,

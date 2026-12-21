@@ -46,7 +46,7 @@ export type VersionDetailTab =
   | 'manifest'
   | 'schema'
   | 'capacity'
-  | 'exports';
+  ;
 
 export type DatasetDetailRouteInput = Readonly<{
   datasetId: DatasetId;

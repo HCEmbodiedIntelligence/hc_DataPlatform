@@ -1,3 +1,5 @@
+"""Minimal Pydantic and enum contracts retained for Temporal workflow determinism."""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -9,6 +11,12 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 from hc_data_platform.capabilities.registry import KEY_PATTERN, VERSION_PATTERN
 
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
+LEROBOT_EXPORT_REVISION = "lerobot-materialized-v4-holobrain"
+LEGACY_LEROBOT_EXPORT_REVISION = "lerobot-legacy-v3"
+LEGACY_EXPORT_VERSIONS: dict[str, str] = {
+    "lance_snapshot": "lance-snapshot/v1",
+    "lerobot_v3": LEROBOT_EXPORT_REVISION,
+}
 
 
 class QualityStatus(str, Enum):

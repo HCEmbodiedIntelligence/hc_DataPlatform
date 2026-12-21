@@ -17,7 +17,6 @@ import {
   datasetListEnvelopeWireSchema,
   datasetsPageCapabilitiesEnvelopeWireSchema,
   datasetSummaryEnvelopeWireSchema,
-  publishedDatasetManifestWireSchema,
 } from "./schemas/primitives";
 import {
   datasetVersionCapacityWireSchema,
@@ -38,11 +37,9 @@ import {
   contractMismatch,
   listQuery,
   parse,
-  projectId,
   projectPath,
   versionSort,
   type DatasetListApiFilters,
-  type PublishDatasetVersionCommand,
   type VersionListApiFilters,
 } from "./queries-support";
 
@@ -50,7 +47,6 @@ export type {
   DatasetListApiFilters,
   EpisodeListApiFilters,
   EpisodeRevisionHistoryApiFilters,
-  PublishDatasetVersionCommand,
   VersionListApiFilters,
 } from "./queries-support";
 
@@ -157,31 +153,6 @@ export async function fetchDatasetVersions(
     }
   });
   return adaptVersionPage(parsed);
-}
-
-export async function publishDatasetVersion(
-  command: PublishDatasetVersionCommand,
-) {
-  const endpoint = "/datasets/publications";
-  const raw = await request<unknown>({
-    method: "POST",
-    path: endpoint,
-    body: {
-      project_id: projectId(),
-      dataset_id: command.datasetId,
-      dataset_version: command.datasetVersion,
-      base_lance_version: command.baseLanceVersion,
-    },
-  });
-  const manifest = parse(publishedDatasetManifestWireSchema, raw, endpoint);
-  if (
-    manifest.dataset_id !== command.datasetId ||
-    manifest.dataset_version !== command.datasetVersion ||
-    manifest.base_lance_version !== command.baseLanceVersion
-  ) {
-    contractMismatch("发布结果与请求的数据集版本身份不一致");
-  }
-  return manifest;
 }
 
 export async function fetchDatasetVersionSchemaSummary(

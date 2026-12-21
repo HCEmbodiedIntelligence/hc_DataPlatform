@@ -1,3 +1,4 @@
+
 """B's real API -> MinIO -> Temporal -> QC/media/Lance -> review -> export gate.
 
 Run only via B Compose with HC_TEST_POSTGRES_DSN and OPENARM_REAL_INFRA=1.
@@ -8,18 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import io
 import json
 import os
-import zipfile
 from dataclasses import replace
 from pathlib import Path
 from urllib.request import urlopen
 from uuid import uuid4
 
-import numpy as np
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -47,7 +43,6 @@ from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.lerobot_imports.committed import discover_committed_source
 from hc_data_platform.lerobot_imports.router import get_service, router
 from hc_data_platform.lerobot_imports.service import LeRobotWebUploadService
-from hc_data_platform.publishing.models import ExportFormat, PublishDatasetRequestV1
 from hc_data_platform.runtime import _s3, build_runtime
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.tools.lerobot_platform_upload import build_native_source
@@ -289,7 +284,6 @@ async def test_real_openarm_roundtrip(isolated_dsn, tmp_path, monkeypatch, fixtu
                     "sha256": report.content_sha256,
                 }
             )
-        version = max(e.dataset_version for e in episodes)
         for episode, source_episode in zip(episodes, capture["episodes"], strict=True):
             preview = client.get(f"{base}/{import_id}/episodes/{episode.source_episode_index}")
             assert preview.status_code == 200, preview.text
@@ -331,67 +325,6 @@ async def test_real_openarm_roundtrip(isolated_dsn, tmp_path, monkeypatch, fixtu
                 revision=revision.revision,
                 if_match=submitted.etag,
             )
-        published = runtime.publisher.publish(
-            PublishDatasetRequestV1(
-                project_id=project,
-                dataset_id=dataset,
-                dataset_version="openarm-v1",
-                base_lance_version=str(version),
-            )
-        )
-        assert len(published.rollouts) == len(episodes)
-        exported = runtime.exporter.export(published, format=ExportFormat.LEROBOT_V3)
-        url = runtime.exporter.authorize_download(exported)
-        with urlopen(url) as response:
-            content = response.read()
-        assert hashlib.sha256(content).hexdigest() == exported.artifact_content_hash
-        with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            info = json.loads(archive.read("meta/info.json"))
-            rows = pq.read_table(
-                pa.BufferReader(archive.read("data/chunk-000/file-000.parquet"))
-            ).to_pylist()
-            annotations = json.loads(archive.read("meta/annotations.json"))
-            original = pq.read_table(root / "data").to_pylist()
-            mappings = [
-                json.loads(line)
-                for line in (root / "source_mapping.jsonl").read_text().splitlines()
-            ]
-            for row, source_row, mapping in zip(rows, original, mappings, strict=True):
-                source_metadata = json.loads(row["hc.source.metadata.source"])
-                assert source_metadata["source_mapping"] == mapping
-                assert source_metadata["source_timestamp"] == source_row["timestamp"]
-                for key in ("episode_index", "frame_index", "timestamp", "task_index"):
-                    assert row[key] == source_row[key]
-                assert row["hc.time_error_ns.action"] <= 1_000
-                assert row["hc.repeated.action"] is False
-            for key in ("action", "observation.state"):
-                np.testing.assert_allclose(
-                    [r[key] for r in rows], [r[key] for r in original], rtol=1e-6, atol=1e-7
-                )
-                assert info["features"][key]["names"] == [
-                    a["name"] for a in capture["profile"]["axes"]
-                ]
-                assert info["features"][key]["units"] == [
-                    a["unit"] for a in capture["profile"]["axes"]
-                ]
-            assert [e["source_episode"] for e in annotations["episodes"]] == capture["episodes"]
-            assert all(e["capture_context"] == capture for e in annotations["episodes"])
-            assert all(
-                e["tags"][0]["ranges"]
-                == [
-                    {
-                        "start_frame": 0,
-                        "end_frame": episodes[i].frame_count,
-                        "source_start_step": 0,
-                        "source_end_step": episodes[i].frame_count,
-                    }
-                ]
-                for i, e in enumerate(annotations["episodes"])
-            )
-            output = Path(os.getenv("OPENARM_ROUNDTRIP_OUTPUT", str(tmp_path / "output"))) / fixture
-            output.mkdir(parents=True, exist_ok=True)
-            archive.extractall(output)
-            output.with_suffix(".zip").write_bytes(content)
         files = client.get(f"{base}/{import_id}/files", params={"limit": 100}).json()["files"]
         for item in files:
             grant = client.get(
@@ -410,14 +343,15 @@ async def test_real_openarm_roundtrip(isolated_dsn, tmp_path, monkeypatch, fixtu
             "qc": qc_receipts,
             "source_mapping_and_time_grid": "exact",
             "episodes": len(episodes),
-            "frames": len(rows),
+            "frames": sum(e.frame_count for e in episodes),
             "cameras": len(capture["profile"]["cameras"]),
             "downloaded_assets": len(files),
-            "export_sha256": exported.artifact_content_hash,
             "source_marker": json.loads((root / "export-complete.json").read_text()),
             "auth": "test principal injection",
-            "adapters": "production PostgreSQL/MinIO/Temporal/QC/media/Lance/annotation/publishing",
+            "adapters": "production PostgreSQL/MinIO/Temporal/QC/media/Lance/annotation",
         }
+        output = Path(os.getenv("OPENARM_ROUNDTRIP_OUTPUT", str(tmp_path / "output"))) / fixture
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.with_suffix(".evidence.json").write_text(json.dumps(evidence, indent=2))
     finally:
         reset_request_context(token)

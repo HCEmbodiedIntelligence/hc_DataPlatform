@@ -34,8 +34,6 @@ CHECKER = Path(__file__).resolve().parents[2] / "tools/check_architecture.py"
         ("data_formats.depth_source", "import importlib\nimportlib.import_module(target)"),
         ("episode_store.writer", "from ..publishing.exporters import _feature_type"),
         ("continuous_recordings.package", "from ..publishing.depth_evidence import file_hash"),
-        ("publishing.lerobot_export", "def build():\n    from .exporters import _lerobot_value"),
-        ("publishing.service", "from .exporters import LeRobotV3Exporter"),
         ("lerobot_imports.reader", "from ..tools import hf_unitree_g1_to_mcap"),
         (
             "lerobot_imports.profiles",

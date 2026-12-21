@@ -69,12 +69,6 @@ from hc_data_platform.lance_catalog.service import (
     InMemoryLanceCatalog,
     compute_fragment_hash,
 )
-from hc_data_platform.publishing.models import (
-    ExportFormat,
-    ExportResultV1,
-    PublishDatasetRequestV1,
-    PublishedDatasetManifestV1,
-)
 from hc_data_platform.quality.models import (
     QcReportV1,
     QualityInputV1,
@@ -91,6 +85,12 @@ from hc_data_platform.workflow.activities import (
     CatalogFragmentAdapterPort,
     FragmentWriterFactoryPort,
     configure_activity_dependencies,
+)
+from hc_data_platform.workflow.internal.publication_contracts import (
+    ExportFormat,
+    ExportResultV1,
+    PublishDatasetRequestV1,
+    PublishedDatasetManifestV1,
 )
 from hc_data_platform.workflow.models import (
     AlignmentActivityInput,

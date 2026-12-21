@@ -24,7 +24,7 @@ import pytest
         ("alignment", "AlignmentInputV1"),
         ("quality", "QualityProfileV1"),
         ("verification", "RawVerificationReportV1"),
-        ("publishing", "PublishedDatasetManifestV1"),
+        ("workflow.internal.publication_contracts", "PublishedDatasetManifestV1"),
         ("workflow", "JobRecord"),
         ("hc_backup", "BackupManifestV1"),
         ("hc_backup.contracts", "BackupManifestV1"),

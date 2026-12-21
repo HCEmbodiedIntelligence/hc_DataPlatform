@@ -60,12 +60,7 @@ assert not unexpected, unexpected
 def test_legacy_helpers_are_the_same_codec_implementations() -> None:
     from hc_data_platform.core import ModuleRouter
     from hc_data_platform.core.discovery import ModuleRouter as DiscoveredRouter
-    from hc_data_platform.publishing.exporters import _feature_type, _lerobot_value
-    from hc_data_platform.publishing.service import canonical_json_bytes as legacy_json
 
-    assert _feature_type is feature_type
-    assert _lerobot_value is lerobot_value
-    assert legacy_json is canonical_json_bytes
     assert ModuleRouter is DiscoveredRouter
 
 

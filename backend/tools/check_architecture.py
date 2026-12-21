@@ -91,7 +91,6 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
         "collection_tasks",
         "dashboard",
         "lance_catalog",
-        "publishing",
         "quality",
         "verification",
         "workflow",
@@ -218,19 +217,6 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr in {"_freeze", "_snapshot"}:
                 failures.add(f"{node.lineno}: consume the public AnnotationSelectionPort")
-    if module == "hc_data_platform.publishing.postgres":
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and any(
-                    foreign in node.value.lower()
-                    for foreign in ("dataset_registry.", "access_control.")
-                )
-            ):
-                failures.add(
-                    f"{node.lineno}: publication storage cannot access another domain's tables"
-                )
     binding_tables = {
         "hc_data_platform.robot_assets.repository": ("registry.robot_model_versions",),
         "hc_data_platform.registry.repository": (
@@ -399,13 +385,6 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
             "hc_data_platform.episode_store.derivation_router",
         } and matches(target, "hc_data_platform.episode_store.router"):
             failures.add(f"{line}: child routers must consume application dependencies")
-        if module == "hc_data_platform.publishing.postgres" and any(
-            matches(target, "hc_data_platform." + domain)
-            for domain in ("dataset_registry", "continuous_recordings", "integrations")
-        ):
-            failures.add(
-                f"{line}: publication storage must consume transaction ports, not {target}"
-            )
         if (
             module
             in {
@@ -438,13 +417,6 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
             target, "hc_data_platform.continuous_recordings.openarm_raw.video"
         ):
             failures.add(f"{line}: persistence must use neutral data_formats codecs, not {target}")
-        if module in {
-            "hc_data_platform.publishing.service",
-            "hc_data_platform.publishing.lerobot_export",
-        } and matches(target, "hc_data_platform.publishing.exporters"):
-            failures.add(
-                f"{line}: orchestration/archive must not import concrete exporters {target}"
-            )
         if matches(target, "hc_data_platform.workflow.projection_store") and not (
             module == "hc_data_platform.runtime"
             and target

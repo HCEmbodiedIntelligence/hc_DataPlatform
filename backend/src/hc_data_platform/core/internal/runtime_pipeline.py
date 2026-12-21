@@ -51,7 +51,6 @@ from hc_data_platform.integrations.logical_samples import (
     SampleAdapters,
 )
 from hc_data_platform.integrations.logical_scene import LogicalSceneReader
-from hc_data_platform.integrations.publication import postgres_publication_effects
 from hc_data_platform.lance_catalog.adapters import (
     PostgresAdvisoryDatasetLock,
     PostgresCatalogAdapter,
@@ -66,24 +65,6 @@ from hc_data_platform.lerobot_imports.service import LeRobotWebUploadService
 from hc_data_platform.lerobot_imports.state_store import PostgresNativeProcessingState
 from hc_data_platform.logical_data.service import LogicalDataService
 from hc_data_platform.object_storage.artifact_adapters import S3ProjectionArtifactStore
-from hc_data_platform.publishing.adapters import (
-    ApprovedAnnotationSnapshotAdapter,
-    CatalogSnapshotAdapter,
-    StepReaderAdapter,
-)
-from hc_data_platform.publishing.audit import PostgresExportAuditRecorder
-from hc_data_platform.publishing.contracts import (
-    LEGACY_LEROBOT_EXPORT_REVISION,
-    LEROBOT_EXPORT_REVISION,
-)
-from hc_data_platform.publishing.export_assets import PostgresExportAssets
-from hc_data_platform.publishing.exporters import LanceSnapshotExporter, LeRobotV3Exporter
-from hc_data_platform.publishing.postgres import (
-    PostgresCatalogRolloutState,
-    PostgresPublishedManifestRepository,
-)
-from hc_data_platform.publishing.s3 import S3ArtifactSink
-from hc_data_platform.publishing.service import DatasetPublisher, ExportCoordinator
 from hc_data_platform.quality.engine import QualityEngine
 from hc_data_platform.registry.snapshot_queries import (
     published_model_inputs,
@@ -109,7 +90,6 @@ from hc_data_platform.workflow.result_queries import PostgresTerminalWorkflowRes
 from .runtime_arrow import (
     ArrowCatalogFragmentAdapter,
     ArrowFragmentWriterFactory,
-    PublicationReconciler,
 )
 from .runtime_storage import (
     _episode_packages,
@@ -135,7 +115,6 @@ def build_media_publishing_and_activities(
     alignment_repository: Any,
     workflow_jobs: Any,
 ) -> dict[str, Any]:
-    annotation = services["annotation"]
     continuous_recording_repository = services["continuous_recording_repository"]
     robot_processing = services["robot_processing"]
     registry = services["registry"]
@@ -191,40 +170,6 @@ def build_media_publishing_and_activities(
     )
     catalog_audit = PostgresLanceCatalogAuditRecorder(connection_factory)
 
-    artifact_sink = S3ArtifactSink(
-        s3_client,
-        resolved.object_store_bucket,
-        prefix=resolved.artifact_prefix,
-        presign_client=s3_presign_client,
-    )
-    publisher = DatasetPublisher(
-        catalog=CatalogSnapshotAdapter(
-            catalog=catalog,
-            rollout_states=PostgresCatalogRolloutState(connection_factory),
-        ),
-        annotations=ApprovedAnnotationSnapshotAdapter(
-            annotations=annotation,
-            catalog=catalog,
-        ),
-        repository=PostgresPublishedManifestRepository(
-            connection_factory, side_effects=postgres_publication_effects
-        ),
-        artifact_sink=artifact_sink,
-    )
-    exporter = ExportCoordinator(
-        source=StepReaderAdapter(catalog),
-        sink=artifact_sink,
-        exporters=(
-            LanceSnapshotExporter(),
-            LeRobotV3Exporter(PostgresExportAssets(connection_factory, object_storage)),
-            LeRobotV3Exporter(
-                PostgresExportAssets(connection_factory, object_storage),
-                implementation_version=LEGACY_LEROBOT_EXPORT_REVISION,
-            ),
-        ),
-        defaults={"lerobot_v3": LEROBOT_EXPORT_REVISION},
-    )
-    export_audit = PostgresExportAuditRecorder(connection_factory)
     robot_scenes = RobotSceneSnapshots(
         connection_factory, binding_query=locked_model_binding, model_query=published_model_inputs
     )
@@ -335,10 +280,7 @@ def build_media_publishing_and_activities(
         ingest_commit_guard=PostgresIngestCommitGuard(connection_factory),
         aligned_media_repository=aligned_media_repository,
         aligned_media_store=aligned_media_store,
-        publisher=publisher,
-        exporter=exporter,
         catalog_reconciler=catalog,
-        publication_reconciler=PublicationReconciler(publisher),
         verification_reports=verification_repository,
         quality_reports=quality_repository,
         alignment_manifests=alignment_repository,
@@ -398,8 +340,5 @@ def build_media_publishing_and_activities(
         "catalog_audit": catalog_audit,
         "aligned_media": aligned_media,
         "aligned_media_audit": aligned_media_audit,
-        "publisher": publisher,
-        "exporter": exporter,
-        "export_audit": export_audit,
         "activities": activities,
     }

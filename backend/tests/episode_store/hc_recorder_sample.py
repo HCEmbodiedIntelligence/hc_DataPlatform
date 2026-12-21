@@ -10,7 +10,124 @@ from mcap_ros2.writer import Writer
 from PIL import Image
 
 from hc_data_platform.hc_lerobot.reference import X1_BODY_JOINTS
-from tests.publishing.test_hc_logical_grip_projection import GRIPS, ORIGIN, SCHEMA, profile
+
+GRIPS = "/status/motion/grip_targets"
+ORIGIN = 3_000_000_000
+SCHEMA = """std_msgs/Header header
+string[] name
+float64[] position
+float64[] velocity
+float64[] effort
+================================================================================
+MSG: std_msgs/Header
+builtin_interfaces/Time stamp
+string frame_id
+================================================================================
+MSG: builtin_interfaces/Time
+int32 sec
+uint32 nanosec
+"""
+
+
+def profile():
+    return {
+        "joints": [dict(public_name="joint_1", model_name="joint1", scale=1, offset=0)],
+        "groups": {
+            name: {"command_semantics": "binary_grasp", "joint_names": [axis]}
+            for name, axis in [
+                ("left_hand", "left_grip"),
+                ("right_hand", "right_grip"),
+                ("tool_hand", "custom_switch"),
+            ]
+        },
+        "endpoints": {"grip_targets": GRIPS},
+        "recording": {
+            "schema": "hc-servoj-recording/v1",
+            "hands": ["tool_hand", "left_hand", "right_hand"],
+            "body": {"model_names": ["joint1"], "joint_names": ["joint_1"], "units": ["rad"]},
+        },
+    }
+
+
+def archive(path, *, missing=None, with_camera=False, resume=False, camera_offset_ns=25_000_000):
+    with path.open("wb") as f:
+        w = Writer(f)
+        info = profile()
+        camera_topic = "/camera/front/compressed"
+        if with_camera:
+            info["recording"]["cameras"] = [
+                {"feature": "observation.images.camera_front", "topic": camera_topic}
+            ]
+        w._writer.add_metadata(
+            "hc_teleop.session", {"profile_id": "robot", "robot_api_info": json.dumps(info)}
+        )
+        schema = w.register_msgdef("sensor_msgs/msg/JointState", SCHEMA)
+
+        def emit(topic, offset, names, values):
+            if missing == topic:
+                return
+            if missing in names:
+                pairs = [(n, v) for n, v in zip(names, values, strict=True) if n != missing]
+                names = [n for n, _ in pairs]
+                values = [v for _, v in pairs]
+            stamp = ORIGIN + offset
+            msg = {
+                "name": names,
+                "position": values,
+                "header": {
+                    "stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9},
+                    "frame_id": "",
+                },
+            }
+            w.write_message(topic, schema, msg, stamp, stamp)
+
+        for t in [0, 50_000_000]:
+            emit("/observation/joint_states", t, ["joint1"], [0.1])
+            emit("/action/joint_states", t, ["joint1"], [0.2])
+        emit(
+            GRIPS,
+            10_000_000,
+            [
+                "left_grip.action",
+                "left_grip.state",
+                "custom_switch.action",
+                "custom_switch.state",
+                "right_grip.state",
+                "right_grip.action",
+            ],
+            [0.0, 1.0, 1.0, 0.0, 0.0, 1.0],
+        )
+        emit(
+            GRIPS,
+            49_000_000,
+            ["left_grip.action", "left_grip.action", "right_grip.action"],
+            [1.0, 0.0, 0.0],
+        )
+        if resume:
+            for role in ("/action/joint_states", "/observation/joint_states"):
+                emit(role, 100_000_000, ["joint1"], [0.3])
+            emit(GRIPS, 100_000_000, ["left_grip.state", "left_grip.action"], [0.0, 1.0])
+        if with_camera and missing != camera_topic:
+            from io import BytesIO
+
+            from PIL import Image
+
+            buf = BytesIO()
+            Image.new("RGB", (4, 4), (15, 35, 55)).save(buf, format="PNG")
+            text = SCHEMA.replace(
+                "string[] name\nfloat64[] position\nfloat64[] velocity\nfloat64[] effort",
+                "string format\nuint8[] data",
+            )
+            image_schema = w.register_msgdef("sensor_msgs/msg/CompressedImage", text)
+            stamp = ORIGIN + camera_offset_ns
+            msg = {
+                "header": {"stamp": {"sec": stamp // 10**9, "nanosec": stamp % 10**9}, "frame_id": "camera"},
+                "format": "png",
+                "data": buf.getvalue(),
+            }
+            w.write_message(camera_topic, image_schema, msg, stamp, stamp)
+        w.finish()
+
 
 CAMERA = "/camera/front/compressed"
 FEATURE = "observation.images.camera_front"

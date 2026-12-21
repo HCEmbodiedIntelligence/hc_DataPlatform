@@ -69,7 +69,7 @@ def _without_export_locators(job: JobRecord) -> JobRecord:
 
     if job.job_type != EXPORT_WORKFLOW or job.result is None:
         return job
-    from hc_data_platform.publishing.models import ExportJobResultV1
+    from hc_data_platform.workflow.internal.publication_contracts import ExportJobResultV1
 
     # Only the public result belongs on this API. Retry selections can contain
     # an entire frozen manifest and worker-only storage locators.

@@ -345,7 +345,6 @@ function authorizePublication() {
 function releaseServer() {
   const submitted: Record<string, unknown>[] = [];
   const reads = vi.fn();
-  const legacy = vi.fn();
   let firstFailure: "network" | "conflict" | null = null;
   let receipt: Record<string, unknown>;
   const path =
@@ -404,15 +403,10 @@ function releaseServer() {
       reads(params.versionId);
       return HttpResponse.json(receipt);
     }),
-    http.post("*/datasets/publications", () => {
-      legacy();
-      return HttpResponse.json({}, { status: 500 });
-    }),
   );
   return {
     submitted,
     reads,
-    legacy,
     failOnce: (failure: typeof firstFailure) => {
       firstFailure = failure;
     },
@@ -459,7 +453,6 @@ describe("P06 collection business publication entry", () => {
       expected_content_hash: "c".repeat(64),
       collection_version_id: collectionId,
     });
-    expect(api.legacy).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(router.state.location.search).toContain(
         `version_release_${"d".repeat(32)}`,
