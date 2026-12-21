@@ -47,6 +47,7 @@ with workflow.unsafe.imports_passed_through():
         AnnotationReviewPreparationWorkflowInput,
         CatalogCommitActivityOutput,
         CatalogReconciliationActivityInput,
+        compact_dataset_version_summary,
         CatalogReconciliationActivityOutput,
         CatalogReconciliationWorkflowInput,
         DatasetWriterWorkflowInput,
@@ -452,7 +453,7 @@ class DatasetWriterWorkflow(_JobLifecycle):
                 JobStatus.SUCCEEDED,
                 result={
                     "dataset_id": request.dataset_id,
-                    "dataset_version": committed.version.model_dump(mode="json"),
+                    "dataset_version": compact_dataset_version_summary(committed.version),
                     "derived_ready": committed.derived_ready.model_dump(mode="json"),
                     **(
                         {"viewer_target": committed.viewer_target.model_dump(mode="json")}

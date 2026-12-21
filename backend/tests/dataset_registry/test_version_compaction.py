@@ -82,6 +82,10 @@ class FakeCursor:
             self.rowcount = self.deletable_counts[table]
             self._next_result = None
             return
+        if normalized.startswith("WITH ") and "UPDATE dataset_registry." in normalized:
+            self.rowcount = 0
+            self._next_result = None
+            return
         raise AssertionError(f"Unexpected query executed: {normalized}")
 
     def fetchone(self) -> object:

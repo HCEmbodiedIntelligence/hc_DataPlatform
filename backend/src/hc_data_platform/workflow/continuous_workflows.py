@@ -32,6 +32,7 @@ with workflow.unsafe.imports_passed_through():
     from .models import (
         AlignedBundleCommitActivityOutput,
         AlignedMediaActivityInput,
+        compact_dataset_version_summary,
         AlignedMediaActivityOutput,
         AlignedMediaCleanupActivityInput,
         AlignedMediaCleanupActivityOutput,
@@ -445,7 +446,7 @@ class ContinuousRecordingEpisodeWorkflow(_JobLifecycle):
                 JobStatus.SUCCEEDED,
                 result={
                     "qc_report_id": qc.report_id,
-                    "dataset_version": committed.version.model_dump(mode="json"),
+                    "dataset_version": compact_dataset_version_summary(committed.version),
                     "derived_ready": derived.model_dump(mode="json"),
                     "viewer_target": committed.viewer_target.model_dump(mode="json"),
                     "annotation_task_id": annotation.task_id,

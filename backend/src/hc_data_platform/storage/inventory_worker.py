@@ -53,6 +53,7 @@ class StorageInventoryRuntime:
     cache_retention: Callable[[str], None] | None = None
     retired_episode_cleanup: Callable[[str], object] | None = None
     inventory_retention: Callable[[str], object] | None = None
+    dataset_version_compaction: Callable[[str], object] | None = None
     usage_report_refresh: Callable[[str], object] | None = None
 
 
@@ -93,6 +94,7 @@ def run_inventory_cycle(
     cache_retention: Callable[[str], None] | None = None,
     retired_episode_cleanup: Callable[[str], object] | None = None,
     inventory_retention: Callable[[str], object] | None = None,
+    dataset_version_compaction: Callable[[str], object] | None = None,
     usage_report_refresh: Callable[[str], object] | None = None,
 ) -> tuple[CapacitySnapshot, ...]:
     """Run one exact-scope cycle; deterministic snapshot IDs make retries idempotent."""
@@ -118,6 +120,15 @@ def run_inventory_cycle(
             published.append(snapshot)
             if inventory_retention is not None:
                 inventory_retention(raw_scope)
+            if dataset_version_compaction is not None:
+                try:
+                    dataset_version_compaction(raw_scope)
+                except Exception:
+                    logger.warning(
+                        "background dataset version compaction failed",
+                        extra={"project_id": scope.project_id},
+                        exc_info=True,
+                    )
             if usage_report_refresh is not None:
                 try:
                     usage_report_refresh(raw_scope)
@@ -220,6 +231,11 @@ async def serve_inventory(
                     **(
                         {"retired_episode_cleanup": runtime.retired_episode_cleanup}
                         if runtime.retired_episode_cleanup is not None
+                        else {}
+                    ),
+                    **(
+                        {"dataset_version_compaction": runtime.dataset_version_compaction}
+                        if runtime.dataset_version_compaction is not None
                         else {}
                     ),
                     **(
@@ -349,6 +365,11 @@ async def _serve_singleton_scope(
                         **(
                             {"retired_episode_cleanup": runtime.retired_episode_cleanup}
                             if runtime.retired_episode_cleanup is not None
+                            else {}
+                        ),
+                        **(
+                            {"dataset_version_compaction": runtime.dataset_version_compaction}
+                            if runtime.dataset_version_compaction is not None
                             else {}
                         ),
                         **(

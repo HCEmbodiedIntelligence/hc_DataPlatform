@@ -24,6 +24,7 @@ with workflow.unsafe.imports_passed_through():
         AlignedBundleCommitActivityInput,
         AlignedBundleCommitActivityOutput,
         AlignedMediaActivityInput,
+        compact_dataset_version_summary,
         AlignedMediaActivityOutput,
         AlignmentActivityInput,
         AlignmentActivityOutput,
@@ -249,7 +250,7 @@ class _IngestRolloutStagesMixin:
         cleanup_state["bundle_committed"] = True
         derived = committed.derived_ready
         writer_result = {
-            "dataset_version": committed.version.model_dump(mode="json"),
+            "dataset_version": compact_dataset_version_summary(committed.version),
             "derived_ready": derived.model_dump(mode="json"),
             "viewer_target": committed.viewer_target.model_dump(mode="json"),
         }

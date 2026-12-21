@@ -577,6 +577,44 @@ class DatasetVersionCompactor:
                     )
                 )
 
+            if not dry_run and candidate_versions > 0:
+                for doc_table, doc_col in (
+                    ("dataset_versions", "version_document"),
+                    ("dataset_version_content_projections", "content_document"),
+                ):
+                    cursor.execute(
+                        f"""
+                            WITH {cte_sql}
+                            UPDATE dataset_registry.{doc_table} AS target
+                               SET {doc_col} = jsonb_set(
+                                   jsonb_set(
+                                       target.{doc_col},
+                                       '{{content_snapshot,revision_refs}}',
+                                       '[]'::jsonb,
+                                       false
+                                   ),
+                                   '{{content_snapshot,source_manifest_refs}}',
+                                   '[]'::jsonb,
+                                   false
+                               )
+                              FROM candidate_versions AS cv
+                             WHERE cv.organization_id = target.organization_id
+                               AND cv.project_id = target.project_id
+                               AND cv.region_code = target.region_code
+                               AND cv.dataset_id = target.dataset_id
+                               AND cv.version_id = target.version_id
+                               AND (
+                                   jsonb_array_length(
+                                       COALESCE(target.{doc_col}->'content_snapshot'->'revision_refs', '[]'::jsonb)
+                                   ) > 0
+                                   OR jsonb_array_length(
+                                       COALESCE(target.{doc_col}->'content_snapshot'->'source_manifest_refs', '[]'::jsonb)
+                                   ) > 0
+                               )
+                        """,
+                        cte_params,
+                    )
+
         return CompactionReport(
             dry_run=dry_run,
             keep_latest_versions=keep_n,

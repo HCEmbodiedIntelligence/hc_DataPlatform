@@ -558,6 +558,17 @@ class CatalogCommitActivityInput(BaseModel):
 
 
 
+def compact_dataset_version_summary(
+    version: DatasetVersionRef | CollectionVersion,
+) -> dict[str, Any]:
+    """Serialize a version reference for workflow job results without copying all episode refs."""
+    payload = version.model_dump(mode="json")
+    episodes = payload.pop("episodes", None)
+    if isinstance(episodes, list):
+        payload["episode_count"] = len(episodes)
+    return payload
+
+
 class CatalogCommitActivityOutput(BaseModel):
     model_config = ConfigDict(frozen=True)
 

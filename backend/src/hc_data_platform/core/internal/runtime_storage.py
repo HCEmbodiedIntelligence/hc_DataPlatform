@@ -214,6 +214,7 @@ def build_storage_inventory(
     connection_factory = psycopg_connection_factory(resolved.postgres_dsn)
     s3_client, _, object_storage = _object_store_clients(resolved)
     from hc_data_platform.storage.cache_lifecycle import CacheLifecycle
+    from hc_data_platform.dataset_registry.version_compaction import DatasetVersionCompactor
     from hc_data_platform.storage.inventory_retention import InventoryRetention
 
     def _active_settings() -> Settings:
@@ -240,8 +241,20 @@ def build_storage_inventory(
         cursor_secret=resolved.cursor_secret,
     )
     storage_repository = PostgresStorageRepository(connection_factory)
+    version_compactor = DatasetVersionCompactor(connection_factory)
+
+    def _compact_dataset_versions(raw_scope: str) -> None:
+        org_id, project_id, region_code = raw_scope.split("/")
+        version_compactor.compact(
+            dry_run=False,
+            organization_id=org_id,
+            project_id=project_id,
+            region_code=region_code,
+        )
+
     return StorageInventoryRuntime(
         inventory_retention=InventoryRetention(connection_factory),
+        dataset_version_compaction=_compact_dataset_versions,
         cache_retention=CacheLifecycle(
             connection_factory, object_storage, storage_repository
         ),
