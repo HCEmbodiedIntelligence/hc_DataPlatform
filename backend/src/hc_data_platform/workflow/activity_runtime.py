@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 import hashlib
 import logging
 import os
+import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
-from typing import cast, TypeVar
+from typing import TypeVar, cast
 
 from pydantic import ValidationError
 from temporalio import activity
@@ -23,11 +23,6 @@ from hc_data_platform.core.observability import (
     WORKFLOW_FAILURES,
 )
 from hc_data_platform.episode_store.validation_cache import PackageChangedDuringValidation
-from hc_data_platform.lance_catalog.service import (
-    CatalogConflictError,
-    CatalogError,
-    SchemaIncompatibleError,
-)
 from hc_data_platform.lerobot_imports.cache import SourceCacheLimitExceeded
 from hc_data_platform.platform_control.maintenance_contract import MaintenanceContractError
 from hc_data_platform.platform_ops.maintenance import (
@@ -37,9 +32,8 @@ from hc_data_platform.platform_ops.maintenance import (
     writer_permit_scope,
 )
 
-from .execution import ActivityExecutionScope
-
 from .activity_ports import ActivityDependencies, WorkflowPortNotConfigured
+from .execution import ActivityExecutionScope
 
 _HEARTBEAT_INTERVAL_SECONDS = 5.0
 _T = TypeVar("_T")
@@ -217,12 +211,6 @@ async def _invoke(
             "The environment is read-only for maintenance.",
             type=exc.code,
             non_retryable=False,
-        ) from exc
-    except CatalogError as exc:
-        raise ApplicationError(
-            str(exc),
-            type=exc.code,
-            non_retryable=isinstance(exc, (CatalogConflictError, SchemaIncompatibleError)),
         ) from exc
     except PackageChangedDuringValidation as exc:
         raise ApplicationError(

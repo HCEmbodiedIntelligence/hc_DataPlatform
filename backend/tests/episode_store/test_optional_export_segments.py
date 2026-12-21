@@ -18,7 +18,7 @@ from hc_data_platform.episode_store.models import CommitReceipt, PackageInput, c
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets
 from hc_data_platform.episode_store.validation import validate_package
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from tests.annotation.test_subtasks import snapshot  # noqa: F401
 
 

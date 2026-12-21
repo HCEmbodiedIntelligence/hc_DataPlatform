@@ -24,11 +24,6 @@ from hc_data_platform.core.dbapi import psycopg_connection_factory
 from hc_data_platform.ingest.projection_metadata import build_alignment_metadata
 from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.ingest.schema_planning import build_dataset_schema
-from hc_data_platform.lance_catalog.adapters import (
-    PostgresAdvisoryDatasetLock,
-    PostgresCatalogAdapter,
-)
-from hc_data_platform.lance_catalog.service import LanceCatalogService
 from hc_data_platform.platform_ops.maintenance import (
     MaintenanceWriteGate,
     PostgresMaintenanceRepository,
@@ -56,7 +51,6 @@ from .runtime_builders import (
 )
 from .runtime_storage import (
     _episode_packages,
-    _lance_adapter,
     _object_store_clients,
 )
 
@@ -86,12 +80,6 @@ def build_worker_outbox(
         return None
     connection_factory = psycopg_connection_factory(resolved.postgres_dsn)
     s3_client, s3_presign_client, object_storage = _object_store_clients(resolved)
-    catalog_repository = PostgresCatalogAdapter(connection_factory)
-    catalog = LanceCatalogService(
-        _lance_adapter(resolved,s3_client),
-        catalog_repository,
-        PostgresAdvisoryDatasetLock(connection_factory),
-    )
     launcher = TemporalWorkflowLauncher(
         resolved.temporal_target,
         namespace=os.getenv("HC_TEMPORAL_NAMESPACE", "default"),
@@ -104,7 +92,7 @@ def build_worker_outbox(
     resolver = PostgresIngestWorkflowInputResolver(
         connection_factory,
         ChunkedObjectStorageReader(object_storage),
-        catalog,
+        None,
         task_datasets=task_dataset,
         schema_targets=dataset_schema_targets,
         schema_builder=build_dataset_schema,
@@ -124,7 +112,7 @@ def build_worker_outbox(
 
     continuous_episode_resolver = PostgresContinuousEpisodeWorkflowInputResolver(
         connection_factory,
-        catalog,
+        None,
         media_task_queue=os.getenv("HC_MEDIA_TEMPORAL_TASK_QUEUE", "hc-media-pipeline"),
         package_schemas=EpisodeSchemas(PostgresEpisodeStore(connection_factory)),
     )
@@ -153,7 +141,7 @@ def build_worker_outbox(
     from hc_data_platform.robot_ingest.recording_bridge import RecordingOutboxHandler
 
     delivery_packages = _episode_packages(
-        connection_factory, object_storage, resolved, catalog, None
+        connection_factory, object_storage, resolved, None, None
     )
     annotation_deliveries = _annotation_deliveries(
         annotation, connection_factory, object_storage, delivery_packages

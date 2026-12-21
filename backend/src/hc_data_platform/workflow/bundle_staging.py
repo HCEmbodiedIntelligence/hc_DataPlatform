@@ -26,21 +26,20 @@ from hc_data_platform.alignment.models import (
 from hc_data_platform.core.observability import (
     LANCE_COMMITS,
 )
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.quality.models import (
     QcReportV1,
 )
 
+from .activity_runtime import _require, current_activity_dependencies
 from .models import (
     AlignedBundleCommitActivityInput,
     AlignedBundleCommitActivityOutput,
     AlignmentActivityInput,
 )
 
-from .activity_runtime import current_activity_dependencies, _require
 
 def _ingest_dataset_version(
-    catalog: LanceCatalogPort, dataset_id: str, project_id: str, rollout_id: str
+    catalog: Any, dataset_id: str, project_id: str, rollout_id: str
 ) -> int:
     current = catalog.current_version(dataset_id, project_id=project_id)
     if current is None:
@@ -332,7 +331,13 @@ def _commit_aligned_bundle(
             request.media_artifacts,
         )
     else:
-        catalog = _require(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
+        catalog = current_activity_dependencies().catalog
+        if catalog is None:
+            raise ApplicationError(
+                "Gen-1 lance_catalog (lance_catalog.LanceCatalogPort) has been retired; use episode_store lerobot_v3 packages.",
+                type="GEN1_LANCE_CATALOG_RETIRED",
+                non_retryable=True,
+            )
         current = catalog.current_version(
             alignment_request.dataset_id,
             project_id=alignment_request.project_id,

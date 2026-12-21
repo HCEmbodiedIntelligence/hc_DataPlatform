@@ -79,12 +79,8 @@ class EpisodePackageService:
             if legacy_catalog is not None
             else None,
         )
-        self.catalog = (
-            EpisodeCatalogReader(
-                legacy_catalog, self.collections, self.files, self.steps, schemas=self.schemas
-            )
-            if legacy_catalog is not None
-            else None
+        self.catalog = EpisodeCatalogReader(
+            legacy_catalog, self.collections, self.files, self.steps, schemas=self.schemas
         )
         from .governance.releases import CollectionReleases
 

@@ -37,8 +37,7 @@ def test_p06_runtime_openapi_owns_the_strict_dataset_detail_paths() -> None:
     assert paths[f"{root}/versions"]["get"]["responses"]["200"]["content"]["application/json"][
         "schema"
     ] == {"$ref": "#/components/schemas/DatasetPageVersionListEnvelope"}
-    assert f"{root}/lance-versions" in paths
-    assert paths[f"{root}/lance-versions"]["get"]["operationId"] == "listLanceCatalogVersions"
+    assert f"{root}/lance-versions" not in paths
 
 
 def test_p06_projection_migration_is_normalized_scoped_and_safe() -> None:

@@ -47,12 +47,6 @@ from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.ingest.router import configure_device_capture_facts, configure_ingest_service
 from hc_data_platform.ingest.service import UploadSessionService
 from hc_data_platform.integrations.annotation_logical import AnnotationLogicalService
-from hc_data_platform.lance_catalog.audit import LanceCatalogAuditRecorder
-from hc_data_platform.lance_catalog.router import (
-    configure_lance_catalog,
-    configure_lance_catalog_audit_recorder,
-)
-from hc_data_platform.lance_catalog.service import LanceCatalogService
 from hc_data_platform.lerobot_imports.discovery import NativeManifestDiscovery
 from hc_data_platform.lerobot_imports.mcap_processing import dispatch_bound_source
 from hc_data_platform.lerobot_imports.service import LeRobotWebUploadService
@@ -130,12 +124,6 @@ from .core.internal.runtime_storage import (
     _episode_packages as _episode_packages,
 )
 from .core.internal.runtime_storage import (
-    _lance_adapter as _lance_adapter,
-)
-from .core.internal.runtime_storage import (
-    _lance_root as _lance_root,
-)
-from .core.internal.runtime_storage import (
     _lance_storage_options as _lance_storage_options,
 )
 from .core.internal.runtime_storage import (
@@ -168,8 +156,6 @@ class RuntimeComponents:
     manual_issues: ManualIssueService
     annotation: AnnotationService
     auto_annotation_jobs: AutoAnnotationJobService
-    catalog: LanceCatalogService
-    catalog_audit: LanceCatalogAuditRecorder
     verification_repository: PostgresVerificationRepository
     quality_repository: PostgresQualityRepository
     alignment_repository: PostgresAlignmentRepository
@@ -418,8 +404,6 @@ def build_runtime(
         manual_issues=services["manual_issues"],
         annotation=annotation,
         auto_annotation_jobs=services["auto_annotation_jobs"],
-        catalog=built["catalog"],
-        catalog_audit=built["catalog_audit"],
         verification_repository=verification_repository,
         quality_repository=quality_repository,
         alignment_repository=alignment_repository,
@@ -456,8 +440,6 @@ def configure_api(runtime: RuntimeComponents) -> None:
     from hc_data_platform.alignment.router import configure_alignment_repository
 
     configure_alignment_repository(runtime.alignment_repository)
-    configure_lance_catalog(runtime.catalog)
-    configure_lance_catalog_audit_recorder(runtime.catalog_audit)
     configure_aligned_media(
         runtime.aligned_media,
         runtime.aligned_media_store,

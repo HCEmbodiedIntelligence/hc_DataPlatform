@@ -47,19 +47,6 @@ const annotationJointStepWireSchema = z
   })
   .strict();
 
-const annotationJointWindowWireSchema = z
-  .object({
-    schema_version: z.string().min(1),
-    project_id: z.string().min(1),
-    dataset_id: z.string().min(1),
-    dataset_version: z.number().int().positive(),
-    rollout_id: z.string().min(1),
-    start_step: safeStepWireSchema,
-    end_step: safeStepWireSchema,
-    steps: z.array(annotationJointStepWireSchema),
-  })
-  .strict();
-
 const packageJointWindowSchema = z
   .object({
     data: episodeDataReferenceWireSchema,
@@ -206,25 +193,26 @@ function createAnnotationJointWindowSource(input: {
   readonly frequencyHz: number;
 }): ViewerWindowSource {
   const ref = checkedAnnotationRef(input.scope, input.task);
-  // Package topics come from the pinned hc.feature_mapping. Unlike historical
-  // Lance projection, the package reader rejects unknown columns rather than
-  // silently omitting them; speculative aliases cannot be included here.
-  let columns: readonly string[] = ref
-    ? [input.topicName]
-    : [...new Set(modalityCandidates(input.topicName))];
+  // Package topics come from the pinned hc.feature_mapping; the package reader
+  // rejects unknown columns rather than silently omitting them.
+  let columns: readonly string[] = [input.topicName];
   return {
     async loadWindow(
       viewerWindow: ViewerWindow,
       signal: AbortSignal,
     ): Promise<ViewerWindowPayload> {
+      if (!ref) {
+        throw jointDataError(
+          "P08_JOINT_DATA_REF_REQUIRED",
+          "当前任务缺少 Episode Package 引用，历史 Lance 关节读取路径已停用。",
+        );
+      }
       const { startStep, endStep } = stepWindowForTime(
         viewerWindow,
         input.stepCount,
         input.frequencyHz,
       );
-      const endpoint = ref
-        ? `${annotationPackageEndpoint(ref)}/steps`
-        : `/projects/${encodeURIComponent(input.task.project_id)}/datasets/${encodeURIComponent(input.task.dataset_id)}/rollouts/${encodeURIComponent(input.task.rollout_id)}/steps`;
+      const endpoint = `${annotationPackageEndpoint(ref)}/steps`;
       const read = (selectedColumns?: readonly string[]) =>
         request<unknown>({
           method: "GET",
@@ -239,41 +227,25 @@ function createAnnotationJointWindowSource(input: {
           query: {
             startStep,
             endStep,
-            ...(ref
-              ? {}
-              : { version: input.task.base_lance_version ?? undefined }),
             ...(selectedColumns ? { columns: [...selectedColumns] } : {}),
           },
         });
       const parse = (raw: unknown) => {
-        if (ref) {
-          const page = parseWire(packageJointWindowSchema, raw, { endpoint });
-          if (!sameAnnotationDataRef(ref, page.data))
-            throw jointDataError(
-              "P08_JOINT_WINDOW_IDENTITY_MISMATCH",
-              "关节窗口与固定 Episode 数据版本不一致。",
-            );
-          return page;
-        }
-        return parseWire(annotationJointWindowWireSchema, raw, { endpoint });
+        const page = parseWire(packageJointWindowSchema, raw, { endpoint });
+        if (!sameAnnotationDataRef(ref, page.data))
+          throw jointDataError(
+            "P08_JOINT_WINDOW_IDENTITY_MISMATCH",
+            "关节窗口与固定 Episode 数据版本不一致。",
+          );
+        return page;
       };
       let window = parse(await read(columns));
-      // Legacy datasets can use a different joint column name. Discover it once
-      // without making every playback window read camera/action modalities.
       if (
         window.steps.length &&
         window.steps.every((step) => Object.keys(step.modalities).length === 0)
       )
         window = parse(await read());
-      if (
-        (!("data" in window) &&
-          (window.project_id !== input.task.project_id ||
-            window.dataset_id !== input.task.dataset_id ||
-            window.dataset_version !== input.task.base_lance_version ||
-            window.rollout_id !== input.task.rollout_id)) ||
-        window.start_step !== startStep ||
-        window.end_step !== endStep
-      )
+      if (window.start_step !== startStep || window.end_step !== endStep)
         throw jointDataError(
           "P08_JOINT_WINDOW_IDENTITY_MISMATCH",
           "关节角窗口与当前固定任务身份不一致。",

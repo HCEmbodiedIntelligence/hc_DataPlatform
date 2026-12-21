@@ -12,7 +12,7 @@ from hc_data_platform.episode_store.models import PackageInput
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets
 from hc_data_platform.episode_store.validation import validate_package
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from tests.episode_store.test_writer import build_rgbd_package, identity
 
 
@@ -243,7 +243,7 @@ def test_sliced_capture_masking_defers_rgb_window_to_single_pass_encode(tmp_path
     from hc_data_platform.episode_store.models import PackageInput
     from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
     from hc_data_platform.episode_store.writer import write_episode
-    from hc_data_platform.lance_catalog.models import StepRecord
+    from hc_data_platform.data_formats.catalog_models import StepRecord
     from tests.episode_store.test_writer import identity
 
     # Create a 6-frame source RGB MP4 where pixel mean cleanly identifies each frame index (0, 30, 60, 90, 120, 150).

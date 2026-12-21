@@ -31,8 +31,8 @@ from hc_data_platform.continuous_recordings.processing import (
     PostgresContinuousEpisodeWorkflowInputResolver,
 )
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
-from hc_data_platform.lance_catalog.service import InMemoryLanceCatalog
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.quality.engine import QualityEngine
 from hc_data_platform.quality.models import ActionQualityProfileV1, QualityProfileV1
 from hc_data_platform.verification.ports import RegisteredDecoderProbe
@@ -500,7 +500,7 @@ def test_schema_selection_fails_closed_on_incompatible_lance_schema() -> None:
         )
     )
     # A processing schema remains immutable even with no annotation binding.
-    from hc_data_platform.lance_catalog.service import SchemaIncompatibleError
+    from tests.fakes.catalog_memory import SchemaIncompatibleError
 
     with pytest.raises(SchemaIncompatibleError, match="schema"):
         catalog.register_schema(

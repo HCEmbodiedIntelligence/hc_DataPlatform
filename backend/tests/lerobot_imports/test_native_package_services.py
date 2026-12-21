@@ -286,12 +286,7 @@ async def test_native_rgbd_package_roundtrip(isolated_dsn, tmp_path, monkeypatch
         discovered = discover_committed_source(storage, raw)
         assert len(discovered.episodes) == 1
         assert discover_committed_source(storage, raw) == discovered
-        from hc_data_platform.lance_catalog.adapters import LanceAdapter
-        from tests.episode_store.test_bundle_assets_services import forbidden
-
-        monkeypatch.setattr(LanceAdapter, "stage_attempt", forbidden)
-        monkeypatch.setattr(LanceAdapter, "commit_staged", forbidden)
-        monkeypatch.setattr(runtime.activities.catalog, "commit_fragment", forbidden)
+        assert runtime.activities.catalog is None
         configure_activity_dependencies(runtime.activities)
         # Losing the commit response after product projection must recover from
         # the immutable package, without encoding its depth or preview again.

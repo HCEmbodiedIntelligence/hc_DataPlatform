@@ -12,7 +12,7 @@ from hc_data_platform.aligned_media.models import (
 from hc_data_platform.alignment.models import AlignmentInputV1
 from hc_data_platform.core.context import current_request_context
 from hc_data_platform.episode_store.catalog_models import CollectionVersion, EpisodeDerivedReady
-from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef, DerivedReadyV1
 from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.security.versioning import ResourceVersion
 from hc_data_platform.workflow.models import (

@@ -19,8 +19,8 @@ from pydantic import Field
 from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.data_formats.feature_names import camera_feature, feature_names
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH, VIDEO_PATH
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
-from hc_data_platform.lance_catalog.service import compute_fragment_hash
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot, StepRecord
+from hc_data_platform.data_formats.fragment_hash import compute_fragment_hash
 
 from .commit import EpisodePackageCommitter
 from .errors import PackageConflict

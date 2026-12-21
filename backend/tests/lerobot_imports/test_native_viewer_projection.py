@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from hc_data_platform.dataset_registry.projection_writer import DatasetProjectionWriter
-from hc_data_platform.lance_catalog.models import DerivedReadyV1, StepRecord, StepWindow
+from hc_data_platform.data_formats.catalog_models import DerivedReadyV1, StepRecord, StepWindow
 from hc_data_platform.lerobot_imports.pipeline import LeRobotPipeline
 from hc_data_platform.workflow.models import IngestProjectionSourceV1
 

@@ -1,6 +1,6 @@
 """Storage-aware logical StepReaderPort over mixed, version-pinned collections."""
 
-from hc_data_platform.lance_catalog.models import DatasetVersionRef
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef
 
 from .catalog_models import CollectionStepWindow, EpisodeLineage
 from .errors import PackageConflict
@@ -38,7 +38,7 @@ class PostgresLegacyEntries:
                         "historical Episode has no unambiguous persisted rollout binding"
                     )
                 rollout = next(iter(rollouts))
-                lineage = self.legacy.lineage(
+                lineage = self._require_legacy().lineage(
                     version.dataset_id,
                     rollout,
                     version=version.version,
@@ -89,9 +89,14 @@ class PostgresLegacyEntries:
 class EpisodeCatalogReader:
     """Shares the established logical read methods; exposes no new Lance writer."""
 
-    def __init__(self, legacy, collections, files, steps, *, schemas=None):
+    def __init__(self, legacy=None, collections=None, files=None, steps=None, *, schemas=None):
         self.legacy, self.collections, self.files, self.steps = legacy, collections, files, steps
         self.schemas = schemas
+
+    def _require_legacy(self):
+        if self.legacy is None:
+            raise RuntimeError("GEN1_LANCE_CATALOG_RETIRED: historical Lance catalog has been retired")
+        return self.legacy
 
     def register_schema(self, snapshot):
         if self.schemas is None:
@@ -105,14 +110,14 @@ class EpisodeCatalogReader:
             schema = self.schemas.schema_for(project_id, dataset_id, current.schema_snapshot_id if current else None)
             if schema is not None:
                 return schema
-        return self.legacy.schema_for(project_id, dataset_id)
+        return None if self.legacy is None else self.legacy.schema_for(project_id, dataset_id)
 
     def current_version(self, dataset_id, *, project_id=None):
         collection_scope(dataset_id, project_id)
         current = self.collections.current(dataset_id, project_id=project_id)
         if current is not None:
             return current
-        legacy = self.legacy.current_version(dataset_id, project_id=project_id)
+        legacy = None if self.legacy is None else self.legacy.current_version(dataset_id, project_id=project_id)
         if legacy is not None:
             try:
                 self._authorize_legacy_snapshot(legacy)
@@ -123,7 +128,7 @@ class EpisodeCatalogReader:
     def list_versions(self, dataset_id, *, project_id=None):
         collection_scope(dataset_id, project_id)
         old = []
-        for version in self.legacy.list_versions(dataset_id, project_id=project_id):
+        for version in (() if self.legacy is None else self.legacy.list_versions(dataset_id, project_id=project_id)):
             try:
                 self._authorize_legacy_snapshot(version)
             except KeyError:
@@ -146,7 +151,7 @@ class EpisodeCatalogReader:
         try:
             return self.collections.get(dataset_id, version=version, project_id=project_id)
         except KeyError:
-            selected = self.legacy.version_snapshot(
+            selected = self._require_legacy().version_snapshot(
                 dataset_id, version=version, project_id=project_id
             )
             self._authorize_legacy_snapshot(selected)
@@ -165,7 +170,7 @@ class EpisodeCatalogReader:
         raise KeyError("rollout is absent from the selected collection version")
 
     def _legacy_lineage(self, entry):
-        version = self.legacy.version_snapshot(
+        version = self._require_legacy().version_snapshot(
             entry.identity.dataset_id,
             project_id=entry.identity.project_id,
             version=entry.dataset_version,
@@ -200,7 +205,7 @@ class EpisodeCatalogReader:
     ):
         selected = self.version_snapshot(dataset_id, version=version, project_id=project_id)
         if isinstance(selected, DatasetVersionRef):
-            return self.legacy.read_steps(
+            return self._require_legacy().read_steps(
                 dataset_id,
                 rollout_id,
                 start_step,
@@ -218,7 +223,7 @@ class EpisodeCatalogReader:
             ).steps
         else:
             self._legacy_lineage(entry)
-            rows = self.legacy.read_steps(
+            rows = self._require_legacy().read_steps(
                 dataset_id,
                 rollout_id,
                 start_step,
@@ -242,7 +247,7 @@ class EpisodeCatalogReader:
     def lineage(self, dataset_id, rollout_id, *, version=None, project_id=None):
         selected = self.version_snapshot(dataset_id, version=version, project_id=project_id)
         if isinstance(selected, DatasetVersionRef):
-            return self.legacy.lineage(
+            return self._require_legacy().lineage(
                 dataset_id, rollout_id, project_id=project_id, version=selected.version
             )
         entry = self._entry(selected, rollout_id)

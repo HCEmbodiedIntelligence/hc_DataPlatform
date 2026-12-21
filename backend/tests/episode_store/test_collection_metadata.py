@@ -31,7 +31,7 @@ from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef,
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets
 from hc_data_platform.episode_store.service import EpisodePackageService
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_complete_delivery_services import run_job
 from tests.episode_store.test_detail_services import auth_for

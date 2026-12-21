@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, cast
 
-
 from hc_data_platform.alignment.models import (
     AlignmentInputV1,
     AlignmentProfileV1,
@@ -37,7 +36,6 @@ from hc_data_platform.ingest.projection_metadata import (
 )
 from hc_data_platform.ingest.projection_metadata import datetime_ns as _datetime_ns
 from hc_data_platform.ingest.schema_planning import DatasetSchemaBuilder, build_dataset_schema
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.object_storage.artifacts import StagedArtifactStore
 from hc_data_platform.quality.models import (
     QualityInputV1,
@@ -87,7 +85,7 @@ class PostgresIngestWorkflowInputResolver:
         self,
         connection_factory: Callable[[], Any],
         storage: ReadableObjectStorage,
-        catalog: LanceCatalogPort,
+        catalog: Any = None,
         *,
         decoder: DecoderProbe | None = None,
         maximum_messages: int = 250_000,

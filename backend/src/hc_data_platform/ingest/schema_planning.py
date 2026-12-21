@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.quality.models import QualityProfileV1
 
 from .models import ManifestPreflightResultV1

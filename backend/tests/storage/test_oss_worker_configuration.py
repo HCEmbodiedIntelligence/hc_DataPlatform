@@ -1,4 +1,3 @@
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -41,16 +40,6 @@ def test_worker_uses_page_configuration_before_building_adapters(monkeypatch, fa
     monkeypatch.setattr(runtime, "psycopg_connection_factory", capture)
     with pytest.raises(ReachedAdapterConstruction):
         factory()
-
-
-def test_lance_root_stays_inside_oss_prefix():
-    settings = SimpleNamespace(
-        lance_root_uri=None,
-        object_store_provider="oss",
-        object_store_bucket="test",
-        object_store_prefix="hc_dataplatform",
-    )
-    assert runtime._lance_root(settings) == "oss://test/hc_dataplatform/lance"
 
 
 def test_oss_settings_without_explicit_public_endpoint_uses_object_store_endpoint():

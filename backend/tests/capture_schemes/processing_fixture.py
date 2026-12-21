@@ -83,7 +83,7 @@ def register_adopted_schema(runtime, connect, scope, dataset, task, output):
     from hc_data_platform.capture_schemes.plans import check_dataset
     from hc_data_platform.capture_schemes.schema import native_topic, semantic_schema
     from hc_data_platform.episode_store.models import digest as physical_digest
-    from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+    from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
     document = output.model_dump(mode="json")
     proposed = semantic_schema(

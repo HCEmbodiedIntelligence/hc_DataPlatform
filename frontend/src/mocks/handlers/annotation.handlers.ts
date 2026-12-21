@@ -102,54 +102,6 @@ function problem(
 
 export const annotationHandlers = [
   http.get(
-    "*/api/v1/projects/:projectId/datasets/:datasetId/rollouts/:rolloutId/steps",
-    ({ request, params }) => {
-      if (params.rolloutId !== formalUploadSessionFixture.rollout_id)
-        return passthrough();
-      const url = new URL(request.url);
-      const startStep = Number(url.searchParams.get("startStep"));
-      const endStep = Number(url.searchParams.get("endStep"));
-      const version = Number(url.searchParams.get("version"));
-      if (
-        !Number.isSafeInteger(startStep) ||
-        !Number.isSafeInteger(endStep) ||
-        !Number.isSafeInteger(version) ||
-        startStep < 0 ||
-        endStep <= startStep ||
-        endStep - startStep > 480
-      )
-        return problem(422, "STEP_WINDOW_INVALID", "关节角步骤窗口无效");
-      return HttpResponse.json({
-        schema_version: "1",
-        project_id: String(params.projectId),
-        dataset_id: String(params.datasetId),
-        dataset_version: version,
-        rollout_id: String(params.rolloutId),
-        start_step: startStep,
-        end_step: endStep,
-        steps: Array.from({ length: endStep - startStep }, (_, offset) => {
-          const step = startStep + offset;
-          const values = Array.from({ length: 7 }, (_, joint) => {
-            const phase = step / 22 + joint * 0.72;
-            return Math.sin(phase) * (0.72 + joint * 0.06) + joint * 0.08;
-          });
-          return {
-            schema_version: "1",
-            rollout_id: String(params.rolloutId),
-            step_index: step,
-            timestamp_ns: `${(BigInt(step) * 1_000_000_000n) / 30n}`,
-            modalities: { "joint.position": values },
-            source_timestamps_ns: { "joint.position": [] },
-            time_error_ns: { "joint.position": 0 },
-            valid: { "joint.position": true },
-            repeated: { "joint.position": false },
-            sample_valid: true,
-          };
-        }),
-      });
-    },
-  ),
-  http.get(
     "*/api/v1/projects/:projectId/annotation-tasks",
     ({ request, params }) => {
       const failed = runtimeFailure();

@@ -1,12 +1,8 @@
-import {
-  isDomainError,
-  type DomainError,
-} from "../../../shared/api/domain-error";
+import { isDomainError } from "../../../shared/api/domain-error";
 import type { components } from "../../../shared/api/generated/platform";
 import { request } from "../../../shared/api/http-client";
 import { parseWire } from "../../../shared/api/validate";
 import {
-  checkedAnnotationRef,
   loadAnnotationPackage,
   sameAnnotationBinding,
   sameAnnotationDataRef,
@@ -14,7 +10,6 @@ import {
 import {
   annotationRevisionThreadPageWireSchema,
   annotationRevisionThreadWireSchema,
-  asDomainError,
   assertAutoAnnotationCapability,
   assertAutoAnnotationJobIdentity,
   assertTaskIdentity,
@@ -40,7 +35,6 @@ import {
   type RuntimeAutoAnnotationJob,
   type RuntimeDatasetVersion,
   type RuntimeEpisodeOutcome,
-  type RuntimeManifestDiscovery,
   type RuntimeReviewDecision,
   type RuntimeTagSchemaVersion,
 } from "./contracts";
@@ -188,34 +182,12 @@ async function getRuntimeTagSchema(
   });
 }
 
-async function loadManifestForTask(
-  scope: RuntimeAnnotationScope,
-  task: RuntimeAnnotationTask,
-  signal?: AbortSignal,
-): Promise<RuntimeManifestDiscovery> {
-  return request<components["schemas"]["ManifestDiscoveryV1"]>({
-    method: "GET",
-    path: `/projects/${encoded(scope.projectId)}/regions/${encoded(scope.regionCode)}/annotation-tasks/${encoded(task.task_id)}/manifest-discovery`,
-    scope: scopeForRequest(scope),
-    ...(signal ? { signal } : {}),
-  });
-}
-
 async function getRuntimeDatasetVersion(
   scope: RuntimeAnnotationScope,
   task: RuntimeAnnotationTask,
   signal?: AbortSignal,
 ): Promise<RuntimeDatasetVersion> {
-  if (checkedAnnotationRef(scope, task))
-    return loadAnnotationPackage(scope, task, signal);
-  if (task.base_lance_version == null)
-    contractMismatch("缺少固定 Lance 数据版本。");
-  return request<RuntimeDatasetVersion>({
-    method: "GET",
-    path: `/projects/${encoded(scope.projectId)}/datasets/${encoded(task.dataset_id)}/lance-versions/${encoded(task.base_lance_version)}`,
-    scope: scopeForRequest(scope),
-    ...(signal ? { signal } : {}),
-  });
+  return loadAnnotationPackage(scope, task, signal);
 }
 
 function withQueueMetadata(task: RuntimeAnnotationTask, listed?: RuntimeAnnotationTask): RuntimeAnnotationTask {
@@ -264,24 +236,20 @@ export async function loadRuntimeAnnotationBundle(
     mode === "annotation" ? getRuntimeAnnotationDraftOrNull(scope, taskId, signal) : Promise.resolve(null),
     taskReady.then(async task => {
       assertTaskIdentity(task, scope, taskId);
-      const manifestRequest = (checkedAnnotationRef(scope, task)
-        ? Promise.resolve(null) : loadManifestForTask(scope, task, signal))
-        .then(manifest => ({ manifest, manifestIssue: null as DomainError | null }))
-        .catch((error: unknown) => ({ manifest: null, manifestIssue: asDomainError(error, "数据清单加载失败。") }));
       const versionRequest = getRuntimeDatasetVersion(scope, task, signal);
-      const [schema, manifestResult, datasetVersion, logical] = await Promise.all([
-        getRuntimeTagSchema(scope, task, signal), manifestRequest,
+      const [schema, datasetVersion, logical] = await Promise.all([
+        getRuntimeTagSchema(scope, task, signal),
         versionRequest,
         versionRequest.then(version => loadAnnotationLogicalData(
           scope, task, index => stepToTimelineNs(index, version.frequency_hz), signal, logicalRequest,
         )),
       ]);
-      return { schema, manifestResult, datasetVersion, logical };
+      return { schema, datasetVersion, logical };
     }),
   ]);
   const task = withQueueMetadata(history.task, tasks.find(item => item.task_id === taskId));
   assertTaskIdentity(task, scope, taskId);
-  const { schema, manifestResult, datasetVersion, logical } = details;
+  const { schema, datasetVersion, logical } = details;
   if (
     (hint !== undefined && !sameAnnotationBinding(hint, task)) ||
     history.task.task_id !== task.task_id ||
@@ -318,12 +286,8 @@ export async function loadRuntimeAnnotationBundle(
     draft,
     history,
     schema,
-    manifest:
-      "data" in datasetVersion
-        ? datasetVersion.manifest
-        : manifestResult.manifest,
-    manifestIssue:
-      "data" in datasetVersion ? null : manifestResult.manifestIssue,
+    manifest: "data" in datasetVersion ? datasetVersion.manifest : null,
+    manifestIssue: null,
     tasks: tasks.map(candidate => candidate.task_id === task.task_id ? task : candidate),
   };
 }

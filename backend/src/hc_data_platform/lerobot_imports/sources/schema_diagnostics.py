@@ -2,7 +2,7 @@
 
 from contextlib import suppress
 
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 
 def feature_label(topic: str) -> str:

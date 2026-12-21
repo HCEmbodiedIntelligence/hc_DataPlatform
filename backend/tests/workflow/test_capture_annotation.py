@@ -8,7 +8,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from hc_data_platform.annotation.automation import AutomaticAnnotationBlocked
-from hc_data_platform.lance_catalog.service import InMemoryLanceCatalog
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.quality.models import QualityStatus
 from hc_data_platform.workflow.activities import ALL_ACTIVITIES, configure_activity_dependencies
 from hc_data_platform.workflow.models import AutomaticAnnotationActivityInput

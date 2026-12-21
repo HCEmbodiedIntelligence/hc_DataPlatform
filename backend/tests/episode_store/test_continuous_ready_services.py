@@ -34,7 +34,7 @@ from hc_data_platform.continuous_recordings.repository import PostgresContinuous
 from hc_data_platform.dataset_registry.ingest_projection import PostgresDatasetIngestProjector
 from hc_data_platform.episode_store.catalog_models import EpisodeDerivedReady
 from hc_data_platform.episode_store.service import EpisodePackageService
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.workflow.models import (
     ContinuousEpisodeProjectionSourceV1,
     ContinuousEpisodeStateActivityInput,

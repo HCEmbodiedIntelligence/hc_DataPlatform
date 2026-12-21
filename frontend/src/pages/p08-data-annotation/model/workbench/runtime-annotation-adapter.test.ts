@@ -5,6 +5,7 @@ import {
   logicalMediaFixture,
 } from "../../testing/annotation-logical-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { episodeDataReferenceWireSchema } from "../../../../features/datasets/api/episode-package-wire";
 import { createDomainError } from "../../../../shared/api/domain-error";
 import { request } from "../../../../shared/api/http-client";
 import {
@@ -60,10 +61,63 @@ function installRuntime(apiBaseUrl = "/api/v1"): void {
 function installBundleResponses(
   mediaUrl = "https://media.invalid/canonical.mp4",
 ) {
-  const fixture = createVisualAnnotationBundle({
+  const baseFixture = createVisualAnnotationBundle({
     mode: "annotation",
     cameraCount: 4,
   });
+  const data = episodeDataReferenceWireSchema.parse({
+    identity: {
+      organization_id: visualAnnotationScope.organizationId,
+      project_id: visualAnnotationScope.projectId,
+      region_code: visualAnnotationScope.regionCode,
+      dataset_id: baseFixture.task.dataset_id,
+      episode_id: "episode-visual-0142",
+      rollout_id: baseFixture.task.rollout_id,
+    },
+    data_version_id: "dv_" + "a".repeat(64),
+    version: 2,
+    storage_format: "lerobot_v3",
+    content_hash: "b".repeat(64),
+    schema_snapshot_id: "visual-annotation-schema-v1",
+    package_prefix: "episodes/visual-0142/v2",
+    frame_count: baseFixture.task.base_step_count,
+  });
+  const binding = { base_lance_version: null, data_ref: data };
+  const bindTask = <T extends typeof baseFixture.task>(row: T): T => ({
+    ...row,
+    ...binding,
+    creation_source: "SYSTEM_EPISODE" as const,
+  });
+  const task = bindTask(baseFixture.task);
+  const fixture = {
+    ...baseFixture,
+    task,
+    tasks: baseFixture.tasks.map((row) =>
+      row.task_id === task.task_id ? bindTask(row) : row,
+    ),
+    draft: baseFixture.draft ? { ...baseFixture.draft, ...binding } : null,
+    history: {
+      ...baseFixture.history,
+      task,
+      revisions: baseFixture.history.revisions.map((r) => ({ ...r, ...binding })),
+      submissions: baseFixture.history.submissions.map((s) => ({ ...s, ...binding })),
+      reviews: baseFixture.history.reviews.map((r) => ({ ...r, data_ref: data })),
+    },
+  };
+  const packageMetadata = {
+    data,
+    info: {
+      fps: 30,
+      total_frames: data.frame_count,
+      features: Object.fromEntries(
+        (fixture.manifest?.cameras ?? []).map((cam) => [cam.camera_id, { dtype: "video" }]),
+      ),
+      "hc.feature_mapping": Object.fromEntries(
+        (fixture.manifest?.cameras ?? []).map((cam) => [cam.topic, cam.camera_id]),
+      ),
+    },
+    modalities: { depth: {} },
+  };
   requestMock.mockImplementation(async (options) => {
     if (options.path === `/annotation-tasks/${fixture.task.task_id}`)
       return fixture.task as never;
@@ -75,10 +129,8 @@ function installBundleResponses(
     if (options.path.endsWith("/draft")) return fixture.draft as never;
     if (options.path.endsWith("/history")) return fixture.history as never;
     if (options.path.includes("/tag-schemas/")) return fixture.schema as never;
-    if (options.path.includes("/lance-versions/"))
-      return fixture.datasetVersion as never;
-    if (options.path.endsWith("/manifest-discovery"))
-      return fixture.manifest as never;
+    if (options.path.endsWith(`/data-versions/${data.data_version_id}`))
+      return packageMetadata as never;
     if (options.path.endsWith("/logical"))
       return bundleLogicalFixture(fixture, visualAnnotationScope) as never;
     if (options.path.endsWith("/media/authorize"))
@@ -108,7 +160,7 @@ describe("P08 formal runtime annotation adapter", () => {
       const paths = requestMock.mock.calls.map(([options]) => options.path);
       expect(paths.some(path => path.endsWith("/logical"))).toBe(true);
       expect(paths.some(path => path.includes("/tag-schemas/"))).toBe(true);
-      expect(paths.some(path => path.includes("/lance-versions/"))).toBe(true);
+      expect(paths.some(path => path.includes("/data-versions/"))).toBe(true);
     });
     release();await pending;
   });
@@ -317,7 +369,7 @@ describe("P08 formal runtime annotation adapter", () => {
     ).rejects.toMatchObject({ code: "CONTRACT_MISMATCH" });
   });
 
-  it("loads task, draft, history, fixed Schema and Manifest without Browser Mock fallback", async () => {
+  it("loads task, draft, history, fixed Schema and package Manifest without legacy Lance or manifest fallback", async () => {
     const fixture = installBundleResponses();
     const bundle = await loadRuntimeAnnotationBundle(
       visualAnnotationScope,
@@ -328,9 +380,9 @@ describe("P08 formal runtime annotation adapter", () => {
     expect(bundle.schema.version).toBe(fixture.task.tag_schema_version);
     expect(bundle.manifest?.cameras).toHaveLength(4);
     expect(bundle.manifestIssue).toBeNull();
-    expect(requestMock.mock.calls.map(([options]) => options.path)).toContain(
-      `/projects/${visualAnnotationScope.projectId}/regions/${visualAnnotationScope.regionCode}/annotation-tasks/${fixture.task.task_id}/manifest-discovery`,
-    );
+    const paths = requestMock.mock.calls.map(([options]) => options.path);
+    expect(paths.some((p) => p.includes("/data-versions/"))).toBe(true);
+    expect(paths.some((p) => /lance-versions|manifest-discovery/.test(p))).toBe(false);
   });
 
   it("retains collection and upload metadata on the current task after loading and refreshing its details", async () => {
@@ -392,47 +444,37 @@ describe("P08 formal runtime annotation adapter", () => {
     ).toBeNull();
   });
 
-  it("keeps a real Manifest network failure local and exposes its request ID", async () => {
-    const fixture = installBundleResponses();
+  it("fails closed with ANNOTATION_DATA_BINDING_MISSING when data_ref is missing", async () => {
+    const legacyFixture = createVisualAnnotationBundle({
+      mode: "annotation",
+      cameraCount: 4,
+    });
     requestMock.mockImplementation(async (options) => {
-      if (options.path.endsWith("/manifest-discovery")) {
-        throw createDomainError({
-          code: "NETWORK_ERROR",
-          message: "数据清单网络失败",
-          fieldErrors: [],
-          operationErrors: [],
-          blockedReasons: [],
-          requestId: "manifest-request-1",
-          retryable: true,
-          httpStatus: null,
-        });
-      }
-      if (options.path === `/annotation-tasks/${fixture.task.task_id}`)
-        return fixture.task as never;
+      if (options.path === `/annotation-tasks/${legacyFixture.task.task_id}`)
+        return legacyFixture.task as never;
       if (
         options.path ===
         `/projects/${visualAnnotationScope.projectId}/annotation-tasks`
       )
-        return fixture.tasks as never;
-      if (options.path.endsWith("/draft")) return fixture.draft as never;
-      if (options.path.endsWith("/history")) return fixture.history as never;
+        return legacyFixture.tasks as never;
+      if (options.path.endsWith("/draft")) return legacyFixture.draft as never;
+      if (options.path.endsWith("/history")) return legacyFixture.history as never;
       if (options.path.includes("/tag-schemas/"))
-        return fixture.schema as never;
-      if (options.path.includes("/lance-versions/"))
-        return fixture.datasetVersion as never;
+        return legacyFixture.schema as never;
       if (options.path.endsWith("/logical"))
-        return bundleLogicalFixture(fixture, visualAnnotationScope) as never;
+        return bundleLogicalFixture(legacyFixture, visualAnnotationScope) as never;
       throw new Error(`Unexpected request ${options.path}`);
     });
-    const bundle = await loadRuntimeAnnotationBundle(
-      visualAnnotationScope,
-      fixture.task.task_id,
-      "annotation",
-    );
-    expect(bundle.manifest).toBeNull();
-    expect(bundle.manifestIssue).toMatchObject({
-      message: "数据清单网络失败",
-      requestId: "manifest-request-1",
+    await expect(
+      loadRuntimeAnnotationBundle(
+        visualAnnotationScope,
+        legacyFixture.task.task_id,
+        "annotation",
+      ),
+    ).rejects.toMatchObject({
+      operationErrors: expect.arrayContaining([
+        expect.objectContaining({ code: "ANNOTATION_DATA_BINDING_MISSING" }),
+      ]),
     });
   });
 

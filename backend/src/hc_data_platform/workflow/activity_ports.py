@@ -29,13 +29,16 @@ from hc_data_platform.annotation.automation import (
     AutomaticAnnotationRequest,
 )
 from hc_data_platform.annotation.models import AnnotationTask
-from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
-from hc_data_platform.ingest.manifest import ManifestParserPort
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifestV1,
 )
-from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1, StepRecord
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
+from hc_data_platform.data_formats.catalog_models import (
+    DatasetVersionRef,
+    DerivedReadyV1,
+    StepRecord,
+)
+from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
+from hc_data_platform.ingest.manifest import ManifestParserPort
 from hc_data_platform.object_storage.artifacts import StagedArtifactStore
 from hc_data_platform.quality.models import (
     QcReportV1,
@@ -289,7 +292,7 @@ class ActivityDependencies:
     ingest_dispatch_guard: PostgresIngestDispatchGuard | None = None
     ingest_commit_guard: PostgresIngestCommitGuard | None = None
     catalog_fragments: CatalogFragmentAdapterPort | None = None
-    catalog: LanceCatalogPort | None = None
+    catalog: Any | None = None
     aligned_media: AlignedMediaGenerationPort | None = None
     aligned_media_repository: AlignedMediaRepositoryPort | None = None
     aligned_media_store: AlignedMediaArtifactStorePort | None = None

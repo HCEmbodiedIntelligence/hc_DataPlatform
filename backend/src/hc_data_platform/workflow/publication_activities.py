@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from threading import Event
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -444,10 +444,15 @@ async def cleanup_uncommitted_aligned_media(
         if len(identities) != 1:
             raise ValueError("aligned media cleanup requires one Dataset-version rollout")
         dataset_id, dataset_version, rollout_id = identities.pop()
-        current = _require(
-            current_activity_dependencies().catalog,
-            "lance_catalog.LanceCatalogPort",
-        ).current_version(dataset_id, project_id=request.project_id)
+        if current_activity_dependencies().catalog is None:
+            raise ApplicationError(
+                "Gen-1 lance_catalog cleanup has been retired; use episode_store packages.",
+                type="GEN1_LANCE_CATALOG_RETIRED",
+                non_retryable=True,
+            )
+        current = current_activity_dependencies().catalog.current_version(
+            dataset_id, project_id=request.project_id
+        )
         if (
             current is not None
             and current.version >= dataset_version
@@ -517,6 +522,16 @@ async def cleanup_alignment_staging(
 
 
 _T = TypeVar("_T")
+
+
+def _require_gen1_catalog_reconciler(reconciler: Any) -> Any:
+    if reconciler is None:
+        raise ApplicationError(
+            "Gen-1 lance_catalog reconciliation has been retired; use episode_store packages.",
+            type="GEN1_LANCE_CATALOG_RETIRED",
+            non_retryable=True,
+        )
+    return reconciler
 
 
 def _require_gen1_port(dependency: _T | None, name: str) -> _T:
@@ -628,7 +643,7 @@ async def reconcile_catalog(
     with _worker_scope(request.project_id, None, request.dataset_id, organization_id=getattr(request, "organization_id", None)):
         versions = await _invoke(
             "catalog_reconciliation",
-            lambda: _require(current_activity_dependencies().catalog_reconciler, "lance_catalog.reconcile").reconcile(
+            lambda: _require_gen1_catalog_reconciler(current_activity_dependencies().catalog_reconciler).reconcile(
                 request.dataset_id, project_id=request.project_id
             ),
         )

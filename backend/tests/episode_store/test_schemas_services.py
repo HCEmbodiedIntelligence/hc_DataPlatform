@@ -8,7 +8,7 @@ import pytest
 
 from hc_data_platform.episode_store.postgres import PackageConflict
 from hc_data_platform.episode_store.schemas import EpisodeSchemas
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from tests.episode_store.test_collections_services import schema
 from tests.episode_store.test_commit_services import scoped
 

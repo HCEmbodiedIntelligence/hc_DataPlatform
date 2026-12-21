@@ -12,7 +12,6 @@ from hc_data_platform.ingest.adapters import OssObjectStorage, S3ObjectStorage
 from hc_data_platform.ingest.models import CompletedPart
 from hc_data_platform.ingest.ports import crc64_ecma
 from hc_data_platform.runtime import (
-    _lance_root,
     _lance_storage_options,
     _object_store_clients,
     _s3,
@@ -246,7 +245,6 @@ def test_runtime_builds_native_oss_upload_clients_and_lance_configuration() -> N
     assert isinstance(internal, OssBotoCompatClient)
     assert isinstance(public, OssBotoCompatClient)
     assert urlparse(signed).hostname == "hc-oss-test.oss-cn-hangzhou.aliyuncs.com"
-    assert _lance_root(settings) == "oss://hc-oss-test/lance"
     assert _lance_storage_options(settings) == {
         "oss_endpoint": "https://oss-cn-hangzhou-internal.aliyuncs.com",
         "oss_access_key_id": "test-access-key",

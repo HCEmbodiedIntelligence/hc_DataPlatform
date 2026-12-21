@@ -19,7 +19,7 @@ from hc_data_platform.alignment.models import (
     ModalityKind,
 )
 from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     DatasetVersionRef,
     DerivedReadyV1,
 )

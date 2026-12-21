@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterable
 from contextlib import ExitStack
 from threading import Event
+from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -27,7 +28,6 @@ from hc_data_platform.core.observability import (
 from hc_data_platform.core.structured_logging import (
     log_event,
 )
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.quality.models import (
     QcReportV1,
     QualityStatus,
@@ -36,41 +36,6 @@ from hc_data_platform.quality.models import (
 from hc_data_platform.verification.models import RawVerificationReportV1, VerificationStatus
 from hc_data_platform.verification.ports import (
     RawStreamVerificationPort,
-)
-
-from .models import (
-    AlignedBundleCommitActivityInput,
-    AlignedBundleCommitActivityOutput,
-    AlignmentActivityInput,
-    AlignmentActivityOutput,
-    CatalogCommitActivityInput,
-    CatalogCommitActivityOutput,
-    IngestSourceProcessingActivityInput,
-    IngestSourceProcessingActivityOutput,
-    JobRecord,
-    ManifestActivityInput,
-    ManifestActivityOutput,
-    ProjectionCleanupActivityInput,
-    ProjectionCleanupActivityOutput,
-    ProjectionMaterializationActivityInput,
-    ProjectionMaterializationActivityOutput,
-    QualityActivityInput,
-    QualityActivityOutput,
-    VerificationActivityInput,
-    VerificationActivityOutput,
-    WorkflowJobPersistenceActivityInput,
-)
-from .names import (
-    ALIGN_FRAGMENT_ACTIVITY,
-    CLEANUP_INGEST_PROJECTION_ACTIVITY,
-    COMMIT_ALIGNED_BUNDLE_ACTIVITY,
-    COMMIT_FRAGMENT_ACTIVITY,
-    EVALUATE_QUALITY_ACTIVITY,
-    MATERIALIZE_INGEST_PROJECTION_ACTIVITY,
-    PARSE_MANIFEST_ACTIVITY,
-    PERSIST_WORKFLOW_JOB_ACTIVITY,
-    PROCESS_INGEST_SOURCE_ACTIVITY,
-    VERIFY_RAW_ACTIVITY,
 )
 
 from .activity_ports import (
@@ -113,6 +78,50 @@ from .bundle_staging import (
     _publish_alignment_staging,
     _write_alignment_camera_shards,
 )
+from .models import (
+    AlignedBundleCommitActivityInput,
+    AlignedBundleCommitActivityOutput,
+    AlignmentActivityInput,
+    AlignmentActivityOutput,
+    CatalogCommitActivityInput,
+    CatalogCommitActivityOutput,
+    IngestSourceProcessingActivityInput,
+    IngestSourceProcessingActivityOutput,
+    JobRecord,
+    ManifestActivityInput,
+    ManifestActivityOutput,
+    ProjectionCleanupActivityInput,
+    ProjectionCleanupActivityOutput,
+    ProjectionMaterializationActivityInput,
+    ProjectionMaterializationActivityOutput,
+    QualityActivityInput,
+    QualityActivityOutput,
+    VerificationActivityInput,
+    VerificationActivityOutput,
+    WorkflowJobPersistenceActivityInput,
+)
+from .names import (
+    ALIGN_FRAGMENT_ACTIVITY,
+    CLEANUP_INGEST_PROJECTION_ACTIVITY,
+    COMMIT_ALIGNED_BUNDLE_ACTIVITY,
+    COMMIT_FRAGMENT_ACTIVITY,
+    EVALUATE_QUALITY_ACTIVITY,
+    MATERIALIZE_INGEST_PROJECTION_ACTIVITY,
+    PARSE_MANIFEST_ACTIVITY,
+    PERSIST_WORKFLOW_JOB_ACTIVITY,
+    PROCESS_INGEST_SOURCE_ACTIVITY,
+    VERIFY_RAW_ACTIVITY,
+)
+
+
+def _require_gen1_catalog(dependency: Any, name: str) -> Any:
+    if dependency is None:
+        raise ApplicationError(
+            f"Gen-1 lance_catalog ({name}) has been retired; use episode_store lerobot_v3 packages.",
+            type="GEN1_LANCE_CATALOG_RETIRED",
+            non_retryable=True,
+        )
+    return dependency
 from .publication_activities import (
     align_continuous_episode,
     cleanup_alignment_staging,
@@ -446,7 +455,7 @@ async def process_ingest_source(
                     current_activity_dependencies().robot_scenes, "robotics.scene_snapshots"
                 ).freeze_package(native_plan)
             else:
-                catalog = _require(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
+                catalog = _require_gen1_catalog(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
                 expected_version = _ingest_dataset_version(
                     catalog,
                     request.alignment.dataset_id,
@@ -624,7 +633,7 @@ async def align_fragment(request: AlignmentActivityInput) -> AlignmentActivityOu
             effective_request = request.model_copy(update={"data": data, "source": None})
         alignment = _require(current_activity_dependencies().alignment, "alignment.AlignmentPort")
         writers = _require(current_activity_dependencies().fragment_writers, "alignment.FragmentWriterFactoryPort")
-        catalog = _require(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
+        catalog = _require_gen1_catalog(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
         writer = writers.create(effective_request)
         manifest = (
             alignment.align_to_writer(data, request.profile, writer)
@@ -700,7 +709,7 @@ async def commit_aligned_bundle(
 @activity.defn(name=COMMIT_FRAGMENT_ACTIVITY)
 async def commit_fragment(request: CatalogCommitActivityInput) -> CatalogCommitActivityOutput:
     def commit() -> CatalogCommitActivityOutput:
-        catalog = _require(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
+        catalog = _require_gen1_catalog(current_activity_dependencies().catalog, "lance_catalog.LanceCatalogPort")
         version, ready = catalog.commit_fragment(
             request.fragment.manifest,
             request.fragment.steps,
@@ -764,7 +773,6 @@ __all__ = [
     "DatasetPublishingPort",
     "FragmentWriterFactoryPort",
     "IngestProjectionPort",
-    "LanceCatalogPort",
     "LocalIngestProjectionSessionPort",
     "PublicationReconciliationPort",
     "QualityReportPersistencePort",

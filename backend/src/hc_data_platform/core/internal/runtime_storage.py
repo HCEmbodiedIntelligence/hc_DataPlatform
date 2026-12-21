@@ -14,7 +14,6 @@ from hc_data_platform.dataset_registry.capacity import (
     PostgresCapacityReferences,
     StoredDatasetCapacityReader,
 )
-from hc_data_platform.lance_catalog.adapters import LanceAdapter
 from hc_data_platform.storage.inventory import (
     PostgresStorageInventoryCatalog,
     S3StorageInventoryProvider,
@@ -75,29 +74,12 @@ def _object_store_clients(
 
     def build(config):
         client,presign,storage=physical_clients(config)
-        lance=LanceAdapter(_lance_root(config),object_store_client=client,storage_options=_lance_storage_options(config))
         capacity=StoredDatasetCapacityReader(PostgresCapacityReferences(factory),
             S3StorageInventoryProvider(client,config.object_store_bucket),bucket=config.object_store_bucket,storage_options=_lance_storage_options(config))
-        return client,presign,storage,lance,capacity
+        return client,presign,storage,None,capacity
 
     directory=OrganizationStorage(settings,repository,resolve_project,build)
     return ScopedBotoClient(directory,0),ScopedBotoClient(directory,1),ScopedObjectStore(directory,2)
-
-
-def _lance_adapter(settings,client):
-    from hc_data_platform.storage.organization_storage import ScopedBotoClient, ScopedObjectStore
-    if isinstance(client,ScopedBotoClient): return ScopedObjectStore(client.directory,3)
-    return LanceAdapter(_lance_root(settings),object_store_client=client,storage_options=_lance_storage_options(settings))
-
-
-def _lance_root(settings: Settings) -> str:
-    if settings.lance_root_uri is not None:
-        return settings.lance_root_uri
-    scheme = "oss" if settings.object_store_provider == "oss" else "s3"
-    from hc_data_platform.storage.oss_prefix import normalize_prefix
-
-    prefix = normalize_prefix(settings.object_store_prefix) if scheme == "oss" else ""
-    return f"{scheme}://{settings.object_store_bucket}/{prefix}lance"
 
 
 def _lance_storage_options(settings: Settings) -> dict[str, str]:

@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from hc_data_platform.data_formats.feature_names import feature_names
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 
 
 def feature_mask(

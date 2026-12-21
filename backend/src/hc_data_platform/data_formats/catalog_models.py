@@ -1,4 +1,4 @@
-"""Versioned public models owned by the Lance catalog module."""
+"""Versioned logical step, schema snapshot, and fragment hand-off contracts."""
 
 from __future__ import annotations
 
@@ -227,26 +227,3 @@ class RolloutLineage(BaseModel):
     dataset_uri: str
     lance_version: int = Field(ge=1)
 
-
-class StorageCommitReceipt(BaseModel):
-    """Durable receipt embedded in a Lance transaction before catalog indexing."""
-
-    model_config = ConfigDict(frozen=True)
-
-    storage_commit_id: str = Field(pattern=SHA256_PATTERN)
-    manifest: AlignedFragmentManifestV1
-    version_ref: DatasetVersionRef
-
-
-class PendingReconciliation(BaseModel):
-    """Best-effort PostgreSQL record for a Lance commit awaiting indexing."""
-
-    model_config = ConfigDict(frozen=True)
-
-    storage_commit_id: str = Field(pattern=SHA256_PATTERN)
-    project_id: str
-    dataset_id: str
-    dataset_uri: str
-    lance_version: int = Field(ge=1)
-    error: str
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

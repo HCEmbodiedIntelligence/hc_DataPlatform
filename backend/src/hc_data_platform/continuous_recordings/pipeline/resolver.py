@@ -20,7 +20,6 @@ from hc_data_platform.ingest.models import (
     ManifestDiscoveryV1,
     ManifestTopicV1,
 )
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.workflow.models import (
     ContinuousEpisodeAssetV1,
@@ -112,7 +111,7 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
     def __init__(
         self,
         connection_factory: Callable[[], Any],
-        catalog: LanceCatalogPort,
+        catalog: Any = None,
         *,
         media_task_queue: str = "hc-media-pipeline",
         package_schemas: Any = None,
@@ -487,6 +486,8 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
             connection.close()
 
         schemas = self._package_schemas or self._catalog
+        if not recording_quality and schemas is None:
+            raise _blocked("GEN1_LANCE_CATALOG_RETIRED: schemas port not configured")
         if not recording_quality and self._package_schemas is not None and frozen is not None:
             snapshot = schemas.resolve_capture_schema(snapshot)
         if not recording_quality:
@@ -653,6 +654,8 @@ class PostgresContinuousEpisodeWorkflowInputResolver:
                 busy = cursor.fetchone()
                 if busy is not None:
                     raise _blocked("another continuous Episode owns the next Dataset version")
+                if self._catalog is None:
+                    raise _blocked("GEN1_LANCE_CATALOG_RETIRED: Gen-1 Lance storage has been retired; use lerobot_v3.")
                 current = self._catalog.current_version(dataset_id, project_id=project_id)
                 dataset_version = 1 if current is None else current.version + 1
                 now = datetime.now(timezone.utc)

@@ -148,7 +148,7 @@ async def test_mcap_temporal_without_annotation(
             if shared_output == "adopted_legacy":
                 from hc_data_platform.capture_schemes.adoption import adoption_key
                 from hc_data_platform.episode_store.models import digest as physical_digest
-                from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+                from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
                 legacy = DatasetSchemaSnapshot.create(
                     project_id=project,

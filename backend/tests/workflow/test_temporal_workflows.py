@@ -59,12 +59,12 @@ from hc_data_platform.ingest.models import (
     ManifestTopicV1,
     RolloutManifestV1,
 )
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogManifestV1,
 )
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
-from hc_data_platform.lance_catalog.service import (
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot, StepRecord
+from tests.fakes.catalog_memory import LanceCatalogPort
+from tests.fakes.catalog_memory import (
     CatalogIndexPendingError,
     InMemoryLanceCatalog,
     compute_fragment_hash,

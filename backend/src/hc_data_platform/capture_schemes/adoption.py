@@ -10,7 +10,7 @@ import json
 
 from hc_data_platform.episode_store.models import CommitReceipt, PackageManifest
 from hc_data_platform.episode_store.models import digest as package_digest
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 from . import plans, schemes
 from .common import audit, digest, encoded, lock, now, reject

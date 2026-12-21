@@ -32,7 +32,6 @@ from hc_data_platform.ingest.projection_metadata import (
 )
 from hc_data_platform.ingest.raw_sources import RawSource, RawSourceRepositoryPort
 from hc_data_platform.ingest.schema_planning import DatasetSchemaBuilder, build_dataset_schema
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.object_storage.artifacts import ArtifactWorkspace
 from hc_data_platform.object_storage.checksums import crc64_ecma
 from hc_data_platform.object_storage.ports import JsonObjectStore
@@ -136,7 +135,7 @@ class LeRobotPipeline:
     def __init__(
         self,
         storage: JsonObjectStore,
-        catalog: LanceCatalogPort,
+        catalog: Any,
         staging: ArtifactWorkspace,
         cache_root: Path,
         *,
@@ -526,8 +525,10 @@ class LeRobotPipeline:
             if task.storage_format == "lerobot_v3":
                 snapshot = self.native_schemas.resolve_capture_schema(snapshot)
                 self.native_schemas.register_schema(snapshot)
-            else:
+            elif self.catalog is not None:
                 self.catalog.register_schema(snapshot)
+            else:
+                raise NativeImportBlocked("GEN1_LANCE_CATALOG_RETIRED: Gen-1 Lance storage has been retired; use lerobot_v3.")
         except (PackageConflict, ValueError) as exc:
             if not isinstance(exc, PackageConflict) and "already frozen differently" not in str(
                 exc
@@ -536,7 +537,7 @@ class LeRobotPipeline:
             existing = (
                 self.native_schemas.schema_for(task.project_id, dataset)
                 if task.storage_format == "lerobot_v3"
-                else self.catalog.schema_for(task.project_id, dataset)
+                else (None if self.catalog is None else self.catalog.schema_for(task.project_id, dataset))
             )
             reject("CAPTURE_DATASET_INCOMPATIBLE", schema_conflict_detail(snapshot, existing))
         schema_id = snapshot.schema_snapshot_id
@@ -696,6 +697,10 @@ class LeRobotPipeline:
         # Streaming alignment metadata deliberately carries no sample bodies. Read
         # one committed row to retain the real numeric/event types in the viewer.
         catalog = self.native_catalog if storage_format == "lerobot_v3" else self.catalog
+        if catalog is None:
+            raise NativeImportBlocked(
+                "GEN1_LANCE_CATALOG_RETIRED: Gen-1 Lance storage has been retired; use lerobot_v3."
+            )
         window = catalog.read_steps(
             dataset_id,
             source.rollout_id,

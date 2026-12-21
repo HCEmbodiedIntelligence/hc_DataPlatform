@@ -90,7 +90,6 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
         "backup",
         "collection_tasks",
         "dashboard",
-        "lance_catalog",
         "quality",
         "verification",
         "workflow",
@@ -105,8 +104,8 @@ def check_source(module: str, source: str, *, is_package: bool = False) -> list[
             ):
                 failures.add(f"{node.lineno}: package compatibility exports must be lazy")
     helper_boundaries = {
-        "hc_data_platform.lance_catalog.models": ("hc_data_platform.lance_catalog.schema",),
-        "hc_data_platform.lance_catalog.schema_spec": ("hc_data_platform", "pyarrow"),
+        "hc_data_platform.data_formats.catalog_models": ("pyarrow", "lance", "fastapi", "psycopg"),
+        "hc_data_platform.data_formats.schema_spec": ("hc_data_platform", "pyarrow"),
         "hc_data_platform.lerobot_imports.capture": ("hc_data_platform.lerobot_imports.reader",),
         "hc_data_platform.lerobot_imports.local_files": ("hc_data_platform",),
         "hc_data_platform.continuous_recordings.openarm_raw.named": (

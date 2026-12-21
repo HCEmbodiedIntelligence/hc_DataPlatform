@@ -27,11 +27,10 @@ from hc_data_platform.alignment.models import (
 )
 from hc_data_platform.alignment.ports import AlignmentPort
 from hc_data_platform.core.ingest_timing import dataset_episode_id, episode_stage
-from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     DerivedReadyV1,
 )
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
+from hc_data_platform.hc_lerobot.recording_time import PHYSICAL_REPLAY_VERSIONS
 from hc_data_platform.object_storage.ports import ObjectStoragePort
 from hc_data_platform.security.audit import canonical_hash
 from hc_data_platform.verification.ports import DecoderProbe
@@ -72,7 +71,6 @@ class _EpisodeAlignmentCommitMixin:
     _fragment_writers: FragmentWriterFactoryPort
     _catalog_fragments: CatalogFragmentAdapterPort
     _dataset_projection: ContinuousDatasetProjectionPort
-    _lance_catalog: LanceCatalogPort
     _episode_packages: Any
     _aligned_media: AlignedMediaRepositoryPort | None
     _decoder: DecoderProbe | None
@@ -254,6 +252,10 @@ class _EpisodeAlignmentCommitMixin:
                 alignment_staging=staging,
                 package_plan=plan,
             )
+        if self._catalog is None:
+            raise ContinuousEpisodeProcessingError(
+                "GEN1_LANCE_CATALOG_RETIRED: Gen-1 Lance storage has been retired; use lerobot_v3."
+            )
         current = self._catalog.current_version(
             request.dataset_id, project_id=request.projection.project_id
         )
@@ -313,6 +315,10 @@ class _EpisodeAlignmentCommitMixin:
         ):
             raise ContinuousEpisodeProcessingError(
                 "continuous Episode aligned-media bundle is incomplete"
+            )
+        if self._catalog is None:
+            raise ContinuousEpisodeProcessingError(
+                "GEN1_LANCE_CATALOG_RETIRED: Gen-1 Lance storage has been retired; use lerobot_v3."
             )
         current = self._catalog.current_version(
             workflow_input.dataset_id, project_id=source.project_id

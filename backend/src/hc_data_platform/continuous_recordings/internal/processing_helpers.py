@@ -18,7 +18,6 @@ from hc_data_platform.alignment.ports import AlignmentPort
 from hc_data_platform.core.errors import ProblemException
 from hc_data_platform.core.ingest_timing import dataset_episode_id, episode_stage, timed
 from hc_data_platform.core.structured_logging import log_event
-from hc_data_platform.lance_catalog.ports import LanceCatalogPort
 from hc_data_platform.object_storage.artifacts import ArtifactWorkspace
 from hc_data_platform.object_storage.ports import ObjectStoragePort
 from hc_data_platform.quality.evidence import QcEvaluation
@@ -78,7 +77,7 @@ class _ContinuousProcessingHelpersMixin:
         staging: ArtifactWorkspace,
         staging_ttl: timedelta,
         catalog_fragments: CatalogFragmentAdapterPort,
-        catalog: LanceCatalogPort,
+        catalog: Any = None,
         media_repository: AlignedMediaRepositoryPort,
         dataset_projection: ContinuousDatasetProjectionPort,
         ffmpeg_binary: str = "ffmpeg",

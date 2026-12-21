@@ -13,7 +13,7 @@ from hc_data_platform.episode_store.depth_window import DepthWindow, prepare_dep
 from hc_data_platform.episode_store.models import digest
 from hc_data_platform.episode_store.service import EpisodePackageService
 from hc_data_platform.episode_store.validation import parquet_rows
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot, StepRecord
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_depth_window import START, forbid_quantization, make_depth
 from tests.episode_store.test_writer import build_rgbd_package, identity

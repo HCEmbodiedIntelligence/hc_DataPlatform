@@ -26,15 +26,13 @@ from hc_data_platform.ingest.models import CompletedPart, RolloutManifestV1
 from hc_data_platform.ingest.persistence import InMemoryIngestPersistence
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
 from hc_data_platform.ingest.service import UploadSessionService
-from hc_data_platform.lance_catalog import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifest,
-)
-from hc_data_platform.lance_catalog import (
     DatasetSchemaSnapshot,
-    InMemoryLanceCatalog,
     StepRecord,
-    compute_fragment_hash,
 )
+from hc_data_platform.data_formats.fragment_hash import compute_fragment_hash
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.quality import QualityEngine, QualityInputV1, QualityProfileV1
 from hc_data_platform.security.auth import AuthContext
 from hc_data_platform.security.scope import ScopeGuard

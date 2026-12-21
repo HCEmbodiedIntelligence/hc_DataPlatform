@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterator, Sequence
 from itertools import islice
 from pathlib import Path
-from typing import overload
+from typing import Any, overload
 from urllib.parse import unquote, urlparse
 
 from hc_data_platform.aligned_media.models import (
@@ -16,12 +16,11 @@ from hc_data_platform.aligned_media.models import (
 from hc_data_platform.alignment.arrow_writer import ArrowFragmentWriter
 from hc_data_platform.alignment.canonical import denormalize_from_json
 from hc_data_platform.alignment.models import AlignedFragmentManifestV1, AlignedValueV1
-from hc_data_platform.lance_catalog.adapters import PostgresCatalogAdapter
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifestV1,
 )
-from hc_data_platform.lance_catalog.models import StepRecord
-from hc_data_platform.lance_catalog.service import compute_fragment_hash
+from hc_data_platform.data_formats.catalog_models import StepRecord
+from hc_data_platform.data_formats.fragment_hash import compute_fragment_hash
 from hc_data_platform.workflow.models import (
     AlignmentActivityInput,
     CatalogFragmentPayloadV1,
@@ -40,8 +39,8 @@ class ArrowFragmentWriterFactory:
 class ArrowCatalogFragmentAdapter:
     """Reload a committed Arrow attempt and preserve every alignment provenance value."""
 
-    def __init__(self, catalog_repository: PostgresCatalogAdapter) -> None:
-        self._catalog_repository = catalog_repository
+    def __init__(self, schemas: Any = None) -> None:
+        self._schemas = schemas
 
     def prepare(
         self, request: AlignmentActivityInput, manifest: AlignedFragmentManifestV1
@@ -55,7 +54,9 @@ class ArrowCatalogFragmentAdapter:
         manifest: AlignedFragmentManifestV1,
         media_artifacts: Sequence[AlignedMediaArtifactV1] = (),
     ) -> tuple[CatalogFragmentManifestV1, Sequence[StepRecord]]:
-        snapshot = self._catalog_repository.schema_for(request.project_id, request.dataset_id)
+        if self._schemas is None:
+            raise RuntimeError("GEN1_LANCE_CATALOG_RETIRED: schemas port not configured")
+        snapshot = self._schemas.schema_for(request.project_id, request.dataset_id)
         if snapshot is None or snapshot.schema_snapshot_id != request.schema_snapshot_id:
             raise KeyError((request.project_id, request.dataset_id, request.schema_snapshot_id))
         steps = self.read_steps(manifest, media_artifacts)

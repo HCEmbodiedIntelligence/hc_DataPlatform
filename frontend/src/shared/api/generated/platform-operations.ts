@@ -1,6 +1,6 @@
 // AUTO-GENERATED — DO NOT EDIT
 // Source: production-composed runtime create_app(...).openapi()
-// Runtime-OpenAPI-SHA256: 9d2c65ddca8c9ceec4b57376e6bedf031ed47a8b2cc2fb33c1b17868e0f83072
+// Runtime-OpenAPI-SHA256: bf9735e1a1f16416e87d799d3028a8773c6f88412fc3e90ee1bc49a0f9dd6669
 
 export const runtimeOperations = [
   { method: "GET", path: "/account/access-overview" },
@@ -236,11 +236,6 @@ export const runtimeOperations = [
   { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/bootstrap" },
   { method: "POST", path: "/projects/{project_id}/datasets/{dataset_id}/deletion-checks" },
   { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/episodes/{episode_id}/revision-history" },
-  { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/lance-versions" },
-  { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/lance-versions/{version}" },
-  { method: "POST", path: "/projects/{project_id}/datasets/{dataset_id}/reconciliation" },
-  { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/rollouts/{rollout_id}/lineage" },
-  { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/rollouts/{rollout_id}/steps" },
   { method: "GET", path: "/projects/{project_id}/datasets/{dataset_id}/versions" },
   { method: "POST", path: "/projects/{project_id}/datasets/{dataset_id}/versions/{version_id}:approve" },
   { method: "POST", path: "/projects/{project_id}/datasets/{dataset_id}/versions/{version_id}:return" },

@@ -21,7 +21,7 @@ from hc_data_platform.episode_store.collection_export import (
     pooled_stats,
     write_collection,
 )
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from tests.episode_store.test_annotation_bindings_services import actor
 from tests.episode_store.test_annotation_revision_files_services import files  # noqa: F401
 from tests.episode_store.test_commit_services import scoped

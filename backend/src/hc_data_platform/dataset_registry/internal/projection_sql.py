@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from hc_data_platform.episode_store.catalog_models import CollectionVersion
-from hc_data_platform.lance_catalog.models import DatasetVersionRef
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef
 from hc_data_platform.security.versioning import ResourceVersion
 
 from ..models import (

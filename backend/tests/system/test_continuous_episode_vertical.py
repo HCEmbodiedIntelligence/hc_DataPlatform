@@ -87,14 +87,14 @@ from hc_data_platform.ingest.models import CompletedPart
 from hc_data_platform.ingest.persistence import InMemoryIngestPersistence
 from hc_data_platform.ingest.ports import InMemoryObjectStorage, crc64_ecma
 from hc_data_platform.ingest.service import UploadSessionService
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1,
     DatasetSchemaSnapshot,
     DatasetVersionRef,
     DerivedReadyV1,
     StepRecord,
 )
-from hc_data_platform.lance_catalog.service import InMemoryLanceCatalog
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.quality.engine import QualityEngine
 from hc_data_platform.quality.models import ActionQualityProfileV1, QualityProfileV1
 from hc_data_platform.runtime import ArrowCatalogFragmentAdapter, ArrowFragmentWriterFactory

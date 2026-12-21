@@ -13,7 +13,7 @@ from hc_data_platform.episode_store.models import PackageInput
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets
 from hc_data_platform.episode_store.reader import ParquetStepReader, PhysicalDepthReader
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package, identity
 

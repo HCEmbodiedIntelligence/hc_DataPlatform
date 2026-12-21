@@ -28,7 +28,7 @@ from hc_data_platform.core.app import create_app
 from hc_data_platform.core.capacity_evidence import validate_capacity_evidence
 from hc_data_platform.core.config import Settings
 from hc_data_platform.core.health import ReadinessProbe
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from hc_data_platform.workflow import activities
 from hc_data_platform.workflow.models import VerificationActivityInput
 

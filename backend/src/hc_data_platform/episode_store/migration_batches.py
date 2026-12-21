@@ -17,8 +17,8 @@ from hc_data_platform.dataset_registry.migration_projection import (
     transform_projection,
     write_projection,
 )
-from hc_data_platform.lance_catalog.adapters import PostgresAdvisoryDatasetLock
-from hc_data_platform.lance_catalog.service import compute_fragment_hash
+from hc_data_platform.core.advisory_lock import PostgresAdvisoryDatasetLock
+from hc_data_platform.data_formats.fragment_hash import compute_fragment_hash
 
 from .catalog_models import CollectionVersion
 from .commit import EpisodePackageCommitter

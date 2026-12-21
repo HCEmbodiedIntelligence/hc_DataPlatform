@@ -207,26 +207,12 @@ components:
       schema:
         format: date-time
         type: string
-    DatasetId:
-      in: path
-      name: dataset_id
-      required: true
-      schema:
-        minLength: 1
-        type: string
     PlatformAccountId:
       in: path
       name: principal_id
       required: true
       schema:
         format: uuid
-        type: string
-    ProjectId:
-      in: path
-      name: project_id
-      required: true
-      schema:
-        minLength: 1
         type: string
     QualityProfileId:
       in: path
@@ -257,13 +243,6 @@ components:
         minLength: 1
         type: string
     QualityRolloutId:
-      in: path
-      name: rollout_id
-      required: true
-      schema:
-        minLength: 1
-        type: string
-    RolloutId:
       in: path
       name: rollout_id
       required: true
@@ -339,13 +318,6 @@ components:
       schema:
         minLength: 1
         type: string
-    Version:
-      in: path
-      name: version
-      required: true
-      schema:
-        minimum: 1
-        type: integer
   requestBodies:
     AccessDecisionBody:
       content:
@@ -13982,52 +13954,6 @@ components:
       - data
       - meta
       title: DatasetPageVersionSchemaSummaryEnvelope
-      type: object
-    DatasetVersionRef:
-      properties:
-        committed_rollouts:
-          items:
-            type: string
-          type: array
-        content_hash:
-          $ref: '#/components/schemas/Sha256'
-        created_at:
-          format: date-time
-          type: string
-        dataset_id:
-          type: string
-        dataset_uri:
-          type: string
-        frequency_hz:
-          exclusiveMinimum: 0
-          type: number
-        lance_version:
-          minimum: 1
-          type: integer
-        project_id:
-          type: string
-        schema_fingerprint:
-          $ref: '#/components/schemas/Sha256'
-        schema_snapshot_id:
-          type: string
-        storage_commit_id:
-          $ref: '#/components/schemas/Sha256'
-        version:
-          minimum: 1
-          type: integer
-      required:
-      - project_id
-      - dataset_id
-      - version
-      - schema_snapshot_id
-      - schema_fingerprint
-      - frequency_hz
-      - content_hash
-      - dataset_uri
-      - lance_version
-      - storage_commit_id
-      - committed_rollouts
-      - created_at
       type: object
     DeletePersistentExportResponse:
       additionalProperties: false
@@ -28574,48 +28500,6 @@ components:
       - projects
       title: RobotTaskPage
       type: object
-    RolloutLineage:
-      properties:
-        converter_version:
-          type: string
-        dataset_id:
-          type: string
-        dataset_uri:
-          type: string
-        dataset_version:
-          minimum: 1
-          type: integer
-        fragment_content_hash:
-          $ref: '#/components/schemas/Sha256'
-        fragment_uri:
-          type: string
-        lance_version:
-          minimum: 1
-          type: integer
-        project_id:
-          type: string
-        rollout_id:
-          type: string
-        schema_fingerprint:
-          $ref: '#/components/schemas/Sha256'
-        schema_snapshot_id:
-          type: string
-        source_sha256:
-          $ref: '#/components/schemas/Sha256'
-      required:
-      - project_id
-      - dataset_id
-      - dataset_version
-      - rollout_id
-      - source_sha256
-      - converter_version
-      - schema_snapshot_id
-      - schema_fingerprint
-      - fragment_uri
-      - fragment_content_hash
-      - dataset_uri
-      - lance_version
-      type: object
     RolloutManifestV1:
       additionalProperties: false
       properties:
@@ -29432,9 +29316,6 @@ components:
       - scheme
       title: SetTaskPlan
       type: object
-    Sha256:
-      pattern: ^[0-9a-f]{64}$
-      type: string
     SliceAuthoringMode:
       enum:
       - HUMAN
@@ -29590,86 +29471,6 @@ components:
       - translation_m
       - rotation_xyzw
       title: StaticTransform
-      type: object
-    StepRecord:
-      properties:
-        modalities:
-          additionalProperties: true
-          description: 'Logical modality values. Binary media is not embedded or base64 encoded; it is
-            represented as {$type: binary, byte_length, transport: preview_media} and fetched through
-            the authorized preview-media API.'
-          type: object
-        repeated:
-          additionalProperties:
-            type: boolean
-          type: object
-        rollout_id:
-          type: string
-        sample_valid:
-          type: boolean
-        source_timestamps_ns:
-          additionalProperties:
-            items:
-              minimum: 0
-              type: integer
-            type: array
-          type: object
-        step_index:
-          minimum: 0
-          type: integer
-        time_error_ns:
-          additionalProperties:
-            type:
-            - integer
-            - 'null'
-          type: object
-        timestamp_ns:
-          pattern: ^(0|[1-9][0-9]*)$
-          type: string
-        valid:
-          additionalProperties:
-            type: boolean
-          type: object
-      required:
-      - rollout_id
-      - step_index
-      - timestamp_ns
-      - modalities
-      - source_timestamps_ns
-      - time_error_ns
-      - valid
-      - repeated
-      - sample_valid
-      type: object
-    StepWindow:
-      properties:
-        dataset_id:
-          type: string
-        dataset_version:
-          minimum: 1
-          type: integer
-        end_step:
-          minimum: 0
-          type: integer
-        project_id:
-          type: string
-        rollout_id:
-          type: string
-        start_step:
-          minimum: 0
-          type: integer
-        steps:
-          items:
-            $ref: '#/components/schemas/StepRecord'
-          type: array
-      required:
-      - project_id
-      - dataset_id
-      - dataset_version
-      - rollout_id
-      - start_step
-      - end_step
-      - steps
       type: object
     StorageByteString:
       pattern: ^(0|[1-9][0-9]*)$
@@ -44798,133 +44599,6 @@ paths:
       summary: List Episode Revision History
       tags:
       - datasets
-  /api/v1/projects/{project_id}/datasets/{dataset_id}/lance-versions:
-    get:
-      operationId: listLanceCatalogVersions
-      parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - $ref: '#/components/parameters/DatasetId'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/DatasetVersionRef'
-                type: array
-          description: Immutable logical dataset version snapshots.
-      security:
-      - bearerAuth: []
-      tags:
-      - lance_catalog
-  /api/v1/projects/{project_id}/datasets/{dataset_id}/lance-versions/{version}:
-    get:
-      operationId: getLanceCatalogVersionSnapshot
-      parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - $ref: '#/components/parameters/DatasetId'
-      - $ref: '#/components/parameters/Version'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatasetVersionRef'
-          description: One immutable logical version pinned to a Lance snapshot.
-        '404':
-          description: Dataset or version was not found.
-      security:
-      - bearerAuth: []
-      tags:
-      - lance_catalog
-  /api/v1/projects/{project_id}/datasets/{dataset_id}/reconciliation:
-    post:
-      operationId: reconcileLanceCatalog
-      parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - $ref: '#/components/parameters/DatasetId'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/DatasetVersionRef'
-                type: array
-          description: Logical versions restored from durable Lance receipts.
-        '409':
-          description: Receipt history is non-contiguous or conflicts with the catalog.
-        '503':
-          description: PostgreSQL indexing is still unavailable.
-      security:
-      - bearerAuth: []
-      tags:
-      - lance_catalog
-  /api/v1/projects/{project_id}/datasets/{dataset_id}/rollouts/{rollout_id}/lineage:
-    get:
-      operationId: getRolloutLineage
-      parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - $ref: '#/components/parameters/DatasetId'
-      - $ref: '#/components/parameters/RolloutId'
-      - in: query
-        name: version
-        schema:
-          minimum: 1
-          type: integer
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RolloutLineage'
-          description: Source, converter, fragment, and Lance snapshot lineage.
-        '404':
-          description: Lineage was not found.
-      security:
-      - bearerAuth: []
-      tags:
-      - lance_catalog
-  /api/v1/projects/{project_id}/datasets/{dataset_id}/rollouts/{rollout_id}/steps:
-    get:
-      operationId: readStepWindow
-      parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - $ref: '#/components/parameters/DatasetId'
-      - $ref: '#/components/parameters/RolloutId'
-      - in: query
-        name: start_step
-        required: true
-        schema:
-          minimum: 0
-          type: integer
-      - in: query
-        name: end_step
-        required: true
-        schema:
-          minimum: 0
-          type: integer
-      - in: query
-        name: version
-        required: false
-        schema:
-          minimum: 1
-          type: integer
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StepWindow'
-          description: Stable, half-open logical step window.
-        '404':
-          description: Dataset
-          or rollout was not found.: null
-          version: null
-      security:
-      - bearerAuth: []
-      tags:
-      - lance_catalog
   /api/v1/projects/{project_id}/datasets/{dataset_id}/versions:
     get:
       operationId: listDatasetVersions

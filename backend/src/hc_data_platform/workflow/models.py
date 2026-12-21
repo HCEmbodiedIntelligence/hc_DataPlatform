@@ -32,10 +32,10 @@ from hc_data_platform.episode_store.catalog_models import (
 from hc_data_platform.episode_store.mcap_plan import McapEpisodePlan
 from hc_data_platform.episode_store.native_plan import NativeEpisodePlan
 from hc_data_platform.ingest.models import ManifestPreflightResultV1
-from hc_data_platform.lance_catalog.models import (
+from hc_data_platform.data_formats.catalog_models import (
     AlignedFragmentManifestV1 as CatalogFragmentManifestV1,
 )
-from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1, StepRecord
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef, DerivedReadyV1, StepRecord
 from hc_data_platform.quality.models import QcReportV1, QualityInputV1, QualityProfileV1
 from hc_data_platform.verification.models import RawVerificationReportV1
 

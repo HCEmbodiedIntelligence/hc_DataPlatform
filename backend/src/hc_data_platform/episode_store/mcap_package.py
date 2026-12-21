@@ -14,7 +14,7 @@ from hc_data_platform.data_formats.feature_names import feature_names
 from hc_data_platform.data_formats.holobrain_depth import DEFAULT_PROFILE, ENCODER_PROFILE
 from hc_data_platform.data_formats.mcap_numeric import REVISION, normalize_vector
 from hc_data_platform.data_formats.rgb_video import RGB_PROFILES, SOURCE_RGB_PROFILE, RgbVideoWriter
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 from .bundle_models import FrozenObject
 from .mcap_images import CameraFrame

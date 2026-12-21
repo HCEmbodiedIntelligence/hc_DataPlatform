@@ -21,7 +21,7 @@ from hc_data_platform.episode_store.episode_bundle import freeze as freeze_part
 from hc_data_platform.episode_store.export_formats import formats, from_archive
 from hc_data_platform.episode_store.models import CommitReceipt, DataVersionRef
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from tests.episode_store.test_collection_metadata import source_factory  # noqa: F401
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package

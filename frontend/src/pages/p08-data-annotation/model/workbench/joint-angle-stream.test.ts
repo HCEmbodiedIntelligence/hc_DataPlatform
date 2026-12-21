@@ -20,8 +20,32 @@ function jointBundle() {
     mode: "annotation",
     cameraCount: 1,
   });
+  const dataRef = {
+    identity: {
+      organization_id: visualAnnotationScope.organizationId,
+      project_id: visualAnnotationScope.projectId,
+      region_code: visualAnnotationScope.regionCode,
+      dataset_id: fixture.task.dataset_id,
+      episode_id: "episode_fixed",
+      rollout_id: fixture.task.rollout_id,
+    },
+    data_version_id: "dv_" + "a".repeat(64),
+    version: 2,
+    storage_format: "lerobot_v3" as const,
+    content_hash: "b".repeat(64),
+    schema_snapshot_id: "schema-episode",
+    package_prefix: "episodes/fixed/version",
+    frame_count: fixture.task.base_step_count ?? 120,
+  };
   return {
     ...fixture,
+    task: {
+      ...fixture.task,
+      base_step_count: dataRef.frame_count,
+      base_lance_version: null,
+      data_ref: dataRef,
+      creation_source: "SYSTEM_EPISODE" as const,
+    },
     datasetVersion: { ...fixture.datasetVersion, frequency_hz: 15 },
     manifest: {
       ...fixture.manifest!,
@@ -48,11 +72,7 @@ describe("P08 joint-angle Lance stream", () => {
         !selected ||
         (Array.isArray(selected) && selected.includes("legacy_joint_angles"));
       return {
-        schema_version: "1",
-        project_id: bundle.task.project_id,
-        dataset_id: bundle.task.dataset_id,
-        dataset_version: bundle.task.base_lance_version,
-        rollout_id: bundle.task.rollout_id,
+        data: bundle.task.data_ref,
         start_step: startStep,
         end_step: endStep,
         steps: [
@@ -95,11 +115,7 @@ describe("P08 joint-angle Lance stream", () => {
   it("reads the fixed task window and resolves a real joint vector without synthesizing values", async () => {
     const bundle = jointBundle();
     requestMock.mockResolvedValue({
-      schema_version: "1",
-      project_id: bundle.task.project_id,
-      dataset_id: bundle.task.dataset_id,
-      dataset_version: bundle.task.base_lance_version,
-      rollout_id: bundle.task.rollout_id,
+      data: bundle.task.data_ref,
       start_step: 0,
       end_step: 60,
       steps: [
@@ -166,15 +182,11 @@ describe("P08 joint-angle Lance stream", () => {
     expect(requestMock).toHaveBeenCalledWith(
       expect.objectContaining({
         method: "GET",
-        path: `/projects/${bundle.task.project_id}/datasets/${bundle.task.dataset_id}/rollouts/${bundle.task.rollout_id}/steps`,
+        path: `/projects/${bundle.task.project_id}/regions/${visualAnnotationScope.regionCode}/datasets/${bundle.task.dataset_id}/episodes/episode_fixed/data-versions/${encodeURIComponent(bundle.task.data_ref.data_version_id)}/steps`,
         query: {
           startStep: 0,
           endStep: 60,
-          version: bundle.task.base_lance_version,
-          columns: expect.arrayContaining([
-            "/robot/joint_states",
-            "joint.position",
-          ]),
+          columns: ["/robot/joint_states"],
         },
       }),
     );
@@ -192,11 +204,7 @@ describe("P08 joint-angle Lance stream", () => {
   it("exposes the nearest named joint frame for URDF playback", async () => {
     const bundle = jointBundle();
     requestMock.mockResolvedValue({
-      schema_version: "1",
-      project_id: bundle.task.project_id,
-      dataset_id: bundle.task.dataset_id,
-      dataset_version: bundle.task.base_lance_version,
-      rollout_id: bundle.task.rollout_id,
+      data: bundle.task.data_ref,
       start_step: 0,
       end_step: 60,
       steps: [
@@ -237,11 +245,7 @@ describe("P08 joint-angle Lance stream", () => {
         query: {
           startStep: 0,
           endStep: 60,
-          version: bundle.task.base_lance_version,
-          columns: expect.arrayContaining([
-            "/robot/joint_states",
-            "joint.position",
-          ]),
+          columns: ["/robot/joint_states"],
         },
       }),
     );
@@ -278,11 +282,7 @@ describe("P08 joint-angle Lance stream", () => {
     ).toBe(false);
 
     resolveWindow({
-      schema_version: "1",
-      project_id: bundle.task.project_id,
-      dataset_id: bundle.task.dataset_id,
-      dataset_version: bundle.task.base_lance_version,
-      rollout_id: bundle.task.rollout_id,
+      data: bundle.task.data_ref,
       start_step: 0,
       end_step: 60,
       steps: [
@@ -331,5 +331,36 @@ describe("P08 joint-angle Lance stream", () => {
       ),
     ).rejects.toThrow("temporary object-store failure");
     expect(requestMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when a legacy task lacks a V2 Episode data_ref", async () => {
+    const fixture = createVisualAnnotationBundle({
+      mode: "annotation",
+      cameraCount: 1,
+    });
+    const stream = buildRuntimeJointAngleStream({
+      bundle: {
+        ...fixture,
+        datasetVersion: { ...fixture.datasetVersion, frequency_hz: 15 },
+        manifest: {
+          ...fixture.manifest!,
+          topics: [
+            {
+              name: "/robot/joint_states",
+              required: true,
+              schema_name: "sensor_msgs/msg/JointState",
+              message_encoding: "cdr",
+            },
+          ],
+        },
+      },
+      scope: visualAnnotationScope,
+    });
+    await expect(
+      stream?.windowSource?.loadWindow(
+        { startNs: "0", endNs: "2000000000", lod: 1 },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ problemCode: "P08_JOINT_DATA_REF_REQUIRED" });
   });
 });

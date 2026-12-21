@@ -14,7 +14,7 @@ from hc_data_platform.core.ingest_timing import span, timed
 from hc_data_platform.episode_store.catalog_models import CollectionVersion, EpisodeDerivedReady
 from hc_data_platform.episode_store.models import CommitReceipt, PackageInput
 from hc_data_platform.ingest.models import ManifestPreflightResultV1
-from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef, DerivedReadyV1
 from hc_data_platform.workflow.models import (
     ContinuousEpisodeProjectionSourceV1,
     IngestProjectionSourceV1,

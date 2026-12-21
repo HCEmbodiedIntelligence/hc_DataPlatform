@@ -21,7 +21,7 @@ from hc_data_platform.aligned_media.encoder import FFmpegMp4Encoder
 from hc_data_platform.aligned_media.models import OriginalVideoReferenceV1
 from hc_data_platform.aligned_media.profiles import AlignedMediaProfileCatalog
 from hc_data_platform.aligned_media.service import AlignedMediaGenerationService
-from hc_data_platform.lance_catalog.service import InMemoryLanceCatalog
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.lerobot_imports.orchestration import LeRobotEpisodeSourceRefV1
 from hc_data_platform.quality.models import QualityStatus
 from hc_data_platform.workflow.activities import ALL_ACTIVITIES, configure_activity_dependencies

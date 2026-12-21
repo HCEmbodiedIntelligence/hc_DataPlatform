@@ -37,8 +37,6 @@ from hc_data_platform.continuous_recordings.quality import RecordingQualityServi
 from hc_data_platform.continuous_recordings.registration import PostgresRecordingRegistration
 from hc_data_platform.core.config import Settings
 from hc_data_platform.dataset_registry.ingest_projection import PostgresDatasetIngestProjector
-from hc_data_platform.dataset_registry.revision_proof import revision_row_hash
-from hc_data_platform.episode_store.legacy_previews import LegacyConversionPreviews
 from hc_data_platform.episode_store.publication_receipts import EpisodePublicationReceipts
 from hc_data_platform.ingest.manifest import ObjectStorageManifestParser
 from hc_data_platform.ingest.postgres import PostgresIngestPersistence
@@ -47,16 +45,9 @@ from hc_data_platform.ingest.raw_sources import PostgresRawSourceRepository
 from hc_data_platform.ingest.schema_planning import build_dataset_schema
 from hc_data_platform.integrations.logical_samples import (
     EpisodeSampleAdapter,
-    LanceSampleAdapter,
     SampleAdapters,
 )
 from hc_data_platform.integrations.logical_scene import LogicalSceneReader
-from hc_data_platform.lance_catalog.adapters import (
-    PostgresAdvisoryDatasetLock,
-    PostgresCatalogAdapter,
-)
-from hc_data_platform.lance_catalog.audit import PostgresLanceCatalogAuditRecorder
-from hc_data_platform.lance_catalog.service import LanceCatalogService
 from hc_data_platform.lerobot_imports.configuration import validate_target
 from hc_data_platform.lerobot_imports.delivery import NativeDeliveryProjection
 from hc_data_platform.lerobot_imports.pipeline import LeRobotPipeline
@@ -93,7 +84,6 @@ from .runtime_arrow import (
 )
 from .runtime_storage import (
     _episode_packages,
-    _lance_adapter,
 )
 
 
@@ -120,17 +110,11 @@ def build_media_publishing_and_activities(
     registry = services["registry"]
     dataset_page = services["dataset_page"]
 
-    catalog_repository = PostgresCatalogAdapter(connection_factory)
-    catalog = LanceCatalogService(
-        _lance_adapter(resolved, s3_client),
-        catalog_repository,
-        PostgresAdvisoryDatasetLock(connection_factory),
-    )
     episode_packages = _episode_packages(
         connection_factory,
         object_storage,
         resolved,
-        catalog,
+        None,
         aligned_media_repository,
         preview_signer=aligned_media_store.authorize_object,
     )
@@ -168,7 +152,6 @@ def build_media_publishing_and_activities(
     aligned_media_audit: AlignedMediaAuditRecorder = PostgresAlignedMediaAuditRecorder(
         connection_factory
     )
-    catalog_audit = PostgresLanceCatalogAuditRecorder(connection_factory)
 
     robot_scenes = RobotSceneSnapshots(
         connection_factory, binding_query=locked_model_binding, model_query=published_model_inputs
@@ -181,7 +164,7 @@ def build_media_publishing_and_activities(
     native_raw_sources = PostgresRawSourceRepository(connection_factory)
     lerobot_pipeline = LeRobotPipeline(
         object_storage,
-        catalog,
+        None,
         shared_staging_store,
         Path(resolved.alignment_staging_root) / "lerobot-cache",
         raw_sources=native_raw_sources,
@@ -213,8 +196,8 @@ def build_media_publishing_and_activities(
         fragment_writers=ArrowFragmentWriterFactory(Path(resolved.alignment_staging_root)),
         staging=shared_staging_store,
         staging_ttl=timedelta(hours=resolved.aligned_media_staging_ttl_hours),
-        catalog_fragments=ArrowCatalogFragmentAdapter(catalog_repository),
-        catalog=catalog,
+        catalog_fragments=ArrowCatalogFragmentAdapter(episode_packages.schemas),
+        catalog=None,
         media_repository=aligned_media_repository,
         dataset_projection=dataset_ingest_projection,
         episode_packages=episode_packages,
@@ -224,7 +207,7 @@ def build_media_publishing_and_activities(
         connection_factory,
         PostgresContinuousEpisodeWorkflowInputResolver(
             connection_factory,
-            catalog,
+            None,
             package_schemas=episode_packages.schemas,
         ),
         continuous_episode_processing,
@@ -255,7 +238,7 @@ def build_media_publishing_and_activities(
         ingest_projection=PostgresIngestWorkflowInputResolver(
             connection_factory,
             ChunkedObjectStorageReader(object_storage),
-            catalog,
+            None,
             decoder=decoder,
             projection_store=shared_staging_store,
             projection_staging_root=(Path(resolved.alignment_staging_root) / "raw-localization"),
@@ -271,8 +254,7 @@ def build_media_publishing_and_activities(
         fragment_writers=ArrowFragmentWriterFactory(Path(resolved.alignment_staging_root)),
         alignment_staging=shared_staging_store,
         alignment_staging_ttl=timedelta(hours=resolved.aligned_media_staging_ttl_hours),
-        catalog_fragments=ArrowCatalogFragmentAdapter(catalog_repository),
-        catalog=catalog,
+        catalog_fragments=ArrowCatalogFragmentAdapter(episode_packages.schemas),
         aligned_media=aligned_media_generation,
         ingest_dispatch_guard=PostgresIngestDispatchGuard(
             connection_factory, max_active=resolved.ingest_max_active_per_dataset
@@ -280,7 +262,6 @@ def build_media_publishing_and_activities(
         ingest_commit_guard=PostgresIngestCommitGuard(connection_factory),
         aligned_media_repository=aligned_media_repository,
         aligned_media_store=aligned_media_store,
-        catalog_reconciler=catalog,
         verification_reports=verification_repository,
         quality_reports=quality_repository,
         alignment_manifests=alignment_repository,
@@ -317,17 +298,6 @@ def build_media_publishing_and_activities(
         SampleAdapters(
             (
                 EpisodeSampleAdapter(episode_packages.steps, episode_packages.previews),
-                LanceSampleAdapter(
-                    catalog,
-                    aligned_media,
-                    aligned_media_audit,
-                    depth_previews=LegacyConversionPreviews(
-                        episode_packages.repository,
-                        episode_packages.files,
-                        episode_packages.previews,
-                        revision_row_hash,
-                    ),
-                ),
             )
         ),
         scenes=LogicalSceneReader(episode_packages.files, registry, robot_scenes),
@@ -336,8 +306,6 @@ def build_media_publishing_and_activities(
         "episode_packages": episode_packages,
         "lerobot_uploads": lerobot_uploads,
         "logical_data": logical_data,
-        "catalog": catalog,
-        "catalog_audit": catalog_audit,
         "aligned_media": aligned_media,
         "aligned_media_audit": aligned_media_audit,
         "activities": activities,

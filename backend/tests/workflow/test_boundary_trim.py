@@ -4,7 +4,7 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from hc_data_platform.alignment.models import ModalityKind, ModalityStreamV1, TimedSampleV1
-from hc_data_platform.lance_catalog.service import InMemoryLanceCatalog
+from tests.fakes.catalog_memory import InMemoryLanceCatalog
 from hc_data_platform.quality.engine import QualityEngine
 from hc_data_platform.quality.models import (
     QualityProfileV1,

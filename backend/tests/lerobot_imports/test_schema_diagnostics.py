@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.lerobot_imports.profiles import NativeProfile, quality_profile
 from hc_data_platform.lerobot_imports.sources.schema_diagnostics import schema_conflict_detail
 

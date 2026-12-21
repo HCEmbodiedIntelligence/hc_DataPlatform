@@ -30,7 +30,7 @@ from hc_data_platform.episode_store.recording_plan import (
     recording_request_hash,
 )
 from hc_data_platform.episode_store.validation import parquet_rows
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 from .action_labels import ALIGNED_ACTION_VERSION
 from .asset_models import RecordingAssetRole

@@ -38,8 +38,23 @@ export type RuntimeAutoAnnotationJob =
 export type RuntimeTagSchemaVersion = components["schemas"]["TagSchemaVersion"];
 export type RuntimeManifestDiscovery =
   components["schemas"]["ManifestDiscoveryV1"];
+export interface LegacyDatasetVersionSummary {
+  readonly schema_version?: string;
+  readonly project_id: string;
+  readonly dataset_id: string;
+  readonly version: number;
+  readonly frequency_hz: number;
+  readonly schema_snapshot_id?: string;
+  readonly schema_fingerprint?: string;
+  readonly content_hash?: string;
+  readonly dataset_uri?: string;
+  readonly lance_version?: number;
+  readonly storage_commit_id?: string;
+  readonly committed_rollouts?: readonly string[];
+  readonly created_at?: string;
+}
 export type RuntimeDatasetVersion =
-  | components["schemas"]["DatasetVersionRef"]
+  | LegacyDatasetVersionSummary
   | AnnotationPackageView;
 export type RuntimeReviewDecision = components["schemas"]["ReviewDecision"];
 export type RuntimeReviewCheckKind = components["schemas"]["ReviewCheckKind"];

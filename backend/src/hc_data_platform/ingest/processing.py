@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from hc_data_platform.core.errors import ProblemException, problem
 from hc_data_platform.dataset_registry.models import DatasetIngestViewerTarget
 from hc_data_platform.episode_store.catalog_models import EpisodeDerivedReady
-from hc_data_platform.lance_catalog.models import DerivedReadyV1
+from hc_data_platform.data_formats.catalog_models import DerivedReadyV1
 from hc_data_platform.workflow.models import (
     AutomaticAnnotationActivityOutput,
     JobRecord,

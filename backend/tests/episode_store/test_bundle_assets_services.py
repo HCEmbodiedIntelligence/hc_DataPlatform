@@ -30,8 +30,7 @@ from hc_data_platform.episode_store.bundle_assets import (
     SourceInventory,
 )
 from hc_data_platform.episode_store.service import EpisodePackageService
-from hc_data_platform.lance_catalog.adapters import LanceAdapter
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot, StepRecord
 from tests.episode_store.test_commit_services import scoped
 from tests.episode_store.test_writer import build_rgbd_package, identity
 
@@ -180,8 +179,6 @@ def test_pre_ready_handoff_reuses_rgbd_and_preserves_public_authorization(
 ):
     service, source, bundle, assets, media_store = prepared_bundle
     ident = source.identity
-    monkeypatch.setattr(LanceAdapter, "stage_attempt", forbidden)
-    monkeypatch.setattr(LanceAdapter, "commit_staged", forbidden)
     media = next(iter(bundle["artifacts"]))
     authorization = AlignedMediaAuthorizationService(
         repository=service.bundle_assets.media_repository, store=media_store

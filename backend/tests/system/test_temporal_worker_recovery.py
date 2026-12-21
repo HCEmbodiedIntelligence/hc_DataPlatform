@@ -11,7 +11,7 @@ from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from hc_data_platform.lance_catalog.models import AlignedFragmentManifestV1, StepRecord
+from hc_data_platform.data_formats.catalog_models import AlignedFragmentManifestV1, StepRecord
 from hc_data_platform.workflow.models import (
     CatalogCommitActivityInput,
     CatalogFragmentPayloadV1,

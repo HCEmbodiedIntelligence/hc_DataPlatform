@@ -21,7 +21,7 @@ from hc_data_platform.episode_store.models import EpisodeIdentity, FileEntry, Pa
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
 from hc_data_platform.episode_store.validation import validate_package
 from hc_data_platform.episode_store.writer import write_episode
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 
 
 def identity():
@@ -404,7 +404,7 @@ def test_standalone_rgbd_writer_reuses_h265_and_depth_without_reencoding(tmp_pat
 
 def test_action_labels_stay_numeric_and_traceable_in_training_parquet(tmp_path):
     from hc_data_platform.capture_schemes.models import OutputContract
-    from hc_data_platform.lance_catalog.models import StepRecord
+    from hc_data_platform.data_formats.catalog_models import StepRecord
 
     ident = identity()
     source = PackageInput(identity=ident, source_sha256="1"*64, processor_version="test/1",

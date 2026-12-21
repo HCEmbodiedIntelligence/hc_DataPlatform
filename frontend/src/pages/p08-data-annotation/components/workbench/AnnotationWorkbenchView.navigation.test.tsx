@@ -103,7 +103,7 @@ describe("P08 page-level workspace navigation", () => {
     renderWorkbench({ cameraCount: 1, onSelectTask,
       onPrepareTask: async () => { throw new Error("Offline"); } });
     await user.click(screen.getByRole("button", { name: "下一条待标注" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("下一条数据加载失败");
+    expect(await screen.findByText(/下一条数据加载失败/)).toHaveAttribute("role", "alert");
     expect(onSelectTask).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "提交审核" })).toBeEnabled();
     expect(screen.getByLabelText("Tag 名称 *")).toBeEnabled();

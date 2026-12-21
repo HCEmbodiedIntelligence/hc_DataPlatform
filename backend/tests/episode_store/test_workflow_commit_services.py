@@ -29,8 +29,7 @@ from hc_data_platform.data_formats.depth_evidence import file_hash
 from hc_data_platform.dataset_registry.ingest_projection import PostgresDatasetIngestProjector
 from hc_data_platform.episode_store.bundle_plan import EpisodeBundlePlan
 from hc_data_platform.ingest.models import ManifestCameraV1, ManifestTopicV1
-from hc_data_platform.lance_catalog.adapters import LanceAdapter
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.runtime import ArrowCatalogFragmentAdapter
 from hc_data_platform.workflow import activities
 from hc_data_platform.workflow.ingest_plan import PostgresIngestWorkflowInputResolver
@@ -238,8 +237,6 @@ def configure_commit(monkeypatch, packages, store, services):
             raise AssertionError("package activity accessed the Lance catalog: " + name)
 
     legacy = NoLance()
-    monkeypatch.setattr(LanceAdapter, "stage_attempt", forbidden)
-    monkeypatch.setattr(LanceAdapter, "commit_staged", forbidden)
     projector = PostgresDatasetIngestProjector(repository.connections, episode_packages=packages)
     dependencies = activities.ActivityDependencies(
         catalog=legacy,

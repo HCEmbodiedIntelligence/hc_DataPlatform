@@ -14,7 +14,7 @@ from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.worker import Worker
 
-from hc_data_platform.lance_catalog.models import DatasetVersionRef, DerivedReadyV1
+from hc_data_platform.data_formats.catalog_models import DatasetVersionRef, DerivedReadyV1
 from hc_data_platform.workflow.models import (
     CatalogCommitActivityInput,
     CatalogCommitActivityOutput,

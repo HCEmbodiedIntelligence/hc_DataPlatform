@@ -9,7 +9,7 @@ from hc_data_platform.episode_store.bundle_models import FrozenObject
 from hc_data_platform.episode_store.models import EpisodeIdentity, FileEntry, PackageInput
 from hc_data_platform.episode_store.native_plan import NativeEpisodePlan, NativeFile, NativeVideo
 from hc_data_platform.episode_store.prepared_assets import PreparedAssets, PreparedVideo
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 from .local_files import episode_evidence_prefix, local_file, safe_relative
 

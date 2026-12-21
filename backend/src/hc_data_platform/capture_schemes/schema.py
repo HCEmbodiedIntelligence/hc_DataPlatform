@@ -8,7 +8,7 @@ from hc_data_platform.episode_store.models import digest
 
 Document = dict[str, Any]
 if TYPE_CHECKING:
-    from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+    from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 
 def format_version(output: Document) -> str:
@@ -24,7 +24,7 @@ def semantic_schema(
     frequency_hz: float | None = None,
     training_alignment: str | None = None,
 ) -> DatasetSchemaSnapshot:
-    from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+    from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
     from .models import OutputContract
 

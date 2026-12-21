@@ -17,10 +17,9 @@ import pytest
         ("collection_tasks.ingest_queries", "TaskDatasetQuery"),
         ("annotation.ingest_queries", "DatasetSchemaTargetsQuery"),
         ("core.execution", "ExecutionScope"),
-        ("lance_catalog", "DatasetSchemaSnapshot"),
-        ("lance_catalog", "StepReaderPort"),
-        ("lance_catalog", "compute_schema_fingerprint"),
-        ("lance_catalog.models", "DatasetSchemaSnapshot"),
+        ("data_formats.catalog_models", "DatasetSchemaSnapshot"),
+        ("data_formats.schema_spec", "compute_schema_fingerprint"),
+        ("data_formats.fragment_hash", "compute_fragment_hash"),
         ("alignment", "AlignmentInputV1"),
         ("quality", "QualityProfileV1"),
         ("verification", "RawVerificationReportV1"),
@@ -54,8 +53,7 @@ module, symbol = __import__('json').loads(sys.argv[1])
 full = module if module.startswith('hc_') else 'hc_data_platform.' + module
 value = getattr(importlib.import_module(full), symbol)
 assert value is not None
-assert 'hc_data_platform.lance_catalog.adapters' not in sys.modules
-assert 'hc_data_platform.lance_catalog.service' not in sys.modules
+assert 'hc_data_platform.lance_catalog' not in sys.modules
 if symbol == 'OutputContract':
     # This type is loaded while Temporal decodes a completed alignment activity.
     assert 'jwt' not in sys.modules and 'cryptography' not in sys.modules
@@ -74,13 +72,12 @@ if symbol == 'DatasetSchemaSnapshot':
 @pytest.mark.parametrize(
     "module,source",
     [
-        ("lance_catalog/models.py", "from .schema import compute_schema_fingerprint"),
-        ("lance_catalog/schema_spec.py", "from .models import DatasetSchemaSnapshot"),
+        ("data_formats/catalog_models.py", "import pyarrow"),
+        ("data_formats/schema_spec.py", "from .catalog_models import DatasetSchemaSnapshot"),
         ("lerobot_imports/capture.py", "from .reader import local_file"),
         ("lerobot_imports/local_files.py", "from .capture import read_capture_episode"),
         ("continuous_recordings/openarm_raw/named.py", "from .alignment import clock_reasons"),
         ("continuous_recordings/openarm_raw/clock_diagnostics.py", "import numpy"),
-        ("lance_catalog/__init__.py", "from .adapters import LanceAdapter"),
         ("hc_backup/__init__.py", "from .whole import WholeBackupPlanV1"),
         (
             "robot_ingest/processing_worker.py",

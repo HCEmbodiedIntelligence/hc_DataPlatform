@@ -33,7 +33,7 @@ from hc_data_platform.annotation.validation import (
     validate_tag_revision,
 )
 from hc_data_platform.core.context import current_request_context
-from hc_data_platform.lance_catalog.service import compute_fragment_hash
+from hc_data_platform.data_formats.fragment_hash import compute_fragment_hash
 
 from .commit import EpisodePackageCommitter
 from .errors import PackageConflict

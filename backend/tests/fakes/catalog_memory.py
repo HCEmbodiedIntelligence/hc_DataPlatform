@@ -5,30 +5,128 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from threading import Lock, RLock
 
-from hc_data_platform.alignment.canonical import normalize_for_json
-from hc_data_platform.core.ingest_timing import dataset_episode_id, episode_stage
+from datetime import datetime, timezone
+from typing import Protocol, runtime_checkable
+from pydantic import BaseModel, ConfigDict, Field
 
-from .models import (
+from hc_data_platform.data_formats.catalog_models import (
+    SHA256_PATTERN,
     AlignedFragmentManifestV1,
     DatasetSchemaSnapshot,
     DatasetVersionRef,
     DerivedReadyV1,
-    PendingReconciliation,
     RolloutLineage,
     StepRecord,
     StepWindow,
-    StorageCommitReceipt,
 )
-from .ports import CatalogRepositoryPort, DatasetWriterLockPort, LanceStoragePort, _project_step
-from .schema import (
-    LanceDependencyError,
-    compile_arrow_schema,
+from hc_data_platform.data_formats.schema_spec import (
+    compute_schema_fingerprint,
+    validate_schema_fields,
 )
-from .schema_spec import compute_schema_fingerprint, validate_schema_fields
+from hc_data_platform.data_formats.json import normalize_for_json
+
+
+class StorageCommitReceipt(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    storage_commit_id: str = Field(pattern=SHA256_PATTERN)
+    manifest: AlignedFragmentManifestV1
+    version_ref: DatasetVersionRef
+
+
+class PendingReconciliation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    storage_commit_id: str = Field(pattern=SHA256_PATTERN)
+    project_id: str
+    dataset_id: str
+    dataset_uri: str
+    lance_version: int = Field(ge=1)
+    error: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+def _project_step(step: StepRecord, columns: Sequence[str] | None) -> StepRecord:
+    if columns is None:
+        return step
+    selected = frozenset(columns)
+    return step.model_copy(
+        update={
+            "modalities": {
+                name: value for name, value in step.modalities.items() if name in selected
+            },
+            "source_timestamps_ns": {
+                name: value for name, value in step.source_timestamps_ns.items() if name in selected
+            },
+            "time_error_ns": {
+                name: value for name, value in step.time_error_ns.items() if name in selected
+            },
+            "valid": {name: value for name, value in step.valid.items() if name in selected},
+            "repeated": {name: value for name, value in step.repeated.items() if name in selected},
+        }
+    )
+
+
+@runtime_checkable
+class StepReaderPort(Protocol):
+    def read_steps(
+        self,
+        dataset_id: str,
+        rollout_id: str,
+        start_step: int,
+        end_step: int,
+        *,
+        version: int | None = None,
+        project_id: str | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> StepWindow: ...
+
+    def lineage(
+        self,
+        dataset_id: str,
+        rollout_id: str,
+        *,
+        version: int | None = None,
+        project_id: str | None = None,
+    ) -> RolloutLineage: ...
+
+    def version_snapshot(
+        self,
+        dataset_id: str,
+        *,
+        version: int | None = None,
+        project_id: str | None = None,
+    ) -> DatasetVersionRef: ...
+
+
+@runtime_checkable
+class LanceCatalogPort(StepReaderPort, Protocol):
+    def register_schema(self, snapshot: DatasetSchemaSnapshot) -> None: ...
+
+    def schema_for(self, project_id: str, dataset_id: str) -> DatasetSchemaSnapshot | None: ...
+
+    def commit_fragment(
+        self,
+        manifest: AlignedFragmentManifestV1,
+        steps: Sequence[StepRecord],
+        *,
+        expected_version: int | None = None,
+    ) -> tuple[DatasetVersionRef, DerivedReadyV1]: ...
+
+    def reconcile(
+        self, dataset_id: str, *, project_id: str | None = None
+    ) -> tuple[DatasetVersionRef, ...]: ...
+
+    def current_version(
+        self, dataset_id: str, *, project_id: str | None = None
+    ) -> DatasetVersionRef | None: ...
+
+    def list_versions(
+        self, dataset_id: str, *, project_id: str | None = None
+    ) -> tuple[DatasetVersionRef, ...]: ...
 
 DatasetKey = tuple[str, str]
 ScopedIdempotencyKey = tuple[str, str, str, str, str]
@@ -123,13 +221,7 @@ def _validate_snapshot(snapshot: DatasetSchemaSnapshot) -> None:
         raise SchemaIncompatibleError(
             "schema snapshot fingerprint does not match its canonical fields"
         )
-    try:
-        compile_arrow_schema(snapshot)
-    except LanceDependencyError:
-        # The in-memory fake remains usable without the optional data dependencies.
-        pass
-    except ValueError as exc:
-        raise SchemaIncompatibleError(str(exc)) from exc
+
 
 
 def _validate_manifest(schema: DatasetSchemaSnapshot, manifest: AlignedFragmentManifestV1) -> None:
@@ -491,206 +583,3 @@ class InMemoryLanceCatalog:
         return versions[selected_version]
 
 
-class LanceCatalogService:
-    """Production coordinator with Lance storage, catalog, and writer-lock ports."""
-
-    def __init__(
-        self,
-        storage: LanceStoragePort,
-        repository: CatalogRepositoryPort,
-        writer_lock: DatasetWriterLockPort,
-    ) -> None:
-        self._storage = storage
-        self._repository = repository
-        self._writer_lock = writer_lock
-        self._known_projects: dict[str, set[str]] = {}
-
-    def register_schema(self, snapshot: DatasetSchemaSnapshot) -> None:
-        _validate_snapshot(snapshot)
-        self._repository.register_schema(snapshot, self._storage.dataset_uri(snapshot))
-        self._known_projects.setdefault(snapshot.dataset_id, set()).add(snapshot.project_id)
-
-    def schema_for(self, project_id: str, dataset_id: str) -> DatasetSchemaSnapshot | None:
-        return self._repository.schema_for(project_id, dataset_id)
-
-    def _project(self, dataset_id: str, project_id: str | None) -> str:
-        if project_id is not None:
-            return project_id
-        projects = self._known_projects.get(dataset_id, set())
-        if len(projects) != 1:
-            raise KeyError((project_id, dataset_id))
-        return next(iter(projects))
-
-    def _schema(self, project_id: str, dataset_id: str) -> DatasetSchemaSnapshot:
-        schema = self._repository.schema_for(project_id, dataset_id)
-        if schema is None:
-            raise KeyError((project_id, dataset_id))
-        return schema
-
-    @episode_stage("LANCE_COMMIT", lambda self, manifest, *args, **kwargs: dataset_episode_id(manifest.rollout_id))
-    def commit_fragment(
-        self,
-        manifest: AlignedFragmentManifestV1,
-        steps: Sequence[StepRecord],
-        *,
-        expected_version: int | None = None,
-    ) -> tuple[DatasetVersionRef, DerivedReadyV1]:
-        schema = self._schema(manifest.project_id, manifest.dataset_id)
-        _validate_manifest(schema, manifest)
-        _validate_steps(schema, manifest, steps)
-        with self._writer_lock.acquire(manifest.project_id, manifest.dataset_id):
-            existing = self._repository.find_idempotent(
-                manifest.project_id, manifest.dataset_id, manifest.idempotency_key
-            )
-            if existing is not None:
-                _assert_expected_version(existing.version_ref.version, expected_version)
-                result = self._return_existing(existing, manifest)
-                self._storage.cleanup_attempt(schema, manifest)
-                return result
-
-            stored = self._storage.find_commit(schema, manifest.idempotency_key)
-            if stored is not None:
-                _assert_expected_version(stored.version_ref.version, expected_version)
-                self._assert_idempotent_content(stored, manifest)
-                # Rebuild in logical order so a retry can also recover an empty
-                # or partially restored PostgreSQL catalog.
-                self._reconcile_locked(schema)
-                self._storage.cleanup_attempt(schema, manifest)
-                return stored.version_ref, _ready_event(stored)
-
-            self._reconcile_locked(schema)
-            current = self._repository.list_versions(manifest.project_id, manifest.dataset_id)
-            _assert_expected_version(
-                1 if not current else current[-1].version + 1, expected_version
-            )
-            stage_uri = self._storage.stage_attempt(schema, manifest, steps)
-            self._storage.validate_staged(schema, manifest, stage_uri)
-            receipt = self._storage.commit_staged(schema, manifest, stage_uri)
-            self._record_or_pending(receipt)
-            self._storage.cleanup_attempt(schema, manifest)
-            return receipt.version_ref, _ready_event(receipt)
-
-    def _return_existing(
-        self, receipt: StorageCommitReceipt, manifest: AlignedFragmentManifestV1
-    ) -> tuple[DatasetVersionRef, DerivedReadyV1]:
-        self._assert_idempotent_content(receipt, manifest)
-        return receipt.version_ref, _ready_event(receipt)
-
-    @staticmethod
-    def _assert_idempotent_content(
-        receipt: StorageCommitReceipt, manifest: AlignedFragmentManifestV1
-    ) -> None:
-        if not _same_idempotent_content(receipt.manifest, manifest):
-            raise CatalogConflictError(
-                "an idempotency key was reused with different logical content"
-            )
-
-    def _record_or_pending(self, receipt: StorageCommitReceipt) -> None:
-        try:
-            self._repository.record_commit(receipt)
-        except Exception as exc:
-            pending = PendingReconciliation(
-                storage_commit_id=receipt.storage_commit_id,
-                project_id=receipt.manifest.project_id,
-                dataset_id=receipt.manifest.dataset_id,
-                dataset_uri=receipt.version_ref.dataset_uri,
-                lance_version=receipt.version_ref.lance_version,
-                error=f"{type(exc).__name__}: {exc}",
-            )
-            with suppress(Exception):
-                self._repository.record_pending(pending)
-                # The Lance transaction receipt remains the durable source of truth.
-            raise CatalogIndexPendingError(
-                "Lance commit succeeded but PostgreSQL catalog indexing is pending"
-            ) from exc
-
-    def _reconcile_locked(self, schema: DatasetSchemaSnapshot) -> tuple[DatasetVersionRef, ...]:
-        repaired: list[DatasetVersionRef] = []
-        for receipt in self._storage.list_commits(schema):
-            if self._repository.has_storage_commit(receipt.storage_commit_id):
-                continue
-            self._record_or_pending(receipt)
-            repaired.append(receipt.version_ref)
-        return tuple(repaired)
-
-    def reconcile(
-        self, dataset_id: str, *, project_id: str | None = None
-    ) -> tuple[DatasetVersionRef, ...]:
-        selected_project = self._project(dataset_id, project_id)
-        schema = self._schema(selected_project, dataset_id)
-        with self._writer_lock.acquire(selected_project, dataset_id):
-            return self._reconcile_locked(schema)
-
-    def list_versions(
-        self, dataset_id: str, *, project_id: str | None = None
-    ) -> tuple[DatasetVersionRef, ...]:
-        selected_project = self._project(dataset_id, project_id)
-        return self._repository.list_versions(selected_project, dataset_id)
-
-    def current_version(
-        self, dataset_id: str, *, project_id: str | None = None
-    ) -> DatasetVersionRef | None:
-        versions = self.list_versions(dataset_id, project_id=project_id)
-        return versions[-1] if versions else None
-
-    def version_snapshot(
-        self,
-        dataset_id: str,
-        *,
-        version: int | None = None,
-        project_id: str | None = None,
-    ) -> DatasetVersionRef:
-        versions = self.list_versions(dataset_id, project_id=project_id)
-        selected = versions[-1].version if version is None and versions else version
-        for item in versions:
-            if item.version == selected:
-                return item
-        raise KeyError((project_id, dataset_id, selected))
-
-    def read_steps(
-        self,
-        dataset_id: str,
-        rollout_id: str,
-        start_step: int,
-        end_step: int,
-        *,
-        version: int | None = None,
-        project_id: str | None = None,
-        columns: Sequence[str] | None = None,
-    ) -> StepWindow:
-        if start_step < 0 or end_step < start_step:
-            raise ValueError("step window must be a valid half-open interval")
-        selected_project = self._project(dataset_id, project_id)
-        selected = self.version_snapshot(dataset_id, version=version, project_id=selected_project)
-        steps = (
-            self._storage.read_steps(selected, rollout_id, start_step, end_step)
-            if columns is None
-            else self._storage.read_steps(
-                selected,
-                rollout_id,
-                start_step,
-                end_step,
-                columns=columns,
-            )
-        )
-        return StepWindow(
-            project_id=selected_project,
-            dataset_id=dataset_id,
-            dataset_version=selected.version,
-            rollout_id=rollout_id,
-            start_step=start_step,
-            end_step=end_step,
-            steps=steps,
-        )
-
-    def lineage(
-        self,
-        dataset_id: str,
-        rollout_id: str,
-        *,
-        version: int | None = None,
-        project_id: str | None = None,
-    ) -> RolloutLineage:
-        selected_project = self._project(dataset_id, project_id)
-        selected = self.version_snapshot(dataset_id, version=version, project_id=selected_project)
-        return self._repository.lineage(selected_project, dataset_id, rollout_id, selected.version)

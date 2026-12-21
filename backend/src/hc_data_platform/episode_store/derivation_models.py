@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field, JsonValue, model_validator
 
 from hc_data_platform.annotation.delivery_models import AnnotationDeliveryPlan
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 
 from .models import DataVersionRef, FrozenModel, PackageInput, digest
 

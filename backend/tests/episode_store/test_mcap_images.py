@@ -16,7 +16,7 @@ from PIL import Image
 from hc_data_platform.episode_store.mcap_images import CameraFrame, decode_camera
 from hc_data_platform.episode_store.mcap_package import frame_for, mcap_steps
 from hc_data_platform.episode_store.mcap_plan import McapCameraContract
-from hc_data_platform.lance_catalog.models import StepRecord
+from hc_data_platform.data_formats.catalog_models import StepRecord
 from hc_data_platform.verification.ports import McapRos2DecoderProbe
 
 ROS_IMAGE = """std_msgs/Header header

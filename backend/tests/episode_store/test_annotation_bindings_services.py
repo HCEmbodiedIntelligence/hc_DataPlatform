@@ -25,7 +25,7 @@ from hc_data_platform.annotation.models import (
 )
 from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
 from hc_data_platform.annotation.validation import revision_content_hash
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot, StepRecord
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot, StepRecord
 from hc_data_platform.workflow.models import AutomaticAnnotationActivityInput
 from tests.episode_store.test_commit_services import scoped
 

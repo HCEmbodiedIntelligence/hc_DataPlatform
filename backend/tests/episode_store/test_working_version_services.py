@@ -28,7 +28,6 @@ from tests.dataset_registry.test_dataset_detail_api import (
 )
 from tests.episode_store.test_collections_services import numeric, schema
 from tests.episode_store.test_commit_services import scoped
-from tests.episode_store.test_migration_conversion_services import historical  # noqa: F401
 from tests.episode_store.test_writer import identity
 
 
@@ -179,18 +178,3 @@ def test_active_collection_ancestry_controls_default_across_projection_delay_and
             foreign = scope.model_copy(update={name: "foreign"})
             assert repo.working_version_id(scope=foreign, dataset_id=ident.dataset_id) is None
 
-
-@pytest.mark.integration
-def test_legacy_working_pointer_remains_available(historical):  # noqa: F811
-    plan, _, _, _, _, packages, _ = historical
-    ident = plan.legacy.identity
-    scope = DatasetPageScope(
-        organization_id=ident.organization_id,
-        project_id=ident.project_id,
-        region_code=ident.region_code,
-    )
-    with scoped(plan.source):
-        repo = PostgresDatasetPageRepository(packages.connections)
-        assert (
-            repo.working_version_id(scope=scope, dataset_id=ident.dataset_id) == "version_lance_1"
-        )

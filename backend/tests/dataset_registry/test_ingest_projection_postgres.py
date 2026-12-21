@@ -45,7 +45,7 @@ from hc_data_platform.ingest.models import (  # noqa: E402
     ManifestTopicV1,
     RolloutManifestV1,
 )
-from hc_data_platform.lance_catalog.models import (  # noqa: E402
+from hc_data_platform.data_formats.catalog_models import (  # noqa: E402
     DatasetVersionRef,
     DerivedReadyV1,
 )

@@ -8,7 +8,7 @@ import pytest
 from hc_data_platform.capture_schemes.processing import validate_lerobot, validate_snapshot
 from hc_data_platform.capture_schemes.schema import semantic_schema
 from hc_data_platform.core.errors import ProblemException
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.lerobot_imports.reader import read_episode
 
 from .processing_fixture import SOURCES, make_source, output_for, snapshot

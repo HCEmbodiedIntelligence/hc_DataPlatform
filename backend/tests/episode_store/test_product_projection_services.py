@@ -17,7 +17,7 @@ from hc_data_platform.dataset_registry.models import DatasetPageEpisodeRevision
 from hc_data_platform.episode_store.catalog_models import EpisodeDerivedReady
 from hc_data_platform.episode_store.service import EpisodePackageService
 from hc_data_platform.ingest.models import ManifestCameraV1, ManifestTopicV1
-from hc_data_platform.lance_catalog.models import DatasetSchemaSnapshot
+from hc_data_platform.data_formats.catalog_models import DatasetSchemaSnapshot
 from hc_data_platform.workflow.models import (
     AlignedBundleCommitActivityOutput,
     ContinuousEpisodeProjectionSourceV1,

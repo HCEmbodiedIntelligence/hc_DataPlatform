@@ -28,10 +28,6 @@ _OPERATION_ID_OVERRIDES = {
         "post",
     ): "renewUploadPartAuthorizations",
     (
-        "/api/v1/projects/{project_id}/datasets/{dataset_id}/lance-versions/{version}",
-        "get",
-    ): "getLanceCatalogVersionSnapshot",
-    (
         "/api/v1/projects/{project_id}/quality-profiles",
         "post",
     ): "createQualityProfileVersion",
