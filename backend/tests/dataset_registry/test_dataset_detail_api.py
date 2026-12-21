@@ -344,3 +344,12 @@ def test_dataset_page_record_accepts_legacy_metadata_task_code() -> None:
     payload["metadata"]["task_code"] = "00000005"
     validated = DatasetPageRecord.model_validate(payload)
     assert validated.metadata.task_code == "00000005"
+
+
+def test_dataset_page_record_accepts_legacy_top_level_task_and_version() -> None:
+    payload = _record().model_dump(mode="python")
+    payload["task"] = "11111119-0034-5000-8000-202612210034"
+    payload["version"] = "1"
+    validated = DatasetPageRecord.model_validate(payload)
+    assert validated.task == "11111119-0034-5000-8000-202612210034"
+    assert validated.version == "1"

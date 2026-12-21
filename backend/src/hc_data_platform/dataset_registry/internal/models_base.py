@@ -114,6 +114,8 @@ class DatasetPageRecord(_DatasetPageModel):
     returned_version_count: DecimalString = "0"
     actionable_draft_count: DecimalString = "0"
     current_ready_version: DatasetPageCurrentReadyVersion | None = None
+    task: str | None = Field(default=None, min_length=1, max_length=256)
+    version: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class DatasetPageDataset(_DatasetPageModel):

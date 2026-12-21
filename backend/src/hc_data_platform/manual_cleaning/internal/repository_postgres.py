@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import uuid4
 
 from hc_data_platform.core.errors import problem
@@ -13,6 +15,7 @@ from ..models import (
 )
 from .repository_contracts import (
     ConnectionFactory,
+    DbApiConnection,
     DbApiCursor,
     ManualIssueDuplicateError,
     ManualIssuePreconditionError,
@@ -73,6 +76,19 @@ class PostgresManualIssueRepository(_PostgresManualIssueReadMixin):
 
     def __init__(self, connection_factory: ConnectionFactory) -> None:
         self._connection_factory = connection_factory
+
+    @contextmanager
+    def _db(self) -> Iterator[tuple[DbApiConnection, DbApiCursor]]:
+        connection = self._connection_factory()
+        cursor = connection.cursor()
+        try:
+            yield connection, cursor
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            cursor.close()
+            connection.close()
 
     def create_issue(
         self, *, record: ManualIssueRecord, audit_event: ManualIssueAuditEvent

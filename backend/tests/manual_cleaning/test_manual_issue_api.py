@@ -447,3 +447,45 @@ def test_p09_requires_selection_for_multiple_existing_editing_drafts() -> None:
     assert persisted is not None
     assert persisted.etag == '"v3"'
     assert not any(event.action == "cleaning.draft.created" for event in repository.audit_events)
+
+
+def test_postgres_manual_issue_repository_overrides_db_and_lists_empty() -> None:
+    from hc_data_platform.manual_cleaning.internal.repository_postgres import (
+        PostgresManualIssueRepository,
+    )
+    from hc_data_platform.manual_cleaning.repository import ManualIssueFilters
+
+    events: list[str] = []
+
+    class _FakeCursor:
+        description = None
+
+        def execute(self, query: str, params=None) -> None:
+            del query, params
+            events.append("execute")
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+        def close(self) -> None:
+            events.append("cursor.close")
+
+    class _FakeConnection:
+        def cursor(self):
+            return _FakeCursor()
+
+        def commit(self) -> None:
+            events.append("commit")
+
+        def rollback(self) -> None:
+            events.append("rollback")
+
+        def close(self) -> None:
+            events.append("conn.close")
+
+    repo = PostgresManualIssueRepository(lambda: _FakeConnection())
+    assert repo.list_issues(scope=_scope(), filters=ManualIssueFilters()) == ()
+    assert events == ["execute", "cursor.close", "conn.close"]
