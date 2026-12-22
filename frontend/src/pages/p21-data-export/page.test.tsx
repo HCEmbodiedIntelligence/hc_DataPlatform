@@ -815,4 +815,49 @@ describe("P21 data export page", () => {
     );
     expect(screen.getByRole("combobox", { name: "数据集" })).toBe(datasetSelect);
   });
+
+  it("displays both task number and task name in the task filter dropdown and filters by name", async () => {
+    rawDownloadSession();
+    server.use(
+      http.get("*/episode-deliveries/upload-candidates", () =>
+        HttpResponse.json({ items: [], total: 0, next_after: null }),
+      ),
+      http.get("*/episode-deliveries", () => HttpResponse.json([])),
+    );
+    const user = userEvent.setup();
+    render(
+      <ProviderHarness>
+        <MemoryRouter initialEntries={["/exports"]}>
+          <DataExportPage />
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+
+    const taskSelect = await screen.findByRole("combobox", { name: "任务" });
+    await user.click(taskSelect);
+
+    const assemblyOption = () =>
+      screen.getByText("12 · Assembly task", {
+        selector: ".ant-select-item-option-content",
+      });
+    const otherOption = () =>
+      screen.getByText("13 · Other task", {
+        selector: ".ant-select-item-option-content",
+      });
+
+    await waitFor(() => {
+      expect(assemblyOption()).toBeVisible();
+      expect(otherOption()).toBeVisible();
+    });
+
+    await user.type(taskSelect, "Assembly");
+    await waitFor(() => {
+      expect(assemblyOption()).toBeVisible();
+      expect(
+        screen.queryByText("13 · Other task", {
+          selector: ".ant-select-item-option-content",
+        }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

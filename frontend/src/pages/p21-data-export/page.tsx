@@ -66,6 +66,15 @@ function toSource(item: DatasetListItemVm) {
   };
 }
 
+function formatTaskOptionLabel(
+  task: Pick<CollectionTask, "task_code" | "name">,
+): string {
+  const number = taskNumber(task.task_code);
+  const name = task.name?.trim();
+  if (number !== "—" && name) return `${number} · ${name}`;
+  return name || (number !== "—" ? number : task.task_code?.trim() || "—");
+}
+
 export function DataExportPage() {
   const [params, setParams] = useSearchParams();
   const [exportTab, setExportTab] = useState<"compose" | "history">("compose");
@@ -319,7 +328,7 @@ export function DataExportPage() {
     const seen = new Set(matching.map((task) => task.collection_task_id));
     const opts = matching.map((task) => ({
       value: task.collection_task_id,
-      label: taskNumber(task.task_code),
+      label: formatTaskOptionLabel(task),
     }));
     for (const id of appliedTasks) {
       if (seen.has(id)) continue;
@@ -327,7 +336,7 @@ export function DataExportPage() {
       const cached = taskById.get(id);
       opts.unshift({
         value: id,
-        label: cached ? taskNumber(cached.task_code) : id,
+        label: cached ? formatTaskOptionLabel(cached) : id,
       });
     }
     return opts;
