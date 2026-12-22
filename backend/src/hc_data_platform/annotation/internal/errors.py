@@ -159,17 +159,25 @@ def _fingerprint_save(
 
 
 def _fingerprint_submit(
-    *, actor_id: str, task_id: str, revision: AnnotationRevision, if_match: str
+    *,
+    actor_id: str,
+    task_id: str,
+    revision: AnnotationRevision,
+    if_match: str,
+    submission_kind: str = "ANNOTATION",
+    reason: str = "",
 ) -> str:
-    return stable_hash(
-        {
-            "actor_id": actor_id,
-            "task_id": task_id,
-            "revision": revision.revision,
-            "revision_content_hash": revision.content_hash,
-            "if_match": if_match,
-        }
-    )
+    payload: dict[str, object] = {
+        "actor_id": actor_id,
+        "task_id": task_id,
+        "revision": revision.revision,
+        "revision_content_hash": revision.content_hash,
+        "if_match": if_match,
+    }
+    if submission_kind != "ANNOTATION" or reason:
+        payload["submission_kind"] = submission_kind
+        payload["reason"] = reason
+    return stable_hash(payload)
 
 
 def normalize_operations(

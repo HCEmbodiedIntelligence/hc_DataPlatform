@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from array import array
 from collections import Counter
 from collections.abc import Iterable
 from fractions import Fraction
 from itertools import pairwise
+from statistics import median
 
 from ..boundaries import common_window
 from ..models import (
@@ -770,24 +772,90 @@ _CLOCK_DRIFT_MIN_DURATION_NS = 5_000_000_000
 _CLOCK_DRIFT_MIN_T_STAT = 3.5
 
 
+def _unwrap_periodic_offsets_ms(ms: array) -> array:
+    """Unwrap nearest-neighbor periodic phase wraps while preserving real steps/noise."""
+    n = len(ms)
+    if n < 20:
+        return ms
+    lo = min(ms)
+    hi = max(ms)
+    span = hi - lo
+    if span <= 0.5:
+        return ms
+
+    best_k = 1
+    best_med = float("inf")
+    med_1 = 0.0
+    for k in range(1, 7):
+        if n < 3 * k + 10:
+            break
+        m = median(abs(ms[i] - ms[i - k]) for i in range(k, n))
+        if k == 1:
+            med_1 = m
+        if m < best_med * 0.9:
+            best_med = m
+            best_k = k
+
+    if best_med > 0.10 * span:
+        return ms
+
+    jump_floor = max(1.5, 10.0 * best_med, 0.45 * span)
+    jumps = [
+        abs(ms[i] - ms[i - best_k])
+        for i in range(best_k, n)
+        if abs(ms[i] - ms[i - best_k]) >= jump_floor
+    ]
+    if not jumps:
+        return ms
+
+    period = median(jumps)
+    if period > 100.0:
+        return ms
+    consistent = sum(1 for j in jumps if 0.8 * period <= j <= 1.2 * period)
+    if consistent * 2 < len(jumps):
+        return ms
+
+    if best_k == 1:
+        first_idx = next(i for i in range(1, n) if abs(ms[i] - ms[i - 1]) >= jump_floor)
+        pre_span = max(ms[:first_idx]) - min(ms[:first_idx]) if first_idx >= 2 else 0.0
+        post_span = max(ms[first_idx:]) - min(ms[first_idx:]) if n - first_idx >= 2 else 0.0
+        if max(pre_span, post_span) < 0.05 * period:
+            return ms
+    elif med_1 <= 3.0 * max(best_med, 1e-6):
+        return ms
+
+    half = 0.5 * period
+    out = array("d", ms)
+    for lane in range(best_k):
+        acc = 0.0
+        prev = ms[lane]
+        for idx in range(lane + best_k, n, best_k):
+            cur = ms[idx]
+            diff = cur - prev
+            if abs(diff) > half:
+                acc -= round(diff / period) * period
+            out[idx] = cur + acc
+            prev = cur
+    return out
+
+
 def _clock_drift_ms_per_min(values: Iterable[int], duration_ns: int) -> float | None:
     if duration_ns < _CLOCK_DRIFT_MIN_DURATION_NS:
         return None
-    n = 0
-    y0 = 0
-    sum_y = 0.0
-    sum_iy = 0.0
-    sum_yy = 0.0
-    for i, value in enumerate(values):
-        if n == 0:
-            y0 = value
-        dy = (value - y0) / 1_000_000.0
-        sum_y += dy
-        sum_iy += i * dy
-        sum_yy += dy * dy
-        n += 1
+    it = iter(values)
+    first = next(it, None)
+    if first is None:
+        return None
+    ms = array("d", [0.0])
+    for value in it:
+        ms.append((value - first) / 1_000_000.0)
+    n = len(ms)
     if n < 10:
         return None
+    ms = _unwrap_periodic_offsets_ms(ms)
+    sum_y = sum(ms)
+    sum_iy = sum(i * dy for i, dy in enumerate(ms))
+    sum_yy = sum(dy * dy for dy in ms)
     mean_i = (n - 1) / 2.0
     s_xx = n * (n * n - 1) / 12.0
     if s_xx <= 0.0:

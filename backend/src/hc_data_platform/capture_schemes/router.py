@@ -59,6 +59,9 @@ LINKS = "/organizations/{organization_id}/robots/{robot_id}/capture-schemes"
 PLAN = "/projects/{project_id}/collection-tasks/{task_id}/capture-plan"
 
 
+TAG_READ_CAPABILITIES = ("robot.read", "annotation.read", "annotation.edit", "annotation_task.read")
+
+
 def authorize(
     available: CaptureServices | None, auth: AuthContext, org: str, *, manage: bool = False, capability: str | None = None
 ) -> CaptureServices:
@@ -72,12 +75,26 @@ def authorize(
     return services
 
 
+def authorize_tag_read(
+    available: CaptureServices | None, auth: AuthContext, org: str
+) -> CaptureServices:
+    if not auth.is_platform_admin and org not in auth.organization_ids:
+        reject("ORGANIZATION_SCOPE_DENIED", "当前身份无权访问该组织。", 403)
+    if not any(auth.has_organization_capability(org, cap) for cap in TAG_READ_CAPABILITIES):
+        auth.require_organization_capability(org, "robot.read")
+    select_organization_scope(org)
+    services = require_services(available)
+    if auth.is_platform_admin and not services.organization_exists(org):
+        reject("ORGANIZATION_NOT_FOUND", "组织不存在。", 404)
+    return services
+
+
 TAGS = "/organizations/{organization_id}/annotation-tags"
 
 
 @router.get(TAGS, operation_id="listLibraryTags", response_model=list[str])
 def list_library_tags(organization_id: Identifier, auth: VerifiedAuth, services: Services):
-    services = authorize(services, auth, organization_id)
+    services = authorize_tag_read(services, auth, organization_id)
     with services.connections() as db:
         return tag_library.names(db, organization_id)
 
@@ -96,7 +113,7 @@ TAG_SCHEMES = "/organizations/{organization_id}/annotation-tag-schemes"
 
 @router.get(TAG_SCHEMES, operation_id="listTagSchemes", response_model=list[tag_library.TagScheme])
 def list_tag_schemes(organization_id: Identifier, auth: VerifiedAuth, services: Services):
-    services = authorize(services, auth, organization_id)
+    services = authorize_tag_read(services, auth, organization_id)
     with services.connections() as db:
         return tag_library.list_schemes(db, organization_id)
 

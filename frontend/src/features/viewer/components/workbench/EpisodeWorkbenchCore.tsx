@@ -218,10 +218,17 @@ export function ViewerMediaSurface({
   );
   const [expandedPanelId, setExpandedPanelId] = useState<string | null>(null);
   const effectiveExpandedPanelId =
-    composition.panels.length > 1 &&
     composition.panels.some((panel) => panel.panelId === expandedPanelId)
       ? expandedPanelId
       : null;
+  useEffect(() => {
+    if (!effectiveExpandedPanelId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpandedPanelId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [effectiveExpandedPanelId]);
   const hasRobotPanel = Boolean(robotScene || robotSceneUnavailableReason);
   const panelCount =
     composition.panels.length +
@@ -284,13 +291,10 @@ export function ViewerMediaSurface({
                 panel={panel}
                 stream={stream}
                 expanded={effectiveExpandedPanelId === panel.panelId}
-                onToggleExpand={
-                  composition.panels.length > 1
-                    ? () =>
-                        setExpandedPanelId((current) =>
-                          current === panel.panelId ? null : panel.panelId,
-                        )
-                    : undefined
+                onToggleExpand={() =>
+                  setExpandedPanelId((current) =>
+                    current === panel.panelId ? null : panel.panelId,
+                  )
                 }
               />
             );
@@ -300,6 +304,11 @@ export function ViewerMediaSurface({
               key={panel.panelId}
               data-hidden-by-expand={
                 effectiveExpandedPanelId && effectiveExpandedPanelId !== panel.panelId
+                  ? "true"
+                  : undefined
+              }
+              data-single-expanded={
+                effectiveExpandedPanelId === panel.panelId && composition.panels.length === 1
                   ? "true"
                   : undefined
               }

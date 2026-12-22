@@ -131,25 +131,57 @@ class AnnotationLogicalService:
                 or not callable(current_reader)
             ):
                 raise
+            candidates: list[str] = []
             current = current_reader(task.dataset_id)
             if (
-                current is None
-                or current.collection_version_id == original_collection_version_id
-                or task.data_ref not in current.episodes
+                current is not None
+                and current.collection_version_id != original_collection_version_id
+                and task.data_ref in current.episodes
             ):
-                raise
-            fallback_scope = {**scope, "version_id": "version_" + current.collection_version_id}
-            fallback_bootstrap = self.revisions.version_bootstrap(
-                auth=auth, request_id=request_id, **fallback_scope
-            ).data
-            fallback_revision = self.revisions.rollout_revision(
-                auth=auth,
-                request_id=request_id,
-                **fallback_scope,
-                rollout_id=task.rollout_id,
-                snapshot_token=fallback_bootstrap.snapshot_token,
-            ).data
-            return fallback_bootstrap, fallback_revision, fallback_scope
+                candidates.append("version_" + current.collection_version_id)
+            # Fall back to the latest projected dataset_version that holds this exact episode.
+            from hc_data_platform.core.config import get_settings
+            from hc_data_platform.core.dbapi import psycopg_connection_factory
+
+            with psycopg_connection_factory(get_settings().postgres_dsn)() as db:
+                row = db.execute(
+                    """SELECT r.version_id
+                       FROM dataset_registry.dataset_version_episode_revisions r
+                       JOIN dataset_registry.dataset_versions v
+                         ON (v.organization_id, v.project_id, v.region_code, v.dataset_id, v.version_id)
+                          = (r.organization_id, r.project_id, r.region_code, r.dataset_id, r.version_id)
+                       WHERE r.organization_id=%s AND r.project_id=%s AND r.region_code=%s
+                         AND r.dataset_id=%s AND r.episode_id=%s
+                       ORDER BY v.created_at DESC, v.version_id DESC
+                       LIMIT 1""",
+                    (
+                        scope["organization_id"],
+                        scope["project_id"],
+                        scope["region_code"],
+                        scope["dataset_id"],
+                        task.data_ref.identity.episode_id,
+                    ),
+                ).fetchone()
+            if row and row[0] != scope["version_id"] and row[0] not in candidates:
+                candidates.append(row[0])
+            last_exc: ProblemException = exc
+            for candidate_version_id in candidates:
+                fallback_scope = {**scope, "version_id": candidate_version_id}
+                try:
+                    fallback_bootstrap = self.revisions.version_bootstrap(
+                        auth=auth, request_id=request_id, **fallback_scope
+                    ).data
+                    fallback_revision = self.revisions.rollout_revision(
+                        auth=auth,
+                        request_id=request_id,
+                        **fallback_scope,
+                        rollout_id=task.rollout_id,
+                        snapshot_token=fallback_bootstrap.snapshot_token,
+                    ).data
+                    return fallback_bootstrap, fallback_revision, fallback_scope
+                except ProblemException as fallback_exc:
+                    last_exc = fallback_exc
+            raise last_exc
 
     @staticmethod
     def _unavailable(detail: str) -> ProblemException:

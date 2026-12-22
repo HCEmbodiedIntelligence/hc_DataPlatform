@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, LockKeyhole, RefreshCw } from "lucide-react";
 import { useLocation, useMatch, useNavigate, useParams } from "react-router-dom";
 import { useCapabilities } from "../../shared/auth/use-capabilities";
+import { useTagSchemes } from "../../features/capture-schemes/model/api";
 import { isDomainError } from "../../shared/api/domain-error";
 import { useShellStore } from "../../shared/scope/shell-store";
 import { AnnotationPageState } from "../../features/annotation";
@@ -52,7 +53,7 @@ import { buildRuntimeJointAngleStream } from "../../features/annotation/runtime/
 import { useScopeQueryRevision } from "../../shared/api/use-scoped-query";
 import styles from "./workbench.module.css";
 import { defaultAnnotationNavigatorPreferences } from "./components/navigator/AnnotationNavigator";
-import { annotationTaskListKey, synchronizeAnnotationBundle, taskQueryKey, taskQueryOptions } from "../../features/annotation/runtime/task-preload";
+import { annotationTaskListKey, removeDeletedAnnotationTask, synchronizeAnnotationBundle, taskQueryKey, taskQueryOptions } from "../../features/annotation/runtime/task-preload";
 
 function workbenchErrorKind(
   error: unknown,
@@ -147,6 +148,11 @@ function permissionSnapshot(input: {
     ? "请由该任务的标注人员修改标注。"
     : "当前账号没有修改已完成标注的权限。";
   const canSubmit = canEdit && !input.dirty && input.has("annotation.submit");
+  const canRequestDelete =
+    hasAnnotationDraft &&
+    editableStatus &&
+    input.has("annotation.submit") &&
+    Boolean(task.data_ref);
   const canCreate =
     input.mode === "annotation" &&
     !hasAnnotationDraft &&
@@ -172,6 +178,19 @@ function permissionSnapshot(input: {
       : task.status !== "DRAFT"
         ? `任务状态为 ${task.status}，当前不能进入标注。`
         : "当前账号没有编辑标注的权限。";
+  const deleteUnavailableReason = !task.data_ref
+    ? "仅支持对已绑定固定 Episode 的数据申请删除。"
+    : task.status === "SUBMITTED"
+      ? task.current_submission_kind === "DELETE_DATA"
+        ? "该数据已提交删除审核，等待审核人员处理。"
+        : "任务已提交审核，当前不能申请删除。"
+      : task.status === "APPROVED"
+        ? "标注已完成，如需删除请先点击“修改标注”重新打开。"
+        : !hasAnnotationDraft
+          ? createUnavailableReason
+          : !input.has("annotation.submit")
+            ? "当前账号没有提交审核的权限。"
+            : undefined;
   const annotationUnavailableReason = canReopen
     ? "点击“修改标注”后可继续编辑。"
     : canCreate
@@ -216,9 +235,11 @@ function permissionSnapshot(input: {
     canEdit,
     canSave,
     canSubmit,
+    canRequestDelete,
     canReview,
     canRevise,
     canReopen,
+    ...(deleteUnavailableReason ? { deleteUnavailableReason } : {}),
     reopenUnavailableReason,
     createUnavailableReason,
     ...(annotationUnavailableReason ? { annotationUnavailableReason } : {}),
@@ -262,6 +283,10 @@ function RuntimeAnnotationTaskPage({
     shellScope?.projectId,
     shellScope?.regionCode,
   ]);
+  const tagSchemesQuery = useTagSchemes(
+    scope?.organizationId ?? "",
+    Boolean(scope),
+  );
   const canRead =
     capabilities.has("annotation_task.read") &&
     capabilities.has("episode.workspace") &&
@@ -457,7 +482,7 @@ function RuntimeAnnotationTaskPage({
   });
   const permissions = changingTask ? {
     ...availablePermissions, canCreate: false, canEdit: false, canSave: false,
-    canSubmit: false, canReview: false, canRevise: false, canReopen: false,
+    canSubmit: false, canRequestDelete: false, canReview: false, canRevise: false, canReopen: false,
     readOnlyReason: "正在切换数据，加载完成后即可继续操作。",
   } : availablePermissions;
   const canReportDataIssue =
@@ -519,11 +544,30 @@ function RuntimeAnnotationTaskPage({
       annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo }),
     );
   };
+  const requestDelete = async (reason: string) => {
+    if (!permissions.canRequestDelete)
+      throw new Error(permissions.deleteUnavailableReason ?? "当前状态不允许申请删除此数据。");
+    if (!bundle.task.data_ref)
+      throw new Error("仅支持对已绑定固定 Episode 的数据申请删除。");
+    await cancelTaskReads();
+    await commands.submit(bundle.task, bundle.task.current_revision, {
+      submissionKind: "DELETE_DATA",
+      reason,
+    });
+    if (recoveryIdentity) clearTagDraftRecovery(recoveryIdentity);
+    setRecoveryDraft(null);
+    setDirty(false);
+    updateBundle(await refreshRuntimeAnnotationBundle(scope, bundle, "tag-review"));
+    void navigate(
+      annotationRoutes.tagReviewTask.build({ taskId: bundle.task.task_id }, { returnTo }),
+    );
+  };
   const review = async (decision: RuntimeReviewDecision, comment: string) => {
     if (!permissions.canReview)
       throw new Error("当前账号或任务状态不允许创建 Tag 审核决定。");
     const submission = resolveReviewSubmission(bundle);
     if (!submission) throw new Error("正式 API 未返回可审核的固定提交版本。");
+    const isDeleteSubmission = submission.submission_kind === "DELETE_DATA";
     await cancelTaskReads();
     let reviewedTask;
     try {
@@ -538,6 +582,40 @@ function RuntimeAnnotationTaskPage({
         } catch { /* The workbench offers an explicit refresh retry. */ }
       }
       throw error;
+    }
+    if (isDeleteSubmission && decision === "APPROVE") {
+      const remaining = bundle.tasks.filter((item) => item.task_id !== bundle.task.task_id);
+      removeDeletedAnnotationTask(queryClient, scope, scopeRevision, bundle.task.task_id);
+      for (const key of [
+        "p08-runtime-annotation-list",
+        "dashboard",
+        "datasets",
+        "episode-store",
+        "quality-problems",
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      const nextTask =
+        remaining.find(
+          (item) =>
+            item.dataset_id === bundle.task.dataset_id && item.status === "SUBMITTED",
+        ) ??
+        remaining.find((item) => item.dataset_id === bundle.task.dataset_id) ??
+        remaining[0];
+      if (nextTask) {
+        const navSearch = {
+          ...(returnTo ? { returnTo } : {}),
+          ...(isSliceContext ? { source: "recordings" as const } : {}),
+        };
+        const target =
+          nextTask.status === "SUBMITTED"
+            ? annotationRoutes.tagReviewTask.build({ taskId: nextTask.task_id }, navSearch)
+            : annotationRoutes.task.build({ taskId: nextTask.task_id }, navSearch);
+        void navigate(target, { replace: true });
+      } else {
+        void navigate(returnTo ?? annotationRoutes.tagReview.pattern, { replace: true });
+      }
+      return;
     }
     // Disable the old submission immediately, even if fetching history fails.
     const reviewed = { ...bundle, task: reviewedTask, draft: null,
@@ -727,6 +805,8 @@ function RuntimeAnnotationTaskPage({
       {...(robotScene ? { robotScene } : {})}
       {...(robotSceneUnavailableReason ? { robotSceneUnavailableReason } : {})}
       scope={scope}
+      tagSchemes={tagSchemesQuery.data ?? []}
+      tagSchemesLoading={tagSchemesQuery.isLoading}
       tags={tags}
       episodeOutcome={episodeOutcome}
       {...(isSliceContext ? { titleOverride: "录制切片" } : {})}
@@ -763,6 +843,7 @@ function RuntimeAnnotationTaskPage({
       onSave={save}
       onPrepareTask={prepareTask}
       onSelectTask={selectTask}
+      onRequestDelete={requestDelete}
       onSubmit={submit}
       onSwitchMode={switchMode}
       onTagsChange={(next) => {

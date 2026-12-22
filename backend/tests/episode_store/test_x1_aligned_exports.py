@@ -308,7 +308,7 @@ def test_x1_selected_mcap_and_holobrain_exports(tmp_path, wrist_cameras):
         tmp_path, raw, selected_path=selected_mcap, provenance=provenance, frame_stamps=stamps
     )
 
-    # 1. MCAP export (mcap_collection_zip/10)
+    # 1. MCAP export (mcap_collection_zip/11)
     mcap_out = tmp_path / "mcap_out"
     mcap_manifest, _ = get_format("mcap").writer(
         mcap_out, [selected], storage=storage, modalities="rgbd", checkpoint=lambda: None
@@ -438,8 +438,18 @@ def test_unaligned_raw_mcap_fallback_for_mcap_and_holobrain(tmp_path, snapshot):
     out_mcap = mcap_out / f"raw_{expected_md5}.mcap"
     assert out_mcap.exists()
     with out_mcap.open("rb") as stream:
-        msgs = list(make_reader(stream).iter_messages(topics=["/observation/joint_states"]))
-    assert len(msgs) == 3
+        reader = make_reader(stream)
+        meta_by_name = {m.name: json.loads(m.metadata["document"]) for m in reader.iter_metadata()}
+        msgs = list(reader.iter_messages(topics=["/observation/joint_states"]))
+    assert len(msgs) == 5
+    ann_doc = meta_by_name["hc.annotations"]
+    assert meta_by_name["hc.capture.selection"]["annotations"] == ann_doc
+    assert ann_doc["selection_mode"] == "selected_tags"
+    assert ann_doc["segment_count"] == 1
+    assert ann_doc["segments"][0]["annotation_id"] == "seg-1"
+    assert ann_doc["segments"][0]["label"] == "抓取"
+    assert (ann_doc["segments"][0]["start_step"], ann_doc["segments"][0]["end_step"]) == (1, 4)
+    assert (ann_doc["segments"][0]["frame_start"], ann_doc["segments"][0]["frame_end"]) == (1, 4)
 
     hb_out = tmp_path / "hb_unaligned"
     write_holobrain_collection(hb_out, [selected], storage=storage, modalities="rgbd")

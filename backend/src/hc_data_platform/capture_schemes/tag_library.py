@@ -47,6 +47,8 @@ class TagScheme(Strict):
     name: TagName
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
     tags: tuple[TagName, ...] = Field(min_length=1, max_length=200)
+    instructions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=12000)] = ""
+    prompt: Annotated[str, StringConstraints(strip_whitespace=True, max_length=12000)] = ""
 
     @model_validator(mode="after")
     def unique_tags(self) -> "TagScheme":
@@ -57,12 +59,18 @@ class TagScheme(Strict):
 
 def list_schemes(db: Any, org: str) -> list[TagScheme]:
     rows = db.execute(
-        """SELECT name, description, tags FROM ingest.annotation_tag_schemes
+        """SELECT name, description, tags, instructions, prompt FROM ingest.annotation_tag_schemes
            WHERE organization_id=%s ORDER BY name""",
         (org,),
     ).fetchall()
     return [
-        TagScheme(name=row[0], description=row[1] or "", tags=tuple(row[2] or ()))
+        TagScheme(
+            name=row[0],
+            description=row[1] or "",
+            tags=tuple(row[2] or ()),
+            instructions=row[3] or "",
+            prompt=row[4] or "",
+        )
         for row in rows
     ]
 
@@ -71,13 +79,23 @@ def save_scheme(db: Any, org: str, scheme: TagScheme, actor: str) -> TagScheme:
     require_names(db, org, scheme.tags)
     db.execute(
         """INSERT INTO ingest.annotation_tag_schemes
-           (organization_id, name, description, tags, created_by)
-           VALUES (%s, %s, %s, %s::jsonb, %s)
+           (organization_id, name, description, tags, instructions, prompt, created_by)
+           VALUES (%s, %s, %s, %s::jsonb, %s, %s, %s)
            ON CONFLICT (organization_id, name) DO UPDATE
            SET description=EXCLUDED.description,
                tags=EXCLUDED.tags,
+               instructions=EXCLUDED.instructions,
+               prompt=EXCLUDED.prompt,
                updated_at=now()""",
-        (org, scheme.name, scheme.description, encoded(list(scheme.tags)), actor),
+        (
+            org,
+            scheme.name,
+            scheme.description,
+            encoded(list(scheme.tags)),
+            scheme.instructions,
+            scheme.prompt,
+            actor,
+        ),
     )
     return scheme
 

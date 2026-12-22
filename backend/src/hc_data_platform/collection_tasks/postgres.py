@@ -144,7 +144,7 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
                     capture_plan,
                     task.created_by or current_request_context().subject_id or "task-service",
                 )
-        connection.commit()
+            connection.commit()
         return record
     def update(
         self,
@@ -285,7 +285,7 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
                 after=closed,
             )
             self._notify_lifecycle_transition(cursor, current, closed)
-        connection.commit()
+            connection.commit()
         return closed
     def cancel(
         self,
@@ -373,7 +373,7 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
             updated = self._record(cursor.fetchone())
             self._audit(cursor, action=action, before=current, after=updated)
             self._notify_lifecycle_transition(cursor, current, updated)
-        connection.commit()
+            connection.commit()
         return updated
     @staticmethod
     def _columns() -> str:

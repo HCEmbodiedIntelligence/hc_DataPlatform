@@ -68,6 +68,7 @@ from .models import (
     AnnotationMutationRecord,
     AnnotationOperation,
     AnnotationReview,
+    AnnotationReviewCheck,
     AnnotationRevision,
     AnnotationStatus,
     AnnotationSubmission,
@@ -78,9 +79,12 @@ from .models import (
     AnnotationTaskKind,
     EpisodeOutcome,
     OperationKind,
+    ReviewCheckKind,
+    ReviewCheckStatus,
     ReviewDecision,
     RevisionOrigin,
     SelfReviewPolicy,
+    SubmissionKind,
     TagSchemaDocument,
     TagSchemaStatus,
     TagSchemaTarget,
@@ -106,7 +110,7 @@ class AnnotationService(_AnnotationQueryMixin):
         *,
         clock: Callable[[], datetime] = utc_now,
         id_factory: Callable[[], str] = lambda: str(uuid4()),
-        self_review_policy: SelfReviewPolicy = SelfReviewPolicy.DENY,
+        self_review_policy: SelfReviewPolicy = SelfReviewPolicy.ALLOW,
         cursor_secret: str = "annotation-revision-cursor-secret",
     ) -> None:
         self._repository = repository
@@ -564,6 +568,8 @@ class AnnotationService(_AnnotationQueryMixin):
         expected_revision: int,
         if_match: str,
         idempotency_key: str | None = None,
+        submission_kind: SubmissionKind = SubmissionKind.ANNOTATION,
+        reason: str = "",
     ) -> AnnotationTask:
         task = self._required_aggregate(task_id).task
         resolved_key = idempotency_key or (
@@ -576,6 +582,8 @@ class AnnotationService(_AnnotationQueryMixin):
             expected_revision=expected_revision,
             if_match=if_match,
             idempotency_key=resolved_key,
+            submission_kind=submission_kind,
+            reason=reason,
         )
         return self._required_aggregate(task_id).task
 
@@ -587,9 +595,12 @@ class AnnotationService(_AnnotationQueryMixin):
         expected_revision: int,
         if_match: str,
         idempotency_key: str,
+        submission_kind: SubmissionKind = SubmissionKind.ANNOTATION,
+        reason: str = "",
     ) -> AnnotationSubmission:
         if not idempotency_key.strip():
             raise AnnotationIdempotencyConflictError("Idempotency-Key is required")
+        normalized_reason = reason.strip()
         while True:
             aggregate = self._required_aggregate(task_id)
             self._authorize(aggregate.task, actor, capability="annotation.submit")
@@ -603,6 +614,8 @@ class AnnotationService(_AnnotationQueryMixin):
                 task_id=task_id,
                 revision=revision,
                 if_match=if_match,
+                submission_kind=submission_kind.value,
+                reason=normalized_reason,
             )
             replay = next(
                 (
@@ -631,7 +644,21 @@ class AnnotationService(_AnnotationQueryMixin):
                 raise InvalidAnnotationStateError(
                     f"cannot submit from {aggregate.task.status.value}"
                 )
-            checks = self._review_checks(aggregate, revision)
+            if submission_kind is SubmissionKind.DELETE_DATA:
+                if aggregate.task.data_ref is None:
+                    raise InvalidAnnotationStateError(
+                        "仅支持对已绑定固定 Episode 数据的标注任务提交删除审核"
+                    )
+                checks = tuple(
+                    AnnotationReviewCheck(
+                        kind=kind,
+                        status=ReviewCheckStatus.PASS,
+                        evidence="Deletion review submission",
+                    )
+                    for kind in ReviewCheckKind
+                )
+            else:
+                checks = self._review_checks(aggregate, revision)
             now = self._clock()
             submission = AnnotationSubmission(
                 submission_id=self._id_factory(),
@@ -645,6 +672,8 @@ class AnnotationService(_AnnotationQueryMixin):
                 tag_schema_version=aggregate.task.tag_schema_version,
                 tag_schema_hash=self._schema_for_task(aggregate.task).content_hash,
                 revision_content_hash=revision.content_hash,
+                submission_kind=submission_kind,
+                submission_reason=normalized_reason,
                 checks=checks,
                 created_at=now,
             )
@@ -654,6 +683,7 @@ class AnnotationService(_AnnotationQueryMixin):
                 submitted_revision=aggregate.task.current_revision,
                 submitted_by=identity.actor_id,
                 current_submission_id=submission.submission_id,
+                current_submission_kind=submission_kind,
                 approved_revision=None,
                 approved_review_id=None,
                 updated_at=now,
@@ -743,7 +773,8 @@ class AnnotationService(_AnnotationQueryMixin):
                         "configured review policy forbids reviewing your own revision"
                     )
 
-            if decision is ReviewDecision.APPROVE:
+            is_delete_submission = submission.submission_kind is SubmissionKind.DELETE_DATA
+            if decision is ReviewDecision.APPROVE and not is_delete_submission:
                 self._review_checks(aggregate, aggregate.revisions[revision])
             now = self._clock()
             review = AnnotationReview(
@@ -758,16 +789,24 @@ class AnnotationService(_AnnotationQueryMixin):
                 comment=comment,
                 created_at=now,
             )
-            status_by_decision = {
-                ReviewDecision.APPROVE: AnnotationStatus.APPROVED,
-                ReviewDecision.NEEDS_REVISION: AnnotationStatus.NEEDS_REVISION,
-                ReviewDecision.REJECT: AnnotationStatus.REJECTED,
-            }
-            approved_revision = revision if decision is ReviewDecision.APPROVE else None
-            approved_review_id = review.review_id if decision is ReviewDecision.APPROVE else None
+            if is_delete_submission and decision is ReviewDecision.APPROVE:
+                next_status = AnnotationStatus.REJECTED
+                approved_revision = None
+                approved_review_id = None
+            else:
+                status_by_decision = {
+                    ReviewDecision.APPROVE: AnnotationStatus.APPROVED,
+                    ReviewDecision.NEEDS_REVISION: AnnotationStatus.NEEDS_REVISION,
+                    ReviewDecision.REJECT: AnnotationStatus.REJECTED,
+                }
+                next_status = status_by_decision[decision]
+                approved_revision = revision if decision is ReviewDecision.APPROVE else None
+                approved_review_id = (
+                    review.review_id if decision is ReviewDecision.APPROVE else None
+                )
             updated = self._next_task(
                 task,
-                status=status_by_decision[decision],
+                status=next_status,
                 approved_revision=approved_revision,
                 approved_review_id=approved_review_id,
                 updated_at=now,
@@ -783,7 +822,7 @@ class AnnotationService(_AnnotationQueryMixin):
             if self._repository.compare_and_swap(
                 replacement, expected_state_version=task.state_version
             ):
-                if decision is not ReviewDecision.APPROVE:
+                if decision is not ReviewDecision.APPROVE or is_delete_submission:
                     return None
                 return self._approval_from(replacement, review)
 

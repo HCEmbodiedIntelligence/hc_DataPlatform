@@ -29,6 +29,7 @@ from .models import (
     ExclusionRange,
     ReviewDecision,
     RevisionOrigin,
+    SubmissionKind,
     TagSchemaVersion,
 )
 
@@ -221,6 +222,8 @@ class AnnotationWritePort(AnnotationReadPort, EffectiveExclusionPort, Protocol):
         expected_revision: int,
         if_match: str,
         idempotency_key: str,
+        submission_kind: SubmissionKind = SubmissionKind.ANNOTATION,
+        reason: str = "",
     ) -> AnnotationSubmission: ...
 
     def review(

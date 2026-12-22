@@ -9,11 +9,13 @@ import type { Scope } from "../../../shared/scope/model";
 import type { AnnotationLogicalData } from "./logical-data";
 import type { AnnotationPackageView } from "./annotation-package";
 
+export type RuntimeSubmissionKind = "ANNOTATION" | "DELETE_DATA";
 export type RuntimeAnnotationTask = components["schemas"]["AnnotationTask"] & {
   readonly duration_sec?: number | null;
   readonly collection_task_name?: string | null;
   readonly source_file_name?: string | null;
   readonly source_display_name?: string | null;
+  readonly current_submission_kind?: RuntimeSubmissionKind | null;
 };
 export type RuntimeAnnotationDraft = components["schemas"]["AnnotationDraft"];
 export type RuntimeAnnotationHistory =
@@ -25,7 +27,10 @@ export type RuntimeAnnotationRevisionThread =
 export type RuntimeAnnotationRevisionThreadPage =
   components["schemas"]["AnnotationRevisionThreadPage"];
 export type RuntimeAnnotationSubmission =
-  components["schemas"]["AnnotationSubmission"];
+  components["schemas"]["AnnotationSubmission"] & {
+    readonly submission_kind?: RuntimeSubmissionKind;
+    readonly submission_reason?: string;
+  };
 export type RuntimeEpisodeOutcome = "success" | "fail";
 export function normalizeEpisodeOutcome(value: string | undefined): RuntimeEpisodeOutcome {
   return value === "fail" || value === "FAILURE" ? "fail" : "success";
@@ -146,6 +151,10 @@ export interface RuntimeAnnotationCommands {
   readonly submit: (
     task: RuntimeAnnotationTask,
     revision: number,
+    options?: {
+      readonly submissionKind?: RuntimeSubmissionKind;
+      readonly reason?: string;
+    },
   ) => Promise<RuntimeAnnotationSubmission>;
   readonly review: (
     task: RuntimeAnnotationTask,
@@ -310,7 +319,14 @@ export function timelineNsToStep(
 
 export function annotationTaskStatusLabel(
   status: RuntimeAnnotationTask["status"],
+  submissionKind?: RuntimeSubmissionKind | null,
 ): string {
+  if (status === "SUBMITTED" && submissionKind === "DELETE_DATA") {
+    return "待审核·删除";
+  }
+  if (status === "REJECTED" && submissionKind === "DELETE_DATA") {
+    return "已删除";
+  }
   const labels: Readonly<Record<RuntimeAnnotationTask["status"], string>> = {
     DRAFT: "待标注",
     SUBMITTED: "待审核",

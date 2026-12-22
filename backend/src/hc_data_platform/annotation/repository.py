@@ -12,7 +12,9 @@ from .models import (
     AnnotationStatus,
     AnnotationTask,
     AnnotationTaskKind,
+    ReviewDecision,
     RevisionOrigin,
+    SubmissionKind,
     TagSchemaStatus,
     TagSchemaVersion,
 )
@@ -108,6 +110,7 @@ class InMemoryAnnotationRepository:
         self._aggregates: dict[str, AnnotationAggregate] = {}
         self._targets: dict[tuple[object, ...], str] = {}
         self._schemas: dict[tuple[str, int], TagSchemaVersion] = {}
+        self._retired_task_ids: set[str] = set()
         self._schema_bindings: dict[tuple[str, str, str, str, str], tuple[str, int]] = {}
         self.revision_thread_list_audits: list[dict[str, object]] = []
 
@@ -189,6 +192,7 @@ class InMemoryAnnotationRepository:
                         aggregate
                         for aggregate in self._aggregates.values()
                         if aggregate.task.project_id == project_id
+                        and aggregate.task.task_id not in self._retired_task_ids
                     ),
                     key=lambda aggregate: (aggregate.task.updated_at, aggregate.task.task_id),
                     reverse=True,
@@ -282,6 +286,15 @@ class InMemoryAnnotationRepository:
                 if (label := tag.label or names.get(tag.tag_id))
             }
             task = task.model_copy(update={"current_tag_labels": tuple(sorted(labels))})
+            new_reviews = aggregate.reviews[len(existing.reviews) :]
+            submissions_by_id = {item.submission_id: item for item in aggregate.submissions}
+            if any(
+                review.decision is ReviewDecision.APPROVE
+                and (sub := submissions_by_id.get(review.submission_id)) is not None
+                and sub.submission_kind is SubmissionKind.DELETE_DATA
+                for review in new_reviews
+            ):
+                self._retired_task_ids.add(task_id)
             self._aggregates[task_id] = replace(aggregate, task=task)
             return True
 

@@ -22,12 +22,14 @@ export type PendingAction =
   | "save"
   | "precheck"
   | "submit"
+  | "delete"
   | "restore"
   | "refresh"
   | RuntimeReviewDecision
   | null;
 export type DialogDecision =
   | "SUBMIT"
+  | "REQUEST_DELETE"
   | "RESTORE"
   | RuntimeReviewDecision
   | null;

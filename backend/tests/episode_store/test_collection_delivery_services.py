@@ -326,6 +326,7 @@ def test_collection_binds_annotation_and_rechecks_permissions_on_cached_archive(
 @pytest.mark.parametrize(
     ("archive_format", "standalone", "expect_hash_files_kw"),
     [
+        ("mcap_collection_zip/11", False, False),
         ("mcap_collection_zip/10", False, False),
         ("mcap_collection_zip/9", False, False),
         ("holobrain_collection_zip/10", True, None),

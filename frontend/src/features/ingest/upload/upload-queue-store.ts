@@ -85,6 +85,7 @@ interface LeRobotUploadRuntime {
   readonly scope: IngestScope;
   readonly selection: LeRobotFolderSelection;
   readonly binding: LeRobotTargetBinding;
+  readonly batchId?: string;
   controller: AbortController | null;
   intent: "run" | "pause" | "offline";
   resume: LeRobotUploadResume | null;
@@ -292,7 +293,7 @@ async function runLeRobotUpload(
       },
       runtime.resume,
       {
-        batchId: itemId,
+        batchId: runtime.batchId ?? itemId,
         signal: controller.signal,
         onSession: (resume) => {
           runtime.resume = resume;
@@ -420,6 +421,7 @@ export const useUploadQueueStore = create<UploadQueueState>((set, get) => ({
       scope,
       selection,
       binding,
+      batchId,
       controller: null,
       intent: "run",
       resume: null,

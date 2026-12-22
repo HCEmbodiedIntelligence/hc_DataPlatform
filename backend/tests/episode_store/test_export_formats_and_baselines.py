@@ -104,6 +104,12 @@ _HB19_V1 = "hc_tj_19dof_robo_orchard_0.1.0/v1"
              False, "hc-selected-mcap/3", False, True, _DEF_TF),
         ),
         (
+            "mcap_collection_zip/10",
+            ("mcap", "MCAP", False, export_formats.mcap,
+             {"committed_rows": True, "upload_names": True, "legacy_sync": False, "aligned_x1": True},
+             False, "hc-x1-aligned-mcap/1", False, True, _DEF_TF),
+        ),
+        (
             "holobrain_collection_zip/1",
             ("holobrain", "HoloBrain（历史断段策略）", False, export_formats.legacy_holobrain, {},
              False, _HB19_V1, False, True, _LEG_TF),

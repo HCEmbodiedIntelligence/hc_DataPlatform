@@ -2426,7 +2426,8 @@
 .compactTagField select,
 .compactTagField input {
   width: auto;
-  min-width: 165px;
+  min-width: 145px;
+  max-width: 240px;
   min-height: 30px;
   font-size: 12px;
 }
@@ -2469,15 +2470,28 @@
   color: #e2e8f0;
 }
 
-:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-selector) {
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-selector),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-selector),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select) {
   background: #1e293b !important;
-  border-color: #334155 !important;
-  color: #e2e8f0 !important;
+  border-color: #475569 !important;
+  color: #f8fafc !important;
+  opacity: 1 !important;
 }
 
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-content),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-content-value),
 :global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-selection-item),
-:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-arrow) {
-  color: #e2e8f0 !important;
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-arrow),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-suffix),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-content),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-content-value),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-selection-item),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-arrow),
+:global([data-camera-toolbar="true"]) .episodeOutcome :global(.ant-select-disabled) :global(.ant-select-suffix) {
+  color: #f8fafc !important;
+  -webkit-text-fill-color: #f8fafc !important;
+  opacity: 1 !important;
 }
 
 :global([data-camera-toolbar="true"]) .dataInfoTrigger {
@@ -2517,4 +2531,101 @@
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   background: #ffffff;
+}
+
+.deleteDataAction {
+  display: inline-flex;
+  min-height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--hc-color-error-border);
+  border-radius: 8px;
+  color: var(--hc-color-error-text);
+  background: var(--hc-color-surface);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.deleteDataAction:hover:not(:disabled) {
+  border-color: var(--hc-color-error);
+  background: var(--hc-color-error-surface);
+}
+
+.deleteDataAction:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.deleteDataAction[data-submitted="true"] {
+  opacity: 1;
+  background: var(--hc-color-error-surface);
+}
+
+.actionTooltipTarget > .deleteConfirmAction {
+  border-color: var(--hc-color-error);
+  color: var(--hc-color-surface);
+  background: var(--hc-color-error);
+}
+
+.actionTooltipTarget > .deleteConfirmAction:hover:not(:disabled) {
+  color: var(--hc-color-surface);
+  background: color-mix(in srgb, var(--hc-color-error) 88%, black);
+}
+
+.deleteReviewBanner {
+  display: flex;
+  min-height: 38px;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: var(--hc-space-2);
+  padding: 6px 10px;
+  border: 1px solid var(--hc-color-error-border);
+  border-radius: var(--hc-radius-sm);
+  color: var(--hc-color-error-text);
+  background: var(--hc-color-error-surface);
+}
+
+.deleteReviewBanner > span {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 12px;
+}
+
+.deleteReviewBanner strong {
+  display: block;
+  margin-bottom: 1px;
+}
+
+.deleteReviewBanner small {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 11px;
+}
+
+.deleteReasonPresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.deleteReasonPreset {
+  padding: 4px 10px;
+  border: 1px solid var(--hc-color-border);
+  border-radius: 999px;
+  color: var(--hc-color-text);
+  background: var(--hc-color-surface);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.deleteReasonPreset[aria-pressed="true"] {
+  border-color: var(--hc-color-error);
+  color: var(--hc-color-error-text);
+  background: var(--hc-color-error-surface);
 }

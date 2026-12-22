@@ -281,6 +281,8 @@ EXPECTED_MANIFEST = (
     "collection_tasks/0011_governance_and_acceptance.sql",
     "episode_store/0023_media_preview_rebuild_receipt.sql",
     "ingest/044_annotation_tag_schemes.sql",
+    "annotation/0023_model_annotation_jobs.sql",
+    "annotation/0024_deletion_review_submissions.sql",
 )
 
 

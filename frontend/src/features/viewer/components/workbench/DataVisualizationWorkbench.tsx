@@ -296,10 +296,13 @@ export function DataVisualizationWorkbench({
                             <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
               {adapter.description ? <p>{adapter.description}</p> : null}
             </div>
-            <span className={styles.readOnlyBadge}>
-              <LockKeyhole aria-hidden="true" size={14} />
-              {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
-            </span>
+            <div className={styles.headerMeta}>
+              {slots?.headerActions ? slots.headerActions(slotContext) : null}
+              <span className={styles.readOnlyBadge}>
+                <LockKeyhole aria-hidden="true" size={14} />
+                {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
+              </span>
+            </div>
           </header>
           <section
             className={styles.workspaceToolbar}
@@ -315,10 +318,13 @@ export function DataVisualizationWorkbench({
                             <h1 id={`${adapter.id}-title`}>{adapter.title}</h1>
               {adapter.description ? <p>{adapter.description}</p> : null}
             </div>
-            <span className={styles.readOnlyBadge}>
-              <LockKeyhole aria-hidden="true" size={14} />
-              {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
-            </span>
+            <div className={styles.headerMeta}>
+              {slots?.headerActions ? slots.headerActions(slotContext) : null}
+              <span className={styles.readOnlyBadge}>
+                <LockKeyhole aria-hidden="true" size={14} />
+                {adapter.readOnly ? (preview ? "只读" : "只读诊断") : "可编辑"}
+              </span>
+            </div>
           </header>
           {slots?.workspaceToolbar ? (
             <section

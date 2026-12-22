@@ -287,3 +287,9 @@ ARRAY(
     ) names WHERE label IS NOT NULL ORDER BY 1
 ) AS current_tag_labels
 """
+
+CURRENT_SUBMISSION_KIND = """
+(SELECT s.submission_kind
+ FROM annotation.annotation_submissions s
+ WHERE s.submission_id = a.current_submission_id) AS current_submission_kind
+"""

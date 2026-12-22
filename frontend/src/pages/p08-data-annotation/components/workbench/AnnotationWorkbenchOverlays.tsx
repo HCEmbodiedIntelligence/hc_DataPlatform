@@ -65,6 +65,10 @@ export interface AnnotationWorkbenchOverlaysProps {
   readonly restoreTargetRevision: number | null;
   readonly preSubmitCheck: PreSubmitCheckState;
   readonly reviewIssueRowsCount: number;
+  readonly isDeleteSubmission?: boolean;
+  readonly deleteSubmissionReason?: string;
+  readonly deleteReason: string;
+  readonly onDeleteReasonChange: (value: string) => void;
   readonly reviewComment: string;
   readonly onReviewCommentChange: (value: string) => void;
   readonly onCancelDecision: () => void;
@@ -109,6 +113,10 @@ export function AnnotationWorkbenchOverlays({
   restoreTargetRevision,
   preSubmitCheck,
   reviewIssueRowsCount,
+  isDeleteSubmission,
+  deleteSubmissionReason,
+  deleteReason,
+  onDeleteReasonChange,
   reviewComment,
   onReviewCommentChange,
   onCancelDecision,
@@ -255,11 +263,23 @@ export function AnnotationWorkbenchOverlays({
         confirmLabel={
           dialogDecision === "SUBMIT"
             ? "确认提交审核"
-            : dialogDecision === "RESTORE"
-              ? `确认回退为 r${restoreTargetRevision ?? "?"}`
-              : dialogDecision
-                ? `确认${reviewDecisionLabels[dialogDecision]}`
-                : "确认"
+            : dialogDecision === "REQUEST_DELETE"
+              ? "确认提交删除审核"
+              : dialogDecision === "RESTORE"
+                ? `确认回退为 r${restoreTargetRevision ?? "?"}`
+                : dialogDecision === "APPROVE" && isDeleteSubmission
+                  ? "确认审核通过并删除"
+                  : dialogDecision === "NEEDS_REVISION" && isDeleteSubmission
+                    ? "确认退回（保留数据）"
+                    : dialogDecision
+                      ? `确认${reviewDecisionLabels[dialogDecision]}`
+                      : "确认"
+        }
+        confirmVariant={
+          dialogDecision === "REQUEST_DELETE" ||
+          (dialogDecision === "APPROVE" && isDeleteSubmission)
+            ? "danger"
+            : "default"
         }
         impact={
           dialogDecision === "SUBMIT"
@@ -267,17 +287,29 @@ export function AnnotationWorkbenchOverlays({
                 "当前已保存修订将生成固定提交版本",
                 "提交后进入审核流程，可能无法继续编辑",
               ]
-            : dialogDecision === "RESTORE"
+            : dialogDecision === "REQUEST_DELETE"
               ? [
-                  `当前多级 Tag 与区间将按历史 r${restoreTargetRevision ?? "?"} 生成新的不可变数据修订`,
-                  "原修订、提交版本与审核记录继续保留；不会覆盖历史数据",
+                  "本次删除申请将与标注数据一样进入审核流程，不会立即删除数据",
+                  "审核通过后，该 Episode 将从标注队列、数据集与导出中移除",
+                  "若审核退回，该任务将恢复为待修改，可继续标注",
                 ]
-              : dialogDecision === "APPROVE"
+              : dialogDecision === "RESTORE"
                 ? [
-                    "创建不可变审核通过记录",
-                    "固定该 Revision、提交与标签结构版本",
+                    `当前多级 Tag 与区间将按历史 r${restoreTargetRevision ?? "?"} 生成新的不可变数据修订`,
+                    "原修订、提交版本与审核记录继续保留；不会覆盖历史数据",
                   ]
-                : ["创建不可变审核决定", "原提交版本和全部审核历史仍保留"]
+                : dialogDecision === "APPROVE" && isDeleteSubmission
+                  ? [
+                      "创建不可变删除审核通过记录",
+                      "该 Episode 将立即从标注队列、数据集与导出中移除",
+                      "底层对象将按生命周期策略自动回收",
+                    ]
+                  : dialogDecision === "APPROVE"
+                    ? [
+                        "创建不可变审核通过记录",
+                        "固定该 Revision、提交与标签结构版本",
+                      ]
+                    : ["创建不可变审核决定", "原提交版本和全部审核历史仍保留"]
         }
         open={dialogDecision !== null}
         pending={pending !== null}
@@ -285,18 +317,28 @@ export function AnnotationWorkbenchOverlays({
           dialogDecision === "NEEDS_REVISION" &&
           !reviewIssueRowsCount &&
           !reviewComment.trim()
-            ? ["请填写修改要求，以便标注员处理。"]
+            ? [
+                isDeleteSubmission
+                  ? "请填写退回原因，以便标注员了解保留原因。"
+                  : "请填写修改要求，以便标注员处理。",
+              ]
             : undefined
         }
         stableResourceId={bundle.task.task_id}
         title={
           dialogDecision === "SUBMIT"
             ? "确认提交审核？"
-            : dialogDecision === "RESTORE"
-              ? "回退标注数据修订"
-              : dialogDecision
-                ? reviewDecisionLabels[dialogDecision]
-                : "确认操作"
+            : dialogDecision === "REQUEST_DELETE"
+              ? "申请删除此数据并提交审核？"
+              : dialogDecision === "RESTORE"
+                ? "回退标注数据修订"
+                : dialogDecision === "APPROVE" && isDeleteSubmission
+                  ? "确认审核通过并删除此数据？"
+                  : dialogDecision === "NEEDS_REVISION" && isDeleteSubmission
+                    ? "退回删除申请（保留数据）"
+                    : dialogDecision
+                      ? reviewDecisionLabels[dialogDecision]
+                      : "确认操作"
         }
         onCancel={onCancelDecision}
         onConfirm={onConfirmDecision}
@@ -312,8 +354,37 @@ export function AnnotationWorkbenchOverlays({
             </p>
           </>
         ) : null}
+        {dialogDecision === "REQUEST_DELETE" ? (
+          <>
+            <div className={styles.deleteReasonPresets}>
+              {["画面异常/遮挡", "动作失败/无效", "数据损坏/不同步", "非目标场景"].map(
+                (preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={styles.deleteReasonPreset}
+                    aria-pressed={deleteReason === preset}
+                    onClick={() => onDeleteReasonChange(preset)}
+                  >
+                    {preset}
+                  </button>
+                ),
+              )}
+            </div>
+            <label className={styles.commentField}>
+              删除原因（可选）
+              <textarea
+                value={deleteReason}
+                maxLength={2000}
+                placeholder="例如：镜头严重遮挡，无法正常标注。"
+                onChange={(event) => onDeleteReasonChange(event.target.value)}
+              />
+            </label>
+          </>
+        ) : null}
         {dialogDecision &&
         dialogDecision !== "SUBMIT" &&
+        dialogDecision !== "REQUEST_DELETE" &&
         dialogDecision !== "RESTORE" ? (
           <p>
             审核基于 Episode v
@@ -323,23 +394,42 @@ export function AnnotationWorkbenchOverlays({
             ）。
           </p>
         ) : null}
-        {dialogDecision === "APPROVE" ? (
+        {dialogDecision === "APPROVE" && isDeleteSubmission ? (
+          <>
+            <p className={styles.reviewOutcomeSummary} data-outcome="revision">
+              删除原因：{deleteSubmissionReason?.trim() || "标注员未填写原因"}
+            </p>
+            <label className={styles.commentField}>
+              审核备注（可选）
+              <textarea
+                value={reviewComment}
+                maxLength={500}
+                placeholder="可选填写确认删除备注。"
+                onChange={(event) => onReviewCommentChange(event.target.value)}
+              />
+            </label>
+          </>
+        ) : dialogDecision === "APPROVE" ? (
           <p className={styles.reviewOutcomeSummary} data-outcome="approved">
             未标记问题。提交后任务将进入“标注完成”。
           </p>
         ) : dialogDecision === "NEEDS_REVISION" ? (
           <>
             <p className={styles.reviewOutcomeSummary} data-outcome="revision">
-              {reviewIssueRowsCount > 0 &&
-                `已标记 ${reviewIssueRowsCount} 处问题。`}
-              退回后任务将进入“待修改”，标注员可修改 Tag 并重新提交审核。
+              {isDeleteSubmission
+                ? "退回后不会删除此数据，任务将恢复为“待修改”，标注员可继续标注。"
+                : `${reviewIssueRowsCount > 0 ? `已标记 ${reviewIssueRowsCount} 处问题。` : ""}退回后任务将进入“待修改”，标注员可修改 Tag 并重新提交审核。`}
             </p>
             <label className={styles.commentField}>
-              修改要求
+              {isDeleteSubmission ? "退回原因" : "修改要求"}
               <textarea
                 value={reviewComment}
                 maxLength={500}
-                placeholder="例如：请将抓取阶段的 Tag 改为放置。"
+                placeholder={
+                  isDeleteSubmission
+                    ? "例如：数据画面正常，请保留并继续标注。"
+                    : "例如：请将抓取阶段的 Tag 改为放置。"
+                }
                 onChange={(event) => onReviewCommentChange(event.target.value)}
               />
             </label>

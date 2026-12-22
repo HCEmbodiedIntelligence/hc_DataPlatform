@@ -382,6 +382,98 @@ def write_episodes(root, members, selected, provenance, file, kept, contract, ou
             members.append({**doc, "path": target.name, "message_counts": dict(counts)})
 
 
+
+def _episode_base_task(package, fallback_task):
+    try:
+        with package.file("meta/tasks.parquet") as path:
+            rows = pq.read_table(path).to_pylist()
+    except Exception:
+        return fallback_task
+    by_idx = {r["task_index"]: r["task"] for r in rows if "task_index" in r and "task" in r}
+    if 0 in by_idx and by_idx[0]:
+        return by_idx[0]
+    if by_idx:
+        first = next(iter(by_idx.values()))
+        if first:
+            return first
+    return fallback_task
+
+
+def _build_mcap_annotations(selected, emitted):
+    annotation_file = getattr(selected, "annotation_file", None)
+    if annotation_file is None:
+        return None
+    import hashlib
+
+    from hc_data_platform.annotation.subtasks import verify_snapshot
+
+    from .exports.outcome import outcome_fields
+
+    receipt = annotation_file.file
+    if hashlib.sha256(annotation_file.content).hexdigest() != receipt.content_sha256:
+        raise ValueError("EXPORT_ANNOTATION_HASH_MISMATCH")
+    raw_doc = json.loads(annotation_file.content)
+    saved = verify_snapshot(raw_doc, selected.package.receipt.data)
+    track = getattr(selected, "track", None)
+    selected_ids = set(track.annotation_ids) if track and track.annotation_ids else set()
+    if selected_ids:
+        kept_tags = [tag for tag in saved.tags if tag.annotation_id in selected_ids]
+        selection_mode = "selected_tags"
+    else:
+        kept_tags = list(saved.tags)
+        selection_mode = "all_revision_tags"
+    kept_tags.sort(key=lambda tag: (tag.start_step, tag.end_step, tag.annotation_id))
+    segments = []
+    for tag in kept_tags:
+        matched_i = [
+            i
+            for i, (_stamp, frame, _matched) in enumerate(emitted)
+            if tag.start_step <= frame["parent_frame_index"] < tag.end_step
+        ]
+        if matched_i:
+            frame_start = matched_i[0]
+            frame_end = matched_i[-1] + 1
+            start_ns = emitted[matched_i[0]][0]
+            end_ns = emitted[matched_i[-1]][1]["end_ns"]
+        else:
+            frame_start = None
+            frame_end = None
+            start_ns = None
+            end_ns = None
+        dumped = tag.model_dump(mode="json")
+        segments.append(
+            {
+                "annotation_id": dumped["annotation_id"],
+                "parent_annotation_id": dumped["parent_annotation_id"],
+                "tag_id": dumped["tag_id"],
+                "label": dumped["label"] or dumped["tag_id"],
+                "path": dumped["path"],
+                "start_step": dumped["start_step"],
+                "end_step": dumped["end_step"],
+                "frame_start": frame_start,
+                "frame_end": frame_end,
+                "start_ns": start_ns,
+                "end_ns": end_ns,
+                "subject": dumped["subject"],
+                "attributes": dumped["attributes"],
+                "relations": dumped["relations"],
+            }
+        )
+    return {
+        "format": "hc-mcap-annotations/1",
+        "task_id": saved.task_id,
+        "revision": saved.revision,
+        "revision_content_hash": saved.content_hash,
+        "tag_schema_id": saved.tag_schema_id,
+        "tag_schema_version": saved.tag_schema_version,
+        "episode_outcome": outcome_fields(saved.episode_outcome)["episode_outcome"],
+        "selection_mode": selection_mode,
+        "segment_count": len(segments),
+        "segments": segments,
+        "effective_exclusions": list(raw_doc.get("effective_exclusions", [])),
+    }
+
+
 def write_x1_aligned_episodes(
     root,
     members,
@@ -395,6 +487,7 @@ def write_x1_aligned_episodes(
     *,
     action_labels=None,
     legacy_sync=False,
+    split_annotations=True,
 ):
     """Align all present X1 topics onto the selected 30 Hz frame grid as CDR ROS2 MCAPs."""
     from bisect import bisect_right
@@ -573,8 +666,15 @@ def write_x1_aligned_episodes(
     semantic_output = (provenance.get("config") or {}).get("semantic_output")
 
     segments_emitted = []
-    for _, grouped in groupby(selected_rows, key=lambda item: item[1]["segment"]):
-        group = list(grouped)
+    grouped_rows = (
+        (
+            list(grouped)
+            for _, grouped in groupby(selected_rows, key=lambda item: item[1]["segment"])
+        )
+        if split_annotations
+        else ([selected_rows] if selected_rows else ())
+    )
+    for group in grouped_rows:
         emitted = []
         for stamp, frame in group:
             checkpoint()
@@ -656,7 +756,18 @@ def write_x1_aligned_episodes(
         first_stamp, first_frame, _ = emitted[0]
         end_stamp = emitted[-1][1]["end_ns"]
         target = root / f"episode-{len(members):06d}.mcap"
-        span = {**first_frame, "start_ns": first_stamp, "end_ns": end_stamp}
+        if split_annotations:
+            span = {**first_frame, "start_ns": first_stamp, "end_ns": end_stamp}
+        else:
+            span = {
+                **first_frame,
+                "segment": 0,
+                "start_ns": first_stamp,
+                "end_ns": end_stamp,
+                "task": _episode_base_task(package, first_frame["task"]),
+            }
+            span.pop("annotation_id", None)
+        annotations_doc = _build_mcap_annotations(selected, emitted)
         doc = {
             "format": "hc-x1-aligned-mcap/1",
             "span": span,
@@ -671,6 +782,8 @@ def write_x1_aligned_episodes(
             "topics": list(present_topics),
             "topic_policy": "x1_aligned_topics/v1",
         }
+        if annotations_doc is not None:
+            doc["annotations"] = annotations_doc
         counts = Counter()
         with target.open("wb") as out:
             writer = Writer(out, enable_crcs=True, enable_data_crcs=True)
@@ -691,5 +804,9 @@ def write_x1_aligned_episodes(
                     writer.add_message(channels[topic], stamp, payload, stamp, i)
                     counts[topic] += 1
             writer.add_metadata("hc.capture.selection", {"document": canonical(doc).decode()})
+            if annotations_doc is not None:
+                writer.add_metadata(
+                    "hc.annotations", {"document": canonical(annotations_doc).decode()}
+                )
             writer.finish()
         members.append({**doc, "path": target.name, "message_counts": dict(counts)})

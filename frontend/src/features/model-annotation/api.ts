@@ -12,6 +12,34 @@ export type Connection = components["schemas"]["ModelConnectionStatus"];
 export type InferenceMethod = components["schemas"]["InferenceCommand"]["method"];
 export type RunResult = components["schemas"]["InferenceResult"];
 
+export type BatchJobItem = {
+  task_id: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  revision?: number | null;
+  added?: number | null;
+  error?: string | null;
+  error_code?: string | null;
+  attempts?: number;
+};
+
+export type BatchJobStatus = {
+  job_id: string;
+  created_at: number;
+  updated_at?: number | null;
+  status: "running" | "done" | "cancelled";
+  method: string;
+  guide_name?: string | null;
+  guide_revision?: number | null;
+  tag_scheme?: string | null;
+  total: number;
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  items: BatchJobItem[];
+};
+
 export function useModelScope() {
   const active = useShellStore((state) => state.scope);
   return runtimeAnnotationScopeFromShell(active);

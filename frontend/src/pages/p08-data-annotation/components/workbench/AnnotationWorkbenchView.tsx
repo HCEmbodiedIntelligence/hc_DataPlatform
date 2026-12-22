@@ -1,4 +1,6 @@
+import { useCallback, useState } from "react";
 import type { JSX, ReactNode } from "react";
+import type { TagScheme } from "../../../../features/capture-schemes/model/api";
 import type { AnnotationQueueSearch } from "../../../../features/annotation/query-codec";
 import type { RobotSceneCoreProps, StreamDescriptor, ViewerPanelRenderer } from "../../../../features/viewer";
 import type {
@@ -39,9 +41,11 @@ export interface AnnotationWorkbenchPermissions {
   readonly canEdit: boolean;
   readonly canSave: boolean;
   readonly canSubmit: boolean;
+  readonly canRequestDelete?: boolean;
   readonly canReview: boolean;
   readonly canRevise: boolean;
   readonly canReopen?: boolean;
+  readonly deleteUnavailableReason?: string;
   readonly reopenUnavailableReason?: string;
   readonly readOnlyReason?: string;
   readonly createUnavailableReason?: string;
@@ -61,6 +65,8 @@ export interface AnnotationWorkbenchViewProps {
   readonly principalId?: string;
   readonly navigatorPreferences?: AnnotationNavigatorPreferences;
   readonly onNavigatorChange?: (next: AnnotationNavigatorPreferences) => void;
+  readonly tagSchemes?: readonly TagScheme[];
+  readonly tagSchemesLoading?: boolean;
   readonly tags: readonly RuntimeAnnotationTag[];
   readonly dirty: boolean;
   readonly switchingTask?: boolean;
@@ -83,6 +89,7 @@ export interface AnnotationWorkbenchViewProps {
   readonly onSave: () => Promise<void>;
   readonly onPreSubmitCheck?: () => Promise<readonly TagReviewCheckResult[]>;
   readonly onSubmit: () => Promise<void>;
+  readonly onRequestDelete?: (reason: string) => Promise<void>;
   readonly onRestoreRevision?: (targetRevision: number) => Promise<void>;
   readonly onReview: (
     decision: RuntimeReviewDecision,
@@ -108,9 +115,43 @@ export interface DataIssueReportInput {
 
 
 
+function readStoredTagScheme(organizationId: string): string | null {
+  try {
+    return window.localStorage.getItem(`hc.p08.tagScheme:${organizationId}`);
+  } catch {
+    return null;
+  }
+}
+
 export function AnnotationWorkbenchView(
   props: AnnotationWorkbenchViewProps,
 ): JSX.Element {
+  const organizationId = props.scope.organizationId;
+  const [schemeSelection, setSchemeSelection] = useState<{
+    readonly org: string;
+    readonly key: string | null;
+  }>(() => ({
+    org: organizationId,
+    key: readStoredTagScheme(organizationId),
+  }));
+  const selectedTagScheme =
+    schemeSelection.org === organizationId
+      ? schemeSelection.key
+      : readStoredTagScheme(organizationId);
+  const handleSelectTagScheme = useCallback(
+    (schemeKey: string) => {
+      setSchemeSelection({ org: organizationId, key: schemeKey });
+      try {
+        window.localStorage.setItem(
+          `hc.p08.tagScheme:${organizationId}`,
+          schemeKey,
+        );
+      } catch {
+        // Ignore storage quota or private-browsing errors.
+      }
+    },
+    [organizationId],
+  );
   const {
     setLocalNavigatorPreferences,
     navigatorPreferences,
@@ -122,6 +163,10 @@ export function AnnotationWorkbenchView(
     setShowDepth,
     reviewComment,
     setReviewComment,
+    deleteReason,
+    setDeleteReason,
+    isDeleteSubmission,
+    deleteSubmissionReason,
     reviewIssueIds,
     setReviewIssueIds,
     pending,
@@ -231,6 +276,9 @@ export function AnnotationWorkbenchView(
         }
         reportSuccess={reportSuccess}
         taskStatus={props.bundle.task.status}
+        isDeleteSubmission={isDeleteSubmission}
+        deleteSubmissionReason={deleteSubmissionReason}
+        submittedBy={props.bundle.task.submitted_by}
         latestNeedsRevisionReview={latestNeedsRevisionReview}
         resourceErrors={resourceErrors}
       />
@@ -241,6 +289,10 @@ export function AnnotationWorkbenchView(
         jointAngleStream={jointAngleStream}
         jointName={jointName}
         bundle={props.bundle}
+        tagSchemes={props.tagSchemes ?? []}
+        tagSchemesLoading={props.tagSchemesLoading ?? false}
+        selectedTagScheme={selectedTagScheme}
+        onSelectTagScheme={handleSelectTagScheme}
         tags={props.tags}
         permissions={permissions}
         navigationPermissions={props.permissions}
@@ -299,6 +351,15 @@ export function AnnotationWorkbenchView(
             if (saved) await runPreSubmitCheck(true);
           })();
         }}
+        isDeleteSubmission={isDeleteSubmission}
+        onOpenDelete={
+          props.onRequestDelete
+            ? () => {
+                setDeleteReason("");
+                setDialogDecision("REQUEST_DELETE");
+              }
+            : undefined
+        }
         onOpenSubmit={() => void runPreSubmitCheck()}
         onRequestMode={requestWorkspaceMode}
         onToggleDataInfo={() => setDataInfoOpen((open) => !open)}
@@ -361,11 +422,16 @@ export function AnnotationWorkbenchView(
         restoreTargetRevision={restoreTargetRevision}
         preSubmitCheck={preSubmitCheck}
         reviewIssueRowsCount={reviewIssueRows.length}
+        isDeleteSubmission={isDeleteSubmission}
+        deleteSubmissionReason={deleteSubmissionReason}
+        deleteReason={deleteReason}
+        onDeleteReasonChange={setDeleteReason}
         reviewComment={reviewComment}
         onReviewCommentChange={setReviewComment}
         onCancelDecision={() => {
           if (dialogDecision === "SUBMIT")
             setPreSubmitCheckState(idlePreSubmitCheck);
+          if (dialogDecision === "REQUEST_DELETE") setDeleteReason("");
           setDialogDecision(null);
         }}
         onConfirmDecision={confirmDecision}

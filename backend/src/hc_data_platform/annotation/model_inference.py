@@ -160,7 +160,15 @@ def completion(config, key, messages):
 
 
 def predict(
-    config, key, package, labels, guide, schema, *, method: InferenceMethod = "sampled_frames"
+    config,
+    key,
+    package,
+    labels,
+    guide,
+    schema,
+    *,
+    method: InferenceMethod = "sampled_frames",
+    cancel_event=None,
 ):
     info = package.document("meta/info.json")
     camera = rgb_camera(info, config.camera)
@@ -195,9 +203,22 @@ def predict(
     if method == "codex_rgb_video":
         from .codex_video import run_video_annotation
 
-        with package.file(relative) as path:
+        import os
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        # Copy/hardlink the video out of PackageCache so we do NOT hold PackageCache.lock
+        # across the 30-60s Codex inference (which otherwise blocks all 4 workers AND UI reads!).
+        with tempfile.TemporaryDirectory(prefix="hc-model-video-") as video_dir:
+            local_video = Path(video_dir) / "episode.mp4"
+            with package.file(relative) as path:
+                try:
+                    os.link(path, local_video)
+                except OSError:
+                    shutil.copy2(path, local_video)
             raw = run_video_annotation(
-                video_path=path,
+                video_path=local_video,
                 endpoint=config.endpoint,
                 model=config.model,
                 api_key=key,
@@ -205,6 +226,7 @@ def predict(
                 output_schema=ModelAnswer.model_json_schema(),
                 frame_count=media_count,
                 fps=info["fps"],
+                cancel_event=cancel_event,
             )
         spans = parse_tags(raw, vocabulary, media_count)
         if count == media_count:
@@ -218,13 +240,19 @@ def predict(
                 tags.append(tag.model_copy(update={"start_step": start, "end_step": end}))
         return tags
 
+    if cancel_event is not None and cancel_event.is_set():
+        raise failure(499, "MODEL_CANCELLED", "已停止标注")
     content = [
         {"type": "text", "text": json.dumps(context, ensure_ascii=False)},
         *sample_images(package, config, camera, relative, indices),
     ]
+    if cancel_event is not None and cancel_event.is_set():
+        raise failure(499, "MODEL_CANCELLED", "已停止标注")
     raw = completion(
         config, key, [{"role": "system", "content": system}, {"role": "user", "content": content}]
     )
+    if cancel_event is not None and cancel_event.is_set():
+        raise failure(499, "MODEL_CANCELLED", "已停止标注")
     return parse_tags(raw, vocabulary, package.receipt.data.frame_count)
 
 

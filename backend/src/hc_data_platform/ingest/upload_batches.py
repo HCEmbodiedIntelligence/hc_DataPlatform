@@ -1,4 +1,8 @@
-"""Stable submission numbers shared by web uploads and OSS imports."""
+"""Stable submission numbers shared by web uploads and OSS imports.
+
+One page upload/import operation maps to one ``batch_key`` regardless of how
+many folders or recording files are contained inside the uploaded archive.
+"""
 
 from hc_data_platform.core.config import get_settings
 from hc_data_platform.core.dbapi import psycopg_connection_factory

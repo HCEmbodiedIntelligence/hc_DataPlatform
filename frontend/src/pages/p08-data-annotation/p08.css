@@ -867,3 +867,9 @@ a.p08-row-action:visited {
   width: 210px;
   max-width: 100%;
 }
+
+.p08-status--delete-review {
+  border-color: var(--hc-color-error-border);
+  color: var(--hc-color-error-text);
+  background: var(--hc-color-error-surface);
+}

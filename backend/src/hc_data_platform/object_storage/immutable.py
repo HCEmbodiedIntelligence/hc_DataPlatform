@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, nullcontext, suppress
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from functools import wraps
 from hashlib import sha256 as new_digest
 from tempfile import SpooledTemporaryFile
@@ -279,6 +279,7 @@ class MultipartImmutableWriter:
                             check()
                             payload = io.BytesIO(buf)
                             fut = pool.submit(
+                                copy_context().run,
                                 self.storage.upload_part_stream,
                                 key,
                                 upload,

@@ -8,6 +8,40 @@ export function withRelativePath(file: File, path: string): File {
 
 class ArchiveSelectionError extends Error {}
 
+async function sliceStoredEntry(
+  archive: File,
+  entry: {
+    readonly offset?: number;
+    readonly compressionMethod?: number;
+    readonly compressedSize: number;
+    readonly uncompressedSize: number;
+  },
+): Promise<Blob | null> {
+  if (
+    entry.compressionMethod !== 0 ||
+    typeof entry.offset !== "number" ||
+    !Number.isSafeInteger(entry.offset) ||
+    entry.offset < 0 ||
+    entry.compressedSize !== entry.uncompressedSize ||
+    entry.offset + 30 > archive.size
+  ) {
+    return null;
+  }
+  const headerBuffer = await archive
+    .slice(entry.offset, entry.offset + 30)
+    .arrayBuffer();
+  if (headerBuffer.byteLength !== 30) return null;
+  const view = new DataView(headerBuffer);
+  if (view.getUint32(0, true) !== 0x04034b50) return null;
+  if (view.getUint16(8, true) !== 0) return null;
+  const fileNameLength = view.getUint16(26, true);
+  const extraFieldLength = view.getUint16(28, true);
+  const dataStart = entry.offset + 30 + fileNameLength + extraFieldLength;
+  const dataEnd = dataStart + entry.uncompressedSize;
+  if (!Number.isSafeInteger(dataEnd) || dataEnd > archive.size) return null;
+  return archive.slice(dataStart, dataEnd);
+}
+
 export async function prepareCaptureFiles(
   files: readonly File[],
 ): Promise<readonly File[]> {
@@ -33,7 +67,6 @@ export async function prepareCaptureFiles(
   });
   const extracted: File[] = [];
   const paths = new Set<string>();
-  let size = 0;
   let count = 0;
   try {
     for await (const entry of reader.getEntriesGenerator()) {
@@ -50,12 +83,9 @@ export async function prepareCaptureFiles(
           "ZIP 内存在重复文件路径，请检查后重新打包。",
         );
       paths.add(path);
-      size += entry.uncompressedSize;
-      if (size > 2 * 1024 ** 3)
-        throw new ArchiveSelectionError(
-          "ZIP 解压后最多支持 2 GiB。请解压后选择采集文件夹。",
-        );
-      const content = await entry.getData(new BlobWriter());
+      const content =
+        (await sliceStoredEntry(archive, entry)) ??
+        (await entry.getData(new BlobWriter()));
       const file = new File([content], path.split("/").at(-1)!, {
         lastModified: entry.lastModDate.getTime(),
       });

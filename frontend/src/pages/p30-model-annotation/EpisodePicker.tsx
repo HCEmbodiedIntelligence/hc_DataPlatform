@@ -1,7 +1,9 @@
 import { Alert, Button, Form, Input, Select, Table, Tag, Tooltip } from "antd";
 import { Layers3, Search } from "lucide-react";
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import { Link } from "react-router-dom";
+import { annotationRoutes } from "../../features/annotation/routing";
+import type { BatchJobItem } from "../../features/model-annotation/api";
 import type { components } from "../../shared/api/generated/platform";
 import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import { readableSourceTitle } from "../../shared/lib/resource-labels";
@@ -18,8 +20,8 @@ export type Episode = components["schemas"]["ModelEpisode"] & {
 const statuses = ["全部", "未标注", "已有标注", "待修改"] as const;
 const hasAllowedTags = (item: Pick<Episode, "allowed_tags">) =>
   Array.isArray(item.allowed_tags) && item.allowed_tags.some((tag) => tag.trim().length > 0);
-const disabledCheckboxReason = (item: Episode, blockMessage?: string) =>
-  !hasAllowedTags(item)
+const disabledCheckboxReason = (item: Episode, blockMessage?: string, tagSchemeSelected = false) =>
+  !tagSchemeSelected && !hasAllowedTags(item)
     ? "采集方案尚未配置可用标签，请先前往采集方案或标签库配置"
     : blockMessage;
 const time = new Intl.DateTimeFormat("zh-CN", {
@@ -31,20 +33,44 @@ const time = new Intl.DateTimeFormat("zh-CN", {
   hour12: false,
 });
 
+export type BatchFilter = {
+  kind: "failed" | "cancelled" | "single";
+  label: string;
+  taskIds: readonly string[];
+};
+
 export function EpisodePicker({
   items,
   selected,
+  tagSchemeSelected = false,
   setSelected,
   blocked,
   busy,
   loading,
+  batchItemsByTask,
+  batchFilter,
+  failedCount = 0,
+  onFilterFailed,
+  onClearBatchFilter,
+  onRetryTask,
+  retryingTaskIds,
+  sectionRef,
 }: {
   items: Episode[];
   selected: string[];
+  tagSchemeSelected?: boolean;
   setSelected: (ids: string[]) => void;
   blocked: (item: Episode) => string | undefined;
   busy: boolean;
   loading: boolean;
+  batchItemsByTask?: ReadonlyMap<string, BatchJobItem>;
+  batchFilter?: BatchFilter | null;
+  failedCount?: number;
+  onFilterFailed?: () => void;
+  onClearBatchFilter?: () => void;
+  onRetryTask?: (taskId: string) => void;
+  retryingTaskIds?: ReadonlySet<string>;
+  sectionRef?: RefObject<HTMLElement | null>;
 }) {
   const [collection, setCollection] = useState<string>();
   const [batches, setBatches] = useState<number[]>([]);
@@ -66,51 +92,64 @@ export function EpisodePicker({
   const inCollection = items.filter(
     (item) => !collection || item.collection_task_id === collection,
   );
-  const numbers = [
-    ...new Set(
-      inCollection.flatMap((item) => item.uploads.map((u) => u.batch_number)),
-    ),
-  ].sort((a, b) => b - a);
+  const batchTimes = new Map<number, string>();
+  for (const item of inCollection) {
+    for (const u of item.uploads) {
+      const prev = batchTimes.get(u.batch_number);
+      if (u.uploaded_at && (!prev || u.uploaded_at > prev)) {
+        batchTimes.set(u.batch_number, u.uploaded_at);
+      }
+    }
+  }
+  const numbers = [...batchTimes.keys()].sort((a, b) => b - a);
   const term = search.trim().toLowerCase();
   const matchUpload = (u: Episode["uploads"][number]) =>
     (!batches.length || batches.includes(u.batch_number)) &&
     withinTimeRange(u.uploaded_at, range);
-  const visible = inCollection.filter((item) => {
-    const extra = item as Episode & {
-      readonly dataset_id?: string | null;
-      readonly rollout_id?: string | null;
-    };
-    const searchable = [
-      item.label,
-      item.collection_task_name,
-      item.source_display_name,
-      item.source_file_name,
-      item.episode_id,
-      item.task_id,
-      item.collection_task_code,
-      item.collection_task_id,
-      item.collection_task_id ? groups.get(item.collection_task_id) : undefined,
-      extra.dataset_id,
-      extra.rollout_id,
-      ...item.allowed_tags,
-    ];
-    return (
-      (!term ||
-        searchable.some(
-          (value) =>
-            typeof value === "string" && value.toLowerCase().includes(term),
-        )) &&
-      (!(batches.length || range) || item.uploads.some(matchUpload)) &&
-      (status === "全部" ||
-        (status === "未标注" && !item.tag_count) ||
-        (status === "已有标注" && item.tag_count > 0) ||
-        (status === "待修改" && item.status === "NEEDS_REVISION"))
-    );
-  });
-  const selectable = visible.filter((item) => !blocked(item) && hasAllowedTags(item));
+  const visible = batchFilter
+    ? (() => {
+        const focusSet = new Set(batchFilter.taskIds);
+        return items.filter((item) => focusSet.has(item.task_id));
+      })()
+    : inCollection.filter((item) => {
+        const extra = item as Episode & {
+          readonly dataset_id?: string | null;
+          readonly rollout_id?: string | null;
+        };
+        const searchable = [
+          item.label,
+          item.collection_task_name,
+          item.source_display_name,
+          item.source_file_name,
+          item.episode_id,
+          item.task_id,
+          item.collection_task_code,
+          item.collection_task_id,
+          item.collection_task_id ? groups.get(item.collection_task_id) : undefined,
+          extra.dataset_id,
+          extra.rollout_id,
+          ...item.allowed_tags,
+        ];
+        return (
+          (!term ||
+            searchable.some(
+              (value) =>
+                typeof value === "string" && value.toLowerCase().includes(term),
+            )) &&
+          (!(batches.length || range) || item.uploads.some(matchUpload)) &&
+          (status === "全部" ||
+            (status === "未标注" && !item.tag_count) ||
+            (status === "已有标注" && item.tag_count > 0) ||
+            (status === "待修改" && item.status === "NEEDS_REVISION"))
+        );
+      });
+  const selectable = visible.filter(
+    (item) => !blocked(item) && (tagSchemeSelected || hasAllowedTags(item)),
+  );
   const keys = new Set(selected);
   const available = selectable.filter((item) => !keys.has(item.task_id));
   const filtered = !!(
+    batchFilter ||
     collection ||
     batches.length ||
     range ||
@@ -118,6 +157,7 @@ export function EpisodePicker({
     status !== "全部"
   );
   function reset() {
+    onClearBatchFilter?.();
     setCollection(undefined);
     setBatches([]);
     setRange(undefined);
@@ -127,7 +167,11 @@ export function EpisodePicker({
   }
 
   return (
-    <section className={styles.picker} aria-labelledby="episode-heading">
+    <section
+      ref={sectionRef}
+      className={styles.picker}
+      aria-labelledby="episode-heading"
+    >
       <div className={styles.sectionHead}>
         <div className={styles.headerPrimary}>
           <h2 id="episode-heading">
@@ -139,9 +183,10 @@ export function EpisodePicker({
               <button
                 type="button"
                 key={value}
-                aria-pressed={status === value}
+                aria-pressed={!batchFilter && status === value}
                 disabled={busy}
                 onClick={() => {
+                  onClearBatchFilter?.();
                   setStatus(value);
                   setPage(1);
                 }}
@@ -149,6 +194,24 @@ export function EpisodePicker({
                 {value}
               </button>
             ))}
+            {failedCount > 0 && onFilterFailed && (
+              <button
+                type="button"
+                className={styles.tabDanger}
+                aria-pressed={batchFilter?.kind === "failed"}
+                disabled={busy}
+                onClick={() => {
+                  if (batchFilter?.kind === "failed") {
+                    onClearBatchFilter?.();
+                  } else {
+                    onFilterFailed();
+                  }
+                  setPage(1);
+                }}
+              >
+                最近失败 ({failedCount})
+              </button>
+            )}
           </div>
         </div>
         <div className={styles.headerMeta}>
@@ -214,10 +277,15 @@ export function EpisodePicker({
             optionFilterProp="label"
             value={batches}
             maxTagCount={1}
-            options={numbers.map((value) => ({
-              value,
-              label: `批次 ${value}`,
-            }))}
+            options={numbers.map((value) => {
+              const uploadedAt = batchTimes.get(value);
+              return {
+                value,
+                label: uploadedAt
+                  ? `批次 ${value} · ${time.format(new Date(uploadedAt))}`
+                  : `批次 ${value}`,
+              };
+            })}
             onChange={(value) => {
               setBatches(value);
               setPage(1);
@@ -235,20 +303,35 @@ export function EpisodePicker({
           />
         </Form.Item>
       </Form>
-      {visible.some((item) => !hasAllowedTags(item)) ? (
+      {batchFilter && (
         <Alert
           type="warning"
           showIcon
           style={{ marginBottom: 10 }}
-          title={
-            <span>
-              部分数据的采集方案尚未配置可用标签，请先前往{" "}
-              <Link to="/settings/capture-schemes">配置采集方案</Link> 或{" "}
-              <Link to="/settings/annotation-tags">标签库</Link>
-            </span>
+          title={`当前仅显示：${batchFilter.label}（共 ${visible.length} 条）`}
+          action={
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {available.length > 0 && (
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() =>
+                    setSelected([
+                      ...selected,
+                      ...available.map((item) => item.task_id),
+                    ])
+                  }
+                >
+                  勾选这些数据
+                </Button>
+              )}
+              <Button size="small" onClick={reset}>
+                显示全部
+              </Button>
+            </div>
           }
         />
-      ) : null}
+      )}
       <Table<Episode>
         size="small"
         rowKey="task_id"
@@ -279,11 +362,11 @@ export function EpisodePicker({
           preserveSelectedRowKeys: true,
           onChange: (ids) => setSelected(ids.map(String)),
           getCheckboxProps: (item) => ({
-            disabled: busy || !!disabledCheckboxReason(item, blocked(item)),
+            disabled: busy || !!disabledCheckboxReason(item, blocked(item), tagSchemeSelected),
             "aria-label": `选择 ${item.label}`,
           }),
           renderCell: (_checked, item, _index, originNode) => {
-            const reason = disabledCheckboxReason(item, blocked(item));
+            const reason = disabledCheckboxReason(item, blocked(item), tagSchemeSelected);
             return reason ? (
               <Tooltip title={reason}>
                 <span style={{ display: "inline-flex" }} title={reason}>
@@ -310,15 +393,7 @@ export function EpisodePicker({
                     ? ` · ${formatMediaDuration({ durationSec: item.duration_sec })}`
                     : ""}
                 </strong>
-                {blocked(item) ? (
-                  <small>{blocked(item)}</small>
-                ) : (
-                  !hasAllowedTags(item) && (
-                    <Tooltip title="采集方案尚未配置可用标签">
-                      <Tag color="warning" style={{ width: "fit-content" }}>未配标签</Tag>
-                    </Tooltip>
-                  )
-                )}
+                {blocked(item) ? <small>{blocked(item)}</small> : null}
               </div>
             ),
           },
@@ -355,16 +430,70 @@ export function EpisodePicker({
           {
             title: "标注状态",
             key: "status",
-            render: (_, item) => (
-              <div className={styles.state}>
-                <Tag color={item.tag_count ? "blue" : undefined}>
-                  {item.tag_count ? `已标注 · ${item.tag_count} 段` : "未标注"}
-                </Tag>
-                {item.status === "NEEDS_REVISION" && (
-                  <Tag color="orange">待修改</Tag>
-                )}
-              </div>
-            ),
+            render: (_, item) => {
+              const batchItem = batchItemsByTask?.get(item.task_id);
+              const isRetrying = retryingTaskIds?.has(item.task_id) ?? false;
+              return (
+                <div className={styles.state}>
+                  <Tag color={item.tag_count ? "blue" : undefined}>
+                    {item.tag_count ? `已标注 · ${item.tag_count} 段` : "未标注"}
+                  </Tag>
+                  {item.status === "NEEDS_REVISION" && (
+                    <Tag color="orange">待修改</Tag>
+                  )}
+                  {batchItem?.status === "failed" && (
+                    <>
+                      <Tooltip title={batchItem.error ?? "预标注失败"}>
+                        <Tag color="error" className={styles.errorTag}>
+                          {batchItem.error
+                            ? `失败 · ${batchItem.error}`
+                            : "预标注失败"}
+                        </Tag>
+                      </Tooltip>
+                      {onRetryTask && (
+                        <Button
+                          type="link"
+                          size="small"
+                          className={styles.inlineAction}
+                          loading={isRetrying}
+                          disabled={busy}
+                          onClick={() => onRetryTask(item.task_id)}
+                        >
+                          重试
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {batchItem?.status === "cancelled" && (
+                    <>
+                      <Tag>已取消</Tag>
+                      {onRetryTask && (
+                        <Button
+                          type="link"
+                          size="small"
+                          className={styles.inlineAction}
+                          loading={isRetrying}
+                          disabled={busy}
+                          onClick={() => onRetryTask(item.task_id)}
+                        >
+                          重试
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {batchItem?.status === "running" && (
+                    <Tag color="processing">预标注中</Tag>
+                  )}
+                  {batchItem?.status === "queued" && <Tag>排队中</Tag>}
+                  <Link
+                    to={annotationRoutes.task.build({ taskId: item.task_id })}
+                    style={{ fontSize: 12, whiteSpace: "nowrap" }}
+                  >
+                    查看
+                  </Link>
+                </div>
+              );
+            },
           },
         ]}
       />

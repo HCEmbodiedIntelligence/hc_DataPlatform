@@ -9,10 +9,13 @@ from datetime import datetime
 from uuid import uuid4
 
 from ..models import (
+    AnnotationReview,
     AnnotationRevisionThread,
     AnnotationStatus,
     AnnotationTask,
+    ReviewDecision,
     RevisionOrigin,
+    SubmissionKind,
 )
 from ..ports import AnnotationAggregate
 from ..repository import validate_aggregate
@@ -29,7 +32,8 @@ from .postgres_contracts import (
     require_repository_scope,
 )
 from .postgres_tasks_io import _PostgresAnnotationTasksIOMixin
-from .queue_sql import CURRENT_TAG_LABELS, build_queue_page_ctes
+from .errors import AnnotationConflictError
+from .queue_sql import CURRENT_SUBMISSION_KIND, CURRENT_TAG_LABELS, build_queue_page_ctes
 
 
 class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
@@ -122,7 +126,7 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
     def get(self, task_id: str) -> AnnotationAggregate | None:
         return self._load_one(
             f"""
-            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}, {CURRENT_SUBMISSION_KIND}
             FROM annotation.annotation_tasks a
             WHERE task_id = %s
               AND project_id = NULLIF(current_setting('app.project_id', true), '')
@@ -138,7 +142,7 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
         with self._db() as (_, cursor):
             cursor.execute(
                 f"""
-                SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+                SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}, {CURRENT_SUBMISSION_KIND}
                 FROM annotation.annotation_tasks a
                 WHERE task_id = %s
                   AND project_id = NULLIF(current_setting('app.project_id', true), '')
@@ -163,7 +167,7 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
     def find_by_rollout(self, *, project_id: str, rollout_id: str) -> AnnotationAggregate | None:
         return self._load_one(
             f"""
-            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+            SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}, {CURRENT_SUBMISSION_KIND}
             FROM annotation.annotation_tasks a
             WHERE project_id = %s AND rollout_id = %s
               AND project_id = NULLIF(current_setting('app.project_id', true), '')
@@ -179,7 +183,7 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
         with self._db() as (_, cursor):
             cursor.execute(
                 f"""
-                    SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}
+                    SELECT {_TASK_COLUMNS}, {CURRENT_TAG_LABELS}, {CURRENT_SUBMISSION_KIND}
                     FROM annotation.annotation_tasks a
                     WHERE project_id = %s
                       AND project_id = NULLIF(current_setting('app.project_id', true), '')
@@ -217,7 +221,7 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
             limit_clauses.append("OFFSET %s")
             params.append(offset)
         page_ctes = build_queue_page_ctes(
-            columns=columns,
+            columns=f"{columns}, {CURRENT_SUBMISSION_KIND}",
             predicate=(
                 "a.project_id = %s "
                 "AND (%s::text IS NULL OR a.status = %s) "
@@ -535,9 +539,25 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
                 connection.rollback()
                 return False
             previous_revision = _as_int(locked["current_revision"])
-            checks_tags = task.current_revision > previous_revision or task.status in {
-                AnnotationStatus.SUBMITTED, AnnotationStatus.APPROVED,
-            }
+            latest_submission = next(
+                (
+                    item
+                    for item in reversed(aggregate.submissions)
+                    if item.submission_id == task.current_submission_id
+                ),
+                None,
+            )
+            is_delete_submission = (
+                latest_submission is not None
+                and latest_submission.submission_kind is SubmissionKind.DELETE_DATA
+            )
+            checks_tags = (
+                not is_delete_submission
+                and (
+                    task.current_revision > previous_revision
+                    or task.status in {AnnotationStatus.SUBMITTED, AnnotationStatus.APPROVED}
+                )
+            )
             if (
                 checks_tags
                 and aggregate.revisions[-1].tags
@@ -612,8 +632,9 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
             mutation_count = _as_int(counts_row["mutation_count"])
             submission_count = _as_int(counts_row["submission_count"])
             submission_mutation_count = _as_int(counts_row["submission_mutation_count"])
-            if len(aggregate.reviews) > review_count:
-                self._insert_missing_reviews(cursor, aggregate.reviews[review_count:])
+            new_reviews = aggregate.reviews[review_count:]
+            if new_reviews:
+                self._insert_missing_reviews(cursor, new_reviews)
             if len(aggregate.mutations) > mutation_count:
                 self._insert_missing_mutations(cursor, aggregate.mutations[mutation_count:])
             if len(aggregate.submissions) > submission_count:
@@ -622,6 +643,89 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
                 self._insert_missing_submission_mutations(
                     cursor, aggregate.submission_mutations[submission_mutation_count:]
                 )
+            submissions_by_id = {item.submission_id: item for item in aggregate.submissions}
+            approved_delete_review = next(
+                (
+                    review
+                    for review in new_reviews
+                    if review.decision is ReviewDecision.APPROVE
+                    and (sub := submissions_by_id.get(review.submission_id)) is not None
+                    and sub.submission_kind is SubmissionKind.DELETE_DATA
+                ),
+                None,
+            )
+            if approved_delete_review is not None:
+                self._retire_deleted_episode(cursor, task=task, review=approved_delete_review)
             self._insert_transition_audit(cursor, aggregate=aggregate, previous=locked)
             connection.commit()
             return True
+
+    @staticmethod
+    def _retire_deleted_episode(
+        cursor: DbApiCursor,
+        *,
+        task: AnnotationTask,
+        review: AnnotationReview,
+    ) -> None:
+        if task.data_ref is None:
+            raise AnnotationConflictError("无法归档删除：标注任务未绑定固定 Episode 数据。")
+        identity = task.data_ref.identity
+        scope = (identity.organization_id, identity.project_id, identity.region_code)
+        data_version_id = task.data_ref.data_version_id
+        cursor.execute(
+            """
+            SELECT 1 FROM episode_store.versions
+            WHERE (organization_id, project_id, region_code, dataset_id, episode_id, data_version_id)
+                = (%s, %s, %s, %s, %s, %s)
+            FOR UPDATE
+            """,
+            (*scope, identity.dataset_id, identity.episode_id, data_version_id),
+        )
+        if cursor.fetchone() is None:
+            raise AnnotationConflictError("无法归档删除：未找到对应的已入库 Episode 版本。")
+        cursor.execute(
+            """
+            UPDATE ingest.recording_episode_processing
+            SET status = 'DISCARDED', updated_at = now()
+            WHERE (organization_id, project_id, region_code, dataset_id) = (%s, %s, %s, %s)
+              AND data_ref->>'data_version_id' = %s
+              AND status = 'READY'
+            RETURNING recording_id, annotation_task_id
+            """,
+            (*scope, identity.dataset_id, data_version_id),
+        )
+        processed = cursor.fetchone()
+        if processed is None:
+            processed_recording_id = identity.rollout_id
+        elif isinstance(processed, dict):
+            processed_recording_id = str(processed["recording_id"])
+        else:
+            processed_recording_id = str(processed[0])
+        cursor.execute(
+            """
+            UPDATE ingest.raw_source_episodes
+            SET status = 'DISCARDED', updated_at = now()
+            WHERE (organization_id, project_id, region_code) = (%s, %s, %s)
+              AND data_ref->>'data_version_id' = %s
+              AND status = 'READY'
+            """,
+            (*scope, data_version_id),
+        )
+        cursor.execute(
+            """
+            INSERT INTO episode_store.qc_retired_versions (
+                organization_id, project_id, region_code, dataset_id, episode_id,
+                data_version_id, recording_id, annotation_task_id, report_id
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+            """,
+            (
+                *scope,
+                identity.dataset_id,
+                identity.episode_id,
+                data_version_id,
+                processed_recording_id,
+                task.task_id,
+                f"annotation-review:{review.review_id}",
+            ),
+        )

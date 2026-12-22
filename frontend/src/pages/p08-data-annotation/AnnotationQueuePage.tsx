@@ -316,9 +316,17 @@ function QueueRow(props: {
       </th>
       <td>
         <span
-          className={`p08-status p08-status--${props.task.status.toLowerCase()}`}
+          className={`p08-status p08-status--${props.task.status.toLowerCase()}${
+            props.task.status === "SUBMITTED" &&
+            props.task.current_submission_kind === "DELETE_DATA"
+              ? " p08-status--delete-review"
+              : ""
+          }`}
         >
-          {annotationTaskStatusLabel(props.task.status)}
+          {annotationTaskStatusLabel(
+            props.task.status,
+            props.task.current_submission_kind,
+          )}
         </span>
       </td>
       <td>

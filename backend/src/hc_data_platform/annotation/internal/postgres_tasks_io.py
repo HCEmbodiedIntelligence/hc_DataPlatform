@@ -36,6 +36,7 @@ from ..models import (
     ReviewCheckKind,
     ReviewDecision,
     RevisionOrigin,
+    SubmissionKind,
 )
 from ..ports import AnnotationAggregate
 from ..repository import validate_aggregate
@@ -129,7 +130,8 @@ class _PostgresAnnotationTasksIOMixin:
             """
             SELECT submission_id, task_id, episode_version, revision, submitted_by,
                    base_lance_version, tag_schema_id, tag_schema_version,
-                   tag_schema_hash, revision_content_hash, checks, created_at, data_ref
+                   tag_schema_hash, revision_content_hash, submission_kind,
+                   submission_reason, checks, created_at, data_ref
             FROM annotation.annotation_submissions
             WHERE task_id = %s
             ORDER BY created_at, submission_id
@@ -236,6 +238,8 @@ class _PostgresAnnotationTasksIOMixin:
                 tag_schema_version=_as_int(row["tag_schema_version"]),
                 tag_schema_hash=str(row["tag_schema_hash"]),
                 revision_content_hash=str(row["revision_content_hash"]),
+                submission_kind=SubmissionKind(str(row.get("submission_kind") or "ANNOTATION")),
+                submission_reason=str(row.get("submission_reason") or ""),
                 checks=tuple(
                     AnnotationReviewCheck.model_validate(item) for item in _as_json(row["checks"])
                 ),
@@ -332,6 +336,11 @@ class _PostgresAnnotationTasksIOMixin:
             submitted_by=(None if row["submitted_by"] is None else str(row["submitted_by"])),
             current_submission_id=(
                 None if row["current_submission_id"] is None else str(row["current_submission_id"])
+            ),
+            current_submission_kind=(
+                None
+                if row.get("current_submission_kind") is None
+                else SubmissionKind(str(row["current_submission_kind"]))
             ),
             approved_revision=(
                 None if row["approved_revision"] is None else _as_int(row["approved_revision"])
@@ -485,7 +494,10 @@ class _PostgresAnnotationTasksIOMixin:
             resource_type = "annotation_submission"
             resource_id = submission.submission_id
             occurred_at = submission.created_at
-            details = {"revision": submission.revision}
+            details = {
+                "revision": submission.revision,
+                "submission_kind": submission.submission_kind.value,
+            }
         elif aggregate.reviews and task.status.value != previous_status:
             review = aggregate.reviews[-1]
             action = {
@@ -497,10 +509,30 @@ class _PostgresAnnotationTasksIOMixin:
             resource_type = "annotation_review"
             resource_id = review.review_id
             occurred_at = review.created_at
+            target_submission = next(
+                (
+                    item
+                    for item in aggregate.submissions
+                    if item.submission_id == review.submission_id
+                ),
+                None,
+            )
             details = {
                 "decision": review.decision.value,
                 "revision": review.revision,
                 "submission_id": review.submission_id,
+                **(
+                    {"submission_kind": target_submission.submission_kind.value}
+                    if target_submission is not None
+                    else {}
+                ),
+                **(
+                    {"retired": True}
+                    if target_submission is not None
+                    and target_submission.submission_kind is SubmissionKind.DELETE_DATA
+                    and review.decision is ReviewDecision.APPROVE
+                    else {}
+                ),
             }
         elif task.assignee_id != previous_assignee and task.assignee_id is not None:
             action = "annotation.task.claimed"
@@ -571,9 +603,10 @@ class _PostgresAnnotationTasksIOMixin:
                 INSERT INTO annotation.annotation_submissions (
                     submission_id, task_id, episode_version, revision, submitted_by,
                     base_lance_version, tag_schema_id, tag_schema_version,
-                    tag_schema_hash, revision_content_hash, checks, created_at, data_ref
+                    tag_schema_hash, revision_content_hash, submission_kind,
+                    submission_reason, checks, created_at, data_ref
                 ) VALUES (
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb
                 )
                 ON CONFLICT (submission_id) DO NOTHING
                 """,
@@ -588,6 +621,8 @@ class _PostgresAnnotationTasksIOMixin:
                     submission.tag_schema_version,
                     submission.tag_schema_hash,
                     submission.revision_content_hash,
+                    submission.submission_kind.value,
+                    submission.submission_reason,
                     json.dumps([check.model_dump(mode="json") for check in submission.checks]),
                     submission.created_at,
                     data_ref_json(submission.data_ref),

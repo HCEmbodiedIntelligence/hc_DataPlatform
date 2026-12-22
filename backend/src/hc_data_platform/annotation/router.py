@@ -537,6 +537,8 @@ def submit_annotation_revision(
         expected_revision=command.expected_revision,
         if_match=if_match,
         idempotency_key=idempotency_key,
+        submission_kind=command.submission_kind,
+        reason=command.reason,
     )
     task = service.read_task(task_id, auth)
     _etag(response, task)

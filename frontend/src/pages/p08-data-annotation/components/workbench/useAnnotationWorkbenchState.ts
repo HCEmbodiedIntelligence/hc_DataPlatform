@@ -35,6 +35,7 @@ import {
 } from "../../../../features/annotation/runtime/contracts";
 import {
   buildRuntimeCameraStreams,
+  resolveReviewSubmission,
 } from "../../../../features/annotation/runtime/workbench-adapter";
 import type {
   AnnotationWorkbenchMode, RuntimeAnnotationBundle, RuntimeAnnotationScope, RuntimeAnnotationTag, RuntimeReviewDecision,
@@ -75,6 +76,7 @@ export function useAnnotationWorkbenchState(props: AnnotationWorkbenchViewProps)
   const [cameraView, setCameraView] = useState("__all__");
   const [showDepth, setShowDepth] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
   const [reviewIssueIds, setReviewIssueIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -139,6 +141,7 @@ export function useAnnotationWorkbenchState(props: AnnotationWorkbenchViewProps)
     setTaskSwitchTarget(null);
     resetTagEditor();
     setReviewComment("");
+    setDeleteReason("");
     setReviewIssueIds(new Set());
     setPending(null);
     setPreSubmitCheckState(idlePreSubmitCheck);
@@ -173,6 +176,7 @@ export function useAnnotationWorkbenchState(props: AnnotationWorkbenchViewProps)
         canEdit: false,
         canSave: false,
         canSubmit: false,
+        canRequestDelete: false,
         canReview: false,
         canRevise: false,
         canReopen: false,
@@ -503,6 +507,12 @@ export function useAnnotationWorkbenchState(props: AnnotationWorkbenchViewProps)
         setPreSubmitCheckState(idlePreSubmitCheck);
         void invoke("submit", props.onSubmit);
       }
+    } else if (decision === "REQUEST_DELETE") {
+      const reason = deleteReason;
+      setDeleteReason("");
+      if (permissions.canRequestDelete && props.onRequestDelete) {
+        void invoke("delete", () => props.onRequestDelete!(reason));
+      }
     } else if (decision === "RESTORE") {
       if (
         permissions.canRevise &&
@@ -649,11 +659,20 @@ export function useAnnotationWorkbenchState(props: AnnotationWorkbenchViewProps)
   const latestNeedsRevisionReview = props.bundle.history.reviews.findLast(
     (review) => review.decision === "NEEDS_REVISION",
   );
+  const currentSubmission = resolveReviewSubmission(props.bundle);
+  const isDeleteSubmission =
+    currentSubmission?.submission_kind === "DELETE_DATA" ||
+    props.bundle.task.current_submission_kind === "DELETE_DATA";
+  const deleteSubmissionReason =
+    currentSubmission?.submission_kind === "DELETE_DATA"
+      ? (currentSubmission.submission_reason ?? "")
+      : "";
 
   return {
     localNavigatorPreferences, setLocalNavigatorPreferences, navigatorPreferences,
     taskSwitchTarget, setTaskSwitchTarget, cameraView, setCameraView,
     showDepth, setShowDepth, reviewComment, setReviewComment,
+    deleteReason, setDeleteReason, isDeleteSubmission, deleteSubmissionReason,
     reviewIssueIds, setReviewIssueIds, pending, preSubmitCheck, setPreSubmitCheckState,
     localError, dialogDecision, setDialogDecision, dataInfoOpen, setDataInfoOpen,
     revisionFilesOpen, setRevisionFilesOpen, reportDialogOpen,

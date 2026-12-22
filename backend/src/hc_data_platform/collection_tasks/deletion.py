@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from uuid import uuid4
 
 from psycopg import sql
@@ -87,7 +88,12 @@ class TaskObjectPurger:
                 raise RuntimeError("object deletion was not confirmed")
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(remove, manifest["objects"]))
+            futures = [
+                pool.submit(copy_context().run, remove, key)
+                for key in manifest["objects"]
+            ]
+            for future in futures:
+                future.result()
         if manifest.get("local_files"):
             if self.local_artifacts is None:
                 raise RuntimeError("alignment staging storage is not configured")

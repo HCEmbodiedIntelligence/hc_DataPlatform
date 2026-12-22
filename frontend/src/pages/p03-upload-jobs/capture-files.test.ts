@@ -178,3 +178,61 @@ it("prefixes flat single-bundle topic-video ZIP entries with the archive stem", 
     "teleop_20261216_101146/raw.mcap",
   );
 });
+
+it("extracts stored ZIP64 topic-video bundles via zero-copy slice without size cap", async () => {
+  const paths = ["a", "b"].flatMap((name) =>
+    [
+      "manifest.json",
+      "raw.mcap",
+      "session.json",
+      "videos/color.mp4",
+      "videos/depth.mkv",
+    ].map((member) => `${name}/${member}`),
+  );
+  const writer = new ZipWriter(new BlobWriter(), {
+    useWebWorkers: false,
+    level: 0,
+    zip64: true,
+  });
+  for (const path of paths) {
+    const content = path.endsWith("/session.json")
+      ? JSON.stringify({ schema_version: "hc-topic-video/v1" })
+      : `stored bytes for ${path}`;
+    await writer.add(`capture_bundle/${path}`, new TextReader(content));
+  }
+  const archive = new File([await writer.close()], "stored-zip64.zip");
+  const files = await prepareCaptureFiles([archive]);
+  expect(files.map((file) => file.webkitRelativePath)).toEqual(
+    paths.map((path) => `capture_bundle/${path}`),
+  );
+  expect(
+    await files.find((f) => f.webkitRelativePath.endsWith("a/raw.mcap"))!.text(),
+  ).toBe("stored bytes for a/raw.mcap");
+  const selection = await inspectLocalUploadSelection({
+    files,
+    sourceType: "BROWSER_MULTIPART",
+    browserSelectionMode: "folder",
+    objectStorageUri: "",
+  });
+  expect(selection.problems).toEqual([]);
+  const manifest = buildLeRobotImportManifest(selection.lerobot!, {
+    datasetId: "test",
+    collectionTaskId: "task",
+    robotId: "robot",
+    processingMode: "PROCESS",
+  });
+  expect(manifest.source_format).toBe("MCAP");
+  expect(manifest.files.map(({ path }) => path)).toEqual(paths);
+});
+
+it("still extracts deflated ZIP entries accurately via getData fallback", async () => {
+  const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  const payload = "deflated payload ".repeat(64);
+  await writer.add("capture/raw.mcap", new TextReader(payload), { level: 5 });
+  const archive = new File([await writer.close()], "deflated.zip");
+  const files = await prepareCaptureFiles([archive]);
+  expect(files.map((file) => file.webkitRelativePath)).toEqual([
+    "capture/raw.mcap",
+  ]);
+  expect(await files[0]!.text()).toBe(payload);
+});

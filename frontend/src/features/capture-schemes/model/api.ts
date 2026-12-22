@@ -88,6 +88,8 @@ const tagSchemeSchema = z.object({
   name: z.string(),
   description: z.string().default(""),
   tags: z.array(z.string()),
+  instructions: z.string().default(""),
+  prompt: z.string().default(""),
 });
 export type TagScheme = z.infer<typeof tagSchemeSchema>;
 

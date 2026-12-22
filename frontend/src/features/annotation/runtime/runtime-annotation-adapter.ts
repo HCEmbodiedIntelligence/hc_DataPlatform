@@ -31,6 +31,7 @@ import {
   type RuntimeAnnotationSubmission,
   type RuntimeAnnotationTag,
   type RuntimeAnnotationTask,
+  type RuntimeSubmissionKind,
   type RuntimeAutoAnnotationCapability,
   type RuntimeAutoAnnotationJob,
   type RuntimeDatasetVersion,
@@ -594,6 +595,10 @@ export async function submitRuntimeAnnotationRevision(
   scope: RuntimeAnnotationScope,
   task: RuntimeAnnotationTask,
   revision: number,
+  options?: {
+    readonly submissionKind?: RuntimeSubmissionKind;
+    readonly reason?: string;
+  },
 ): Promise<RuntimeAnnotationSubmission> {
   if (
     (task.status !== "DRAFT" && task.status !== "NEEDS_REVISION") ||
@@ -601,9 +606,18 @@ export async function submitRuntimeAnnotationRevision(
   ) {
     contractMismatch("当前任务状态或草稿修订不允许提交审核。");
   }
-  const body = {
-    expected_revision: revision,
-  } satisfies components["schemas"]["SubmitRequest"];
+  const submissionKind = options?.submissionKind;
+  const reason = options?.reason?.trim();
+  const body =
+    submissionKind === "DELETE_DATA"
+      ? {
+          expected_revision: revision,
+          submission_kind: "DELETE_DATA" as const,
+          reason: reason ?? "",
+        }
+      : ({
+          expected_revision: revision,
+        } satisfies components["schemas"]["SubmitRequest"]);
   const submission = await request<RuntimeAnnotationSubmission>({
     method: "POST",
     path: `/annotation-tasks/${encoded(task.task_id)}/submit`,
@@ -663,8 +677,8 @@ export function createRuntimeAnnotationCommands(
   return {
     saveDraft: (task, draft, tags, episodeOutcome) =>
       saveRuntimeAnnotationDraft(scope, task, draft, tags, episodeOutcome),
-    submit: (task, revision) =>
-      submitRuntimeAnnotationRevision(scope, task, revision),
+    submit: (task, revision, options) =>
+      submitRuntimeAnnotationRevision(scope, task, revision, options),
     review: (task, submission, decision, comment) =>
       reviewRuntimeAnnotationRevision(
         scope,

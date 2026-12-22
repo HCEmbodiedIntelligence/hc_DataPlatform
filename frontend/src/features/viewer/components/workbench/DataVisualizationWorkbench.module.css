@@ -98,6 +98,13 @@
   align-items: center;
 }
 
+.headerMeta {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
 .readOnlyBadge {
   min-height: 30px;
   flex: 0 0 auto;

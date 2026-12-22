@@ -210,6 +210,8 @@ function TagSchemesPanel({
   const [schemeName, setSchemeName] = useState("");
   const [description, setDescription] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [instructions, setInstructions] = useState("");
+  const [prompt, setPrompt] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -220,6 +222,8 @@ function TagSchemesPanel({
     setSchemeName("");
     setDescription("");
     setSelectedTags([]);
+    setInstructions("");
+    setPrompt("");
     setEditing(null);
   };
 
@@ -242,7 +246,13 @@ function TagSchemesPanel({
           onFinish={() => {
             if (!canSubmit) return;
             save.mutate(
-              { name: trimmedName, description: description.trim(), tags: selectedTags },
+              {
+                name: trimmedName,
+                description: description.trim(),
+                tags: selectedTags,
+                instructions: instructions.trim(),
+                prompt: prompt.trim(),
+              },
               { onSuccess: resetForm },
             );
           }}
@@ -285,6 +295,34 @@ function TagSchemesPanel({
               options={availableTags.map((tag) => ({ value: tag, label: tag }))}
               onChange={(values: string[]) => {
                 setSelectedTags(values);
+                save.reset();
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="标注规范（可选，供模型标注直接引用）" style={{ marginBottom: 8 }}>
+            <Input.TextArea
+              aria-label="标注方案规范"
+              placeholder="例如：请将动作划分为接近、抓取、上提、移动放物品、复位五个阶段..."
+              maxLength={12000}
+              rows={3}
+              value={instructions}
+              disabled={save.isPending}
+              onChange={(e) => {
+                setInstructions(e.target.value);
+                save.reset();
+              }}
+            />
+          </Form.Item>
+          <Form.Item label="标注提示词（可选，供模型标注直接引用）" style={{ marginBottom: 12 }}>
+            <Input.TextArea
+              aria-label="标注方案提示词"
+              placeholder="例如：按时间顺序找出各阶段转折帧，阶段末尾帧作为关键帧..."
+              maxLength={12000}
+              rows={3}
+              value={prompt}
+              disabled={save.isPending}
+              onChange={(e) => {
+                setPrompt(e.target.value);
                 save.reset();
               }}
             />
@@ -376,6 +414,8 @@ function TagSchemesPanel({
                           setSchemeName(record.name);
                           setDescription(record.description);
                           setSelectedTags(record.tags);
+                          setInstructions(record.instructions ?? "");
+                          setPrompt(record.prompt ?? "");
                           save.reset();
                         }}
                       >

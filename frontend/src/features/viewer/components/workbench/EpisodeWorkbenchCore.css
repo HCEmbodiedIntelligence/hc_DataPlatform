@@ -1405,6 +1405,26 @@ button.viewer-timeline__segment[aria-current="time"] {
   display: none;
 }
 
+.viewer-panel-slot[data-single-expanded="true"] > .viewer-panel[data-expanded="true"] {
+  position: fixed;
+  inset: 20px;
+  z-index: 1000;
+  width: auto;
+  height: auto;
+  max-height: none;
+  background: #020617;
+  border: 1px solid #475569;
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.viewer-panel-slot[data-single-expanded="true"] > .viewer-panel[data-expanded="true"] > video,
+.viewer-panel-slot[data-single-expanded="true"] > .viewer-panel[data-expanded="true"] > canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .viewer-panel:is([data-panel-kind="video"], [data-panel-kind="depth"]) {
   border-color: #1e293b;
   background: #0f172a;

@@ -126,9 +126,20 @@
   box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
 }
 .tabs button:focus-visible,
-.selection summary:focus-visible {
+.selection summary:focus-visible,
+.resultFilters button:focus-visible,
+.resultTitleBtn:focus-visible,
+.inlineLinkBtn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+.tabDanger {
+  color: var(--hc-color-error-text, #b13c38) !important;
+}
+.tabDanger[aria-pressed="true"] {
+  background: #fef2f2 !important;
+  border-color: color-mix(in srgb, var(--hc-color-error-text, #b13c38) 38%, transparent) !important;
+  color: var(--hc-color-error-text, #b13c38) !important;
 }
 .picker :global(.ant-table-tbody > tr > td) {
   padding-block: 10px;
@@ -271,12 +282,18 @@
   color: var(--accent);
   font-size: 13px;
 }
-.selection ul,
-.results ul {
+.selection ul {
   list-style: none;
   padding: 0;
   margin: 8px 0 0;
   max-height: 220px;
+  overflow-y: auto;
+}
+.results ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  max-height: 300px;
   overflow-y: auto;
 }
 .selection li,
@@ -285,9 +302,65 @@
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--line);
 }
-.tagBlock,
-.results {
+.tagBlock {
   margin-top: 12px;
+}
+.results {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+}
+.resultsRunning {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 2px 8px rgb(37 99 235 / 10%);
+}
+.resultsEmpty {
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--wash);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.jobSwitcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.jobSwitcher button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: var(--wash);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.jobSwitcher button:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+.jobSwitcher button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+}
+.jobSwitcher button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.jobPillRunning {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent) !important;
+  color: var(--accent) !important;
 }
 .tagBlock :global(.ant-tag) {
   margin-block: 2px;
@@ -299,6 +372,101 @@
 }
 .error {
   color: var(--hc-color-error-text, #b13c38);
+}
+.batchMeta {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.batchActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.resultFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 4px;
+}
+.resultFilters button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--wash);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.resultFilters button:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+.resultFilters button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.resultItemFailed {
+  background: #fef2f2;
+  border-left: 2px solid var(--hc-color-error-text, #b13c38);
+  padding-inline: 8px !important;
+  border-radius: 4px;
+  margin-bottom: 4px;
+}
+.resultTitleBtn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--hc-color-text, #0f172a);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.resultTitleBtn:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.resultActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.inlineAction:global(.ant-btn) {
+  padding-inline: 0;
+  height: auto;
+  font-size: 12px;
+}
+.inlineLinkBtn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.inlineLinkBtn:hover {
+  text-decoration: underline;
+}
+.errorTag {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 @media (min-width: 1151px) and (max-width: 1460px) {
   .filters {

@@ -253,3 +253,23 @@ def test_psycopg_connection_factory_uses_single_checkout_roundtrip(
         assert len(retired_created[0].executed) == 2  # 1 checkout + 1 DISCARD ALL on release
     finally:
         reset_request_context(token)
+def test_pooled_connection_rejects_operations_after_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = _install_fake_psycopg(monkeypatch)
+
+    conn = pooled_psycopg_connect("postgresql://localhost/returned")
+    conn.close()
+    conn.close()  # idempotent
+
+    for action in (
+        conn.commit,
+        conn.rollback,
+        conn.cursor,
+        lambda: conn.execute("SELECT 1"),
+    ):
+        with pytest.raises(RuntimeError, match="already been returned"):
+            action()
+
+    assert created[0].commits == 0
+    assert created[0].rollbacks == 0

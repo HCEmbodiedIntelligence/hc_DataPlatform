@@ -1,6 +1,7 @@
 """Production composition shared by HTTP and processing consumers."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -152,7 +153,12 @@ class EpisodePackageService:
                 raise PackageConflict("committed Episode object is missing or truncated")
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            list(pool.map(present, package.manifest.files))
+            futures = [
+                pool.submit(copy_context().run, present, entry)
+                for entry in package.manifest.files
+            ]
+            for future in futures:
+                future.result()
         self.schemas.register_schema(plan.schema_snapshot)
         return self._publish_committed(package.receipt, source, plan.schema_snapshot, project)
 

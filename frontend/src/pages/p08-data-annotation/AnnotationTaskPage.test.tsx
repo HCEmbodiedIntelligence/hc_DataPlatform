@@ -26,7 +26,7 @@ import {
   visualAnnotationScope,
 } from "./testing/annotation-fixture";
 
-const { grantedCapabilities, loadBundleMock, reviewMock, reviewErrorMock, reopenMock, saveMock, refreshBundleMock, claimMock } = vi.hoisted(() => ({
+const { grantedCapabilities, loadBundleMock, reviewMock, reviewErrorMock, reopenMock, saveMock, refreshBundleMock, claimMock, tagSchemesMock } = vi.hoisted(() => ({
   grantedCapabilities: new Set<string>(),
   loadBundleMock: vi.fn(),
   reviewMock: vi.fn(),
@@ -35,6 +35,7 @@ const { grantedCapabilities, loadBundleMock, reviewMock, reviewErrorMock, reopen
   saveMock: vi.fn(),
   refreshBundleMock: vi.fn(),
   claimMock: vi.fn(),
+  tagSchemesMock: vi.fn(),
 }));
 
 vi.mock("../../shared/auth/use-capabilities", async (importOriginal) => {
@@ -62,6 +63,10 @@ vi.mock("../../features/robots/api/hooks", () => ({
   useScopedRobotBootstrap: () => ({ data: undefined }),
 }));
 
+vi.mock("../../features/capture-schemes/model/api", () => ({
+  useTagSchemes: tagSchemesMock,
+}));
+
 vi.mock("../../features/robot-models/api/hooks", () => ({
   useScopedRobotModelVersion: () => ({ data: undefined }),
   useScopedRobotModelAssets: () => ({ data: undefined }),
@@ -86,6 +91,7 @@ vi.mock("./components/workbench/AnnotationWorkbenchView", () => ({
     onReview,
     onReopenAnnotation,
     bundle,
+    tagSchemes,
     tags,
     dirty,
     onTagsChange,
@@ -125,6 +131,7 @@ vi.mock("./components/workbench/AnnotationWorkbenchView", () => ({
       <output aria-label="导航条件">{JSON.stringify(navigatorPreferences)}</output>
       <output aria-label="列表状态">{JSON.stringify(bundle.tasks.map(task => [task.task_id, task.status]))}</output>
       <button onClick={() => void onRefresh?.().catch(reviewErrorMock)}>刷新任务状态</button>
+      <output aria-label="标注方案">{JSON.stringify((tagSchemes ?? []).map((scheme) => scheme.name))}</output>
       <output aria-label="当前标注">{JSON.stringify(tags)}</output>
       {bundle.tasks.filter(task => task.task_id !== bundle.task.task_id).map(task => (
         <button key={task.task_id} onClick={() => onSelectTask?.(task.task_id)}>选择 {task.task_id}</button>
@@ -213,6 +220,8 @@ beforeEach(() => {
   refreshBundleMock.mockImplementation(async (_scope, bundle) => bundle);
   claimMock.mockReset();
   claimMock.mockResolvedValue(undefined);
+  tagSchemesMock.mockReset();
+  tagSchemesMock.mockReturnValue({ data: [], isLoading: false });
 });
 
 afterEach(() => {
@@ -665,5 +674,16 @@ describe("preparing an annotation task", () => {
     fireEvent.click(screen.getByRole("button", { name: `选择 ${nextTask.task_id}` }));
     await waitFor(() => expect(screen.getByLabelText("当前路由")).toHaveTextContent(`/annotations/tag-review/${nextTask.task_id}`));
     expect(screen.getByRole("button", { name: "APPROVE" })).toBeEnabled();
+  });
+
+  it("forwards organization annotation tag schemes into the workbench", async () => {
+    tagSchemesMock.mockReturnValue({
+      data: [{ name: "抓取通用方案", description: "", tags: ["接近", "抓取"], instructions: "", prompt: "" }],
+      isLoading: false,
+    });
+    const bundle = unassignedBundle();
+    renderReview(bundle, "annotation");
+    expect(await screen.findByLabelText("标注方案")).toHaveTextContent(JSON.stringify(["抓取通用方案"]));
+    expect(tagSchemesMock).toHaveBeenCalledWith(visualAnnotationScope.organizationId, true);
   });
 });

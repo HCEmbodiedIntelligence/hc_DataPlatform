@@ -56,9 +56,10 @@ class ExportFormat:
     transforms: ExportTransformPolicy = DEFAULT_FRAME_FILTER_TRANSFORMS
 
 
-MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/10"
+MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/11"
 MCAP_PAYLOAD_ARCHIVES = {
-    "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", MCAP_PAYLOAD_ARCHIVE
+    "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9",
+    "mcap_collection_zip/10", MCAP_PAYLOAD_ARCHIVE,
 }
 CLEAN_LEROBOT_ARCHIVES = frozenset({"lerobot_collection_zip/3", "lerobot_rgbd_collection_zip/1"})
 _FORMATS: dict[str, ExportFormat] = {}
@@ -196,7 +197,8 @@ register(ExportFormat("lerobot_rgbd", "lerobot_rgbd_collection_zip/1", "LeRobot�
                       transforms=CLEAN_LEROBOT_TRANSFORMS))
 register(ExportFormat("mcap", MCAP_PAYLOAD_ARCHIVE, "MCAP", False,
                       partial(mcap, aligned_x1=True, committed_rows=True,
-                              upload_names=True, legacy_sync=False),
+                              upload_names=True, legacy_sync=False,
+                              split_annotations=False),
                       reader_version="hc-x1-aligned-mcap/1"))
 register(ExportFormat("original", "original_collection_zip/1", "原始文件", False, original, True,
                       transforms=PRESERVE_RAW_TRANSFORMS))
@@ -213,6 +215,7 @@ _M5 = {"committed_rows": True}
 _M6 = {**_M5, "upload_names": True}
 _M8 = {**_M6, "legacy_sync": False}
 _M9 = {**_M8, "fast_png": True}
+_M10 = {**_M8, "aligned_x1": True}
 _H5 = {"config_name": "16dof"}
 _H6 = {**_H5, "use_committed_actions": True}
 _H7 = {**_H6, "legacy_sync": False}
@@ -250,7 +253,8 @@ _LEGACY_ARCHIVE_SPECS: dict[str, ExportFormat] = {
             (3, "hc-selected-mcap/2", {"split_annotations": False}), (4, "hc-selected-mcap/2", {}),
             (5, "hc-selected-mcap/3", _M5), (6, "hc-selected-mcap/3", _M6),
             (7, "hc-selected-mcap/3", _M6), (8, "hc-selected-mcap/3", _M8),
-            (9, "hc-selected-mcap/3", _M9))},
+            (9, "hc-selected-mcap/3", _M9),
+            (10, "hc-x1-aligned-mcap/1", _M10))},
     **{f"holobrain_collection_zip/{v}": ExportFormat(
         "holobrain", f"holobrain_collection_zip/{v}", title, False,
         partial(holobrain, **kw), reader_version=rv, standalone_dataset=sd)

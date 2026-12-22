@@ -97,6 +97,11 @@ class ReviewDecision(str, Enum):
     REJECT = "REJECT"
 
 
+class SubmissionKind(str, Enum):
+    ANNOTATION = "ANNOTATION"
+    DELETE_DATA = "DELETE_DATA"
+
+
 TagAttributeValue = str | int | float | bool
 
 
@@ -365,6 +370,8 @@ class AnnotationSubmission(AnnotationDataBinding):
     tag_schema_version: int = Field(ge=1)
     tag_schema_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     revision_content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    submission_kind: SubmissionKind = SubmissionKind.ANNOTATION
+    submission_reason: str = Field(default="", max_length=2000)
     checks: tuple[AnnotationReviewCheck, ...]
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -566,6 +573,9 @@ class AnnotationTask(AnnotationDataBinding):
     submitted_revision: int | None = Field(default=None, ge=0)
     submitted_by: str | None = None
     current_submission_id: str | None = None
+    current_submission_kind: SubmissionKind | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     approved_revision: int | None = Field(default=None, ge=0)
     approved_review_id: str | None = None
     etag: str = Field(min_length=1)

@@ -260,6 +260,85 @@ def test_v6_clock_drift_catches_real_drift_under_quantization_noise():
     assert drift_findings[0].severity == FindingSeverity.ERROR
 
 
+def _wrapped_100hz_on_30hz_offsets(
+    duration_s: float, drift_ms_per_min: float, phase0_ms: float = -4.77
+) -> tuple[int, ...]:
+    n = int(duration_s * 30)
+    vals: list[int] = []
+    for i in range(n):
+        t_min = (i / 30.0) / 60.0
+        raw_ms = phase0_ms - i * (10.0 / 3.0) + drift_ms_per_min * t_min
+        wrapped_ms = ((raw_ms + 5.0) % 10.0) - 5.0
+        vals.append(round(wrapped_ms * 1_000_000))
+    return tuple(vals)
+
+
+def test_v6_clock_drift_ignores_periodic_nearest_neighbor_phase_wrap():
+    dur_ns = 16_400_000_000
+    step_ns = 33_333_333
+    offsets = _wrapped_100hz_on_30hz_offsets(16.4, -1.25, phase0_ms=-4.77)
+    stamps = tuple(i * step_ns for i in range(len(offsets)))
+    data = QualityInputV1(
+        rollout_id="v6-drift-periodic-wrap-benign",
+        source_sha256="1" * 64,
+        start_ns=0,
+        end_ns=dur_ns,
+        topic_timestamps_ns={"/camera/front": stamps},
+        modality_offsets_ns={"/action": offsets},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+    drift_findings = [
+        f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+    ]
+    assert drift_findings == []
+
+
+def test_v6_clock_drift_catches_real_drift_across_periodic_wraps():
+    cases = [
+        ("v6-drift-wrap-single", 30.0, -10.0, 9.5, 10.5),
+        ("v6-drift-wrap-multi", 60.0, 25.0, 24.0, 26.0),
+    ]
+    step_ns = 33_333_333
+    for rollout_id, dur_s, drift, lo, hi in cases:
+        offsets = _wrapped_100hz_on_30hz_offsets(dur_s, drift, phase0_ms=-4.77)
+        stamps = tuple(i * step_ns for i in range(len(offsets)))
+        data = QualityInputV1(
+            rollout_id=rollout_id,
+            source_sha256="2" * 64,
+            start_ns=0,
+            end_ns=int(dur_s * SECOND),
+            topic_timestamps_ns={"/camera/front": stamps},
+            modality_offsets_ns={"/action": offsets},
+        )
+        evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+        drift_findings = [
+            f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+        ]
+        assert len(drift_findings) == 1
+        assert drift_findings[0].severity == FindingSeverity.ERROR
+        assert lo <= float(drift_findings[0].observed) <= hi
+
+
+def test_v6_clock_drift_does_not_unwrap_flat_clock_step():
+    offsets = tuple([0] * 300 + [20_000_000] * 300)
+    step_ns = 33_333_333
+    stamps = tuple(i * step_ns for i in range(len(offsets)))
+    data = QualityInputV1(
+        rollout_id="v6-drift-flat-step",
+        source_sha256="3" * 64,
+        start_ns=0,
+        end_ns=20 * SECOND,
+        topic_timestamps_ns={"/camera/front": stamps},
+        modality_offsets_ns={"/action": offsets},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+    drift_findings = [
+        f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+    ]
+    assert len(drift_findings) == 1
+    assert drift_findings[0].severity == FindingSeverity.ERROR
+
+
 @pytest.mark.parametrize("n_frames", [595, 596, 597, 600])
 @pytest.mark.parametrize("rounding", ["floor", "round"])
 @pytest.mark.parametrize("streamed", [False, True])

@@ -46,13 +46,29 @@ class _PooledConnection:
         self._pool = pool
         self._returned = False
 
+    def _require_active(self) -> Any:
+        if self._returned:
+            raise RuntimeError("pooled connection has already been returned")
+        return self._connection
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)
 
     def __enter__(self) -> _PooledConnection:
-        if self._returned:
-            raise RuntimeError("pooled connection has already been returned")
+        self._require_active()
         return self
+
+    def commit(self) -> None:
+        self._require_active().commit()
+
+    def rollback(self) -> None:
+        self._require_active().rollback()
+
+    def cursor(self, *args: Any, **kwargs: Any) -> Any:
+        return self._require_active().cursor(*args, **kwargs)
+
+    def execute(self, *args: Any, **kwargs: Any) -> Any:
+        return self._require_active().execute(*args, **kwargs)
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         if self._returned:

@@ -83,7 +83,7 @@ export function taskQueryOptions(client: QueryClient, scope: RuntimeAnnotationSc
       const known = tasks ?? client.getQueryData<readonly RuntimeAnnotationTask[]>(listKey);
       const listRequest = known ? undefined : client.fetchQuery({
         queryKey: listKey, queryFn: ({ signal }) => listRuntimeAnnotationTasks(scope, signal),
-        staleTime: 15_000, retry: false,
+        staleTime: 120_000, retry: false,
       });
       return loadRuntimeAnnotationBundle(scope, taskId, mode, signal, known, listRequest);
     },
@@ -99,7 +99,7 @@ export async function preloadHomeModel(client: QueryClient, scope: RuntimeAnnota
     const tasks = await client.fetchQuery({
       queryKey: annotationTaskListKey(scope, revision),
       queryFn: ({ signal }) => listRuntimeAnnotationTasks(scope, signal),
-      staleTime: 15_000, retry: false,
+      staleTime: 120_000, retry: false,
     });
     lease.signal.throwIfAborted();
     const first = tasks[0];
@@ -113,4 +113,38 @@ export async function preloadHomeModel(client: QueryClient, scope: RuntimeAnnota
     const grants = await authorizeLogicalRobotAssets(selection, model, lease.signal);
     await preloadAuthorizedModel(grants, scope, lease.signal);
   } finally { lease.release(); }
+}
+
+export function removeDeletedAnnotationTask(
+  client: QueryClient,
+  scope: RuntimeAnnotationScope,
+  revision: string,
+  taskId: string,
+): void {
+  const listKey = annotationTaskListKey(scope, revision);
+  client.setQueryData<readonly RuntimeAnnotationTask[]>(listKey, (tasks) =>
+    tasks?.filter((task) => task.task_id !== taskId),
+  );
+  const bundlePrefix = [
+    "p08-runtime-annotation",
+    scope.organizationId,
+    revision,
+    scope.projectId,
+    scope.regionCode,
+  ] as const;
+  for (const [key, cached] of client.getQueriesData<RuntimeAnnotationBundle>({
+    queryKey: bundlePrefix,
+  })) {
+    if (!cached) continue;
+    if (key[5] === taskId) {
+      client.removeQueries({ queryKey: key, exact: true });
+      continue;
+    }
+    if (cached.tasks.some((task) => task.task_id === taskId)) {
+      client.setQueryData(key, {
+        ...cached,
+        tasks: cached.tasks.filter((task) => task.task_id !== taskId),
+      });
+    }
+  }
 }

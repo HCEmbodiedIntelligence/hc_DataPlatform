@@ -24,6 +24,7 @@ from ..models import (
     AnnotationTag,
     AnnotationTask,
     ReviewDecision,
+    SubmissionKind,
     TagSchemaDocument,
     TagSchemaTarget,
 )
@@ -244,6 +245,8 @@ class SubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_revision: int = Field(ge=0)
+    submission_kind: SubmissionKind = SubmissionKind.ANNOTATION
+    reason: str = Field(default="", max_length=2000)
 
 
 class ReviewRequest(BaseModel):

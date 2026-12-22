@@ -27,6 +27,7 @@ import type { JSX } from "react";
 import * as logicalApi from "../../../../features/datasets/api/logical/logical-data";
 import { bundleLogicalFixture } from "../../testing/annotation-logical-fixture";
 import { createDomainError } from "../../../../shared/api/domain-error";
+import type { TagScheme } from "../../../../features/capture-schemes/model/api";
 import type { ViewerPanelRenderContext } from "../../../../features/viewer";
 import { AnnotationWorkbenchView } from "./AnnotationWorkbenchView";
 import type { AnnotationWorkbenchPermissions } from "./AnnotationWorkbenchView";
@@ -119,6 +120,7 @@ export function registerWorkbenchTestEnvironment() {
   afterAll(() => vi.unstubAllEnvs());
 
   beforeEach(() => {
+    window.localStorage.clear();
     const getComputedStyle = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
       getComputedStyle(element),
@@ -148,6 +150,7 @@ export function registerWorkbenchTestEnvironment() {
 
   afterEach(() => {
     cleanup();
+    window.localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -196,6 +199,8 @@ export function bundleWithoutDraft(
 
 export function renderWorkbench(input: {
   readonly allowedTags?: string[];
+  readonly tagSchemes?: readonly TagScheme[];
+  readonly tagSchemesLoading?: boolean;
   readonly episodeOutcome?: "success" | "fail";
   readonly onEpisodeOutcomeChange?: (value: "success" | "fail") => void;
   readonly cameraCount: number;
@@ -309,6 +314,10 @@ export function renderWorkbench(input: {
       canReportDataIssue={Boolean(input.onReportDataIssue)}
       renderPanel={panel}
       scope={visualAnnotationScope}
+      {...(input.tagSchemes ? { tagSchemes: input.tagSchemes } : {})}
+      {...(input.tagSchemesLoading !== undefined
+        ? { tagSchemesLoading: input.tagSchemesLoading }
+        : {})}
       tags={tags}
       onCreateAnnotation={onCreateAnnotation}
       onDiscardChanges={input.onDiscardChanges}

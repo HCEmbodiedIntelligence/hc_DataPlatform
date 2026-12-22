@@ -119,6 +119,10 @@ export interface DataVisualizationWorkbenchSlots {
   readonly navigation?: (
     context: DataVisualizationWorkbenchSlotContext,
   ) => ReactNode;
+  /** Adds compact actions beside the status badge in the workbench header. */
+  readonly headerActions?: (
+    context: DataVisualizationWorkbenchSlotContext,
+  ) => ReactNode;
   /** Adds page-level mode navigation and contextual actions below the workbench title. */
   readonly workspaceToolbar?: (
     context: DataVisualizationWorkbenchSlotContext,

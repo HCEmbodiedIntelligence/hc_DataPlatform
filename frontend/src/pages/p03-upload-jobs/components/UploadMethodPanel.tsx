@@ -95,8 +95,7 @@ export function UploadMethodPanel(props: {
         <div>
           <h2 id="upload-method-heading">选择采集数据</h2>
           <p>
-            支持 MCAP、LeRobot v3 和 ROS bag。ZIP 解压后限 2
-            GiB，超过时请选择文件夹。
+            支持 MCAP、LeRobot v3 和 ROS bag，可直接选择采集文件夹或 ZIP 压缩包。
           </p>
         </div>
       </header>

@@ -24,6 +24,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import type { TagScheme } from "../../../../features/capture-schemes/model/api";
 import type { PlaybackClock } from "../../../../features/viewer";
 import {
   stepToTimelineNs,
@@ -106,8 +107,51 @@ function CheckList({
 }
 
 
+const CAPTURE_SCHEME_OPTION_KEY = "__capture__";
+
+function resolveEffectiveTagSchemeKey(
+  schemes: readonly TagScheme[],
+  captureTags: readonly string[],
+  existingLabels: readonly string[],
+  preferredKey: string | null,
+): string {
+  if (preferredKey === CAPTURE_SCHEME_OPTION_KEY && captureTags.length > 0) {
+    return CAPTURE_SCHEME_OPTION_KEY;
+  }
+  if (preferredKey && schemes.some((scheme) => scheme.name === preferredKey)) {
+    return preferredKey;
+  }
+  if (schemes.length > 0) {
+    const distinctLabels = new Set(existingLabels.filter((label) => label.length > 0));
+    if (distinctLabels.size > 0) {
+      let bestName = "";
+      let bestScore = 0;
+      for (const scheme of schemes) {
+        let score = 0;
+        for (const tagName of scheme.tags) {
+          if (distinctLabels.has(tagName)) score += 1;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestName = scheme.name;
+        }
+      }
+      if (bestScore > 0) return bestName;
+    }
+    return schemes[0]!.name;
+  }
+  if (captureTags.length > 0) {
+    return CAPTURE_SCHEME_OPTION_KEY;
+  }
+  return "";
+}
+
 function TagEditorInspectorInner(props: {
   readonly bundle: RuntimeAnnotationBundle;
+  readonly tagSchemes?: readonly TagScheme[];
+  readonly tagSchemesLoading?: boolean;
+  readonly selectedTagScheme?: string | null;
+  readonly onSelectTagScheme?: (schemeKey: string) => void;
   readonly tags: readonly RuntimeAnnotationTag[];
   readonly selection: StepSelection | null;
   readonly disabled: boolean;
@@ -128,7 +172,33 @@ function TagEditorInspectorInner(props: {
   const editingTag = props.tags.find(
     (tag) => tag.annotation_id === props.editingId,
   );
-  const allowedTags = props.bundle.task.allowed_tags ?? [];
+  const [localTagScheme, setLocalTagScheme] = useState<string | null>(null);
+  const schemes = props.tagSchemes ?? [];
+  const captureTags = props.bundle.task.allowed_tags ?? [];
+  const existingLabels = useMemo(
+    () => props.tags.map((tag) => intervalTagLabel(tag, index)),
+    [index, props.tags],
+  );
+  const preferredSchemeKey = props.onSelectTagScheme
+    ? (props.selectedTagScheme ?? null)
+    : localTagScheme;
+  const effectiveSchemeKey = resolveEffectiveTagSchemeKey(
+    schemes,
+    captureTags,
+    existingLabels,
+    preferredSchemeKey,
+  );
+  const schemeTags =
+    effectiveSchemeKey === CAPTURE_SCHEME_OPTION_KEY
+      ? captureTags
+      : (schemes.find((scheme) => scheme.name === effectiveSchemeKey)?.tags ?? []);
+  const editingOriginalLabel = editingTag
+    ? intervalTagLabel(editingTag, index)
+    : "";
+  const availableTags =
+    editingOriginalLabel && !schemeTags.includes(editingOriginalLabel)
+      ? [editingOriginalLabel, ...schemeTags]
+      : schemeTags;
   const [newLabel, setNewLabel] = useState(() =>
     editingTag ? intervalTagLabel(editingTag, index) : "",
   );
@@ -162,7 +232,7 @@ function TagEditorInspectorInner(props: {
   const addInterval = () => {
     const label = newLabel.trim();
     if (
-      !allowedTags.includes(label) ||
+      !availableTags.includes(label) ||
       !props.selection ||
       selectionProblem ||
       props.disabled ||
@@ -243,16 +313,59 @@ function TagEditorInspectorInner(props: {
             ))}
           </select>
         </div>
+        {schemes.length > 0 ? (
+          <label className={styles.compactTagField} htmlFor="manual-tag-scheme">
+            <span>标注方案</span>
+            <select
+              id="manual-tag-scheme"
+              disabled={props.disabled}
+              value={effectiveSchemeKey}
+              onChange={(event) => {
+                const nextKey = event.target.value;
+                if (props.onSelectTagScheme) props.onSelectTagScheme(nextKey);
+                else setLocalTagScheme(nextKey);
+                const nextTags =
+                  nextKey === CAPTURE_SCHEME_OPTION_KEY
+                    ? captureTags
+                    : (schemes.find((item) => item.name === nextKey)?.tags ?? []);
+                if (!editingTag && !nextTags.includes(newLabel)) {
+                  setNewLabel("");
+                }
+              }}
+            >
+              {schemes.map((scheme) => (
+                <option key={scheme.name} value={scheme.name}>
+                  {`${scheme.name}（${scheme.tags.length}）`}
+                </option>
+              ))}
+              {captureTags.length > 0 ? (
+                <option value={CAPTURE_SCHEME_OPTION_KEY}>
+                  {`采集方案标签（${captureTags.length}）`}
+                </option>
+              ) : null}
+            </select>
+          </label>
+        ) : null}
         <label className={styles.compactTagField} htmlFor="manual-tag-label">
           <span>Tag 名称 *</span>
           <select
             id="manual-tag-label"
-            disabled={props.disabled || allowedTags.length === 0}
-            value={allowedTags.includes(newLabel) ? newLabel : ""}
+            disabled={props.disabled || availableTags.length === 0}
+            value={availableTags.includes(newLabel) ? newLabel : ""}
             onChange={(event) => setNewLabel(event.target.value)}
           >
-            <option value="">{allowedTags.length ? "选择方案标签" : "当前采集方案未配置标签"}</option>
-            {allowedTags.map((name) => <option key={name} value={name}>{name}</option>)}
+            <option value="">
+              {props.tagSchemesLoading && availableTags.length === 0
+                ? "正在加载标注方案…"
+                : availableTags.length
+                  ? "选择方案标签"
+                  : "请先在标签库配置标注方案"}
+            </option>
+            {availableTags.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
           </select>
         </label>
         <div
@@ -280,7 +393,7 @@ function TagEditorInspectorInner(props: {
           <button
             className={styles.addTagButton}
             disabled={
-              !allowedTags.includes(newLabel.trim()) ||
+              !availableTags.includes(newLabel.trim()) ||
               Boolean(selectionProblem) ||
               props.disabled ||
               Boolean(editingTag && !hasEdits)

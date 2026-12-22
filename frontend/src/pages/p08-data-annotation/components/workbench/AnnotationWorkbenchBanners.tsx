@@ -137,6 +137,9 @@ export interface AnnotationWorkbenchNoticesProps {
   readonly onRefresh: (() => void) | undefined;
   readonly reportSuccess: string | null;
   readonly taskStatus: RuntimeAnnotationBundle["task"]["status"];
+  readonly isDeleteSubmission?: boolean;
+  readonly deleteSubmissionReason?: string;
+  readonly submittedBy?: string | null;
   readonly latestNeedsRevisionReview:
     | RuntimeAnnotationBundle["history"]["reviews"][number]
     | undefined;
@@ -154,6 +157,9 @@ export function AnnotationWorkbenchNotices({
   onRefresh,
   reportSuccess,
   taskStatus,
+  isDeleteSubmission,
+  deleteSubmissionReason,
+  submittedBy,
   latestNeedsRevisionReview,
   resourceErrors,
 }: AnnotationWorkbenchNoticesProps) {
@@ -211,6 +217,21 @@ export function AnnotationWorkbenchNotices({
         <section className={styles.reportSuccessNotice} role="status">
           <Check aria-hidden="true" size={15} />
           <span>{reportSuccess}</span>
+        </section>
+      ) : null}
+      {taskStatus === "SUBMITTED" && isDeleteSubmission ? (
+        <section className={styles.deleteReviewBanner} role="status">
+          <CircleAlert aria-hidden="true" size={16} />
+          <span>
+            <strong>删除审核申请</strong>
+            <small>
+              提交人 {submittedBy ?? "未知"} · 删除原因：
+              {deleteSubmissionReason?.trim() || "未填写原因"}
+            </small>
+            <span>
+              审核通过后将删除该 Episode（从标注队列、数据集与导出中移除）；如数据可用请点击“退回（保留数据）”。
+            </span>
+          </span>
         </section>
       ) : null}
       {taskStatus === "NEEDS_REVISION" && latestNeedsRevisionReview ? (

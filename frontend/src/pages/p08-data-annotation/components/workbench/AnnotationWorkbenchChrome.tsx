@@ -96,6 +96,7 @@ function WorkspaceToolbarInner(props: {
   readonly permissions: AnnotationWorkbenchPermissions;
   readonly pending: PendingAction;
   readonly dirty: boolean;
+  readonly isDeleteSubmission?: boolean;
   readonly reviewBlocked: boolean;
   readonly reviewIssueCount: number;
   readonly restoreCandidates: readonly {
@@ -219,8 +220,9 @@ function WorkspaceToolbarInner(props: {
         : props.mode === "tag-review"
           ? {
               tone: "review",
-              text:
-                props.reviewIssueCount > 0
+              text: props.isDeleteSubmission
+                ? "该任务已提交删除申请。核实后请选择“确认删除”或“退回（保留数据）”。"
+                : props.reviewIssueCount > 0
                   ? `已标记 ${props.reviewIssueCount} 处问题，请退回给标注员修改。`
                   : "检查 Tag 后请选择审核通过或退回修改。",
             }
@@ -283,6 +285,8 @@ function WorkspaceToolbarInner(props: {
           ? "正在执行提交前检查"
           : props.pending === "submit"
             ? "正在提交审核"
+            : props.pending === "delete"
+              ? "正在提交删除审核"
             : props.pending === "restore"
               ? "正在写入数据修订"
               : props.pending
@@ -370,25 +374,42 @@ function WorkspaceToolbarInner(props: {
                   className={styles.requestChangesAction}
                   busy={props.pending === "NEEDS_REVISION"}
                   disabled={!props.permissions.canReview || busy}
-                  label="退回修改"
-                  tooltip="将当前任务退回给标注员，修改后可再次提交审核。"
+                  label={props.isDeleteSubmission ? "退回（保留数据）" : "退回修改"}
+                  tooltip={
+                    props.isDeleteSubmission
+                      ? "拒绝删除申请并退回给标注员，保留该数据继续标注。"
+                      : "将当前任务退回给标注员，修改后可再次提交审核。"
+                  }
                   onClick={() => props.onOpenReview("NEEDS_REVISION")}
                 >
                   <RotateCcw aria-hidden="true" size={15} />
-                  退回修改
+                  {props.isDeleteSubmission ? "退回（保留数据）" : "退回修改"}
                 </TooltipAction>
                 <TooltipAction
-                  className={styles.approveAction}
+                  className={
+                    props.isDeleteSubmission
+                      ? styles.deleteConfirmAction
+                      : styles.approveAction
+                  }
                   busy={props.pending === "APPROVE"}
-                  disabled={!props.permissions.canReview || props.reviewBlocked || props.reviewIssueCount > 0 || busy}
-                  label="审核通过"
-                  tooltip={props.reviewBlocked || props.reviewIssueCount > 0
-                    ? "当前有待解决的问题，请退回修改。"
-                    : "确认当前提交的 Tag 并完成标注。"}
+                  disabled={
+                    !props.permissions.canReview ||
+                    (!props.isDeleteSubmission &&
+                      (props.reviewBlocked || props.reviewIssueCount > 0)) ||
+                    busy
+                  }
+                  label={props.isDeleteSubmission ? "确认删除" : "审核通过"}
+                  tooltip={
+                    props.isDeleteSubmission
+                      ? "审核通过删除申请，将此 Episode 从标注队列、数据集与导出中移除。"
+                      : props.reviewBlocked || props.reviewIssueCount > 0
+                        ? "当前有待解决的问题，请退回修改。"
+                        : "确认当前提交的 Tag 并完成标注。"
+                  }
                   onClick={() => props.onOpenReview("APPROVE")}
                 >
                   <Check aria-hidden="true" size={15} />
-                  审核通过
+                  {props.isDeleteSubmission ? "确认删除" : "审核通过"}
                 </TooltipAction>
               </>
             ) : props.mode === "annotation" ? (

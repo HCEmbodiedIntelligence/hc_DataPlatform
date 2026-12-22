@@ -1,5 +1,7 @@
-import { Database, LockKeyhole } from "lucide-react";
+import { Tooltip } from "antd";
+import { Database, LockKeyhole, Trash2 } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
+import type { TagScheme } from "../../../../features/capture-schemes/model/api";
 import type {
   AnnotationWorkbenchMode,
   RuntimeAnnotationBundle,
@@ -40,6 +42,10 @@ export interface AnnotationWorkbenchStageProps {
   readonly jointAngleStream: StreamDescriptor | null;
   readonly jointName: string | undefined;
   readonly bundle: RuntimeAnnotationBundle;
+  readonly tagSchemes?: readonly TagScheme[];
+  readonly tagSchemesLoading?: boolean;
+  readonly selectedTagScheme?: string | null;
+  readonly onSelectTagScheme?: (schemeKey: string) => void;
   readonly tags: readonly RuntimeAnnotationTag[];
   readonly permissions: AnnotationWorkbenchPermissions;
   readonly navigationPermissions: AnnotationWorkbenchPermissions;
@@ -82,6 +88,8 @@ export interface AnnotationWorkbenchStageProps {
   readonly onOpenReview: (decision: DialogDecision) => void;
   readonly onSave: () => void;
   readonly onSaveAndSubmit: () => void;
+  readonly isDeleteSubmission?: boolean;
+  readonly onOpenDelete?: (() => void) | undefined;
   readonly onOpenSubmit: () => void;
   readonly onRequestMode: (mode: AnnotationWorkspaceMode) => void;
   readonly onToggleDataInfo: () => void;
@@ -96,6 +104,10 @@ export function AnnotationWorkbenchStage({
   jointAngleStream,
   jointName,
   bundle,
+  tagSchemes,
+  tagSchemesLoading,
+  selectedTagScheme,
+  onSelectTagScheme,
   tags,
   permissions,
   navigationPermissions,
@@ -132,6 +144,8 @@ export function AnnotationWorkbenchStage({
   onOpenReview,
   onSave,
   onSaveAndSubmit,
+  isDeleteSubmission,
+  onOpenDelete,
   onOpenSubmit,
   onRequestMode,
   onToggleDataInfo,
@@ -182,6 +196,51 @@ export function AnnotationWorkbenchStage({
           ) : null
         }
         slots={{
+          headerActions: () =>
+            onOpenDelete && bundle.task.status !== "REJECTED" ? (
+              bundle.task.status === "SUBMITTED" && isDeleteSubmission ? (
+                <Tooltip
+                  title="该数据已提交删除审核，等待审核人员处理。"
+                  trigger={["hover", "focus"]}
+                >
+                  <button
+                    type="button"
+                    className={styles.deleteDataAction}
+                    data-submitted="true"
+                    disabled
+                  >
+                    <Trash2 aria-hidden="true" size={14} />
+                    已提交删除审核
+                  </button>
+                </Tooltip>
+              ) : (
+                <Tooltip
+                  title={
+                    permissions.canRequestDelete
+                      ? "遇到不合适的数据时可申请删除，提交后进入审核流程。"
+                      : (permissions.deleteUnavailableReason ??
+                        "当前状态不允许申请删除此数据。")
+                  }
+                  trigger={["hover", "focus"]}
+                >
+                  <span
+                    className={styles.actionTooltipTarget}
+                    tabIndex={!permissions.canRequestDelete ? 0 : undefined}
+                  >
+                    <button
+                      type="button"
+                      aria-busy={pending === "delete" || undefined}
+                      className={styles.deleteDataAction}
+                      disabled={!permissions.canRequestDelete || pending !== null}
+                      onClick={onOpenDelete}
+                    >
+                      <Trash2 aria-hidden="true" size={14} />
+                      删除数据
+                    </button>
+                  </span>
+                </Tooltip>
+              )
+            ) : null,
           mediaHeader,
           ...(synchronizedWorkspace
             ? {
@@ -191,6 +250,10 @@ export function AnnotationWorkbenchStage({
                       <TagEditorInspector
                         key={`${bundle.task.task_id}:${selectedTagId ?? "new"}`}
                         bundle={bundle}
+                        tagSchemes={tagSchemes}
+                        tagSchemesLoading={tagSchemesLoading}
+                        selectedTagScheme={selectedTagScheme}
+                        onSelectTagScheme={onSelectTagScheme}
                         disabled={!permissions.canEdit || pending !== null}
                         selection={selection}
                         tags={tags}
@@ -250,6 +313,7 @@ export function AnnotationWorkbenchStage({
               requestedRouteMode={requestedRouteMode}
               restoreCandidates={restoreCandidates}
               restoreTargetRevision={restoreTargetRevision}
+              isDeleteSubmission={isDeleteSubmission}
               reviewBlocked={reviewChecks.some(
                 (check) => check.status === "FAIL",
               )}

@@ -265,7 +265,9 @@ export function AnnotationNavigator({
                     color={
                       item.status === "APPROVED"
                         ? "success"
-                        : item.status === "REJECTED"
+                        : item.status === "REJECTED" ||
+                            (item.status === "SUBMITTED" &&
+                              item.current_submission_kind === "DELETE_DATA")
                           ? "error"
                           : item.status === "SUBMITTED" ||
                               item.status === "NEEDS_REVISION"
@@ -273,7 +275,10 @@ export function AnnotationNavigator({
                             : "blue"
                     }
                   >
-                    {annotationTaskStatusLabel(item.status)}
+                    {annotationTaskStatusLabel(
+                      item.status,
+                      item.current_submission_kind,
+                    )}
                   </Tag>
                   <span className={styles.itemMeta}>{metaLine}</span>
                 </div>

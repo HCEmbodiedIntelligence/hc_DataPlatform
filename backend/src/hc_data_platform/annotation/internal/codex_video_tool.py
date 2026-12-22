@@ -18,7 +18,7 @@ SOCKET = "/cli/responses.sock"
 RECEIPTS = "/session/frames.sha256"
 PORT = 18281
 TOOL_NAME = "inspect_video"
-MAX_FRAMES_PER_CALL = 10
+MAX_FRAMES_PER_CALL = 24
 
 
 class _Forward(BaseRequestHandler):
@@ -54,7 +54,7 @@ def start_cli(args):
 def frame_indices(arguments, count):
     items = arguments.get("frames") if isinstance(arguments, dict) else None
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_FRAMES_PER_CALL:
-        raise ValueError("Request 1–10 integer frame indices.")
+        raise ValueError("Request 1–24 integer frame indices.")
     if any(type(i) is not int or not 0 <= i < count for i in items):
         raise ValueError(f"Frame indices must be integers from 0 to {count - 1}.")
     return sorted(set(items))

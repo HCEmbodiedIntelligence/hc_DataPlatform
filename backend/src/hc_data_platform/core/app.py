@@ -401,6 +401,24 @@ def create_app(
         app.state.logical_data = runtime.logical_data
         app.state.annotation_logical = runtime.annotation_logical
         if runtime.episode_packages is not None:
+
+            async def recover_model_annotation_jobs() -> None:
+                try:
+                    from hc_data_platform.annotation.model_router import (
+                        recover_unfinished_model_annotation_jobs,
+                    )
+
+                    recover_unfinished_model_annotation_jobs(
+                        runtime.episode_packages,
+                        runtime.annotation,
+                        resolved_settings.data_source_credential_key.get_secret_value(),
+                    )
+                except Exception:
+                    logging.getLogger("uvicorn.error").exception(
+                        "Failed to recover unfinished model annotation jobs on startup"
+                    )
+
+            app.router.add_event_handler("startup", recover_model_annotation_jobs)
             app.router.add_event_handler("shutdown", runtime.episode_packages.close)
             if resolved_settings.episode_export_processes:
                 from hc_data_platform.episode_store.part_processes import EpisodePartProcesses

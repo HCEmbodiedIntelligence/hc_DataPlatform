@@ -22,9 +22,25 @@ export function findingLabel(code: string, fallback?: string) {
 export function findingMeasurement(code: string, value: unknown) {
   if (value == null) return "—";
   if (typeof value === "number") {
-    if (["QC_COMPLETE_STEP_RATIO_LOW", "QC_IMAGE_BLACK", "QC_IMAGE_REPEATED"].includes(code))
+    if (
+      [
+        "QC_COMPLETE_STEP_RATIO_LOW",
+        "QC_IMAGE_BLACK",
+        "QC_IMAGE_REPEATED",
+        "QC_IMAGE_CORRUPT",
+        "QC_IMAGE_OVEREXPOSED",
+        "QC_IMAGE_UNDEREXPOSED",
+        "QC_VIDEO_DROP_RATE",
+        "QC_SOLID_BACKGROUND_EXCESSIVE",
+        "QC_COVERAGE_LOW",
+      ].includes(code)
+    )
       return (value * 100).toFixed(2) + "%";
     if (code === "QC_MODALITY_OFFSET") return Number((value / 1e6).toFixed(3)) + " 毫秒";
+    if (code === "QC_CLOCK_DRIFT_EXCESSIVE") return Number(value.toFixed(3)) + " ms/min";
+    if (code === "QC_STATIC_PAUSE_EXCESSIVE") return Number((value / 1e9).toFixed(2)) + " 秒";
+    if (code === "QC_IMAGE_BLUR_OCCLUSION")
+      return value > 1 ? Number((value / 1e9).toFixed(2)) + " 秒" : (value * 100).toFixed(2) + "%";
   }
   return String(value);
 }

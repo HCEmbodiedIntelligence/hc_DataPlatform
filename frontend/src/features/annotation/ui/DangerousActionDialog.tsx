@@ -9,6 +9,7 @@ export interface DangerousActionDialogProps {
   readonly blockedReasons?: readonly string[];
   readonly pending?: boolean;
   readonly confirmLabel: string;
+  readonly confirmVariant?: 'default' | 'danger';
   readonly children?: ReactNode;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -50,7 +51,7 @@ export function DangerousActionDialog(props: DangerousActionDialogProps): JSX.El
         {props.children}
         <footer>
           <button type="button" disabled={props.pending} onClick={props.onCancel}>取消</button>
-          <button type="button" disabled={props.pending || !!props.blockedReasons?.length} onClick={props.onConfirm}>{props.pending ? '提交中…' : props.confirmLabel}</button>
+          <button type="button" data-variant={props.confirmVariant} disabled={props.pending || !!props.blockedReasons?.length} onClick={props.onConfirm}>{props.pending ? '提交中…' : props.confirmLabel}</button>
         </footer>
       </section>
     </div>

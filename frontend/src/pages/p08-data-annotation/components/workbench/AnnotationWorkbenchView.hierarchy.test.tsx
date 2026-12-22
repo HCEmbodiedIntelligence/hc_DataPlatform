@@ -102,7 +102,7 @@ describe("P08 hierarchy, capabilities and conflicts", () => {
   it("disables Tag creation when the scheme has no tags", () => {
     renderWorkbench({ cameraCount: 1, allowedTags: [] });
     expect(screen.getByRole("combobox", { name: "Tag 名称 *" })).toBeDisabled();
-    expect(screen.getByText("当前采集方案未配置标签")).toBeVisible();
+    expect(screen.getByText("请先在标签库配置标注方案")).toBeVisible();
     expect(screen.getByRole("button", { name: "创建 Tag" })).toBeDisabled();
   });
 
@@ -642,6 +642,103 @@ describe("P08 hierarchy, capabilities and conflicts", () => {
     ).toBeVisible();
     await user.click(screen.getByRole("button", { name: "打开全局修订列表" }));
     expect(onOpenRevisions).toHaveBeenCalledOnce();
+  });
+
+  it("lets annotators pick an annotation tag scheme and its tags even when capture scheme tags are empty", async () => {
+    const user = userEvent.setup();
+    const { onTagsChange } = renderWorkbench({
+      cameraCount: 1,
+      allowedTags: [],
+      tagSchemes: [
+        { name: "通用抓取方案", description: "", tags: ["接近", "抓取"], instructions: "", prompt: "" },
+        { name: "整理桌面方案", description: "", tags: ["推开", "归位"], instructions: "", prompt: "" },
+      ],
+    });
+
+    const schemePicker = screen.getByRole("combobox", { name: "标注方案" });
+    expect(schemePicker).toHaveValue("通用抓取方案");
+    const labelPicker = screen.getByRole("combobox", { name: "Tag 名称 *" });
+    expect(labelPicker).toBeEnabled();
+    expect(within(labelPicker).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["选择方案标签", "接近", "抓取"]);
+
+    await user.selectOptions(schemePicker, "整理桌面方案");
+    expect(within(labelPicker).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["选择方案标签", "推开", "归位"]);
+
+    await user.selectOptions(labelPicker, "归位");
+    expect(labelPicker).toHaveValue("归位");
+    expect(screen.getByRole("button", { name: "创建 Tag" })).toBeDisabled();
+    expect(onTagsChange).not.toHaveBeenCalled();
+  });
+
+  it("auto-matches a non-first annotation tag scheme from existing episode tags", () => {
+    const bundle = createVisualAnnotationBundle({
+      mode: "annotation",
+      cameraCount: 1,
+    });
+    const existingLabel = bundle.draft!.tags[0]!.label ?? "抓取成功";
+    render(
+      <AnnotationWorkbenchView
+        bundle={{ ...bundle, task: { ...bundle.task, allowed_tags: [] } }}
+        dirty={false}
+        mode="annotation"
+        renderPanel={panel}
+        scope={visualAnnotationScope}
+        tagSchemes={[
+          { name: "空匹配方案", description: "", tags: [" unrelated "], instructions: "", prompt: "" },
+          { name: "匹配方案", description: "", tags: [existingLabel, "结束"], instructions: "", prompt: "" },
+        ]}
+        tags={bundle.draft!.tags}
+        permissions={{
+          hasAnnotationDraft: true,
+          canCreate: false,
+          canEdit: true,
+          canSave: true,
+          canSubmit: true,
+          canReview: false,
+          canRevise: true,
+        }}
+        onReview={() => Promise.resolve()}
+        onSave={() => Promise.resolve()}
+        onSubmit={() => Promise.resolve()}
+        onTagsChange={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("combobox", { name: "标注方案" })).toHaveValue("匹配方案");
+    const labelPicker = screen.getByRole("combobox", { name: "Tag 名称 *" });
+    expect(within(labelPicker).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["选择方案标签", existingLabel, "结束"]);
+  });
+
+  it("preserves the selected annotation tag scheme when selecting and deselecting an existing tag", async () => {
+    const user = userEvent.setup();
+    renderWorkbench({
+      cameraCount: 1,
+      allowedTags: ["采集标签"],
+      tagSchemes: [
+        { name: "方案甲", description: "", tags: ["甲一"], instructions: "", prompt: "" },
+        { name: "方案乙", description: "", tags: ["乙一", "乙二"], instructions: "", prompt: "" },
+      ],
+    });
+
+    const schemePicker = screen.getByRole("combobox", { name: "标注方案" });
+    await user.selectOptions(schemePicker, "方案乙");
+    expect(schemePicker).toHaveValue("方案乙");
+
+    const existingTagPicker = screen.getByRole("combobox", { name: "编辑已有 Tag" });
+    const firstTagOption = within(existingTagPicker)
+      .getAllByRole("option")
+      .find((option) => (option as HTMLOptionElement).value !== "") as HTMLOptionElement;
+    await user.selectOptions(existingTagPicker, firstTagOption.value);
+    expect(screen.getByRole("combobox", { name: "标注方案" })).toHaveValue("方案乙");
+
+    await user.click(screen.getByRole("button", { name: "取消编辑 Tag" }));
+    expect(screen.getByRole("combobox", { name: "标注方案" })).toHaveValue("方案乙");
+    const labelPicker = screen.getByRole("combobox", { name: "Tag 名称 *" });
+    expect(within(labelPicker).getAllByRole("option").map((option) => option.textContent))
+      .toEqual(["选择方案标签", "乙一", "乙二"]);
   });
 });
 

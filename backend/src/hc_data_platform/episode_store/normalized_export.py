@@ -84,6 +84,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
                     checkpoint,
                     action_labels=action_labels,
                     legacy_sync=legacy_sync,
+                    split_annotations=split_annotations,
                 )
             if not members:
                 raise ValueError("MCAP_NO_SELECTED_FRAMES")

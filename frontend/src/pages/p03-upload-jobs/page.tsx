@@ -236,9 +236,11 @@ export default function UploadJobsPage() {
         });
         return;
       }
+      const batchId = (submissionId.current ??= crypto.randomUUID());
+      submissionId.current = null;
       setFlow({ phase: "queue_ready" });
       void startLeRobotUpload({
-        batchId: (submissionId.current ??= crypto.randomUUID()),
+        batchId,
         scope,
         selection: confirmedSelection.lerobot,
         binding: lerobotBinding,
@@ -459,13 +461,6 @@ export default function UploadJobsPage() {
                 </Link>
               </div>
               <ul className={styles.guideChecklist}>
-                <li>
-                  <CheckCircle2 size={14} aria-hidden="true" />
-                  <div>
-                    <strong>ZIP 上限 &lt;= 2 GiB</strong>
-                    <span>单包解压后超过 2 GiB 时，请直接选择采集文件夹保留原始目录上传。</span>
-                  </div>
-                </li>
                 <li>
                   <CheckCircle2 size={14} aria-hidden="true" />
                   <div>

@@ -229,19 +229,120 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
         downloaded = tmp_path / "download/collection"
         files = sorted(downloaded.rglob("*.mcap"))
         md5 = hashlib.md5(upload_bytes, usedforsecurity=False).hexdigest()
-        assert files == [downloaded / f"episode-{i:06d}" / f"raw_{md5}.mcap" for i in range(3)]
-        for path, index in zip(files, (1, 2, 4), strict=True):
-            with path.open("rb") as stream:
-                stamps = [m.log_time for _, _, m in make_reader(stream).iter_messages(topics=[RGB])]
-            assert stamps == [10**12 + index * 33_000_000]
-            from mcap_ros2.decoder import DecoderFactory
+        assert files == [downloaded / f"raw_{md5}.mcap"]
+        path = files[0]
+        from mcap_ros2.decoder import DecoderFactory
 
-            with path.open("rb") as stream:
-                messages = list(
-                    make_reader(stream, decoder_factories=[DecoderFactory()]).iter_decoded_messages(
-                        topics=["/action/joint_states"]
-                    )
-                )
-            assert len(messages) == 1
-            assert list(messages[0].decoded_message.position) == [float(j) + index / 10 for j in range(17)]
-            assert not path.with_name(path.stem + "-frames.json").exists()
+        with path.open("rb") as stream:
+            reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+            meta_by_name = {m.name: json.loads(m.metadata["document"]) for m in reader.iter_metadata()}
+            stamps = [m.log_time for _, _, m in reader.iter_messages(topics=[RGB])]
+            messages = list(reader.iter_decoded_messages(topics=["/action/joint_states"]))
+        assert len(stamps) == 5
+        assert stamps == [10**12 + i * 33_000_000 for i in range(5)]
+        assert len(messages) == 5
+        assert list(messages[1].decoded_message.position) == [float(j) + 1 / 10 for j in range(17)]
+        assert not path.with_name(path.stem + "-frames.json").exists()
+        assert "hc.annotations" in meta_by_name
+        sel_doc = meta_by_name["hc.capture.selection"]
+        ann_doc = meta_by_name["hc.annotations"]
+        assert sel_doc["annotations"] == ann_doc
+        assert sel_doc["span"]["segment"] == 0
+        assert "annotation_id" not in sel_doc["span"]
+        assert ann_doc["format"] == "hc-mcap-annotations/1"
+        assert ann_doc["selection_mode"] == "selected_tags"
+        assert ann_doc["segment_count"] == 3
+        assert [(s["annotation_id"], s["start_step"], s["end_step"], s["frame_start"], s["frame_end"], s["start_ns"], s["end_ns"]) for s in ann_doc["segments"]] == [
+            ("label-0", 1, 2, 1, 2, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
+            ("label-1", 2, 3, 2, 3, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
+            ("label-2", 4, 5, 4, 5, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
+        ]
+
+
+def test_mcap_export_embeds_all_tags_without_splitting_when_track_ids_empty(
+    tmp_path,
+    snapshot,  # noqa: F811
+    monkeypatch,
+):
+    from hc_data_platform.episode_store import (
+        native_sources,
+        original_export,
+        selected_cache,
+    )
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    real = source(raw)
+    real["provenance"]["format"] = "hc-mcap-processing/1"
+    selected = labels(tmp_path / "parent", snapshot)
+    selected.track = selected.track.model_copy(update={"annotation_ids": ()})
+    add_committed_mcap_rows(selected, monkeypatch)
+    upload = raw / "raw.mcap"
+    upload_bytes = upload.read_bytes()
+    real["provenance"]["source_object"] = {
+        "path": upload.name,
+        "object_key": "uploads/raw.mcap",
+        "size": len(upload_bytes),
+        "sha256": hashlib.sha256(upload_bytes).hexdigest(),
+    }
+    selected_cache.freeze_selection(real["provenance"], "selected")
+    file = selected_cache.selected_reference(real["provenance"])
+    objects = {"uploads/raw.mcap": [upload_bytes]}
+    storage = SimpleNamespace(read_chunks=objects.__getitem__)
+    monkeypatch.setattr(
+        native_sources, "export_source", lambda *_: (file, real["provenance"], real["audit_path"])
+    )
+    monkeypatch.setattr(
+        selected_cache,
+        "materialize_selected",
+        lambda storage, file, provenance, path, checkpoint: shutil.copyfile(real["path"], path),
+    )
+    monkeypatch.setattr(
+        original_export,
+        "copy_original",
+        lambda storage, file, path, checkpoint: shutil.copyfile(file, path),
+    )
+    repository = SimpleNamespace(
+        phase=lambda *_: None, pin_totals=lambda *_: None, progress=lambda *_: None
+    )
+    delivery = CollectionDelivery(SimpleNamespace(repository=repository, storage=storage))
+    monkeypatch.setattr(delivery, "sources", lambda _: [selected])
+    archive_format = get_format("mcap").archive
+    assert archive_format == "mcap_collection_zip/11"
+    plan = SimpleNamespace(
+        archive_format=archive_format,
+        modalities="rgbd",
+        members=(),
+        job_id="test-empty-track",
+        model_dump=lambda **_: {"archive_format": archive_format},
+    )
+    archive_path = tmp_path / "download.zip"
+    delivery.build(plan, tmp_path, archive_path, {}, lambda: None)
+    with zipfile.ZipFile(archive_path) as archive:
+        assert archive.testzip() is None
+        archive.extractall(tmp_path / "download")
+
+    downloaded = tmp_path / "download/collection"
+    files = sorted(downloaded.rglob("*.mcap"))
+    md5 = hashlib.md5(upload_bytes, usedforsecurity=False).hexdigest()
+    assert files == [downloaded / f"raw_{md5}.mcap"]
+    with files[0].open("rb") as stream:
+        reader = make_reader(stream)
+        meta_by_name = {m.name: json.loads(m.metadata["document"]) for m in reader.iter_metadata()}
+        stamps = [m.log_time for _, _, m in reader.iter_messages(topics=[RGB])]
+    assert len(stamps) == 5
+    sel_doc = meta_by_name["hc.capture.selection"]
+    ann_doc = meta_by_name["hc.annotations"]
+    assert sel_doc["annotations"] == ann_doc
+    assert ann_doc["format"] == "hc-mcap-annotations/1"
+    assert ann_doc["selection_mode"] == "all_revision_tags"
+    assert ann_doc["episode_outcome"] == sel_doc["episode_outcome"]
+    assert ann_doc["segment_count"] == 3
+    assert [
+        (s["annotation_id"], s["label"], s["start_step"], s["end_step"], s["frame_start"], s["frame_end"], s["start_ns"], s["end_ns"])
+        for s in ann_doc["segments"]
+    ] == [
+        ("label-0", "dagger", 1, 2, 1, 2, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
+        ("label-1", "dagger", 2, 3, 2, 3, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
+        ("label-2", "dagger", 4, 5, 4, 5, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
+    ]
