@@ -38,7 +38,7 @@ def _resolve_robot_types(repository, organization_id: str, robot_ids: set[str]) 
             """
             SELECT r.robot_id,
                    COALESCE(
-                       NULLIF(BTRIM(m.model_code), ''),
+                       NULLIF(CASE WHEN BTRIM(m.model_code) ~ '^[0-9]+$' THEN '' ELSE BTRIM(m.model_code) END, ''),
                        NULLIF(BTRIM(m.display_name), ''),
                        NULLIF(BTRIM(r.display_name), ''),
                        NULLIF(BTRIM(h.snapshot->>'display_name'), '')
@@ -86,11 +86,11 @@ class CollectionDelivery:
     def freeze(self, body, auth):
         if body.export_filter is not None:
             self.owner.verify_export_filter(body.export_filter, [m.data for m in body.members], auth)
-        from .export_formats import CLEAN_LEROBOT_ARCHIVES
+        from .export_formats import CLEAN_LEROBOT_ARCHIVES, TRAINING_LEROBOT_ARCHIVES
 
         adapter = body.adapter
         if body.modalities == "auto":
-            modalities = "rgb" if adapter.archive == "lerobot_collection_zip/3" else "rgbd"
+            modalities = "rgb" if adapter.archive in {"lerobot_collection_zip/3", "lerobot_collection_zip/4"} else "rgbd"
         else:
             modalities = body.modalities
         members, sources, preselected = [], [], {}
@@ -196,6 +196,11 @@ class CollectionDelivery:
                 else "hc-export/1",
                 reader_version=adapter.reader_version,
                 archive_format=adapter.archive,
+                merge_gripper_into_action=(
+                    body.merge_gripper_into_action
+                    if adapter.archive in TRAINING_LEROBOT_ARCHIVES
+                    else None
+                ),
             ),
             None,
             None,
@@ -315,6 +320,12 @@ class CollectionDelivery:
             checkpoint=checkpoint,
             **({"hash_files": False} if skip_writer_hash else {}),
             **({"processor_version": plan.processor_version} if adapter.homogeneous else {}),
+            **(
+                {"merge_gripper_into_action": bool(plan.merge_gripper_into_action)}
+                if getattr(plan, "merge_gripper_into_action", None) is not None
+                and "merge_gripper_into_action" in inspect.signature(adapter.writer).parameters
+                else {}
+            ),
         )
         prefix = "" if adapter.standalone_dataset else "collection/"
         extra = {} if omit_manifest else {

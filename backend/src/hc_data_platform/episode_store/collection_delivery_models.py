@@ -30,6 +30,7 @@ class RequestCollectionDelivery(FrozenModel):
     members: tuple[CollectionEpisodeSelection, ...] = Field(min_length=1)
     modalities: Literal["auto", "rgb", "rgbd"] = "auto"
     output_format: str = Field(default="lerobot", min_length=1, max_length=64)
+    merge_gripper_into_action: bool = True
 
     @property
     def adapter(self):
@@ -51,10 +52,10 @@ class RequestCollectionDelivery(FrozenModel):
         if adapter.name == "hc_lerobot":
             if self.modalities != "rgb":
                 raise ValueError("HC raw LeRobot requires RGB")
-        elif adapter.archive == "lerobot_collection_zip/3":
+        elif adapter.archive in {"lerobot_collection_zip/3", "lerobot_collection_zip/4"}:
             if self.modalities not in {"auto", "rgb"}:
                 raise ValueError("LeRobot RGB export requires rgb modalities")
-        elif adapter.archive == "lerobot_rgbd_collection_zip/1":
+        elif adapter.archive in {"lerobot_rgbd_collection_zip/1", "lerobot_rgbd_collection_zip/2"}:
             if self.modalities not in {"auto", "rgbd"}:
                 raise ValueError("LeRobot RGB-D export requires rgbd modalities")
         elif not adapter.homogeneous and self.modalities not in {"auto", "rgbd"}:
@@ -68,7 +69,14 @@ class RequestCollectionDelivery(FrozenModel):
 
     @property
     def request_sha256(self):
-        value = self.model_dump(mode="json", exclude={"export_filter"} if self.export_filter is None else set())
+        from .export_formats import TRAINING_LEROBOT_ARCHIVES
+
+        exclude = set()
+        if self.export_filter is None:
+            exclude.add("export_filter")
+        if self.adapter.archive not in TRAINING_LEROBOT_ARCHIVES:
+            exclude.add("merge_gripper_into_action")
+        value = self.model_dump(mode="json", exclude=exclude)
         value["members"].sort(key=lambda m: m["data"]["data_version_id"])
         return digest(value)
 
@@ -111,6 +119,14 @@ class CollectionDeliveryPlan(FrozenModel):
     ] = "hc-lerobot-collection/1"
     archive_version: Literal["hc-collection-archive/1"] = "hc-collection-archive/1"
     reader_version: str = "lerobot/0.6.1"
+    merge_gripper_into_action: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_historical_plan(self, handler):
+        document = handler(self)
+        if self.merge_gripper_into_action is None:
+            document.pop("merge_gripper_into_action", None)
+        return document
 
     @model_validator(mode="after")
     def coherent(self):
@@ -119,14 +135,15 @@ class CollectionDeliveryPlan(FrozenModel):
         adapter = from_archive(self.archive_format)
         if self.archive_format == "lerobot_collection_zip/2" and self.modalities != "rgbd":
             raise ValueError("committed LeRobot exports retain all collected modalities")
-        if self.archive_format == "lerobot_collection_zip/3" and self.modalities != "rgb":
+        if self.archive_format in {"lerobot_collection_zip/3", "lerobot_collection_zip/4"} and self.modalities != "rgb":
             raise ValueError("LeRobot RGB export requires rgb modalities")
-        if self.archive_format == "lerobot_rgbd_collection_zip/1" and self.modalities != "rgbd":
+        if self.archive_format in {"lerobot_rgbd_collection_zip/1", "lerobot_rgbd_collection_zip/2"} and self.modalities != "rgbd":
             raise ValueError("LeRobot RGB-D export requires rgbd modalities")
         RequestCollectionDelivery(
             members=tuple(CollectionEpisodeSelection(data=m.data) for m in self.members),
             modalities=self.modalities,
             output_format=adapter.name,
+            merge_gripper_into_action=True if self.merge_gripper_into_action is None else self.merge_gripper_into_action,
         )
         versions = [m.data.data_version_id for m in self.members]
         if versions != sorted(versions):

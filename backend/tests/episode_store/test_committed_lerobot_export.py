@@ -136,7 +136,7 @@ def test_single_and_mixed_archives_retain_exact_committed_media_and_depth(tmp_pa
             ),
             auth=None,
         )
-        assert qc.archive_format == "lerobot_collection_zip/3"
+        assert qc.archive_format == "lerobot_collection_zip/4"
         assert qc.members[0].selected_depth_profiles == {}
         qc_rgbd = freeze_part(
             owner,
@@ -145,7 +145,7 @@ def test_single_and_mixed_archives_retain_exact_committed_media_and_depth(tmp_pa
             ),
             auth=None,
         )
-        assert qc_rgbd.archive_format == "lerobot_rgbd_collection_zip/1"
+        assert qc_rgbd.archive_format == "lerobot_rgbd_collection_zip/2"
         assert set(qc_rgbd.members[0].selected_depth_profiles) == {"observation.images.head_depth"}
         # Default RGB request merges RGB-only and RGB-D episodes into one clean LeRobot v3 dataset.
         rgb_req = RequestCollectionDelivery(
@@ -180,8 +180,8 @@ def test_single_and_mixed_archives_retain_exact_committed_media_and_depth(tmp_pa
 def test_auto_and_historical_requests_and_homogeneous_frames(source_factory, tmp_path):  # noqa: F811
     first, second = source_factory(), source_factory()
     members = tuple(CollectionEpisodeSelection(data=p.receipt.data) for p in (first, second))
-    assert RequestCollectionDelivery(members=members).adapter.archive == "lerobot_collection_zip/3"
-    assert RequestCollectionDelivery(members=members, output_format="lerobot_rgbd").adapter.archive == "lerobot_rgbd_collection_zip/1"
+    assert RequestCollectionDelivery(members=members).adapter.archive == "lerobot_collection_zip/4"
+    assert RequestCollectionDelivery(members=members, output_format="lerobot_rgbd").adapter.archive == "lerobot_rgbd_collection_zip/2"
     for mode in ("rgb", "rgbd"):
         assert (
             RequestCollectionDelivery(members=members, modalities=mode).adapter.archive
@@ -282,8 +282,8 @@ def test_clean_lerobot_rgb_and_rgbd_exports_match_official_v3_and_float32(tmp_pa
     monkeypatch.setattr("hc_data_platform.episode_store.camera_calibration.load_camera_calibration", lambda *a: None)
 
     for mode, expected_archive, expect_depth in (
-        ("lerobot", "lerobot_collection_zip/3", False),
-        ("lerobot_rgbd", "lerobot_rgbd_collection_zip/1", True),
+        ("lerobot", "lerobot_collection_zip/4", False),
+        ("lerobot_rgbd", "lerobot_rgbd_collection_zip/2", True),
     ):
         with scoped(source):
             plan, _, _ = owner.collection.freeze(

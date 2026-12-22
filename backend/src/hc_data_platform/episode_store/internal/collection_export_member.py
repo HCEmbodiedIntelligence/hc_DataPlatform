@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -18,6 +19,11 @@ from ..exports.lerobot_language import (
     LANGUAGE_PERSISTENT,
     LANGUAGE_PERSISTENT_ARROW_TYPE,
     build_persistent_subtasks,
+)
+from ..exports.lerobot_training import (
+    merge_gripper_action_array,
+    plan_gripper_merge,
+    verify_exported_video_frames,
 )
 from ..exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
 from ..exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
@@ -87,6 +93,10 @@ def _write_member(
     strip_diagnostic_columns=False,
     clean_dataset=False,
     cast_float64_to_float32=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    normalize_timestamps=False,
+    data_writer=None,
     source_selected=None,
     selected_info_fn=None,
     copy_member_fn=None,
@@ -106,6 +116,10 @@ def _write_member(
             strip_hc_columns=strip_hc_columns,
             strip_diagnostic_columns=strip_diagnostic_columns,
             cast_float64_to_float32=cast_float64_to_float32,
+            clean_dataset=clean_dataset,
+            strip_non_training_columns=strip_non_training_columns,
+            merge_gripper_into_action=merge_gripper_into_action,
+            robot_type=selection.robot_type,
         )
     )
     excluded = depth if modalities == "rgb" else set()
@@ -146,35 +160,54 @@ def _write_member(
                         }
                     )
     episode_stats = {key: Moments() for key in numeric}
-    relative_data = DATA_TEMPLATE.format(chunk_index=index // 1000, file_index=index % 1000)
+    gripper_plan = plan_gripper_merge(local_info["features"]) if merge_gripper_into_action else None
+    fps = float(info["fps"])
+    data_chunk_index = index // 1000
+    data_file_index = index % 1000
+    relative_data = DATA_TEMPLATE.format(chunk_index=data_chunk_index, file_index=data_file_index)
     destination = root / relative_data
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    if data_writer is None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
     seen, used_tasks = 0, set()
+    ep_batches: list[pa.Table] = []
     with view.file(DATA_PATH) as path:
         parquet = pq.ParquetFile(path)
-        schema = pa.schema([
-            pa.field(
-                f.name,
-                _cast_float64_type(f.type) if cast_float64_to_float32 else f.type,
-                nullable=f.nullable,
-                metadata=f.metadata,
-            )
-            for f in parquet.schema_arrow
-            if f.name not in excluded_columns
-            and not (strip_hc_columns and f.name.startswith("hc."))
-            and not (clean_dataset and f.name == "subtask_index")
-            and not (clean_dataset and annotated and f.name in LANGUAGE_FEATURES)
-        ])
+        schema_fields = []
+        for f in parquet.schema_arrow:
+            if (
+                f.name in excluded_columns
+                or (gripper_plan is not None and f.name in gripper_plan.consumed_features)
+                or (strip_hc_columns and f.name.startswith("hc."))
+                or (clean_dataset and f.name == "subtask_index")
+                or (clean_dataset and annotated and f.name in LANGUAGE_FEATURES)
+            ):
+                continue
+            field_type = _cast_float64_type(f.type) if cast_float64_to_float32 else f.type
+            if gripper_plan is not None and f.name == "action":
+                merged_width = int(source_info["features"]["action"]["shape"][0])
+                value_type = (
+                    field_type.value_type
+                    if pa.types.is_fixed_size_list(field_type) or pa.types.is_list(field_type) or pa.types.is_large_list(field_type)
+                    else field_type
+                )
+                field_type = pa.list_(value_type, merged_width)
+            schema_fields.append(pa.field(f.name, field_type, nullable=f.nullable, metadata=f.metadata))
+        schema = pa.schema(schema_fields)
         persistent_rows = []
         if clean_dataset and annotated:
             schema = schema.append(pa.field(LANGUAGE_PERSISTENT, LANGUAGE_PERSISTENT_ARROW_TYPE))
             schema = schema.append(pa.field(LANGUAGE_EVENTS, LANGUAGE_EVENTS_ARROW_TYPE))
             if selection.annotation_file is not None:
-                ts_col = parquet.read(columns=["timestamp"])["timestamp"]
-                if cast_float64_to_float32 and pa.types.is_float64(ts_col.type):
-                    output_timestamps = [float(t) for t in ts_col.cast(pa.float32()).to_pylist()]
+                if normalize_timestamps:
+                    output_timestamps = [
+                        float(np.float32(n / fps)) for n in range(parquet.metadata.num_rows)
+                    ]
                 else:
-                    output_timestamps = [float(t) for t in ts_col.to_pylist()]
+                    ts_col = parquet.read(columns=["timestamp"])["timestamp"]
+                    if cast_float64_to_float32 and pa.types.is_float64(ts_col.type):
+                        output_timestamps = [float(t) for t in ts_col.cast(pa.float32()).to_pylist()]
+                    else:
+                        output_timestamps = [float(t) for t in ts_col.to_pylist()]
                 parent_frame_indices = (
                     [view.frames[n][1]["parent_frame_index"] for n in range(len(output_timestamps))]
                     if hasattr(view, "frames")
@@ -187,7 +220,7 @@ def _write_member(
             schema = schema.append(pa.field("subtask_index", pa.int64()))
             if not strip_hc_columns:
                 schema = schema.append(pa.field("hc.annotation.excluded", pa.bool_()))
-        with pq.ParquetWriter(destination, schema) as output:
+        with (nullcontext(None) if data_writer is not None else pq.ParquetWriter(destination, schema)) as output:
             for batch in parquet.iter_batches(batch_size=1024):
                 checkpoint()
                 raw_table = pa.Table.from_batches([batch])
@@ -208,6 +241,12 @@ def _write_member(
                     "episode_index": [index] * len(batch),
                     "task_index": [task_map[t] for t in table["task_index"].to_pylist()],
                 }
+                if normalize_timestamps and "timestamp" in schema.names:
+                    replacements["timestamp"] = [float(np.float32(n / fps)) for n in frames]
+                if gripper_plan is not None and "action" in schema.names:
+                    replacements["action"] = merge_gripper_action_array(
+                        raw_table, gripper_plan, schema.field("action").type
+                    )
                 used_tasks.update(replacements["task_index"])
                 if clean_dataset and annotated:
                     replacements[LANGUAGE_PERSISTENT] = [persistent_rows] * len(batch)
@@ -226,25 +265,36 @@ def _write_member(
                     if not strip_hc_columns and "hc.annotation.excluded" not in table.column_names:
                         replacements["hc.annotation.excluded"] = [False] * len(batch)
                 for key, values in replacements.items():
-                    values = pa.array(values, type=schema.field(key).type)
+                    array = (
+                        values
+                        if isinstance(values, (pa.Array, pa.ChunkedArray))
+                        else pa.array(values, type=schema.field(key).type)
+                    )
                     table = (
-                        table.set_column(table.column_names.index(key), key, values)
+                        table.set_column(table.column_names.index(key), key, array)
                         if key in table.column_names
-                        else table.append_column(key, values)
+                        else table.append_column(key, array)
                     )
                 if cast_float64_to_float32:
                     table = _cast_table_float64_to_float32(table, schema)
-                output.write_table(table)
+                if output is not None:
+                    output.write_table(table)
+                else:
+                    ep_batches.append(table)
                 for key in numeric:
                     values = table[key].to_pylist()
-                    validity = "hc.valid." + key
-                    if validity in raw_table.column_names:
+                    validity_cols = ["hc.valid." + key]
+                    if gripper_plan is not None and key == "action":
+                        validity_cols.extend(
+                            "hc.valid." + src for src in sorted(gripper_plan.consumed_features)
+                        )
+                    present_validity = [c for c in validity_cols if c in raw_table.column_names]
+                    if present_validity:
+                        masks = [raw_table[c].to_pylist() for c in present_validity]
                         values = [
                             value
-                            for value, valid in zip(
-                                values, raw_table[validity].to_pylist(), strict=True
-                            )
-                            if valid
+                            for value, *flags in zip(values, *masks, strict=True)
+                            if all(flags)
                         ]
                     if values:
                         numeric[key].add(values)
@@ -266,14 +316,17 @@ def _write_member(
                 seen += len(batch)
     if seen != local_info["total_frames"]:
         raise ValueError("collection source frame count differs from its receipt")
+    if data_writer is not None:
+        ep_table = ep_batches[0] if len(ep_batches) == 1 else pa.concat_tables(ep_batches)
+        data_chunk_index, data_file_index, relative_data = data_writer.write_episode(ep_table)
     outcome = selection_outcome(selection)
     episode = {
         **outcome,
         "episode_index": index,
         "tasks": [tasks[t] for t in sorted(used_tasks)],
         "length": seen,
-        "data/chunk_index": index // 1000,
-        "data/file_index": index % 1000,
+        "data/chunk_index": data_chunk_index,
+        "data/file_index": data_file_index,
         "meta/episodes/chunk_index": 0,
         "meta/episodes/file_index": 0,
         "dataset_from_index": offset,
@@ -290,6 +343,13 @@ def _write_member(
         )
         entry = members[original]
         copy_member_fn(root, view, entry, relative, checkpoint)
+        if normalize_timestamps:
+            media_frames = local_info.get("hc.media_frame_count")
+            if media_frames is not None and media_frames != seen:
+                raise ValueError(
+                    f"LEROBOT_VIDEO_FRAME_COUNT_MISMATCH: media={media_frames} parquet={seen}"
+                )
+            verify_exported_video_frames(root / relative, expected_frames=seen, fps=fps)
         media_info = local_info["features"][feature].get("info", {})
         weight = media_info.get("hc.stats_valid_pixels", seen)
         if feature in source_stats:
@@ -315,7 +375,7 @@ def _write_member(
             "chunk_index": index // 1000,
             "file_index": index % 1000,
             "from_timestamp": 0.0,
-            "to_timestamp": local_info.get("hc.media_frame_count", seen) / info["fps"],
+            "to_timestamp": (seen if normalize_timestamps else local_info.get("hc.media_frame_count", seen)) / info["fps"],
         }.items():
             episode[f"videos/{feature}/{key}"] = value
     for feature, values in statistics.items():

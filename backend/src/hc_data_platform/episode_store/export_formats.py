@@ -61,7 +61,11 @@ MCAP_PAYLOAD_ARCHIVES = {
     "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9",
     "mcap_collection_zip/10", MCAP_PAYLOAD_ARCHIVE,
 }
-CLEAN_LEROBOT_ARCHIVES = frozenset({"lerobot_collection_zip/3", "lerobot_rgbd_collection_zip/1"})
+CLEAN_LEROBOT_ARCHIVES = frozenset({
+    "lerobot_collection_zip/3", "lerobot_collection_zip/4",
+    "lerobot_rgbd_collection_zip/1", "lerobot_rgbd_collection_zip/2",
+})
+TRAINING_LEROBOT_ARCHIVES = frozenset({"lerobot_collection_zip/4", "lerobot_rgbd_collection_zip/2"})
 _FORMATS: dict[str, ExportFormat] = {}
 
 
@@ -116,6 +120,19 @@ def clean_lerobot(root, selections, *, storage, modalities, checkpoint):
     return write_committed_collection(
         root, selections, modalities=modalities, checkpoint=checkpoint,
         strip_hc_columns=True, clean_dataset=True, cast_float64_to_float32=True,
+    )
+
+
+def training_lerobot(root, selections, *, storage, modalities, checkpoint,
+                     merge_gripper_into_action=True):
+    from .exports.committed_lerobot import write_committed_collection
+    return write_committed_collection(
+        root, selections, modalities=modalities, checkpoint=checkpoint,
+        strip_hc_columns=True, clean_dataset=True, cast_float64_to_float32=True,
+        strip_non_training_columns=True,
+        merge_gripper_into_action=merge_gripper_into_action,
+        pack_data_files=True,
+        normalize_timestamps=True,
     )
 
 
@@ -189,11 +206,11 @@ def hc_lerobot(root, selections, **kwargs):
     return write_collection(root, selections, **kwargs)
 
 
-register(ExportFormat("lerobot", "lerobot_collection_zip/3", "LeRobot（RGB）", False, clean_lerobot,
-                      reader_version="lerobot/0.7.1", standalone_dataset=True,
+register(ExportFormat("lerobot", "lerobot_collection_zip/4", "LeRobot（RGB）", False, training_lerobot,
+                      reader_version="lerobot/0.7.2", standalone_dataset=True,
                       transforms=CLEAN_LEROBOT_TRANSFORMS))
-register(ExportFormat("lerobot_rgbd", "lerobot_rgbd_collection_zip/1", "LeRobot（RGB-D）", False,
-                      clean_lerobot, reader_version="lerobot/0.7.1", standalone_dataset=True,
+register(ExportFormat("lerobot_rgbd", "lerobot_rgbd_collection_zip/2", "LeRobot（RGB-D）", False,
+                      training_lerobot, reader_version="lerobot/0.7.2", standalone_dataset=True,
                       transforms=CLEAN_LEROBOT_TRANSFORMS))
 register(ExportFormat("mcap", MCAP_PAYLOAD_ARCHIVE, "MCAP", False,
                       partial(mcap, aligned_x1=True, committed_rows=True,
@@ -232,6 +249,14 @@ _LEGACY_ARCHIVE_SPECS: dict[str, ExportFormat] = {
     "lerobot_collection_zip/2": ExportFormat(
         "lerobot", "lerobot_collection_zip/2", "LeRobot（历史完整包）", False, committed_lerobot,
         reader_version="lerobot/0.6.1", standalone_dataset=True),
+    "lerobot_collection_zip/3": ExportFormat(
+        "lerobot", "lerobot_collection_zip/3", "LeRobot（RGB）", False, clean_lerobot,
+        reader_version="lerobot/0.7.1", standalone_dataset=True,
+        transforms=CLEAN_LEROBOT_TRANSFORMS),
+    "lerobot_rgbd_collection_zip/1": ExportFormat(
+        "lerobot_rgbd", "lerobot_rgbd_collection_zip/1", "LeRobot（RGB-D）", False, clean_lerobot,
+        reader_version="lerobot/0.7.1", standalone_dataset=True,
+        transforms=CLEAN_LEROBOT_TRANSFORMS),
     "mcap_collection_zip/1": ExportFormat(
         "mcap", "mcap_collection_zip/1", "MCAP（历史原话题）", False, legacy_mcap, True,
         "mcap/1", transforms=PRESERVE_RAW_TRANSFORMS),

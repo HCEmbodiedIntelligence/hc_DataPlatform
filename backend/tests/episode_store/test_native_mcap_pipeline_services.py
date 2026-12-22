@@ -1044,7 +1044,7 @@ def test_bare_mcap_to_slice_package_and_all_exports(
                 assert job.plan.archive_format == (
                     "lerobot_collection_zip/1"
                     if mode == "lerobot_legacy"
-                    else "lerobot_collection_zip/3"
+                    else "lerobot_collection_zip/4"
                 )
             ready = packages.deliveries.status(job.job_id, annotation_auth)
             assert ready.status == "READY", (format, annotated, ready.error_code)

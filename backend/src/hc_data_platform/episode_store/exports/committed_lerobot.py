@@ -41,6 +41,10 @@ def _merge(
     strip_hc_columns=False,
     clean_dataset=False,
     cast_float64_to_float32=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    pack_data_files=False,
+    normalize_timestamps=False,
 ):
     manifest, _ = write_collection(
         root,
@@ -52,6 +56,10 @@ def _merge(
         strip_diagnostic_columns=clean_dataset,
         clean_dataset=clean_dataset,
         cast_float64_to_float32=cast_float64_to_float32,
+        strip_non_training_columns=strip_non_training_columns,
+        merge_gripper_into_action=merge_gripper_into_action,
+        pack_data_files=pack_data_files,
+        normalize_timestamps=normalize_timestamps,
     )
     # The manifest cannot include its own hash, but the archive must include the manifest.
     files = (
@@ -71,6 +79,10 @@ def write_committed_collection(
     strip_hc_columns=False,
     clean_dataset=False,
     cast_float64_to_float32=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    pack_data_files=False,
+    normalize_timestamps=False,
 ):
     root = Path(root)
     if len(selections) > 1 or strip_hc_columns or clean_dataset:
@@ -84,6 +96,10 @@ def write_committed_collection(
                     strip_hc_columns=strip_hc_columns,
                     clean_dataset=clean_dataset,
                     cast_float64_to_float32=cast_float64_to_float32,
+                    strip_non_training_columns=strip_non_training_columns,
+                    merge_gripper_into_action=merge_gripper_into_action,
+                    pack_data_files=pack_data_files,
+                    normalize_timestamps=normalize_timestamps,
                 ),
                 None,
             )
@@ -114,6 +130,10 @@ def write_committed_collection(
                 strip_hc_columns=strip_hc_columns,
                 clean_dataset=clean_dataset,
                 cast_float64_to_float32=cast_float64_to_float32,
+                strip_non_training_columns=strip_non_training_columns,
+                merge_gripper_into_action=merge_gripper_into_action,
+                pack_data_files=pack_data_files,
+                normalize_timestamps=normalize_timestamps,
             )["files"]
         episode_files = [
             {**entry, "path": (target / entry["path"]).relative_to(root).as_posix()}

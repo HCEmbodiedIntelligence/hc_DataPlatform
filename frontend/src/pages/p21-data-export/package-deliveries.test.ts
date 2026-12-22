@@ -83,7 +83,8 @@ it("submits and reads a single HoloBrain job with more than 1000 episodes", asyn
 
 it("creates a LeRobot RGB job by default and a LeRobot RGB-D job when requested", async () => {
   const { scope, job } = packageDeliveryFixture();
-  job.plan.archive_format = "lerobot_collection_zip/3";
+  job.plan.archive_format = "lerobot_collection_zip/4";
+  job.plan.merge_gripper_into_action = true;
   job.plan.modalities = "rgb";
   job.plan.members[0]!.selected_depth_profiles = {};
   job.plan.members[0]!.excluded_depth_features = ["observation.images.head_depth"];
@@ -91,17 +92,18 @@ it("creates a LeRobot RGB job by default and a LeRobot RGB-D job when requested"
   vi.mocked(request).mockResolvedValueOnce(job);
   await expect(createPackageBatch(scope, members, "lerobot", "rgb-default")).resolves.toEqual(job);
   expect(request).toHaveBeenCalledWith(expect.objectContaining({
-    body: { members, modalities: "auto", output_format: "lerobot" },
+    body: { members, modalities: "auto", output_format: "lerobot", merge_gripper_into_action: true },
   }));
 
   const rgbd = packageDeliveryFixture();
-  rgbd.job.plan.archive_format = "lerobot_rgbd_collection_zip/1";
+  rgbd.job.plan.archive_format = "lerobot_rgbd_collection_zip/2";
+  rgbd.job.plan.merge_gripper_into_action = false;
   rgbd.job.plan.modalities = "rgbd";
   const rgbdMembers = rgbd.job.plan.members.map(({ data }) => ({ data }));
   vi.mocked(request).mockResolvedValueOnce(rgbd.job);
-  await expect(createPackageBatch(scope, rgbdMembers, "lerobot_rgbd", "rgbd-optional")).resolves.toEqual(rgbd.job);
+  await expect(createPackageBatch(scope, rgbdMembers, "lerobot_rgbd", "rgbd-optional", undefined, undefined, { mergeGripperIntoAction: false })).resolves.toEqual(rgbd.job);
   expect(request).toHaveBeenCalledWith(expect.objectContaining({
-    body: { members: rgbdMembers, modalities: "auto", output_format: "lerobot_rgbd" },
+    body: { members: rgbdMembers, modalities: "auto", output_format: "lerobot_rgbd", merge_gripper_into_action: false },
   }));
 });
 

@@ -49,11 +49,15 @@ def describe_export_transforms(
     clean_dataset: bool = False,
     cast_float64_to_float32: bool = False,
     compact_invalid: bool = True,
+    strip_non_training_columns: bool = False,
+    merge_gripper_into_action: bool = False,
+    pack_data_files: bool = False,
+    normalize_timestamps: bool = False,
 ) -> dict[str, object]:
     """Build an explicit summary of data transforms applied during collection export."""
     effective_strip_hc = bool(strip_hc_columns or clean_dataset)
     effective_strip_diag = bool(strip_diagnostic_columns or clean_dataset)
-    return {
+    summary: dict[str, object] = {
         "clean_dataset": bool(clean_dataset),
         "strip_hc_columns": effective_strip_hc,
         "strip_diagnostic_columns": effective_strip_diag,
@@ -61,6 +65,15 @@ def describe_export_transforms(
         "float_downcast_safe": False if cast_float64_to_float32 else None,
         "frame_policy": describe_frame_policy(compact_invalid=compact_invalid),
     }
+    if strip_non_training_columns:
+        summary["strip_non_training_columns"] = True
+    if merge_gripper_into_action:
+        summary["merge_gripper_into_action"] = True
+    if pack_data_files:
+        summary["pack_data_files"] = True
+    if normalize_timestamps:
+        summary["normalize_timestamps"] = True
+    return summary
 
 
 def _cast_float64_type(arrow_type):
@@ -172,17 +185,21 @@ def prepared(selection, parent_directory, checkpoint, *, compact_invalid=False):
 
 
 
-def contract(info):
+def contract(info, *, clean_dataset: bool = False):
     fields = (
-        "fps",
-        "features",
-        "robot_type",
-        "hc.feature_mapping",
-        "hc.structured_features",
-        "hc.source_shapes",
-        "hc.training_policy",
-        "hc.capture_contract",
-        "hc.capture_presence",
+        ("fps", "features", "robot_type")
+        if clean_dataset
+        else (
+            "fps",
+            "features",
+            "robot_type",
+            "hc.feature_mapping",
+            "hc.structured_features",
+            "hc.source_shapes",
+            "hc.training_policy",
+            "hc.capture_contract",
+            "hc.capture_presence",
+        )
     )
     result = {key: copy.deepcopy(info.get(key)) for key in fields}
     # JSON may spell the same frequency as 30 or 30.0 across ingress writers.
@@ -216,6 +233,9 @@ def _preflight_details(
     strip_hc_columns=False,
     strip_diagnostic_columns=False,
     cast_float64_to_float32=False,
+    clean_dataset=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
     preselected=None,
     assert_scope_fn=None,
     selected_info_fn=None,
@@ -237,10 +257,25 @@ def _preflight_details(
     for selection in sources:
         scope_checker(selection.package.receipt.data.identity)
     preselected = preselected or {}
+    extra_opts = {}
+    if clean_dataset:
+        extra_opts["clean_dataset"] = True
+    if strip_non_training_columns:
+        extra_opts["strip_non_training_columns"] = True
+    if merge_gripper_into_action:
+        extra_opts["merge_gripper_into_action"] = True
     selected = [
         preselected[id(s.package)]
         if id(s.package) in preselected
-        else selected_info_fn(s.package, modalities, preserve_committed=preserve_committed, strip_hc_columns=strip_hc_columns, strip_diagnostic_columns=strip_diagnostic_columns, cast_float64_to_float32=cast_float64_to_float32)
+        else selected_info_fn(
+            s.package,
+            modalities,
+            preserve_committed=preserve_committed,
+            strip_hc_columns=strip_hc_columns,
+            strip_diagnostic_columns=strip_diagnostic_columns,
+            cast_float64_to_float32=cast_float64_to_float32,
+            **({**extra_opts, "robot_type": s.robot_type} if clean_dataset else extra_opts),
+        )
         for s in sources
     ]
     infos = [item[0] for item in selected]
@@ -260,13 +295,18 @@ def _preflight_details(
         if needs_selection:
             processor_version = SELECTED_PROCESSOR
     normalization = None
-    if processor_version == NORMALIZED_PROCESSOR or (
-        processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR} and selected_capture
-    ) or (
-        processor_version is None
-        and len(infos) > 1
-        and (first_contract := contract(infos[0])) is not None
-        and any(contract(info) != first_contract for info in infos[1:])
+    if not clean_dataset and (
+        processor_version == NORMALIZED_PROCESSOR
+        or (
+            processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}
+            and selected_capture
+        )
+        or (
+            processor_version is None
+            and len(infos) > 1
+            and (first_contract := contract(infos[0])) is not None
+            and any(contract(info) != first_contract for info in infos[1:])
+        )
     ):
         normalization = normalize_capture_metadata(sources, infos)
         if processor_version == NORMALIZED_PROCESSOR and normalization is None:
@@ -274,7 +314,7 @@ def _preflight_details(
     processor_version = processor_version or (NORMALIZED_PROCESSOR if normalization else PROCESSOR)
     baseline, profiles, tasks = None, None, set()
     for selection, (info, depth, _) in zip(sources, selected, strict=True):
-        current = contract(info)
+        current = contract(info, clean_dataset=clean_dataset)
         package = selection.package
         if baseline is None:
             baseline = current

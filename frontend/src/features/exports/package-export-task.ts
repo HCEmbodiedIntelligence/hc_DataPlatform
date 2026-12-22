@@ -23,6 +23,7 @@ interface Options {
   scope: Scope;
   label: string;
   mode: BatchMode;
+  mergeGripperIntoAction?: boolean;
   selections: PackageSelection[];
   filter?: PackageExportFilter;
   datasetNumbers?: ReadonlyMap<string, string>;
@@ -44,10 +45,15 @@ const serverPhases: Record<string, string> = {
 };
 
 export function startPackageExport(options: Options) {
-  const { scope, mode, selections, destination, filter, action, onJob, saveMode = "browser", onSettledRequest } = options;
+  const { scope, mode, mergeGripperIntoAction, selections, destination, filter, action, onJob, saveMode = "browser", onSettledRequest } = options;
   const data = options.job ? options.job.plan.members.map(member => member.data) : selections.map(item => item.data);
   const format = options.job
-    ? options.job.plan.archive_format === "lerobot_collection_zip/1" ? options.job.plan.modalities : options.job.plan.archive_format === "lerobot_rgbd_collection_zip/1" ? "lerobot_rgbd" : options.job.plan.archive_format.split("_")[0]!
+    ? options.job.plan.archive_format === "lerobot_collection_zip/1"
+      ? options.job.plan.modalities
+      : options.job.plan.archive_format === "lerobot_rgbd_collection_zip/1" ||
+          options.job.plan.archive_format === "lerobot_rgbd_collection_zip/2"
+        ? "lerobot_rgbd"
+        : options.job.plan.archive_format.split("_")[0]!
     : mode;
   const name = exportArchiveName(format, data.map(({ identity }) => options.datasetNumbers?.get(identity.dataset_id) ?? identity.dataset_id));
   return runExportTask(scope, transferLabel(options.label, data.length), destination, async control => {
@@ -61,7 +67,7 @@ export function startPackageExport(options: Options) {
     let job: PackageJob;
     try {
       await checkpoint();
-      job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter)
+      job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter, { mergeGripperIntoAction })
         : action === "retry" ? await commandPackageJob(scope, options.job!, "retry", signal) : options.job!;
     } finally {
       onSettledRequest?.();

@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import queue
-import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
@@ -24,6 +23,14 @@ from hc_data_platform.data_formats.lerobot_format import make_task_table
 from hc_data_platform.data_formats.lerobot_layout import EPISODES_PATH, VIDEO_PATH
 
 from .exports.lerobot_language import LANGUAGE_FEATURES, normalize_clean_video_feature_info
+from .exports.lerobot_training import (
+    PackedDataWriter,
+    apply_gripper_merge_to_info,
+    is_kept_training_feature,
+    is_unresolved_robot_type,
+    plan_gripper_merge,
+    resolve_clean_robot_type,
+)
 from .exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
 from .exports.normalized_lerobot import PREVIOUS_PROCESSOR as PREVIOUS_SELECTED_PROCESSOR
 from .exports.normalized_lerobot import PROCESSOR as SELECTED_PROCESSOR
@@ -101,6 +108,10 @@ def write_collection(
     strip_diagnostic_columns=False,
     clean_dataset=False,
     cast_float64_to_float32=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    pack_data_files=False,
+    normalize_timestamps=False,
 ):
     """Rebuild indexes, task/subtask tables, metadata, moments and media offsets.
 
@@ -118,6 +129,9 @@ def write_collection(
         strip_hc_columns=strip_hc_columns,
         strip_diagnostic_columns=strip_diagnostic_columns,
         cast_float64_to_float32=cast_float64_to_float32,
+        clean_dataset=clean_dataset,
+        strip_non_training_columns=strip_non_training_columns,
+        merge_gripper_into_action=merge_gripper_into_action,
         assert_scope_fn=assert_scope,
         selected_info_fn=selected_info,
     )
@@ -160,127 +174,144 @@ def write_collection(
         if metadata.normalization is not None:
             info["hc.metadata_normalization"] = "hc/metadata_normalization.json"
             write_json(root, info["hc.metadata_normalization"], metadata.normalization)
-    with (
-        nullcontext(None)
-        if clean_dataset
-        else pq.ParquetWriter(root / "hc/collection_frames.parquet", mapping_schema)
-    ) as mapping:
-        if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
-            from .normalized_export import frame_selection
-            selected_tasks = set()
-            for source in sources:
-                if clean_dataset:
-                    if uses_selected_views(source, metadata.processor_version) or source.annotation_file is not None:
+    data_writer = (
+        PackedDataWriter(
+            root,
+            data_files_size_in_mb=int(info.get("data_files_size_in_mb", 100) or 100),
+            chunks_size=int(info.get("chunks_size", 1000) or 1000),
+        )
+        if pack_data_files
+        else None
+    )
+    try:
+        with (
+            nullcontext(None)
+            if clean_dataset
+            else pq.ParquetWriter(root / "hc/collection_frames.parquet", mapping_schema)
+        ) as mapping:
+            if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
+                from .normalized_export import frame_selection
+                selected_tasks = set()
+                for source in sources:
+                    if clean_dataset:
+                        if uses_selected_views(source, metadata.processor_version) or source.annotation_file is not None:
+                            selected_tasks.update(row["task"] for row in frame_selection(
+                                source, split_annotations=False, apply_tag_tasks=False
+                            ).values())
+                        else:
+                            with source.package.file("meta/tasks.parquet") as path:
+                                selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
+                    elif uses_selected_views(source, metadata.processor_version):
                         selected_tasks.update(row["task"] for row in frame_selection(
-                            source, split_annotations=False, apply_tag_tasks=False
+                            source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
                         ).values())
                     else:
                         with source.package.file("meta/tasks.parquet") as path:
                             selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
-                elif uses_selected_views(source, metadata.processor_version):
-                    selected_tasks.update(row["task"] for row in frame_selection(
-                        source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
-                    ).values())
+                tasks = sorted(selected_tasks)
+            def append_view(selection, view, source_selected):
+                nonlocal offset, subtask_offset
+                index = len(members)
+                member, episode, segments = write_member(
+                    root,
+                    index,
+                    offset,
+                    subtask_offset,
+                    selection,
+                    view,
+                    modalities,
+                    tasks,
+                    info,
+                    numeric,
+                    videos,
+                    mapping,
+                    annotated,
+                    checkpoint,
+                    preserve_committed,
+                    strip_hc_columns,
+                    strip_diagnostic_columns=strip_diagnostic_columns,
+                    clean_dataset=clean_dataset,
+                    cast_float64_to_float32=cast_float64_to_float32,
+                    strip_non_training_columns=strip_non_training_columns,
+                    merge_gripper_into_action=merge_gripper_into_action,
+                    normalize_timestamps=normalize_timestamps,
+                    data_writer=data_writer,
+                    source_selected=source_selected,
+                )
+                calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
+                if not clean_dataset and selection.camera_calibration is not None:
+                    write_json(root, calibration_path, selection.camera_calibration.model_dump(mode="json"))
+                    member["camera_calibration"] = calibration_path
                 else:
-                    with source.package.file("meta/tasks.parquet") as path:
-                        selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
-            tasks = sorted(selected_tasks)
-        def append_view(selection, view, source_selected):
-            nonlocal offset, subtask_offset
-            index = len(members)
-            member, episode, segments = write_member(
-                root,
-                index,
-                offset,
-                subtask_offset,
-                selection,
-                view,
-                modalities,
-                tasks,
-                info,
-                numeric,
-                videos,
-                mapping,
-                annotated,
-                checkpoint,
-                preserve_committed,
-                strip_hc_columns,
-                strip_diagnostic_columns=strip_diagnostic_columns,
-                clean_dataset=clean_dataset,
-                cast_float64_to_float32=cast_float64_to_float32,
-                source_selected=source_selected,
-            )
-            calibration_path = f"hc/episodes/{index:06d}/hc/camera_calibration.json"
-            if not clean_dataset and selection.camera_calibration is not None:
-                write_json(root, calibration_path, selection.camera_calibration.model_dump(mode="json"))
-                member["camera_calibration"] = calibration_path
-            else:
-                member["camera_calibration"] = None
-            members.append(member)
-            episodes.append(episode)
-            subtask_rows.extend(segments)
-            offset += episode["length"]
-            subtask_offset += len(segments)
+                    member["camera_calibration"] = None
+                members.append(member)
+                episodes.append(episode)
+                subtask_rows.extend(segments)
+                offset += episode["length"]
+                subtask_offset += len(segments)
 
-        workers = min(4, len(sources))
-        if workers <= 1:
-            for selection in sources:
-                checkpoint()
-                source_selected = selected_by_source[id(selection)]
-                view_kwargs = {'clean_dataset': True} if clean_dataset else {}
-                with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
-                    for view in views:
-                        append_view(selection, view, source_selected)
-        else:
-            abort = threading.Event()
-            slots = {}
-            next_submit = 0
-
-            def produce_views(sel, q: queue.Queue):
-                try:
+            workers = min(4, len(sources))
+            if workers <= 1:
+                for selection in sources:
+                    checkpoint()
+                    source_selected = selected_by_source[id(selection)]
                     view_kwargs = {'clean_dataset': True} if clean_dataset else {}
-                    with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
+                    with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
                         for view in views:
-                            if abort.is_set():
-                                return
-                            done = threading.Event()
-                            q.put((True, view, done))
-                            while not done.wait(timeout=0.05):
+                            append_view(selection, view, source_selected)
+            else:
+                abort = threading.Event()
+                slots = {}
+                next_submit = 0
+
+                def produce_views(sel, q: queue.Queue):
+                    try:
+                        view_kwargs = {'clean_dataset': True} if clean_dataset else {}
+                        with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
+                            for view in views:
                                 if abort.is_set():
                                     return
-                    q.put((False, None, None))
-                except BaseException as exc:
-                    q.put((None, exc, None))
+                                done = threading.Event()
+                                q.put((True, view, done))
+                                while not done.wait(timeout=0.05):
+                                    if abort.is_set():
+                                        return
+                        q.put((False, None, None))
+                    except BaseException as exc:
+                        q.put((None, exc, None))
 
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                try:
-                    for idx, selection in enumerate(sources):
-                        checkpoint()
-                        while next_submit < len(sources) and next_submit < idx + workers:
-                            q = queue.Queue()
-                            fut = pool.submit(copy_context().run, produce_views, sources[next_submit], q)
-                            slots[next_submit] = (q, fut)
-                            next_submit += 1
-                        q, fut = slots.pop(idx)
-                        source_selected = selected_by_source[id(selection)]
-                        while True:
-                            kind, payload, done = q.get()
-                            if kind is False:
-                                fut.result()
-                                break
-                            if kind is None:
-                                raise payload
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    try:
+                        for idx, selection in enumerate(sources):
+                            checkpoint()
+                            while next_submit < len(sources) and next_submit < idx + workers:
+                                q = queue.Queue()
+                                fut = pool.submit(copy_context().run, produce_views, sources[next_submit], q)
+                                slots[next_submit] = (q, fut)
+                                next_submit += 1
+                            q, fut = slots.pop(idx)
+                            source_selected = selected_by_source[id(selection)]
+                            while True:
+                                kind, payload, done = q.get()
+                                if kind is False:
+                                    fut.result()
+                                    break
+                                if kind is None:
+                                    raise payload
+                                try:
+                                    append_view(selection, payload, source_selected)
+                                finally:
+                                    done.set()
+                    finally:
+                        abort.set()
+                        for _, fut in slots.values():
                             try:
-                                append_view(selection, payload, source_selected)
-                            finally:
-                                done.set()
-                finally:
-                    abort.set()
-                    for _, fut in slots.values():
-                        try:
-                            fut.result()
-                        except BaseException:
-                            pass
+                                fut.result()
+                            except BaseException:
+                                pass
+    finally:
+        if data_writer is not None:
+            data_writer.close()
     if not offset:
         raise ValueError("LEROBOT_NO_SELECTED_FRAMES")
     statistics = {key: moments.document() for key, moments in numeric.items() if moments.count}
@@ -321,23 +352,21 @@ def write_collection(
         for feature_spec in info["features"].values():
             if feature_spec.get("dtype") == "video":
                 normalize_clean_video_feature_info(feature_spec, info["fps"])
-        if info.get("robot_type") in {None, "", "unknown"}:
+        if is_unresolved_robot_type(info.get("robot_type")):
             resolved_types = {
-                s.robot_type.strip()
+                resolve_clean_robot_type(None, getattr(s, "robot_type", None))
                 for s in sources
-                if getattr(s, "robot_type", None) and s.robot_type.strip() not in {"", "unknown"}
+                if not is_unresolved_robot_type(getattr(s, "robot_type", None))
             }
             if len(resolved_types) == 1:
                 info["robot_type"] = next(iter(resolved_types))
             else:
                 robot_ids = {
-                    rid
+                    resolve_clean_robot_type(None, None, getattr(s.package.manifest.input, "robot_id", None))
                     for s in sources
-                    if (rid := getattr(s.package.manifest.input, "robot_id", None)) not in {None, "", "unknown"}
-                    and not re.fullmatch(r"robot_[0-9a-f]{32}", rid)
+                    if not is_unresolved_robot_type(getattr(s.package.manifest.input, "robot_id", None))
                 }
-                if len(robot_ids) == 1:
-                    info["robot_type"] = next(iter(robot_ids))
+                info["robot_type"] = next(iter(robot_ids)) if len(robot_ids) == 1 else "unknown"
     if strip_hc_columns:
         for hc_key in [k for k in info if k.startswith("hc.")]:
             info.pop(hc_key, None)
@@ -381,6 +410,10 @@ def write_collection(
         clean_dataset=clean_dataset,
         cast_float64_to_float32=cast_float64_to_float32,
         compact_invalid=metadata.processor_version != LEGACY_SELECTED_PROCESSOR,
+        strip_non_training_columns=strip_non_training_columns,
+        merge_gripper_into_action=merge_gripper_into_action,
+        pack_data_files=pack_data_files,
+        normalize_timestamps=normalize_timestamps,
     )
     if not clean_dataset:
         documents["hc/collection.json"] = {
@@ -429,6 +462,10 @@ def selected_info(
     strip_hc_columns=False,
     strip_diagnostic_columns=False,
     cast_float64_to_float32=False,
+    clean_dataset=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    robot_type=None,
 ):
     info = copy.deepcopy(package.document("meta/info.json"))
     if info["codebase_version"] != "v3.0" or info["total_episodes"] != 1:
@@ -437,6 +474,7 @@ def selected_info(
         key for key, value in info["features"].items() if value.get("info", {}).get("is_depth_map")
     }
     excluded = depth if modalities == "rgb" else set()
+    gripper_plan = plan_gripper_merge(info["features"]) if merge_gripper_into_action else None
     # HC columns for excluded streams cannot masquerade as selected modalities.
     excluded_columns = {
         key
@@ -445,6 +483,12 @@ def selected_info(
         or any(key.startswith("hc.") and key.endswith("." + d) for d in excluded)
         or (strip_hc_columns and key.startswith("hc."))
         or (strip_diagnostic_columns and key in DIAGNOSTIC_FEATURES)
+        or (
+            strip_non_training_columns
+            and not is_kept_training_feature(
+                key, include_hand_actions=not merge_gripper_into_action
+            )
+        )
     }
     declaration = info.get("hc.capture_contract", {}).get("features")
     if declaration and not preserve_committed:
@@ -457,11 +501,23 @@ def selected_info(
                 allowed.add(key)
         excluded_columns.update(set(info["features"]) - allowed)
     for key in excluded_columns:
-        del info["features"][key]
+        info["features"].pop(key, None)
+    if gripper_plan is not None:
+        apply_gripper_merge_to_info(info["features"], gripper_plan)
+        excluded_columns.update(gripper_plan.consumed_features)
     if cast_float64_to_float32:
         for spec in info["features"].values():
             if spec.get("dtype") == "float64":
                 spec["dtype"] = "float32"
+    if clean_dataset:
+        for spec in info["features"].values():
+            if spec.get("dtype") == "video":
+                normalize_clean_video_feature_info(spec, info["fps"])
+        info["robot_type"] = resolve_clean_robot_type(
+            info.get("robot_type"),
+            robot_type,
+            getattr(package.manifest.input, "robot_id", None),
+        )
     for key in ("hc.feature_mapping", "hc.structured_features", "hc.source_shapes"):
         info[key] = {
             k: v
@@ -495,6 +551,9 @@ def preflight(
     strip_hc_columns=False,
     strip_diagnostic_columns=False,
     cast_float64_to_float32=False,
+    clean_dataset=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
     preselected=None,
 ):
     sources, tasks, metadata, _ = _preflight_details(
@@ -505,6 +564,9 @@ def preflight(
         strip_hc_columns=strip_hc_columns,
         strip_diagnostic_columns=strip_diagnostic_columns,
         cast_float64_to_float32=cast_float64_to_float32,
+        clean_dataset=clean_dataset,
+        strip_non_training_columns=strip_non_training_columns,
+        merge_gripper_into_action=merge_gripper_into_action,
         preselected=preselected,
         assert_scope_fn=assert_scope,
         selected_info_fn=selected_info,
@@ -533,6 +595,10 @@ def write_member(
     strip_diagnostic_columns=False,
     clean_dataset=False,
     cast_float64_to_float32=False,
+    strip_non_training_columns=False,
+    merge_gripper_into_action=False,
+    normalize_timestamps=False,
+    data_writer=None,
     source_selected=None,
 ):
     return _write_member(
@@ -555,6 +621,10 @@ def write_member(
         strip_diagnostic_columns=strip_diagnostic_columns,
         clean_dataset=clean_dataset,
         cast_float64_to_float32=cast_float64_to_float32,
+        strip_non_training_columns=strip_non_training_columns,
+        merge_gripper_into_action=merge_gripper_into_action,
+        normalize_timestamps=normalize_timestamps,
+        data_writer=data_writer,
         source_selected=source_selected,
         selected_info_fn=selected_info,
         copy_member_fn=copy_member,

@@ -61,6 +61,10 @@ function formatName(job: PackageJob) {
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))
     return "HoloBrain（19维，含腰部）";
+  if (plan.archive_format === "lerobot_collection_zip/4")
+    return plan.merge_gripper_into_action === false ? "LeRobot（RGB · 分离手部）" : "LeRobot（RGB）";
+  if (plan.archive_format === "lerobot_rgbd_collection_zip/2")
+    return plan.merge_gripper_into_action === false ? "LeRobot（RGB-D · 分离手部）" : "LeRobot（RGB-D）";
   if (plan.archive_format === "lerobot_collection_zip/3") return "LeRobot（RGB）";
   if (plan.archive_format === "lerobot_rgbd_collection_zip/1") return "LeRobot（RGB-D）";
   if (plan.archive_format === "lerobot_collection_zip/2") return "LeRobot（历史完整包）";
@@ -210,6 +214,7 @@ export function PackageBatchPanel({
     Record<string, AnnotationSelection | null>
   >({});
   const [mode, setMode] = useState<BatchMode>("lerobot");
+  const [mergeGripperIntoAction, setMergeGripperIntoAction] = useState(true);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const qcBundle = filter?.stage === "qc_passed";
   const [showIndividual, setShowIndividual] = useState(false);
@@ -379,7 +384,13 @@ export function PackageBatchPanel({
   function startJob(action: "create" | "retry" | "download", destination: ExportDestination, job?: PackageJob) {
     if (!scope) return;
     const members = useBatchAnnotations ? labelFilter.members : selections.map(data => ({ data, annotation: annotated ? annotations[data.data_version_id] : null }));
-    const signature = JSON.stringify({ mode, members, filter });
+    const isTrainingLerobot = mode === "lerobot" || mode === "lerobot_rgbd";
+    const signature = JSON.stringify({
+      mode,
+      members,
+      filter,
+      ...(isTrainingLerobot ? { mergeGripperIntoAction } : {}),
+    });
     if (pending.current?.signature !== signature)
       pending.current = { signature, key: crypto.randomUUID() };
     const key = pending.current.key;
@@ -393,7 +404,7 @@ export function PackageBatchPanel({
       if (action === "create") setCreatingCount(c => Math.max(0, c - 1));
     };
     void startPackageExport({
-      scope, mode, selections: members, filter, datasetNumbers, destination, action, job, key,
+      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, selections: members, filter, datasetNumbers, destination, action, job, key,
       onSettledRequest: settleRequest,
       label: `${title} · ${job?.plan.members.length ?? members.length} 条`,
       onJob: updated => {
@@ -795,6 +806,20 @@ export function PackageBatchPanel({
               ))}
             </Radio.Group>
           </div>
+          {(mode === "lerobot" || mode === "lerobot_rgbd") && (
+            <div className={styles.formatGroup}>
+              <Checkbox
+                checked={mergeGripperIntoAction}
+                aria-describedby="merge-gripper-hint"
+                onChange={(e) => setMergeGripperIntoAction(e.target.checked)}
+              >
+                将左右夹爪并入 action（推荐，适配 ACT / π0.5）
+              </Checkbox>
+              <span id="merge-gripper-hint" className={styles.annotationHint}>
+                自动合并 x1l（left_grip/right_grip → 20 维）或 x1（L_ban/R_ban → 19 维）并精简非训练列；取消勾选则保留独立 action.hand.*。
+              </span>
+            </div>
+          )}
           {incompatibleFormat && <Alert type="warning" title="按标签导出片段请选择 LeRobot、MCAP 或 HoloBrain。" />}
           {scope && annotated && !canReadAnnotations && (
             <Alert type="warning" title="带标注集合需要标注读取权限" />
