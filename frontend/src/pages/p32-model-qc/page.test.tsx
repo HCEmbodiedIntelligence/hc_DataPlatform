@@ -172,7 +172,7 @@ describe("P32 Model QC page", () => {
 
   afterEach(() => cleanup());
 
-  it("enqueues L1+L3 QC with enable_l2=false and syncs without L2 trim", async () => {
+  it("enqueues pure semantic model QC with enable_l1=false and enable_l2=false and syncs without L2 trim", async () => {
     const user = userEvent.setup();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -184,6 +184,7 @@ describe("P32 Model QC page", () => {
     );
 
     expect((await screen.findAllByText(/teleop_001/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/L1 确定性信号/)).toBeNull();
     expect(screen.queryByText(/应用 L2/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "选择全部匹配项" }));
@@ -195,7 +196,7 @@ describe("P32 Model QC page", () => {
         expect.objectContaining({
           dataset_ids: ["ds-1"],
           data_version_ids: ["dv-1"],
-          enable_l1: true,
+          enable_l1: false,
           enable_l2: false,
           enable_l3: true,
         }),

@@ -1350,7 +1350,7 @@ DEFAULT_MODEL_QC_SCHEME = ModelQcScheme(
     model_name=None,
     instructions=(
         "留空将自动读取数据集所属采集任务的「模型指令（ZH/EN）」、「采集/质检判据」与「A-Recovery 目标占比」。"
-        "流水线：L1 确定性信号硬过滤 → L2 通用帧级自动裁剪 → L3 模型语义质检（保护 A-Recovery 失败恢复回合）。"
+        "基于已入库 Episode 执行模型语义质检（保护 A-Recovery 失败恢复回合）；帧级静止段裁剪请在「数据裁剪」页独立操作。"
     ),
     prompt="",
     enable_l1=True,

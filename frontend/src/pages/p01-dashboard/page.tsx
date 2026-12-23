@@ -393,7 +393,7 @@ export function DashboardPage() {
             </span>
             <span className={styles.quickActionText}>
               <strong>模型质检</strong>
-              <span>运行 L1/L3 质检分层、体检报告与标注同步</span>
+              <span>运行模型语义质检分层、体检报告与标注同步</span>
             </span>
           </span>
           <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />

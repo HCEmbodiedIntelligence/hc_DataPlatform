@@ -161,8 +161,6 @@ function ModelQcWorkspace({
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedSchemeName, setSelectedSchemeName] = useState<string | undefined>();
-  const [enableL1, setEnableL1] = useState(true);
-  const [enableL3, setEnableL3] = useState(true);
   const [taskPrompt, setTaskPrompt] = useState("");
   const [selectedJobId, setSelectedJobId] = useState<string | undefined>();
   const [tierFilter, setTierFilter] = useState<"all" | EpisodeQcTier>("all");
@@ -222,9 +220,9 @@ function ModelQcWorkspace({
         scheme_name: selectedScheme?.name ?? null,
         model_name: selectedScheme?.model_name ?? null,
         instructions: selectedScheme?.instructions ?? "",
-        enable_l1: enableL1,
+        enable_l1: false,
         enable_l2: false,
-        enable_l3: enableL3 && modelConfigured,
+        enable_l3: true,
         task_prompt: taskPrompt.trim() || selectedScheme?.prompt || "",
         ...(selectedScheme?.thresholds ?? {}),
       }),
@@ -320,10 +318,9 @@ function ModelQcWorkspace({
       : items.filter((item) => item.tier === tierFilter);
   }, [activeJob, tierFilter]);
 
-  const effectiveEnableL3 = enableL3 && modelConfigured;
   const canStart =
     selectedIds.length > 0 &&
-    (enableL1 || effectiveEnableL3) &&
+    modelConfigured &&
     !enqueueMutation.isPending;
 
   return (
@@ -482,14 +479,8 @@ function ModelQcWorkspace({
               <p className={styles.batchMeta}>
                 {activeJob.config.scheme_name
                   ? `方案「${activeJob.config.scheme_name}」`
-                  : "自定义质检"}
-                {" · "}
-                {[
-                  activeJob.config.enable_l1 ? "L1 信号" : null,
-                  activeJob.config.enable_l3 ? "L3 语义" : null,
-                ]
-                  .filter(Boolean)
-                  .join(" + ")}
+                  : "自定义模型质检"}
+                {activeJob.config.model_name ? ` · ${activeJob.config.model_name}` : ""}
               </p>
 
               <Progress
@@ -729,7 +720,7 @@ function ModelQcWorkspace({
             </section>
           )}
 
-          <section className={styles.stepCard} aria-label="选择质检方案与层级">
+          <section className={styles.stepCard} aria-label="选择质检方案">
             <div className={styles.stepHeaderRow}>
               <div className={styles.stepHeader}>
                 <span className={styles.stepBadge}>1</span>
@@ -751,7 +742,7 @@ function ModelQcWorkspace({
                 style={{ marginBottom: 10 }}
                 title={
                   <span>
-                    未配置模型服务，当前仅可运行 L1 信号质检。{" "}
+                    当前项目尚未配置 VLM 模型服务，请先配置后再运行模型质检。{" "}
                     <Link to="/settings/platform-operations">前往配置</Link>
                   </span>
                 }
@@ -769,11 +760,6 @@ function ModelQcWorkspace({
                   }))}
                   onChange={(name) => {
                     setSelectedSchemeName(name);
-                    const found = schemes.find((s) => s.name === name);
-                    if (found) {
-                      setEnableL1(found.enable_l1);
-                      setEnableL3(found.enable_l3);
-                    }
                   }}
                 />
               </Form.Item>
@@ -791,29 +777,7 @@ function ModelQcWorkspace({
                   )}
                 </div>
               )}
-              <div className={styles.checkboxStack}>
-                <Checkbox
-                  checked={enableL1}
-                  onChange={(e) => setEnableL1(e.target.checked)}
-                >
-                  L1 确定性信号硬过滤
-                </Checkbox>
-                <Tooltip
-                  title={
-                    modelConfigured
-                      ? undefined
-                      : "请先在平台设置中配置 VLM 模型服务"
-                  }
-                >
-                  <Checkbox
-                    checked={effectiveEnableL3}
-                    disabled={!modelConfigured}
-                    onChange={(e) => setEnableL3(e.target.checked)}
-                  >
-                    L3 模型语义质检
-                  </Checkbox>
-                </Tooltip>
-              </div>
+
               <Form.Item label="补充质检提示词（选填）" htmlFor="qc-prompt">
                 <Input.TextArea
                   id="qc-prompt"
@@ -850,7 +814,7 @@ function ModelQcWorkspace({
             </div>
             <p className={styles.hint}>
               {selectedDatasetIds.length > 0
-                ? `覆盖 ${selectedDatasetIds.length} 个数据集 · 不含帧级裁剪（请在「数据裁剪」页独立操作）`
+                ? `覆盖 ${selectedDatasetIds.length} 个数据集 · 仅执行模型语义质检（不重复解码入库信号，不含帧级裁剪）`
                 : "请在左侧勾选需要质检的 Episode"}
             </p>
             {enqueueMutation.isError && (

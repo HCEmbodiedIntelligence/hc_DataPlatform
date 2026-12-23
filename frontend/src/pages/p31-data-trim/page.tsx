@@ -594,26 +594,11 @@ function DataTrimWorkspace({
                 配置裁剪参数
               </h2>
             </div>
+            <p className={styles.hint} style={{ marginTop: 0, marginBottom: 10 }}>
+              按运动阈值自动检测每条 Episode 首尾静止段，仅在有效动作前后多留少量缓冲帧（填 0 则贴边裁剪）。
+            </p>
             <Form layout="vertical" disabled={isRunning}>
               <div className={styles.paramGrid}>
-                <Form.Item label="头部保留缓冲 (帧)" htmlFor="trim-head-buffer">
-                  <InputNumber
-                    id="trim-head-buffer"
-                    min={0}
-                    max={300}
-                    value={headBuffer}
-                    onChange={(v) => setHeadBuffer(Number(v ?? 5))}
-                  />
-                </Form.Item>
-                <Form.Item label="尾部保留缓冲 (帧)" htmlFor="trim-tail-buffer">
-                  <InputNumber
-                    id="trim-tail-buffer"
-                    min={0}
-                    max={300}
-                    value={tailBuffer}
-                    onChange={(v) => setTailBuffer(Number(v ?? 10))}
-                  />
-                </Form.Item>
                 <Form.Item label="位移阈值 (rad)" htmlFor="trim-threshold-rad">
                   <InputNumber
                     id="trim-threshold-rad"
@@ -632,6 +617,24 @@ function DataTrimWorkspace({
                     step={0.01}
                     value={velocityThreshold}
                     onChange={(v) => setVelocityThreshold(Number(v ?? 0.08))}
+                  />
+                </Form.Item>
+                <Form.Item label="动作前留白缓冲 (帧)" htmlFor="trim-head-buffer">
+                  <InputNumber
+                    id="trim-head-buffer"
+                    min={0}
+                    max={300}
+                    value={headBuffer}
+                    onChange={(v) => setHeadBuffer(Number(v ?? 5))}
+                  />
+                </Form.Item>
+                <Form.Item label="动作后留白缓冲 (帧)" htmlFor="trim-tail-buffer">
+                  <InputNumber
+                    id="trim-tail-buffer"
+                    min={0}
+                    max={300}
+                    value={tailBuffer}
+                    onChange={(v) => setTailBuffer(Number(v ?? 10))}
                   />
                 </Form.Item>
               </div>
