@@ -551,3 +551,6 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/cancel` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；取消运行中或排队中的质检任务。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/apply-l2-trim` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；`sync-to-annotation` 兼容别名，将 L2 裁剪同步到标注草稿。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/sync-to-annotation` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；统一将 L2 裁剪、`A-Recovery` 标签及 `Reject` 删除申请同步到标注草稿并走审核流。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/episode-deliveries/preflight-preview` | POST | N1 | export.read | scope_key() 校验 | G-AUDIT | G-RATE | X1 | 只读 | E1 | COVERED |
+| `/api/v1/projects/{project_id}/regions/{region_code}/data-trace/task-lineage` | GET | N1 | episode.read + upload.read | organization+project 范围校验 | G-AUDIT | G-RATE | X1 | 只读 | E1 | COVERED |
+| `/api/v1/projects/{project_id}/regions/{region_code}/data-trace/task-lineages` | GET | N1 | episode.read + upload.read | organization+project 范围校验 | G-AUDIT | G-RATE | X1 | 只读 | E1 | COVERED |

@@ -10867,11 +10867,25 @@ export interface components {
          *     target must contain at least one strictly-positive goal.  Attainment is a read-only
          *     fact and never changes the task state by itself.
          */
+        SkuQuotaItem: {
+            /** Notes */
+            notes?: string;
+            /** Sku */
+            sku: string;
+            /** Target Episodes */
+            target_episodes: number;
+        };
         CollectionTarget: {
+            /** A Recovery Target Ratio */
+            a_recovery_target_ratio?: number | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
             /** Package Count */
             package_count?: number | null;
+            /** Scene Fingerprint */
+            scene_fingerprint?: string | null;
+            /** Sku Quotas */
+            sku_quotas?: components["schemas"]["SkuQuotaItem"][];
         };
         /** CollectionTask */
         CollectionTask: {
@@ -10884,6 +10898,14 @@ export interface components {
             /** Description */
             description: string;
             governance?: components["schemas"]["CollectionTaskGovernance"] | null;
+            /** Model Instruction En */
+            model_instruction_en?: string;
+            /** Model Instruction Zh */
+            model_instruction_zh?: string;
+            /** Parent Task Spec Id */
+            parent_task_spec_id?: string | null;
+            /** Qc Criteria */
+            qc_criteria?: string;
             /** Name */
             name: string;
             /** Organization Id */
@@ -11551,6 +11573,14 @@ export interface components {
              */
             description: string;
             governance?: components["schemas"]["CollectionTaskGovernance"] | null;
+            /** Model Instruction En */
+            model_instruction_en?: string;
+            /** Model Instruction Zh */
+            model_instruction_zh?: string;
+            /** Parent Task Spec Id */
+            parent_task_spec_id?: string | null;
+            /** Qc Criteria */
+            qc_criteria?: string;
             /** Name */
             name: string;
             /** Quality Threshold */
@@ -23624,6 +23654,14 @@ export interface components {
             dataset_id?: string;
             /** Description */
             description?: string;
+            /** Model Instruction En */
+            model_instruction_en?: string;
+            /** Model Instruction Zh */
+            model_instruction_zh?: string;
+            /** Parent Task Spec Id */
+            parent_task_spec_id?: string | null;
+            /** Qc Criteria */
+            qc_criteria?: string;
             /** Name */
             name?: string;
             /** Quality Threshold */

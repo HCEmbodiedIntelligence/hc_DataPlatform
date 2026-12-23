@@ -67,6 +67,7 @@ const collectionPlan = z
     reader_version: z.string().min(1),
     merge_gripper_into_action: z.boolean().nullish(),
     include_waist: z.boolean().nullish(),
+    val_split_ratio: z.number().min(0.01).max(0.3).nullish(),
   })
   .strict();
 const jobWire = z.union([
@@ -448,7 +449,7 @@ export async function createPackageBatch(
   key: string,
   signal?: AbortSignal,
   filter?: PackageExportFilter,
-  options?: { mergeGripperIntoAction?: boolean; includeWaist?: boolean },
+  options?: { mergeGripperIntoAction?: boolean; includeWaist?: boolean; valSplitRatio?: number | null },
 ) {
   if (!members.length) throw new Error("请至少选择一条 Episode。");
   const limit = mode === "independent" ? 100 : MAX_EXPORT_ITEMS;
@@ -488,6 +489,9 @@ export async function createPackageBatch(
             ? {
                 merge_gripper_into_action: options?.mergeGripperIntoAction ?? true,
                 include_waist: options?.includeWaist ?? false,
+                ...(options?.valSplitRatio && options.valSplitRatio > 0
+                  ? { val_split_ratio: options.valSplitRatio }
+                  : {}),
               }
             : {}),
         };
@@ -760,4 +764,84 @@ export async function loadExportFormats(scope: Scope, signal?: AbortSignal) {
         cache: "no-store",
       }),
     );
+}
+
+
+const preflightPreviewWire = z.object({
+  selected_episodes: count,
+  sampled_episodes: count,
+  robot_type: z.string(),
+  fps: z.number().nullable(),
+  state_dim: z.number().int().nullable(),
+  state_names: z.array(z.string()),
+  action_dim: z.number().int().nullable(),
+  action_names: z.array(z.string()),
+  stripped_waist_joints: z.array(z.string()),
+  approved_exclusions_episode_count: count,
+  approved_exclusions_span_count: count,
+  approved_exclusions_frame_count: count,
+  static_joints: z.array(
+    z.object({
+      index: z.number().int(),
+      name: z.string(),
+      std_rad: z.number(),
+    }),
+  ),
+  scene_fingerprints: z.array(z.string()),
+  scene_fingerprint_mismatch: z.boolean(),
+  resolved_task_instructions: z.array(z.string()),
+  split_preview: z
+    .object({
+      val_split_ratio: z.number(),
+      train_count: count,
+      val_count: count,
+      sku_groups: z.array(
+        z.object({
+          sku: z.string(),
+          total: count,
+          train: count,
+          val: count,
+        }),
+      ),
+    })
+    .nullable(),
+  warnings: z.array(z.string()),
+});
+export type ExportPreflightPreview = z.infer<typeof preflightPreviewWire>;
+
+export async function loadExportPreflightPreview(
+  scope: Scope,
+  params: {
+    members: readonly PackageData[];
+    mode: BatchMode;
+    mergeGripperIntoAction: boolean;
+    includeWaist: boolean;
+    valSplitRatio?: number | null;
+  },
+  signal?: AbortSignal,
+): Promise<ExportPreflightPreview> {
+  const modalities =
+    params.mode === "rgb" || params.mode === "hc_lerobot" || params.mode === "lerobot"
+      ? "rgb"
+      : "rgbd";
+  return preflightPreviewWire.parse(
+    await request({
+      method: "POST",
+      path: base(scope) + "/preflight-preview",
+      scope,
+      signal,
+      cache: "no-store",
+      body: {
+        members: params.members,
+        output_format: params.mode === "rgb" || params.mode === "rgbd" ? "lerobot" : params.mode,
+        modalities:
+          params.mode === "lerobot" || params.mode === "lerobot_rgbd" ? "auto" : modalities,
+        merge_gripper_into_action: params.mergeGripperIntoAction,
+        include_waist: params.includeWaist,
+        ...(params.valSplitRatio && params.valSplitRatio > 0
+          ? { val_split_ratio: params.valSplitRatio }
+          : {}),
+      },
+    }),
+  );
 }

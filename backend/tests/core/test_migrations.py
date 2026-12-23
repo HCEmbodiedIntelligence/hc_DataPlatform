@@ -285,6 +285,7 @@ EXPECTED_MANIFEST = (
     "annotation/0024_deletion_review_submissions.sql",
     "quality/0003_model_qc_schemes.sql",
     "quality/0004_model_qc_jobs.sql",
+    "collection_tasks/0012_task_truth_source_and_lineage.sql",
 )
 
 

@@ -33,8 +33,7 @@ const EMPTY_SCHEME: ModelQcScheme = {
   model_name: null,
   instructions:
     "L1 确定性信号硬过滤 → L2 通用帧级自动裁剪 → L3 模型语义质检（保护 A-Recovery 失败恢复回合）。",
-  prompt:
-    "X1L 翻包任务：双臂从头部视野外进入，抓取并翻转目标包体后稳定放置完成。若途中发生抓偏/滑落但随后人工接管重抓并最终成功，必须标记 task_success=true 且 has_recovery=true。",
+  prompt: "",
   enable_l1: true,
   enable_l2: true,
   enable_l3: true,
@@ -196,7 +195,7 @@ export function ModelQcSchemeManager() {
   ];
 
   return (
-    <Space direction="vertical" size={14} style={{ width: "100%", paddingBlock: 8 }}>
+    <Space orientation="vertical" size={14} style={{ width: "100%", paddingBlock: 8 }}>
       <Alert
         type="info"
         showIcon
@@ -316,9 +315,10 @@ export function ModelQcSchemeManager() {
               onChange={(e) => setFormState((p) => ({ ...p, instructions: e.target.value }))}
             />
           </Form.Item>
-          <Form.Item label="模型提示词（用于判定 task_success 与 has_recovery）">
+          <Form.Item label="模型提示词（留空自动读取所属采集任务的 ZH/EN 指令）">
             <Input.TextArea
               rows={3}
+              placeholder="留空将自动读取所属采集任务的模型指令（ZH/EN）与采集/质检判据"
               value={formState.prompt}
               onChange={(e) => setFormState((p) => ({ ...p, prompt: e.target.value }))}
             />

@@ -167,6 +167,9 @@ class InMemoryCollectionTaskRepository:
                 and (
                     notes_needle is None
                     or notes_needle in item.description.casefold()
+                    or notes_needle in item.model_instruction_zh.casefold()
+                    or notes_needle in item.model_instruction_en.casefold()
+                    or notes_needle in item.qc_criteria.casefold()
                     or notes_needle in item.collection_description.casefold()
                     or any(
                         notes_needle in note.casefold()

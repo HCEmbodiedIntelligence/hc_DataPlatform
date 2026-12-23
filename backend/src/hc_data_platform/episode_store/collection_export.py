@@ -115,6 +115,7 @@ def write_collection(
     include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
+    val_split_ratio=None,
 ):
     """Rebuild indexes, task/subtask tables, metadata, moments and media offsets.
 
@@ -139,6 +140,25 @@ def write_collection(
         assert_scope_fn=assert_scope,
         selected_info_fn=selected_info,
     )
+    split_result = None
+    if clean_dataset and val_split_ratio is not None and float(val_split_ratio) > 0.0 and len(sources) >= 2:
+        from .exports.val_split import SplitMemberSpec, assign_stratified_val_split
+
+        split_specs = [
+            SplitMemberSpec(
+                index=idx,
+                data_version_id=src.package.receipt.data.data_version_id,
+                episode_id=src.package.receipt.data.identity.episode_id,
+                sku=getattr(src, "sku_key", None) or src.package.receipt.data.identity.dataset_id,
+            )
+            for idx, src in enumerate(sources)
+        ]
+        split_result = assign_stratified_val_split(
+            split_specs,
+            val_split_ratio=float(val_split_ratio),
+        )
+        sources = [sources[i] for i in split_result.ordered_indices]
+
     root = Path(root)
     root.mkdir(parents=True, exist_ok=False)
     info = metadata.info
@@ -198,7 +218,10 @@ def write_collection(
                 selected_tasks = set()
                 for source in sources:
                     if clean_dataset:
-                        if (
+                        override_instr = getattr(source, "task_instruction", None)
+                        if isinstance(override_instr, str) and override_instr.strip():
+                            selected_tasks.add(override_instr.strip())
+                        elif (
                             uses_selected_views(source, metadata.processor_version)
                             or source.annotation_file is not None
                             or bool(getattr(source, "approved_exclusions", ()))
@@ -216,6 +239,19 @@ def write_collection(
                         selected_tasks.update(row["task"] for row in frame_selection(
                             source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
                         ).values())
+                    else:
+                        with source.package.file("meta/tasks.parquet") as path:
+                            selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
+                tasks = sorted(selected_tasks)
+            elif clean_dataset and any(
+                isinstance(getattr(s, "task_instruction", None), str) and s.task_instruction.strip()
+                for s in sources
+            ):
+                selected_tasks = set()
+                for source in sources:
+                    override_instr = getattr(source, "task_instruction", None)
+                    if isinstance(override_instr, str) and override_instr.strip():
+                        selected_tasks.add(override_instr.strip())
                     else:
                         with source.package.file("meta/tasks.parquet") as path:
                             selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
@@ -346,7 +382,7 @@ def write_collection(
             "total_episodes": len(episodes),
             "total_frames": offset,
             "total_tasks": len(tasks),
-            "splits": {"train": f"0:{len(episodes)}"},
+            "splits": split_result.splits if split_result is not None else {"train": f"0:{len(episodes)}"},
             "data_path": DATA_TEMPLATE,
             "video_path": VIDEO_PATH if videos else None,
             **(
@@ -421,6 +457,27 @@ def write_collection(
         "meta/info.json": info,
         "meta/stats.json": statistics,
     }
+    if split_result is not None:
+        documents["meta/split_manifest.json"] = {
+            "format": "hc-episode-split/1",
+            "val_split_ratio": float(val_split_ratio),
+            "train_count": len(split_result.train_indices),
+            "val_count": len(split_result.val_indices),
+            "splits": split_result.splits,
+            "per_sku": list(split_result.per_sku),
+            "episodes": [
+                {
+                    "episode_index": idx,
+                    "data_version_id": src.package.receipt.data.data_version_id,
+                    "episode_id": src.package.receipt.data.identity.episode_id,
+                    "sku": getattr(src, "sku_key", None) or src.package.receipt.data.identity.dataset_id,
+                    "split": split_result.episode_splits.get(
+                        src.package.receipt.data.data_version_id, "train"
+                    ),
+                }
+                for idx, src in enumerate(sources)
+            ],
+        }
     export_transforms = describe_export_transforms(
         strip_hc_columns=strip_hc_columns,
         strip_diagnostic_columns=strip_diagnostic_columns,

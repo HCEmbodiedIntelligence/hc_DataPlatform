@@ -7,6 +7,12 @@ import type {
 } from "../../../features/collection-tasks/api";
 import type { SetTaskPlan } from "../../../features/capture-schemes/model/contracts";
 
+export interface SkuQuotaFormRow {
+  sku: string;
+  targetEpisodes: number;
+  notes?: string;
+}
+
 export interface TaskFormValues {
   name: string;
   datasetId: string;
@@ -14,8 +20,15 @@ export interface TaskFormValues {
   dayNotes: { day: string; note: string }[];
   scenario: string;
   description: string;
+  modelInstructionZh: string;
+  modelInstructionEn: string;
+  qcCriteria: string;
+  parentTaskSpecId?: string | null;
   packageCount?: number | null;
   durationHours?: number | null;
+  aRecoveryTargetPercent?: number | null;
+  sceneFingerprint: string;
+  skuQuotas: SkuQuotaFormRow[];
   qualityThresholdPercent?: number | null;
   enableGovernance?: boolean;
   acceptanceStage?: "PILOT_FULL" | "PRODUCTION_SAMPLING";
@@ -107,11 +120,25 @@ export function initialValues(task: CollectionTask | undefined): TaskFormValues 
       .map(([day, note]) => ({ day, note })),
     scenario: task?.scenario ?? "",
     description: task?.description ?? "",
+    modelInstructionZh: task?.model_instruction_zh ?? "",
+    modelInstructionEn: task?.model_instruction_en ?? "",
+    qcCriteria: task?.qc_criteria ?? "",
+    parentTaskSpecId: task?.parent_task_spec_id ?? undefined,
     packageCount: task?.target?.package_count ?? undefined,
     durationHours:
       task?.target?.duration_seconds == null
         ? undefined
         : task.target.duration_seconds / 3_600,
+    aRecoveryTargetPercent:
+      task?.target?.a_recovery_target_ratio == null
+        ? undefined
+        : Number((task.target.a_recovery_target_ratio * 100).toFixed(2)),
+    sceneFingerprint: task?.target?.scene_fingerprint ?? "",
+    skuQuotas: (task?.target?.sku_quotas ?? []).map((item) => ({
+      sku: item.sku,
+      targetEpisodes: item.target_episodes,
+      notes: item.notes ?? "",
+    })),
     qualityThresholdPercent:
       task?.quality_threshold == null
         ? undefined
@@ -146,8 +173,20 @@ export function commandFromValues(
 ): CreateCollectionTask {
   const packageCount = values.packageCount;
   const durationHours = values.durationHours;
+  const aRecoveryPercent = values.aRecoveryTargetPercent;
+  const sceneFingerprint = (values.sceneFingerprint ?? "").trim();
+  const skuQuotas = (values.skuQuotas ?? [])
+    .filter((row) => row?.sku?.trim() && typeof row.targetEpisodes === "number" && row.targetEpisodes > 0)
+    .map((row) => ({
+      sku: row.sku.trim(),
+      target_episodes: Math.trunc(row.targetEpisodes),
+      notes: (row.notes ?? "").trim(),
+    }));
   const hasPackageTarget = typeof packageCount === "number";
   const hasDurationTarget = typeof durationHours === "number";
+  const hasRecoveryTarget = typeof aRecoveryPercent === "number";
+  const hasSceneFingerprint = sceneFingerprint.length > 0;
+  const hasSkuQuotas = skuQuotas.length > 0;
   const governanceField = values.enableGovernance
     ? {
         governance: {
@@ -183,14 +222,27 @@ export function commandFromValues(
     collection_description: (values.collectionDescription ?? "").trim(),
     upload_day_notes: Object.fromEntries((values.dayNotes ?? []).map(({ day, note }) => [day, note.trim()])),
     scenario: values.scenario.trim(),
-    description: values.description.trim(),
+    description: (values.description ?? "").trim(),
+    model_instruction_zh: (values.modelInstructionZh ?? "").trim(),
+    model_instruction_en: (values.modelInstructionEn ?? "").trim(),
+    qc_criteria: (values.qcCriteria ?? "").trim(),
+    parent_task_spec_id: values.parentTaskSpecId?.trim() || null,
     target:
-      hasPackageTarget || hasDurationTarget
+      hasPackageTarget ||
+      hasDurationTarget ||
+      hasRecoveryTarget ||
+      hasSceneFingerprint ||
+      hasSkuQuotas
         ? {
             ...(hasPackageTarget ? { package_count: packageCount } : {}),
             ...(hasDurationTarget
               ? { duration_seconds: durationHours * 3_600 }
               : {}),
+            ...(hasRecoveryTarget
+              ? { a_recovery_target_ratio: aRecoveryPercent / 100 }
+              : {}),
+            ...(hasSceneFingerprint ? { scene_fingerprint: sceneFingerprint } : {}),
+            ...(hasSkuQuotas ? { sku_quotas: skuQuotas } : {}),
           }
         : null,
     quality_threshold:
@@ -248,7 +300,14 @@ export const fieldNames: Readonly<Record<string, keyof TaskFormValues>> = {
   upload_day_notes: "dayNotes",
   scenario: "scenario",
   description: "description",
+  model_instruction_zh: "modelInstructionZh",
+  model_instruction_en: "modelInstructionEn",
+  qc_criteria: "qcCriteria",
+  parent_task_spec_id: "parentTaskSpecId",
   package_count: "packageCount",
   duration_seconds: "durationHours",
+  a_recovery_target_ratio: "aRecoveryTargetPercent",
+  scene_fingerprint: "sceneFingerprint",
+  sku_quotas: "skuQuotas",
   quality_threshold: "qualityThresholdPercent",
 };

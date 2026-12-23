@@ -253,9 +253,34 @@ components:
       - counts
       title: CaptureProgressPage
       type: object
+    SkuQuotaItem:
+      additionalProperties: false
+      properties:
+        notes:
+          default: ''
+          maxLength: 500
+          type: string
+        sku:
+          maxLength: 128
+          minLength: 1
+          type: string
+        target_episodes:
+          exclusiveMinimum: 0
+          maximum: 1000000
+          type: integer
+      required:
+      - sku
+      - target_episodes
+      type: object
     CollectionTarget:
       additionalProperties: false
       properties:
+        a_recovery_target_ratio:
+          maximum: 1
+          minimum: 0
+          type:
+          - number
+          - 'null'
         duration_seconds:
           exclusiveMinimum: 0
           type:
@@ -266,6 +291,16 @@ components:
           type:
           - integer
           - 'null'
+        scene_fingerprint:
+          maxLength: 256
+          type:
+          - string
+          - 'null'
+        sku_quotas:
+          items:
+            $ref: '#/components/schemas/SkuQuotaItem'
+          maxItems: 200
+          type: array
       type: object
     CollectionTask:
       additionalProperties: false
@@ -287,6 +322,22 @@ components:
           pattern: ^dataset_[A-Za-z0-9][A-Za-z0-9_-]{1,95}$
           type: string
         description:
+          type: string
+        model_instruction_en:
+          default: ''
+          maxLength: 2000
+          type: string
+        model_instruction_zh:
+          default: ''
+          maxLength: 2000
+          type: string
+        parent_task_spec_id:
+          anyOf:
+          - $ref: '#/components/schemas/CollectionTaskIdentifier'
+          - type: 'null'
+        qc_criteria:
+          default: ''
+          maxLength: 10000
           type: string
         name:
           type: string
@@ -733,6 +784,22 @@ components:
           default: ''
           maxLength: 10000
           type: string
+        model_instruction_en:
+          default: ''
+          maxLength: 2000
+          type: string
+        model_instruction_zh:
+          default: ''
+          maxLength: 2000
+          type: string
+        parent_task_spec_id:
+          anyOf:
+          - $ref: '#/components/schemas/CollectionTaskIdentifier'
+          - type: 'null'
+        qc_criteria:
+          default: ''
+          maxLength: 10000
+          type: string
         name:
           maxLength: 200
           minLength: 1
@@ -824,6 +891,19 @@ components:
           pattern: ^dataset_[A-Za-z0-9][A-Za-z0-9_-]{1,95}$
           type: string
         description:
+          maxLength: 10000
+          type: string
+        model_instruction_en:
+          maxLength: 2000
+          type: string
+        model_instruction_zh:
+          maxLength: 2000
+          type: string
+        parent_task_spec_id:
+          anyOf:
+          - $ref: '#/components/schemas/CollectionTaskIdentifier'
+          - type: 'null'
+        qc_criteria:
           maxLength: 10000
           type: string
         name:

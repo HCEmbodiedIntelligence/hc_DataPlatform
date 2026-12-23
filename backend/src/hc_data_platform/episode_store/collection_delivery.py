@@ -70,6 +70,204 @@ def _resolve_robot_types(repository, organization_id: str, robot_ids: set[str]) 
     }
 
 
+def _resolve_task_metadata_for_versions(
+    repository,
+    scope: tuple[str, str, str],
+    data_refs,
+) -> dict[str, dict]:
+    """Resolve owning collection task instruction/fingerprint/SKU quotas per data_version_id."""
+    refs_by_version = {ref.data_version_id: ref for ref in data_refs}
+    if not refs_by_version or repository is None:
+        return {}
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return {}
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return {}
+    import json as _json
+
+    with cm as cursor:
+        cursor.execute(
+            """
+            SELECT v.data_version_id,
+                   t.collection_task_id,
+                   t.task_code,
+                   t.name,
+                   t.description,
+                   t.model_instruction_zh,
+                   t.model_instruction_en,
+                   t.target_json
+            FROM episode_store.versions v
+            LEFT JOIN LATERAL (
+                SELECT ct.collection_task_id, ct.task_code, ct.name, ct.description,
+                       ct.model_instruction_zh, ct.model_instruction_en, ct.target_json
+                FROM collection_tasks.collection_tasks ct
+                WHERE ct.organization_id = v.organization_id
+                  AND ct.project_id = v.project_id
+                  AND (
+                      ct.collection_task_id = NULLIF(v.input_document->>'task_id', '')
+                      OR (
+                          NULLIF(v.input_document->>'task_id', '') IS NULL
+                          AND ct.dataset_id = v.dataset_id
+                      )
+                  )
+                ORDER BY (ct.collection_task_id = NULLIF(v.input_document->>'task_id', '')) DESC,
+                         (ct.status = 'ACTIVE') DESC,
+                         ct.updated_at DESC
+                LIMIT 1
+            ) t ON true
+            WHERE v.organization_id = %s AND v.project_id = %s AND v.region_code = %s
+              AND v.data_version_id = ANY(%s)
+            """,
+            (*scope, list(refs_by_version)),
+        )
+        rows = cursor.fetchall()
+    if not isinstance(rows, (list, tuple)):
+        return {}
+    from hc_data_platform.collection_tasks.models import resolve_tasks_parquet_instruction
+
+    result: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 8:
+            continue
+        vid, task_id, task_code, name, desc, instr_zh, instr_en, target_raw = row
+        if task_id is None:
+            continue
+        target = _json.loads(target_raw) if isinstance(target_raw, str) else (target_raw or {})
+        if not isinstance(target, dict):
+            target = {}
+        fp_raw = target.get("scene_fingerprint")
+        fp = fp_raw.strip() if isinstance(fp_raw, str) and fp_raw.strip() else None
+        quotas_raw = target.get("sku_quotas")
+        sku_names = [
+            str(item["sku"]).strip()
+            for item in (quotas_raw if isinstance(quotas_raw, list) else ())
+            if isinstance(item, dict) and str(item.get("sku") or "").strip()
+        ]
+        # Only emit an explicit override instruction when structured ZH/EN is set.
+        has_structured_instr = bool(str(instr_en or "").strip() or str(instr_zh or "").strip())
+        resolved_instr = (
+            resolve_tasks_parquet_instruction(
+                model_instruction_en=str(instr_en or ""),
+                model_instruction_zh=str(instr_zh or ""),
+                description=str(desc or ""),
+                name=str(name or ""),
+            )
+            if has_structured_instr
+            else None
+        )
+        result[str(vid)] = {
+            "collection_task_id": str(task_id),
+            "task_code": str(task_code) if task_code else None,
+            "task_name": str(name or ""),
+            "model_instruction_zh": str(instr_zh or "").strip(),
+            "model_instruction_en": str(instr_en or "").strip(),
+            "task_instruction": resolved_instr,
+            "scene_fingerprint": fp,
+            "sku_quotas": tuple(sku_names),
+        }
+    return result
+
+
+def _resolve_episode_skus(
+    repository,
+    scope: tuple[str, str, str],
+    data_refs,
+    task_meta_by_version: dict[str, dict] | None = None,
+) -> dict[str, str]:
+    """Resolve deterministic SKU grouping key per data_version_id for stratified val split."""
+    task_meta = task_meta_by_version or {}
+    refs_by_version = {ref.data_version_id: ref for ref in data_refs}
+    if not refs_by_version:
+        return {}
+
+    tags_by_version: dict[str, list[tuple[str, str]]] = {}
+    file_names_by_version: dict[str, str] = {}
+    tx = getattr(repository, "transaction", None) if repository is not None else None
+    if callable(tx):
+        cm = tx()
+        if hasattr(cm, "__enter__") and hasattr(cm, "__exit__"):
+            with cm as cursor:
+                try:
+                    cursor.execute(
+                        """
+                        SELECT t.data_ref->>'data_version_id', tg.tag_id, COALESCE(tg.label, '')
+                        FROM annotation.annotation_tasks t
+                        JOIN annotation.annotation_tags tg
+                          ON tg.task_id = t.task_id
+                         AND tg.revision = COALESCE(t.approved_revision, t.current_revision)
+                        WHERE t.organization_id = %s AND t.project_id = %s AND t.region_code = %s
+                          AND t.data_ref->>'data_version_id' = ANY(%s)
+                        ORDER BY (t.status = 'APPROVED') DESC, t.updated_at DESC, tg.start_step ASC
+                        """,
+                        (*scope, list(refs_by_version)),
+                    )
+                    for row in cursor.fetchall() or ():
+                        if isinstance(row, (list, tuple)) and len(row) == 3:
+                            tags_by_version.setdefault(str(row[0]), []).append(
+                                (str(row[1] or ""), str(row[2] or ""))
+                            )
+                except Exception:
+                    pass
+                try:
+                    cursor.execute(
+                        """
+                        SELECT data_version_id, filename
+                        FROM episode_store.export_file_names
+                        WHERE organization_id = %s AND project_id = %s AND region_code = %s
+                          AND data_version_id = ANY(%s)
+                        """,
+                        (*scope, list(refs_by_version)),
+                    )
+                    for row in cursor.fetchall() or ():
+                        if isinstance(row, (list, tuple)) and len(row) == 2 and row[1]:
+                            file_names_by_version[str(row[0])] = str(row[1])
+                except Exception:
+                    pass
+
+    resolved: dict[str, str] = {}
+    for vid, ref in refs_by_version.items():
+        meta = task_meta.get(vid) or {}
+        quotas = tuple(meta.get("sku_quotas") or ())
+        quota_lookup = {q.casefold(): q for q in quotas}
+        chosen: str | None = None
+
+        # Priority 1: annotation tag matching explicit sku/object/cluster prefix or task quota SKU.
+        for tag_id, label in tags_by_version.get(vid, ()):
+            tid_low = tag_id.strip().casefold()
+            lbl_low = label.strip().casefold()
+            for prefix in ("sku:", "sku_", "object:", "cluster:"):
+                if tid_low.startswith(prefix) and len(tag_id.strip()) > len(prefix):
+                    chosen = tag_id.strip()[len(prefix):].strip()
+                    break
+            if chosen:
+                break
+            if lbl_low in quota_lookup:
+                chosen = quota_lookup[lbl_low]
+                break
+            if tid_low in quota_lookup:
+                chosen = quota_lookup[tid_low]
+                break
+
+        # Priority 2: source filename / rollout_id contains configured quota SKU.
+        if not chosen and quotas:
+            haystack = f"{file_names_by_version.get(vid, '')} {ref.identity.rollout_id}".casefold()
+            for q in quotas:
+                if q.casefold() in haystack:
+                    chosen = q
+                    break
+
+        # Priority 3: deterministic task or dataset fallback.
+        if not chosen:
+            if meta.get("task_code"):
+                chosen = f"task:{meta['task_code']}"
+            else:
+                chosen = f"dataset:{ref.identity.dataset_id}"
+        resolved[vid] = chosen
+    return resolved
+
+
 def _resolve_approved_exclusions(
     repository,
     scope: tuple[str, str, str],
@@ -299,6 +497,13 @@ class CollectionDelivery:
                     if adapter.archive in WAIST_SELECTABLE_LEROBOT_ARCHIVES
                     else None
                 ),
+                val_split_ratio=(
+                    body.val_split_ratio
+                    if body.val_split_ratio is not None
+                    and body.val_split_ratio > 0
+                    and adapter.archive in TRAINING_LEROBOT_ARCHIVES
+                    else None
+                ),
             ),
             None,
             None,
@@ -378,12 +583,29 @@ class CollectionDelivery:
                     ),
                 )
             )
+        from .export_formats import TRAINING_LEROBOT_ARCHIVES
+
+        repo = getattr(self.owner, "repository", None)
         robot_types = _resolve_robot_types(
-            getattr(self.owner, "repository", None),
+            repo,
             organization,
             {s.package.manifest.input.robot_id for s in result},
         )
-        if robot_types:
+        task_meta = (
+            _resolve_task_metadata_for_versions(
+                repo, scope_key(), [m.data for m in plan.members]
+            )
+            if adapter.archive in TRAINING_LEROBOT_ARCHIVES
+            else {}
+        )
+        episode_skus = (
+            _resolve_episode_skus(
+                repo, scope_key(), [m.data for m in plan.members], task_meta
+            )
+            if adapter.archive in TRAINING_LEROBOT_ARCHIVES and getattr(plan, "val_split_ratio", None)
+            else {}
+        )
+        if robot_types or task_meta or episode_skus:
             result = [
                 CollectionSource(
                     s.package,
@@ -393,6 +615,10 @@ class CollectionDelivery:
                     s.camera_calibration,
                     robot_type=robot_types.get(s.package.manifest.input.robot_id),
                     approved_exclusions=s.approved_exclusions,
+                    task_instruction=(
+                        task_meta.get(s.package.receipt.data.data_version_id, {}).get("task_instruction")
+                    ),
+                    sku_key=episode_skus.get(s.package.receipt.data.data_version_id),
                 )
                 for s in result
             ]
@@ -438,6 +664,12 @@ class CollectionDelivery:
                 {"include_waist": bool(plan.include_waist)}
                 if getattr(plan, "include_waist", None) is not None
                 and "include_waist" in inspect.signature(adapter.writer).parameters
+                else {}
+            ),
+            **(
+                {"val_split_ratio": float(plan.val_split_ratio)}
+                if getattr(plan, "val_split_ratio", None) is not None
+                and "val_split_ratio" in inspect.signature(adapter.writer).parameters
                 else {}
             ),
         )

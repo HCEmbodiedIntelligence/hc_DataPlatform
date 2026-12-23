@@ -85,21 +85,82 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SkuQuotaItem(StrictModel):
+    """Structured SKU-level episode target quota within a collection task."""
+
+    sku: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    target_episodes: int = Field(gt=0, le=1_000_000)
+    notes: str = Field(default="", max_length=500)
+
+
+def resolve_tasks_parquet_instruction(
+    *,
+    model_instruction_en: str = "",
+    model_instruction_zh: str = "",
+    description: str = "",
+    name: str = "",
+) -> str:
+    """Pick the canonical single-string instruction written to meta/tasks.parquet."""
+    for candidate in (model_instruction_en, model_instruction_zh, description, name):
+        cleaned = (candidate or "").strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def format_bilingual_task_instruction(
+    *,
+    model_instruction_en: str = "",
+    model_instruction_zh: str = "",
+    description: str = "",
+    name: str = "",
+) -> str:
+    """Combine ZH/EN model instructions for VLM QC prompts without duplication."""
+    zh = (model_instruction_zh or "").strip()
+    en = (model_instruction_en or "").strip()
+    if zh and en:
+        return f"{zh} / {en}"
+    return zh or en or (description or "").strip() or (name or "").strip()
+
+
 class CollectionTarget(StrictModel):
-    """Optional, explicit task target with one or two independently measured dimensions.
+    """Optional, explicit task target & truth-source quotas.
 
     A task may intentionally have no target (for exploratory collection), but a supplied
-    target must contain at least one strictly-positive goal.  Attainment is a read-only
-    fact and never changes the task state by itself.
+    target must define at least one positive goal, SKU quota, A-Recovery target ratio,
+    or scene/calibration fingerprint. Attainment is read-only and never changes state.
     """
 
     package_count: int | None = Field(default=None, gt=0)
     duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    sku_quotas: tuple[SkuQuotaItem, ...] = Field(default=(), max_length=200)
+    a_recovery_target_ratio: float | None = Field(
+        default=None, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    scene_fingerprint: str | None = Field(default=None, max_length=256)
 
     @model_validator(mode="after")
     def has_a_goal(self) -> CollectionTarget:
-        if self.package_count is None and self.duration_seconds is None:
-            raise ValueError("a collection target must define package_count or duration_seconds")
+        if self.scene_fingerprint is not None:
+            cleaned = self.scene_fingerprint.strip()
+            object.__setattr__(self, "scene_fingerprint", cleaned or None)
+        seen_skus: set[str] = set()
+        for item in self.sku_quotas:
+            key = item.sku.casefold()
+            if key in seen_skus:
+                raise ValueError(f"duplicate SKU in sku_quotas: {item.sku}")
+            seen_skus.add(key)
+        if (
+            self.package_count is None
+            and self.duration_seconds is None
+            and not self.sku_quotas
+            and self.a_recovery_target_ratio is None
+            and not self.scene_fingerprint
+        ):
+            raise ValueError(
+                "a collection target must define package_count, duration_seconds, "
+                "sku_quotas, a_recovery_target_ratio, or scene_fingerprint"
+            )
         return self
 
 
@@ -124,9 +185,12 @@ class CreateCollectionTask(StrictModel):
     collection_description: str = Field(default_factory=str, max_length=2000)
     upload_day_notes: UploadDayNotes = Field(default_factory=dict)
     description: str = Field(default="", max_length=10_000)
+    model_instruction_zh: str = Field(default="", max_length=2000)
+    model_instruction_en: str = Field(default="", max_length=2000)
+    qc_criteria: str = Field(default="", max_length=10_000)
+    parent_task_spec_id: Identifier | None = None
     target: CollectionTarget | None = None
     quality_threshold: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
-    governance: CollectionTaskGovernance | None = None
     governance: CollectionTaskGovernance | None = None
     capture_plan: SetTaskPlan | None = None
 
@@ -149,6 +213,10 @@ class UpdateCollectionTask(StrictModel):
     collection_description: str = Field(default_factory=_omitted_text, max_length=2000)
     upload_day_notes: UploadDayNotes = Field(default_factory=dict)
     description: str = Field(default_factory=_omitted_text, max_length=10_000)
+    model_instruction_zh: str = Field(default_factory=_omitted_text, max_length=2000)
+    model_instruction_en: str = Field(default_factory=_omitted_text, max_length=2000)
+    qc_criteria: str = Field(default_factory=_omitted_text, max_length=10_000)
+    parent_task_spec_id: Identifier | None = None
     target: CollectionTarget | None = None
     quality_threshold: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
 
@@ -166,6 +234,10 @@ class CollectionTask(StrictModel):
     collection_description: str = Field(default_factory=str, max_length=2000)
     upload_day_notes: UploadDayNotes = Field(default_factory=dict)
     description: str
+    model_instruction_zh: str = ""
+    model_instruction_en: str = ""
+    qc_criteria: str = ""
+    parent_task_spec_id: Identifier | None = None
     target: CollectionTarget | None
     quality_threshold: float | None = Field(ge=0, le=1, allow_inf_nan=False)
     governance: CollectionTaskGovernance | None = None
@@ -357,6 +429,10 @@ class CollectionTaskRecord(StrictModel):
     collection_description: str = Field(default_factory=str, max_length=2000)
     upload_day_notes: UploadDayNotes = Field(default_factory=dict)
     description: str
+    model_instruction_zh: str = ""
+    model_instruction_en: str = ""
+    qc_criteria: str = ""
+    parent_task_spec_id: Identifier | None = None
     target: CollectionTarget | None
     quality_threshold: float | None
     governance: CollectionTaskGovernance | None = None
@@ -384,6 +460,10 @@ class CollectionTaskRecord(StrictModel):
             type=self.type,
             scenario=self.scenario,
             description=self.description,
+            model_instruction_zh=self.model_instruction_zh,
+            model_instruction_en=self.model_instruction_en,
+            qc_criteria=self.qc_criteria,
+            parent_task_spec_id=self.parent_task_spec_id,
             collection_description=self.collection_description,
             upload_day_notes=self.upload_day_notes,
             target=self.target,

@@ -865,8 +865,16 @@ describe("P20 collection tasks", () => {
     fireEvent.change(within(drawer).getByLabelText("上传日期"), { target: { value: "2026-11-12" } });
     await user.type(within(drawer).getByLabelText("当日采集记录"), "补采透明件");
     await user.type(
-      within(drawer).getByLabelText("任务描述"),
-      "抓起水瓶，放到指定区域。\n机械臂回到初始位置。",
+      within(drawer).getByLabelText("模型指令（中文）"),
+      "抓起水瓶，放到指定区域。",
+    );
+    await user.type(
+      within(drawer).getByLabelText("模型指令（英文 / EN）"),
+      "Pick up the bottle and place it in the zone.",
+    );
+    await user.type(
+      within(drawer).getByLabelText("采集 / 质检判据"),
+      "必须稳定放置，滑落重抓标 A-Recovery。",
     );
     await user.dblClick(screen.getByRole("button", { name: "创建任务" }));
     await waitFor(() => expect(gateway.create).toHaveBeenCalledTimes(1));
@@ -887,7 +895,11 @@ describe("P20 collection tasks", () => {
         collection_description: "抓取采集",
         upload_day_notes: { "2026-11-12": "补采透明件" },
         scenario: "夜间灯光条件",
-        description: "抓起水瓶，放到指定区域。\n机械臂回到初始位置。",
+        description: "",
+        model_instruction_zh: "抓起水瓶，放到指定区域。",
+        model_instruction_en: "Pick up the bottle and place it in the zone.",
+        qc_criteria: "必须稳定放置，滑落重抓标 A-Recovery。",
+        parent_task_spec_id: null,
         target: null,
         quality_threshold: null,
       },
@@ -913,21 +925,17 @@ describe("P20 collection tasks", () => {
     await screen.findByText(task.name);
     await chooseTaskAction(user, "编辑任务");
     const editDrawer = screen.getByRole("dialog", { name: "编辑采集任务" });
-    expect(within(editDrawer).getByText("任务描述")).toBeVisible();
-    const description = editDrawer.querySelector<HTMLTextAreaElement>(
-      'textarea[name="description"]',
-    );
-    expect(description).not.toBeNull();
-    if (!description) throw new Error("任务描述字段未渲染。");
-    await user.clear(description);
-    await user.type(description, "更新后的长线采集说明");
+    expect(within(editDrawer).getByText("采集 / 质检判据")).toBeVisible();
+    const qcCriteria = within(editDrawer).getByLabelText("采集 / 质检判据");
+    await user.clear(qcCriteria);
+    await user.type(qcCriteria, "更新后的长线质检判据");
     await user.click(screen.getByRole("button", { name: "保存修改" }));
 
     await waitFor(() => expect(gateway.update).toHaveBeenCalledTimes(1));
     expect(gateway.update).toHaveBeenCalledWith(
       scope,
       task.collection_task_id,
-      expect.objectContaining({ description: "更新后的长线采集说明" }),
+      expect.objectContaining({ qc_criteria: "更新后的长线质检判据" }),
       '"v1"',
     );
     await waitFor(() =>

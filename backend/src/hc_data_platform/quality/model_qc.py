@@ -38,6 +38,7 @@ class ModelQcConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     dataset_ids: tuple[str, ...] = Field(min_length=1, max_length=20)
+    collection_task_id: str | None = Field(default=None, max_length=128)
     scheme_name: str | None = Field(default=None, max_length=128)
     model_name: str | None = Field(default=None, max_length=256)
     instructions: str = Field(default="", max_length=12000)
@@ -45,8 +46,8 @@ class ModelQcConfig(BaseModel):
     enable_l2: bool = True
     enable_l3: bool = True
     task_prompt: str = Field(
-        default="X1L 翻包任务：双臂从头部视野外进入，抓取并翻转目标包体后稳定放置完成",
-        min_length=1,
+        default="",
+        min_length=0,
         max_length=2000,
     )
     # L1 deterministic signal thresholds
@@ -158,6 +159,7 @@ class BatchHealthReport(BaseModel):
     recovery_warning: str | None = None
     object_cluster_distribution: tuple[dict[str, Any], ...]
     long_tail_clusters: tuple[str, ...]
+    task_context: dict[str, Any] | None = None
     markdown: str
 
 
@@ -730,11 +732,171 @@ def classify_episode_tier(
     return "A-Standard", ("l1_passed",) if not l3_ran else ("l1_l3_passed",)
 
 
+DEFAULT_GENERIC_TASK_PROMPT = (
+    "通用机器人操作任务：机械臂完成目标物体的抓取、操作与稳定放置，动作连贯且任务目标达成"
+)
+
+
+class TaskQcContext(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    collection_task_id: str
+    task_code: str | None = None
+    task_name: str = ""
+    task_prompt: str = ""
+    qc_criteria: str = ""
+    a_recovery_target_ratio: float | None = None
+    scene_fingerprint: str | None = None
+    sku_quotas: tuple[dict[str, Any], ...] = ()
+
+
+def resolve_task_qc_context(
+    repository: Any,
+    *,
+    organization_id: str,
+    project_id: str,
+    dataset_ids: Sequence[str],
+    collection_task_id: str | None = None,
+) -> TaskQcContext | None:
+    """Resolve task prompt, QC criteria, A-Recovery ratio & fingerprint from collection_tasks."""
+    if repository is None:
+        return None
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return None
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return None
+    ds_list = [d for d in dict.fromkeys(dataset_ids) if isinstance(d, str) and d.strip()]
+    if not collection_task_id and not ds_list:
+        return None
+    from hc_data_platform.collection_tasks.models import format_bilingual_task_instruction
+
+    try:
+        with cm as cursor:
+            if collection_task_id:
+                cursor.execute(
+                    """
+                    SELECT collection_task_id, task_code, name, description,
+                           model_instruction_zh, model_instruction_en, qc_criteria, target_json
+                    FROM collection_tasks.collection_tasks
+                    WHERE organization_id = %s AND project_id = %s
+                      AND collection_task_id = %s
+                    LIMIT 1
+                    """,
+                    (organization_id, project_id, collection_task_id),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT collection_task_id, task_code, name, description,
+                           model_instruction_zh, model_instruction_en, qc_criteria, target_json
+                    FROM collection_tasks.collection_tasks
+                    WHERE organization_id = %s AND project_id = %s
+                      AND dataset_id = ANY(%s)
+                    ORDER BY (status = 'ACTIVE') DESC, updated_at DESC
+                    LIMIT 1
+                    """,
+                    (organization_id, project_id, ds_list),
+                )
+            row = cursor.fetchone()
+    except Exception:
+        return None
+    if not row or not isinstance(row, (list, tuple)) or len(row) < 8:
+        return None
+    task_id, task_code, task_name, desc, instr_zh, instr_en, qc_criteria, target_raw = row
+    target = json.loads(target_raw) if isinstance(target_raw, str) else (target_raw or {})
+    if not isinstance(target, dict):
+        target = {}
+    ratio_raw = target.get("a_recovery_target_ratio")
+    ratio = float(ratio_raw) if isinstance(ratio_raw, (int, float)) else None
+    fp_raw = target.get("scene_fingerprint")
+    fp = fp_raw.strip() if isinstance(fp_raw, str) and fp_raw.strip() else None
+    quotas_raw = target.get("sku_quotas")
+    quotas = (
+        tuple(item for item in quotas_raw if isinstance(item, dict))
+        if isinstance(quotas_raw, list)
+        else ()
+    )
+    prompt = format_bilingual_task_instruction(
+        model_instruction_en=str(instr_en or ""),
+        model_instruction_zh=str(instr_zh or ""),
+        description=str(desc or ""),
+        name=str(task_name or ""),
+    )
+    return TaskQcContext(
+        collection_task_id=str(task_id),
+        task_code=str(task_code) if task_code else None,
+        task_name=str(task_name or ""),
+        task_prompt=prompt,
+        qc_criteria=str(qc_criteria or "").strip(),
+        a_recovery_target_ratio=ratio,
+        scene_fingerprint=fp,
+        sku_quotas=quotas,
+    )
+
+
+def apply_task_qc_defaults(
+    config: ModelQcConfig,
+    task_ctx: TaskQcContext | None,
+) -> tuple[ModelQcConfig, dict[str, Any]]:
+    """Fill blank task_prompt / instructions / A-Recovery threshold from the owning task."""
+    explicit_prompt = config.task_prompt.strip()
+    if explicit_prompt:
+        effective_prompt = explicit_prompt
+    elif task_ctx is not None and task_ctx.task_prompt.strip():
+        effective_prompt = task_ctx.task_prompt.strip()
+    else:
+        effective_prompt = DEFAULT_GENERIC_TASK_PROMPT
+
+    explicit_instr = config.instructions.strip()
+    task_criteria = task_ctx.qc_criteria.strip() if task_ctx is not None else ""
+    if task_criteria and explicit_instr:
+        if task_criteria in explicit_instr:
+            effective_instructions = explicit_instr
+        else:
+            effective_instructions = (
+                f"【所属采集任务质检判据】\n{task_criteria}\n\n"
+                f"【方案/本次附加说明】\n{explicit_instr}"
+            )
+    else:
+        effective_instructions = task_criteria or explicit_instr
+
+    effective_recovery_warn = config.recovery_ratio_warn_threshold
+    if (
+        task_ctx is not None
+        and task_ctx.a_recovery_target_ratio is not None
+        and abs(config.recovery_ratio_warn_threshold - 0.15) < 1e-9
+    ):
+        effective_recovery_warn = task_ctx.a_recovery_target_ratio
+
+    resolved = config.model_copy(
+        update={
+            "task_prompt": effective_prompt,
+            "instructions": effective_instructions,
+            "recovery_ratio_warn_threshold": effective_recovery_warn,
+        }
+    )
+    meta = {
+        "source_task_id": task_ctx.collection_task_id if task_ctx else None,
+        "source_task_code": task_ctx.task_code if task_ctx else None,
+        "source_task_name": task_ctx.task_name if task_ctx else None,
+        "resolved_task_prompt": effective_prompt,
+        "resolved_qc_criteria": task_criteria or None,
+        "a_recovery_target_ratio": (
+            task_ctx.a_recovery_target_ratio if task_ctx else None
+        ),
+        "scene_fingerprint": task_ctx.scene_fingerprint if task_ctx else None,
+    }
+    return resolved, meta
+
+
 def build_batch_health_report(
     *,
     items: Sequence[ModelQcEpisodeItem],
     static_joints: Sequence[dict[str, Any]],
     recovery_ratio_warn_threshold: float = 0.15,
+    task_context: dict[str, Any] | None = None,
 ) -> BatchHealthReport:
     """Aggregate batch tier distribution, warnings, top reject reasons, and Markdown report."""
     total = len(items)
@@ -785,6 +947,20 @@ def build_batch_health_report(
     lines = [
         "# 批次模型质检体检报表",
         "",
+    ]
+    if task_context and task_context.get("source_task_id"):
+        label = (
+            f"{task_context.get('source_task_code') or ''} "
+            f"{task_context.get('source_task_name') or task_context['source_task_id']}"
+        ).strip()
+        lines.append(f"- **关联采集任务**：{label}")
+        if task_context.get("a_recovery_target_ratio") is not None:
+            lines.append(
+                f"- **任务目标 A-Recovery 占比**：{float(task_context['a_recovery_target_ratio']) * 100:.1f}%"
+            )
+        if task_context.get("scene_fingerprint"):
+            lines.append(f"- **场景/标定指纹**：`{task_context['scene_fingerprint']}`")
+    lines.extend([
         f"- **总回合数**：{total}",
         f"- **A-Standard（直接入库）**：{counts['A-Standard']} ({ratios['A-Standard'] * 100:.1f}%)",
         f"- **A-Recovery（黄金恢复样本）**：{counts['A-Recovery']} ({ratios['A-Recovery'] * 100:.1f}%)",
@@ -792,7 +968,7 @@ def build_batch_health_report(
         f"- **Reject（建议剔除）**：{counts['Reject']} ({ratios['Reject'] * 100:.1f}%)",
         f"- **L2 裁剪救活数**：{l2_repaired}",
         "",
-    ]
+    ])
     if recovery_warning:
         lines.append(f"> ⚠️ **恢复样本预警**：{recovery_warning}")
         lines.append("")
@@ -823,6 +999,7 @@ def build_batch_health_report(
         recovery_warning=recovery_warning,
         object_cluster_distribution=cluster_dist,
         long_tail_clusters=long_tail,
+        task_context=task_context,
         markdown="\n".join(lines),
     )
 
@@ -906,6 +1083,15 @@ def run_model_qc_batch(
         _lookup_existing_tasks,
         _resolve_source_file_names,
     )
+
+    task_ctx = resolve_task_qc_context(
+        getattr(packages, "repository", None),
+        organization_id=organization_id,
+        project_id=project_id,
+        dataset_ids=config.dataset_ids,
+        collection_task_id=config.collection_task_id,
+    )
+    config, task_meta = apply_task_qc_defaults(config, task_ctx)
 
     entries: list[dict[str, Any]] = []
     seen_datasets: set[str] = set()
@@ -1129,6 +1315,7 @@ def run_model_qc_batch(
         items=results,
         static_joints=static_joints,
         recovery_ratio_warn_threshold=config.recovery_ratio_warn_threshold,
+        task_context=task_meta if task_ctx is not None else None,
     )
     return tuple(results), report
 
@@ -1149,18 +1336,14 @@ class ModelQcScheme(BaseModel):
 
 
 DEFAULT_MODEL_QC_SCHEME = ModelQcScheme(
-    name="X1L 翻包三层清洗方案",
+    name="通用三层模型质检方案（自动继承任务指令）",
     revision=1,
     model_name=None,
     instructions=(
-        "L1 确定性信号硬过滤（NaN/音画对齐/死帧/黑屏/中段跳变/跟踪飞逸） → "
-        "L2 通用帧级自动裁剪（保留开头 5 帧与结尾 10 帧缓冲，标记 mid_stall） → "
-        "L3 模型语义质检（保护 A-Recovery 失败恢复回合，建议占比 20%~30%）。"
+        "留空将自动读取数据集所属采集任务的「模型指令（ZH/EN）」、「采集/质检判据」与「A-Recovery 目标占比」。"
+        "流水线：L1 确定性信号硬过滤 → L2 通用帧级自动裁剪 → L3 模型语义质检（保护 A-Recovery 失败恢复回合）。"
     ),
-    prompt=(
-        "X1L 翻包任务：双臂从头部视野外进入，抓取并翻转目标包体后稳定放置完成。"
-        "若途中发生抓偏/滑落但随后人工接管重新抓起并最终成功，必须标记 task_success=true 且 has_recovery=true。"
-    ),
+    prompt="",
     enable_l1=True,
     enable_l2=True,
     enable_l3=True,

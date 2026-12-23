@@ -117,13 +117,28 @@ export function TaskIdentity({ task }: Readonly<{ task: CollectionTask }>) {
           {task.collection_description}
         </span>
       )}
-      <code
-        className={styles.taskCode}
-        title={`原始任务码：${task.task_code}`}
-        translate="no"
-      >
-        {formatTaskCode(task.task_code)}
-      </code>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+        <code
+          className={styles.taskCode}
+          title={`原始任务码：${task.task_code}`}
+          translate="no"
+        >
+          {formatTaskCode(task.task_code)}
+        </code>
+        {task.parent_task_spec_id ? (
+          <Link to={`/data-trace?task=${encodeURIComponent(task.collection_task_id)}`}>
+            <Tag color="purple" style={{ marginInlineEnd: 0 }}>DAgger 补采</Tag>
+          </Link>
+        ) : null}
+        {task.target?.scene_fingerprint ? (
+          <Tag
+            title={`场景/标定指纹：${task.target.scene_fingerprint}`}
+            style={{ marginInlineEnd: 0, maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}
+          >
+            {task.target.scene_fingerprint}
+          </Tag>
+        ) : null}
+      </div>
     </div>
   );
 }

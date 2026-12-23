@@ -46,6 +46,7 @@ def _merge(
     include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
+    val_split_ratio=None,
 ):
     manifest, _ = write_collection(
         root,
@@ -62,6 +63,7 @@ def _merge(
         include_waist=include_waist,
         pack_data_files=pack_data_files,
         normalize_timestamps=normalize_timestamps,
+        val_split_ratio=val_split_ratio,
     )
     # The manifest cannot include its own hash, but the archive must include the manifest.
     files = (
@@ -86,6 +88,7 @@ def write_committed_collection(
     include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
+    val_split_ratio=None,
 ):
     root = Path(root)
     if (
@@ -109,6 +112,7 @@ def write_committed_collection(
                     include_waist=include_waist,
                     pack_data_files=pack_data_files,
                     normalize_timestamps=normalize_timestamps,
+                    val_split_ratio=val_split_ratio,
                 ),
                 None,
             )

@@ -82,12 +82,15 @@ class _PostgresCollectionTaskQueryMixin:
             )
             clauses.append(
                 r"(description ILIKE %s ESCAPE '\' "
+                r"OR model_instruction_zh ILIKE %s ESCAPE '\' "
+                r"OR model_instruction_en ILIKE %s ESCAPE '\' "
+                r"OR qc_criteria ILIKE %s ESCAPE '\' "
                 r"OR collection_description ILIKE %s ESCAPE '\' "
                 r"OR EXISTS (SELECT 1 FROM jsonb_each_text("
                 r"COALESCE(upload_day_notes, '{}'::jsonb)) AS note "
                 r"WHERE note.value ILIKE %s ESCAPE '\'))"
             )
-            params.extend((notes_pattern, notes_pattern, notes_pattern))
+            params.extend((notes_pattern,) * 6)
         if after is not None:
             clauses.append("(created_at, collection_task_id) < (%s, %s)")
             params.extend(after)

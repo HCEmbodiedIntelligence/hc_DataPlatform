@@ -73,11 +73,13 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
                     dataset_id, task_code, name, task_type,
                     scenario, description, target_json, quality_threshold, governance_json,
                     status, version, create_fingerprint, created_at, updated_at,
-                    upload_region_code, collection_description, upload_day_notes
+                    upload_region_code, collection_description, upload_day_notes,
+                    model_instruction_zh, model_instruction_en, qc_criteria, parent_task_spec_id
                 ) VALUES (
                     %s, %s, %s, %s, %s,
                     lpad(nextval('collection_tasks.task_code_sequence')::text, 8, '0'),
-                    %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+                    %s, %s, %s, %s, %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s::jsonb,
+                    %s, %s, %s, %s
                 )
                 ON CONFLICT (organization_id, project_id, collection_task_id) DO NOTHING
                 """,
@@ -107,6 +109,10 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
                     region,
                     task.collection_description,
                     json.dumps(task.upload_day_notes),
+                    task.model_instruction_zh,
+                    task.model_instruction_en,
+                    task.qc_criteria,
+                    task.parent_task_spec_id,
                 ),
             )
             inserted = cursor.rowcount == 1
@@ -163,6 +169,10 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
             "upload_day_notes": "upload_day_notes",
             "scenario": "scenario",
             "description": "description",
+            "model_instruction_zh": "model_instruction_zh",
+            "model_instruction_en": "model_instruction_en",
+            "qc_criteria": "qc_criteria",
+            "parent_task_spec_id": "parent_task_spec_id",
             "target": "target_json",
             "quality_threshold": "quality_threshold",
             "governance": "governance_json",
@@ -383,7 +393,7 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
             "task_type, scenario, "
             "description, target_json, quality_threshold, status, version, "
             "create_fingerprint, created_at, updated_at, collection_description, upload_day_notes, "
-            "governance_json"
+            "governance_json, model_instruction_zh, model_instruction_en, qc_criteria, parent_task_spec_id"
         )
 
     def _select_task(
@@ -439,6 +449,12 @@ class PostgresCollectionTaskRepository(_PostgresCollectionTaskQueryMixin):
                 else CollectionTaskGovernance.model_validate(
                     json.loads(values[19]) if isinstance(values[19], str) else values[19]
                 )
+            ),
+            model_instruction_zh=str(values[20] or "") if len(values) > 20 else "",
+            model_instruction_en=str(values[21] or "") if len(values) > 21 else "",
+            qc_criteria=str(values[22] or "") if len(values) > 22 else "",
+            parent_task_spec_id=(
+                None if len(values) <= 23 or values[23] is None else str(values[23])
             ),
         )
 

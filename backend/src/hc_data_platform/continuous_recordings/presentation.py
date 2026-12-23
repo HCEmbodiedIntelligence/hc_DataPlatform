@@ -129,7 +129,8 @@ def _fetch_presentation_labels(
 ) -> dict[str, tuple[Any, ...]]:
     cursor.execute(
         """SELECT r.recording_id,t.task_code,robot.display_name,
-                  COALESCE(m.source_path,source.asset_path),t.description,t.name,p.status
+                  COALESCE(m.source_path,source.asset_path),t.description,t.name,p.status,
+                  t.model_instruction_en,t.model_instruction_zh
            FROM ingest.continuous_recordings r
            LEFT JOIN collection_tasks.collection_tasks t
              ON t.organization_id=r.organization_id AND t.project_id=r.project_id
@@ -190,7 +191,7 @@ def present_recordings(
         finally:
             connection.close()
     return tuple(
-        _present(item, *labels.get(item.recording_id, (None, None, None, None, None, None)))
+        _present(item, *labels.get(item.recording_id, (None, None, None, None, None, None, None, None)))
         for item in items
     )
 
@@ -198,8 +199,16 @@ def present_recordings(
 def _present(
     recording, task_code, robot_name, source, task_description=None,
     task_name=None, whole_episode_status=None,
+    model_instruction_en=None, model_instruction_zh=None,
 ):
-    description = (task_description or "").strip() or (task_name or "").strip()
+    from hc_data_platform.collection_tasks.models import resolve_tasks_parquet_instruction
+
+    description = resolve_tasks_parquet_instruction(
+        model_instruction_en=model_instruction_en or "",
+        model_instruction_zh=model_instruction_zh or "",
+        description=task_description or "",
+        name=task_name or "",
+    )
     return recording.model_copy(
         update={
             "whole_episode_status": whole_episode_status,

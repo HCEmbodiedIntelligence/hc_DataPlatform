@@ -27,6 +27,7 @@ import { startPackageExport } from "../../features/exports/package-export-task";
 import { ExportTaskList, type ServerExportTask } from "../../features/exports/ExportTaskList";
 import { ExportLabelFilter, useExportLabels } from "./ExportLabelFilter";
 import { CollectionAnnotationChooser } from "./CollectionAnnotationChooser";
+import { ExportPreflightCard } from "./ExportPreflightCard";
 import {
   commandPackageJob,
   listPackageJobs,
@@ -65,6 +66,7 @@ function formatName(job: PackageJob) {
     const tags = [
       ...(plan.include_waist === true ? ["含腰部"] : []),
       ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
+      ...(plan.val_split_ratio ? [`val ${Math.round(plan.val_split_ratio * 100)}%`] : []),
     ];
     return tags.length ? `LeRobot（RGB · ${tags.join(" · ")}）` : "LeRobot（RGB）";
   }
@@ -72,6 +74,7 @@ function formatName(job: PackageJob) {
     const tags = [
       ...(plan.include_waist === true ? ["含腰部"] : []),
       ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
+      ...(plan.val_split_ratio ? [`val ${Math.round(plan.val_split_ratio * 100)}%`] : []),
     ];
     return tags.length ? `LeRobot（RGB-D · ${tags.join(" · ")}）` : "LeRobot（RGB-D）";
   }
@@ -230,6 +233,8 @@ export function PackageBatchPanel({
   const [mode, setMode] = useState<BatchMode>("lerobot");
   const [mergeGripperIntoAction, setMergeGripperIntoAction] = useState(true);
   const [includeWaist, setIncludeWaist] = useState(false);
+  const [enableValSplit, setEnableValSplit] = useState(false);
+  const [valSplitRatio, setValSplitRatio] = useState<number>(0.1);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const qcBundle = filter?.stage === "qc_passed";
   const [showIndividual, setShowIndividual] = useState(false);
@@ -404,7 +409,13 @@ export function PackageBatchPanel({
       mode,
       members,
       filter,
-      ...(isTrainingLerobot ? { mergeGripperIntoAction, includeWaist } : {}),
+      ...(isTrainingLerobot
+        ? {
+            mergeGripperIntoAction,
+            includeWaist,
+            ...(enableValSplit ? { valSplitRatio } : {}),
+          }
+        : {}),
     });
     if (pending.current?.signature !== signature)
       pending.current = { signature, key: crypto.randomUUID() };
@@ -419,7 +430,7 @@ export function PackageBatchPanel({
       if (action === "create") setCreatingCount(c => Math.max(0, c - 1));
     };
     void startPackageExport({
-      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, includeWaist: isTrainingLerobot ? includeWaist : undefined, selections: members, filter, datasetNumbers, destination, action, job, key,
+      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, includeWaist: isTrainingLerobot ? includeWaist : undefined, valSplitRatio: isTrainingLerobot && enableValSplit ? valSplitRatio : null, selections: members, filter, datasetNumbers, destination, action, job, key,
       onSettledRequest: settleRequest,
       label: `${title} · ${job?.plan.members.length ?? members.length} 条`,
       onJob: updated => {
@@ -837,6 +848,28 @@ export function PackageBatchPanel({
               >
                 包含腰部关节（全身任务，自动过滤腰部默认值尖峰）
               </Checkbox>
+              <Space size={8} align="center" wrap>
+                <Checkbox
+                  checked={enableValSplit}
+                  onChange={(e) => setEnableValSplit(e.target.checked)}
+                >
+                  按 SKU + Episode 自动留出验证集（val）
+                </Checkbox>
+                {enableValSplit ? (
+                  <Select
+                    aria-label="验证集留出比例"
+                    size="small"
+                    value={valSplitRatio}
+                    style={{ width: 88 }}
+                    onChange={(v) => setValSplitRatio(v)}
+                    options={[
+                      { value: 0.05, label: "5%" },
+                      { value: 0.08, label: "8%" },
+                      { value: 0.1, label: "10%" },
+                    ]}
+                  />
+                ) : null}
+              </Space>
               <span id="merge-gripper-hint" className={styles.annotationHint}>
                 默认导出纯上肢 14 → 16 维（x1l 剔除 4 个腰部死轴并将 left_grip/right_grip 二值化并入 action）；勾选“包含腰部关节”导出 18 → 20 维。取消勾选夹爪合并则保留独立 action.hand.*。
               </span>
@@ -876,6 +909,14 @@ export function PackageBatchPanel({
               标注尚未就绪，请查看上方读取状态或分段提示。
             </span>
           )}
+          <ExportPreflightCard
+            scope={scope}
+            selections={selections}
+            mode={mode}
+            mergeGripperIntoAction={mergeGripperIntoAction}
+            includeWaist={includeWaist}
+            valSplitRatio={enableValSplit ? valSplitRatio : null}
+          />
           <p className={styles.submitHint}>{submitHint}</p>
           <ExportControls
             stacked

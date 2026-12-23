@@ -148,8 +148,14 @@ def _write_member(
         for name, document in (("parent_manifest", parent.manifest), ("parent_commit", parent.receipt)):
             write_json(root, f"{attachment}/{name}.json", document.model_dump(mode="json"))
     with view.file("meta/tasks.parquet") as path:
+        override_task = (
+            selection.task_instruction.strip()
+            if clean_dataset and getattr(selection, "task_instruction", None) and selection.task_instruction.strip()
+            else None
+        )
         task_map = {
-            r["task_index"]: tasks.index(r["task"]) for r in pq.read_table(path).to_pylist()
+            r["task_index"]: tasks.index(override_task or r["task"])
+            for r in pq.read_table(path).to_pylist()
         }
     segments = []
     if not clean_dataset:

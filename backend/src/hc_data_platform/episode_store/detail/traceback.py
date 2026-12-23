@@ -1,8 +1,11 @@
 """Read exact-version upload provenance for the data traceback page."""
 
+import json
+
 from fastapi import APIRouter, Query, Response
 
 from hc_data_platform.core.context import current_request_context
+from hc_data_platform.core.errors import problem
 from hc_data_platform.security.http import VerifiedAuth, authorize_scope
 
 from ..delivery_repository import scope_key
@@ -23,6 +26,10 @@ class TraceSample(FrozenModel):
 class TraceOrigin(TraceSample):
     identifier: str
     batches: tuple[ExportUploadBatch, ...]
+    collection_task_id: str | None = None
+    task_code: str | None = None
+    task_name: str | None = None
+    parent_task_spec_id: str | None = None
 
 
 class TraceMember(TraceSample):
@@ -30,12 +37,48 @@ class TraceMember(TraceSample):
     raw_source_ids: tuple[str, ...]
     collection_description: str
     upload_note: str
+    collection_task_id: str | None = None
+    task_code: str | None = None
+    task_name: str | None = None
+    parent_task_spec_id: str | None = None
 
 
 class TracePage(FrozenModel):
     items: tuple[TraceMember, ...]
     total: int
     upload_count: int
+
+
+class TaskLineageNode(FrozenModel):
+    collection_task_id: str
+    task_code: str
+    name: str
+    status: str
+    dataset_id: str
+    parent_task_spec_id: str | None = None
+    scene_fingerprint: str | None = None
+    model_instruction_zh: str = ""
+    model_instruction_en: str = ""
+    depth: int = 0
+    episode_count: int = 0
+
+
+class TaskLineageGraph(FrozenModel):
+    focus_task_id: str
+    root_task_id: str
+    ancestors: tuple[TaskLineageNode, ...] = ()
+    children: tuple[TaskLineageNode, ...] = ()
+    nodes: tuple[TaskLineageNode, ...] = ()
+
+
+class TaskLineageSummary(FrozenModel):
+    root_task_id: str
+    root_task_code: str
+    root_task_name: str
+    total_tasks: int
+    max_depth: int
+    total_episodes: int
+    scene_fingerprint_mismatch: bool = False
 
 
 _TRACE_ADMITTED = """
@@ -131,7 +174,8 @@ def origins(repository, scope, identifier):
             + """
             , seeds AS (
                 SELECT v.data_version_id AS identifier, v.receipt_document->'data' AS data,
-                       'version_' || pub.collection_version_id AS viewer, r.upload_id
+                       'version_' || pub.collection_version_id AS viewer, r.upload_id,
+                       v.input_document->>'task_id' AS task_id
                 FROM episode_store.versions v
                 LEFT JOIN episode_store.collection_publications pub
                     USING (organization_id,project_id,region_code,dataset_id,data_version_id)
@@ -150,28 +194,42 @@ def origins(repository, scope, identifier):
                         AND lower(f.filename)=lower(%(identifier)s)))
                 UNION ALL
                 SELECT DISTINCT m.upload_id,NULL::jsonb,NULL::text,
-                    m.upload_id FROM ingest.upload_batch_members m
+                    m.upload_id,NULL::text FROM ingest.upload_batch_members m
                 WHERE (m.organization_id,m.project_id,m.region_code,m.upload_id)
                      =(%(org)s,%(project)s,%(region)s,%(identifier)s)
                 UNION ALL
-                SELECT s.upload_id,NULL::jsonb,NULL::text,s.upload_id FROM ingest.raw_sources s
+                SELECT s.upload_id,NULL::jsonb,NULL::text,s.upload_id,s.collection_task_id
+                FROM ingest.raw_sources s
                 WHERE (s.organization_id,s.project_id,s.region_code,s.raw_source_id)
                      =(%(org)s,%(project)s,%(region)s,%(identifier)s)
             )
-            SELECT DISTINCT s.identifier,s.data,s.viewer,b.batch_number,b.channel,b.created_at
+            SELECT DISTINCT s.identifier,s.data,s.viewer,b.batch_number,b.channel,b.created_at,
+                   t.collection_task_id,t.task_code,t.name,t.parent_task_spec_id
             FROM seeds s LEFT JOIN ingest.upload_batch_members m
               ON (m.organization_id,m.project_id,m.region_code,m.upload_id)
                  =(%(org)s,%(project)s,%(region)s,s.upload_id)
             LEFT JOIN ingest.upload_batches b USING (organization_id,
                 project_id,region_code,batch_key)
+            LEFT JOIN collection_tasks.collection_tasks t
+              ON (t.organization_id,t.project_id,t.collection_task_id)
+                 =(%(org)s,%(project)s,s.task_id)
             ORDER BY s.identifier,b.batch_number""",
             args,
         )
         result = {}
-        for key, data, viewer, number, channel, created in cursor.fetchall():
+        for key, data, viewer, number, channel, created, tid, tcode, tname, parent_id in cursor.fetchall():
             seed = result.setdefault(
                 (key, data is None),
-                dict(identifier=key, data=data, viewer_version_id=viewer, batches=[]),
+                dict(
+                    identifier=key,
+                    data=data,
+                    viewer_version_id=viewer,
+                    batches=[],
+                    collection_task_id=str(tid) if tid else None,
+                    task_code=str(tcode) if tcode else None,
+                    task_name=str(tname) if tname else None,
+                    parent_task_spec_id=str(parent_id) if parent_id else None,
+                ),
             )
             if number is not None:
                 seed["batches"].append(
@@ -201,7 +259,8 @@ def members(repository, scope, number, offset, limit):
             SELECT counts.total,counts.uploads,p.upload_id,p.data,p.viewer,
                 raw.ids,t.collection_description,
                    t.upload_day_notes->>to_char(p.created_at
-                       AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')
+                       AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'),
+                t.collection_task_id,t.task_code,t.name,t.parent_task_spec_id
             FROM (SELECT (SELECT count(*) FROM items) AS total,(SELECT count(*)
                 FROM uploads) AS uploads) counts
             LEFT JOIN LATERAL (
@@ -234,8 +293,12 @@ def members(repository, scope, number, offset, limit):
                 viewer_version_id=viewer,
                 collection_description=description or "",
                 upload_note=note or "",
+                collection_task_id=str(tid) if tid else None,
+                task_code=str(tcode) if tcode else None,
+                task_name=str(tname) if tname else None,
+                parent_task_spec_id=str(parent_id) if parent_id else None,
             )
-            for _, _, upload, data, viewer, raw_ids, description, note in rows
+            for _, _, upload, data, viewer, raw_ids, description, note, tid, tcode, tname, parent_id in rows
             if upload is not None
         ),
     )
@@ -313,6 +376,289 @@ def trace_origins(
 ):
     with trace_service(packages, auth, project_id, region_code, response) as service:
         return origins(service.repository, scope_key(), identifier)
+
+
+def _extract_scene_fp(target_raw) -> str | None:
+    if target_raw is None:
+        return None
+    target = json.loads(target_raw) if isinstance(target_raw, str) else target_raw
+    if not isinstance(target, dict):
+        return None
+    fp = target.get("scene_fingerprint")
+    return fp.strip() if isinstance(fp, str) and fp.strip() else None
+
+
+def task_lineage(
+    repository,
+    scope,
+    *,
+    collection_task_id: str | None = None,
+    task_code: str | None = None,
+) -> TaskLineageGraph:
+    """Resolve full DAgger ancestor/descendant lineage graph for one collection task."""
+    focus_id = (collection_task_id or "").strip() or None
+    focus_code = (task_code or "").strip() or None
+    if not focus_id and not focus_code:
+        raise problem(
+            status=422,
+            code="TASK_LINEAGE_QUERY_REQUIRED",
+            title="Task identifier required",
+            detail="请提供 collection_task_id 或 task_code。",
+        )
+    args = dict(
+        org=scope[0],
+        project=scope[1],
+        region=scope[2],
+        focus_id=focus_id,
+        focus_code=focus_code,
+    )
+    with repository.transaction() as cursor:
+        cursor.execute(
+            """
+            SELECT collection_task_id
+            FROM collection_tasks.collection_tasks
+            WHERE organization_id = %(org)s AND project_id = %(project)s
+              AND (
+                  (%(focus_id)s::text IS NOT NULL AND collection_task_id = %(focus_id)s)
+                  OR (%(focus_id)s::text IS NULL AND task_code = %(focus_code)s)
+              )
+            LIMIT 1
+            """,
+            args,
+        )
+        found = cursor.fetchone()
+        if found is None:
+            raise problem(
+                status=404,
+                code="COLLECTION_TASK_NOT_FOUND",
+                title="Collection task not found",
+                detail="未在当前项目中找到指定采集任务。",
+            )
+        resolved_focus_id = str(found[0])
+        args["resolved_focus_id"] = resolved_focus_id
+        cursor.execute(
+            """
+            WITH RECURSIVE up AS (
+                SELECT t.collection_task_id, t.parent_task_spec_id, 0 AS dist,
+                       ARRAY[t.collection_task_id] AS path
+                FROM collection_tasks.collection_tasks t
+                WHERE t.organization_id = %(org)s AND t.project_id = %(project)s
+                  AND t.collection_task_id = %(resolved_focus_id)s
+                UNION ALL
+                SELECT p.collection_task_id, p.parent_task_spec_id, u.dist + 1,
+                       u.path || p.collection_task_id
+                FROM up u
+                JOIN collection_tasks.collection_tasks p
+                  ON p.organization_id = %(org)s AND p.project_id = %(project)s
+                 AND p.collection_task_id = u.parent_task_spec_id
+                WHERE u.dist < 32 AND NOT (p.collection_task_id = ANY(u.path))
+            ),
+            root AS (
+                SELECT collection_task_id AS root_id
+                FROM up
+                ORDER BY dist DESC
+                LIMIT 1
+            ),
+            tree AS (
+                SELECT t.collection_task_id, t.task_code, t.name, t.status, t.dataset_id,
+                       t.parent_task_spec_id, t.target_json,
+                       t.model_instruction_zh, t.model_instruction_en,
+                       0 AS depth, ARRAY[t.collection_task_id] AS path
+                FROM collection_tasks.collection_tasks t
+                JOIN root r ON t.collection_task_id = r.root_id
+                WHERE t.organization_id = %(org)s AND t.project_id = %(project)s
+                UNION ALL
+                SELECT c.collection_task_id, c.task_code, c.name, c.status, c.dataset_id,
+                       c.parent_task_spec_id, c.target_json,
+                       c.model_instruction_zh, c.model_instruction_en,
+                       tr.depth + 1, tr.path || c.collection_task_id
+                FROM tree tr
+                JOIN collection_tasks.collection_tasks c
+                  ON c.organization_id = %(org)s AND c.project_id = %(project)s
+                 AND c.parent_task_spec_id = tr.collection_task_id
+                WHERE tr.depth < 32 AND NOT (c.collection_task_id = ANY(tr.path))
+            ),
+            ep_counts AS (
+                SELECT v.input_document->>'task_id' AS task_id,
+                       count(DISTINCT v.data_version_id) AS episode_count
+                FROM episode_store.versions v
+                WHERE (v.organization_id, v.project_id, v.region_code)
+                      = (%(org)s, %(project)s, %(region)s)
+                  AND v.status = 'COMMITTED'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM episode_store.qc_retired_versions retired
+                      WHERE (retired.organization_id, retired.project_id,
+                             retired.region_code, retired.data_version_id)
+                          = (v.organization_id, v.project_id, v.region_code, v.data_version_id)
+                  )
+                GROUP BY 1
+            )
+            SELECT tr.collection_task_id, tr.task_code, tr.name, tr.status, tr.dataset_id,
+                   tr.parent_task_spec_id, tr.target_json,
+                   tr.model_instruction_zh, tr.model_instruction_en,
+                   tr.depth, COALESCE(ec.episode_count, 0),
+                   (SELECT root_id FROM root) AS root_id
+            FROM tree tr
+            LEFT JOIN ep_counts ec ON ec.task_id = tr.collection_task_id
+            ORDER BY tr.depth ASC, tr.task_code ASC
+            """,
+            args,
+        )
+        rows = cursor.fetchall()
+
+    if not rows:
+        raise problem(
+            status=404,
+            code="COLLECTION_TASK_NOT_FOUND",
+            title="Collection task not found",
+            detail="未找到采集任务谱系。",
+        )
+
+    nodes = [
+        TaskLineageNode(
+            collection_task_id=str(row[0]),
+            task_code=str(row[1]),
+            name=str(row[2]),
+            status=str(row[3]),
+            dataset_id=str(row[4]),
+            parent_task_spec_id=str(row[5]) if row[5] else None,
+            scene_fingerprint=_extract_scene_fp(row[6]),
+            model_instruction_zh=str(row[7] or ""),
+            model_instruction_en=str(row[8] or ""),
+            depth=int(row[9]),
+            episode_count=int(row[10]),
+        )
+        for row in rows
+    ]
+    root_id = str(rows[0][11])
+    by_id = {n.collection_task_id: n for n in nodes}
+
+    ancestors: list[TaskLineageNode] = []
+    cur = by_id.get(resolved_focus_id)
+    seen: set[str] = {resolved_focus_id}
+    while cur and cur.parent_task_spec_id and cur.parent_task_spec_id not in seen:
+        parent = by_id.get(cur.parent_task_spec_id)
+        if parent is None:
+            break
+        ancestors.append(parent)
+        seen.add(parent.collection_task_id)
+        cur = parent
+    ancestors.reverse()
+
+    children = [n for n in nodes if n.parent_task_spec_id == resolved_focus_id]
+    return TaskLineageGraph(
+        focus_task_id=resolved_focus_id,
+        root_task_id=root_id,
+        ancestors=tuple(ancestors),
+        children=tuple(children),
+        nodes=tuple(nodes),
+    )
+
+
+def list_task_lineages(repository, scope, *, limit: int = 50) -> list[TaskLineageSummary]:
+    """List root task families that have DAgger descendant tasks."""
+    args = dict(org=scope[0], project=scope[1], region=scope[2], limit=limit)
+    with repository.transaction() as cursor:
+        cursor.execute(
+            """
+            WITH RECURSIVE roots AS (
+                SELECT t.collection_task_id, t.task_code, t.name, t.target_json
+                FROM collection_tasks.collection_tasks t
+                WHERE t.organization_id = %(org)s AND t.project_id = %(project)s
+                  AND t.parent_task_spec_id IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM collection_tasks.collection_tasks c
+                      WHERE c.organization_id = %(org)s AND c.project_id = %(project)s
+                        AND c.parent_task_spec_id = t.collection_task_id
+                  )
+                ORDER BY t.updated_at DESC
+                LIMIT %(limit)s
+            ),
+            tree AS (
+                SELECT r.collection_task_id AS root_id, r.collection_task_id AS node_id,
+                       r.target_json, 0 AS depth, ARRAY[r.collection_task_id] AS path
+                FROM roots r
+                UNION ALL
+                SELECT tr.root_id, c.collection_task_id, c.target_json,
+                       tr.depth + 1, tr.path || c.collection_task_id
+                FROM tree tr
+                JOIN collection_tasks.collection_tasks c
+                  ON c.organization_id = %(org)s AND c.project_id = %(project)s
+                 AND c.parent_task_spec_id = tr.node_id
+                WHERE tr.depth < 32 AND NOT (c.collection_task_id = ANY(tr.path))
+            ),
+            ep_counts AS (
+                SELECT v.input_document->>'task_id' AS task_id,
+                       count(DISTINCT v.data_version_id) AS episode_count
+                FROM episode_store.versions v
+                WHERE (v.organization_id, v.project_id, v.region_code)
+                      = (%(org)s, %(project)s, %(region)s)
+                  AND v.status = 'COMMITTED'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM episode_store.qc_retired_versions retired
+                      WHERE (retired.organization_id, retired.project_id,
+                             retired.region_code, retired.data_version_id)
+                          = (v.organization_id, v.project_id, v.region_code, v.data_version_id)
+                  )
+                GROUP BY 1
+            )
+            SELECT r.collection_task_id, r.task_code, r.name,
+                   count(tr.node_id), max(tr.depth),
+                   COALESCE(sum(ec.episode_count), 0),
+                   count(DISTINCT NULLIF(btrim(tr.target_json->>'scene_fingerprint'), ''))
+            FROM roots r
+            JOIN tree tr ON tr.root_id = r.collection_task_id
+            LEFT JOIN ep_counts ec ON ec.task_id = tr.node_id
+            GROUP BY r.collection_task_id, r.task_code, r.name
+            ORDER BY max(tr.depth) DESC, r.task_code DESC
+            """,
+            args,
+        )
+        rows = cursor.fetchall()
+    return [
+        TaskLineageSummary(
+            root_task_id=str(row[0]),
+            root_task_code=str(row[1]),
+            root_task_name=str(row[2]),
+            total_tasks=int(row[3]),
+            max_depth=int(row[4]),
+            total_episodes=int(row[5]),
+            scene_fingerprint_mismatch=int(row[6] or 0) > 1,
+        )
+        for row in rows
+    ]
+
+
+@router.get(BASE + "/task-lineage", response_model=TaskLineageGraph)
+def get_task_lineage(
+    project_id: str,
+    region_code: str,
+    auth: VerifiedAuth,
+    packages: PackageServices,
+    response: Response,
+    collection_task_id: str | None = Query(None, max_length=128),
+    task_code: str | None = Query(None, max_length=32),
+):
+    with trace_service(packages, auth, project_id, region_code, response) as service:
+        return task_lineage(
+            service.repository,
+            scope_key(),
+            collection_task_id=collection_task_id,
+            task_code=task_code,
+        )
+
+
+@router.get(BASE + "/task-lineages", response_model=list[TaskLineageSummary])
+def get_task_lineages(
+    project_id: str,
+    region_code: str,
+    auth: VerifiedAuth,
+    packages: PackageServices,
+    response: Response,
+    limit: int = Query(50, ge=1, le=100),
+):
+    with trace_service(packages, auth, project_id, region_code, response) as service:
+        return list_task_lineages(service.repository, scope_key(), limit=limit)
 
 
 @router.get(BASE + "/batches/{number}", response_model=TracePage)

@@ -117,6 +117,8 @@ class CollectionSource:
     camera_calibration: object = None
     robot_type: str | None = None
     approved_exclusions: tuple[tuple[int, int], ...] = ()
+    task_instruction: str | None = None
+    sku_key: str | None = None
 
     def __post_init__(self):
         if (self.annotation_file is None) != (self.track is None):

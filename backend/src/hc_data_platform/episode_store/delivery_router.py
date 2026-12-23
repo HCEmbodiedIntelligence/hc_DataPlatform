@@ -131,6 +131,27 @@ def export_annotation_options(
         return annotation_options(service, body, auth)
 
 
+from .export_preflight import (
+    ExportPreflightPreview,
+    RequestExportPreflightPreview,
+    compute_export_preflight_preview,
+)
+
+
+@router.post(BASE + "/preflight-preview", response_model=ExportPreflightPreview)
+def export_preflight_preview(
+    project_id: str,
+    region_code: str,
+    body: RequestExportPreflightPreview,
+    auth: VerifiedAuth,
+    packages: PackageServices,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    with delivery_service(packages, auth, project_id, region_code, capability="export.read") as service:
+        return compute_export_preflight_preview(service, body, scope_key())
+
+
 @router.post(BASE + "/collections", response_model=EpisodeDeliveryJob)
 def request_collection_delivery(
     project_id: str,

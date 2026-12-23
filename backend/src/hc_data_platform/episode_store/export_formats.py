@@ -130,7 +130,8 @@ def clean_lerobot(root, selections, *, storage, modalities, checkpoint):
 
 
 def training_lerobot(root, selections, *, storage, modalities, checkpoint,
-                     merge_gripper_into_action=True, include_waist=False):
+                     merge_gripper_into_action=True, include_waist=False,
+                     val_split_ratio=None):
     from .exports.committed_lerobot import write_committed_collection
     return write_committed_collection(
         root, selections, modalities=modalities, checkpoint=checkpoint,
@@ -140,6 +141,7 @@ def training_lerobot(root, selections, *, storage, modalities, checkpoint,
         include_waist=include_waist,
         pack_data_files=True,
         normalize_timestamps=True,
+        val_split_ratio=val_split_ratio,
     )
 
 

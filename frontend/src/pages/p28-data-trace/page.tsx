@@ -28,6 +28,7 @@ import {
 } from "./api";
 import { SampleCard } from "./SampleCard";
 import { RawFiles } from "./RawFiles";
+import { TaskLineagePanel } from "./TaskLineagePanel";
 import styles from "./styles.module.css";
 
 const rowKey = (row: Member) =>
@@ -296,6 +297,16 @@ export function Component() {
                     />
                   ))}
               </Card>
+              <TaskLineagePanel
+                scope={scope}
+                focusTaskId={params.get("task")?.trim() || seed?.collection_task_id || null}
+                onSelectTask={(taskId) => {
+                  const next = new URLSearchParams(params);
+                  if (taskId) next.set("task", taskId);
+                  else next.delete("task");
+                  setParams(next);
+                }}
+              />
               {seed && (
                 <div ref={comparison} className={styles.comparison}>
                   {seed.data ? (

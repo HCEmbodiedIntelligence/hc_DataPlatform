@@ -534,6 +534,7 @@ export function CollectionTaskPage({
           }
           error={save.error ?? drawerLoadError}
           datasetError={assignableDatasets.error}
+          availableTasks={visibleTasks}
           datasets={assignableDatasets.data ?? []}
           datasetsLoading={
             assignableDatasets.isPending &&

@@ -5,6 +5,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Select,
   Skeleton,
   TreeSelect,
   Typography,
@@ -64,6 +65,7 @@ export interface CollectionTaskDrawerProps {
   readonly datasets?: readonly AssignableDataset[];
   readonly datasetsLoading?: boolean;
   readonly datasetError?: unknown;
+  readonly availableTasks?: readonly CollectionTask[];
   readonly onClose: () => void;
   readonly onReload?: () => void;
   readonly onReloadDatasets?: () => void;
@@ -73,6 +75,7 @@ export interface CollectionTaskDrawerProps {
 
 
 export function CollectionTaskDrawer({
+  availableTasks = [],
   error,
   datasetError,
   datasets = [],
@@ -130,12 +133,19 @@ export function CollectionTaskDrawer({
     initialTask?.collection_task_id,
     initialTask?.dataset_id,
     initialTask?.description,
+    initialTask?.model_instruction_zh,
+    initialTask?.model_instruction_en,
+    initialTask?.qc_criteria,
+    initialTask?.parent_task_spec_id,
     initialTask?.name,
     initialTask?.quality_threshold,
     initialTask?.governance,
     initialTask?.scenario,
     initialTask?.target?.duration_seconds,
     initialTask?.target?.package_count,
+    initialTask?.target?.a_recovery_target_ratio,
+    initialTask?.target?.scene_fingerprint,
+    initialTask?.target?.sku_quotas,
     initialTask?.task_code,
     initialTask?.collection_description,
     initialTask?.upload_day_notes,
@@ -470,23 +480,88 @@ export function CollectionTaskDrawer({
             </Form.Item>
 
             <Form.Item
-              label="任务描述"
-              name="description"
-              extra="新切片会将完整描述作为默认 Tag，覆盖整个 Episode；留空时使用任务名称。可在切片或标注时增删修改。"
-              rules={[
-                { max: 10_000, message: "任务描述不能超过 10,000 个字符。" },
-              ]}
+              label="父任务（DAgger 增量补采来源，可选）"
+              name="parentTaskSpecId"
+              extra="仅 DAgger / 增量补采任务需要关联基线父任务，保存后可在「数据回溯」中查看完整谱系。"
+            >
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="无（基线任务）"
+                options={availableTasks
+                  .filter((t) => t.collection_task_id !== initialTask?.collection_task_id)
+                  .map((t) => ({
+                    value: t.collection_task_id,
+                    label: `#${t.task_code.replace(/^0+(?=\d)/u, "")} · ${t.name}`,
+                  }))}
+              />
+            </Form.Item>
+
+            <fieldset className={styles.targetFieldset}>
+              <legend>模型指令（唯一真相源，写入 tasks.parquet）</legend>
+              <Form.Item
+                label="模型指令（中文）"
+                name="modelInstructionZh"
+                rules={[{ max: 2000, message: "中文模型指令不能超过 2,000 个字符。" }]}
+              >
+                <Input.TextArea
+                  aria-label="模型指令（中文）"
+                  autoComplete="off"
+                  maxLength={2000}
+                  placeholder="例如：抓起桌面上的目标包体并翻转后稳定放入指定区域。"
+                  rows={2}
+                  showCount
+                />
+              </Form.Item>
+              <Form.Item
+                label="模型指令（英文 / EN）"
+                name="modelInstructionEn"
+                extra="导出 LeRobot v3.0 时优先写入 meta/tasks.parquet（英文优先，留空则回退中文或任务名称）。"
+                rules={[{ max: 2000, message: "英文模型指令不能超过 2,000 个字符。" }]}
+              >
+                <Input.TextArea
+                  aria-label="模型指令（英文 / EN）"
+                  autoComplete="off"
+                  maxLength={2000}
+                  placeholder="e.g. Pick up the target parcel, flip it over, and place it stably in the zone."
+                  rows={2}
+                  showCount
+                />
+              </Form.Item>
+            </fieldset>
+
+            <Form.Item
+              label="采集 / 质检判据"
+              name="qcCriteria"
+              extra="model_qc 三层质检（L3 VLM）留空时将自动读取本任务判据与上方模型指令。"
+              rules={[{ max: 10_000, message: "采集/质检判据不能超过 10,000 个字符。" }]}
             >
               <Input.TextArea
-                aria-label="任务描述"
+                aria-label="采集 / 质检判据"
                 autoComplete="off"
                 maxLength={10_000}
-                name="description"
-                placeholder="例如：抓起桌面上的水瓶，放入指定区域，机械臂回到初始位置。"
+                placeholder="例如：双臂从视野外进入，目标物需完整翻转放置；若中途滑落但重抓成功则标 A-Recovery 重点保留。"
                 rows={3}
                 showCount
               />
             </Form.Item>
+
+            {initialTask?.description ? (
+              <details style={{ marginBottom: 16 }}>
+                <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--hc-color-text-secondary)" }}>
+                  查看/编辑历史任务描述（兼容旧版）
+                </summary>
+                <Form.Item
+                  label="历史任务描述"
+                  name="description"
+                  style={{ marginTop: 8 }}
+                  rules={[{ max: 10_000, message: "任务描述不能超过 10,000 个字符。" }]}
+                >
+                  <Input.TextArea rows={2} maxLength={10_000} showCount />
+                </Form.Item>
+              </details>
+            ) : null}
 
             <fieldset className={styles.targetFieldset}>
               <legend>采集目标（可选）</legend>
@@ -535,6 +610,114 @@ export function CollectionTaskDrawer({
                     precision={2}
                   />
                 </Form.Item>
+              </div>
+              <div className={styles.targetGrid} style={{ marginTop: 12 }}>
+                <Form.Item
+                  label="A-Recovery 目标占比（%）"
+                  name="aRecoveryTargetPercent"
+                  extra="供 model_qc 体检报告自动预警，建议 15%–30%。"
+                  rules={[
+                    {
+                      validator: async (_, value: unknown) => {
+                        if (value == null || value === "") return;
+                        if (typeof value === "number" && value >= 0 && value <= 100) return;
+                        throw new Error("A-Recovery 目标占比必须在 0–100 之间。");
+                      },
+                    },
+                  ]}
+                >
+                  <InputNumber
+                    aria-label="A-Recovery 目标占比（%）"
+                    min={0}
+                    max={100}
+                    precision={1}
+                    placeholder="例如：20"
+                    suffix="%"
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="场景 / 标定指纹 (scene_fingerprint)"
+                  name="sceneFingerprint"
+                  extra="导出预检会校验所选样本是否混用不同标定指纹。"
+                  rules={[{ max: 256, message: "指纹长度不能超过 256 个字符。" }]}
+                >
+                  <Input
+                    aria-label="场景或标定指纹"
+                    maxLength={256}
+                    placeholder="例如：x1l-siteA-calib-202612"
+                  />
+                </Form.Item>
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 6 }}>
+                  结构化 SKU 配额表（可选）
+                </div>
+                <Form.List
+                  name="skuQuotas"
+                  rules={[
+                    {
+                      validator: async (_, rows: TaskFormValues["skuQuotas"] = []) => {
+                        const seen = new Set<string>();
+                        for (const row of rows ?? []) {
+                          const key = (row?.sku ?? "").trim().toLowerCase();
+                          if (!key) continue;
+                          if (seen.has(key)) throw new Error(`SKU "${row.sku}" 重复，请合并配额。`);
+                          seen.add(key);
+                        }
+                      },
+                    },
+                  ]}
+                >
+                  {(fields, { add, remove }, { errors }) => (
+                    <>
+                      {fields.map((field) => (
+                        <div
+                          key={field.key}
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "minmax(0, 1.3fr) 110px minmax(0, 1fr) auto",
+                            gap: 8,
+                            marginBottom: 8,
+                            alignItems: "start",
+                          }}
+                        >
+                          <Form.Item
+                            name={[field.name, "sku"]}
+                            rules={[{ required: true, whitespace: true, message: "请填写 SKU" }]}
+                            style={{ marginBottom: 0 }}
+                          >
+                            <Input placeholder="SKU 名称" maxLength={128} />
+                          </Form.Item>
+                          <Form.Item
+                            name={[field.name, "targetEpisodes"]}
+                            rules={[{ required: true, type: "number", min: 1, message: ">=1" }]}
+                            style={{ marginBottom: 0 }}
+                          >
+                            <InputNumber min={1} max={1_000_000} precision={0} placeholder="目标条数" />
+                          </Form.Item>
+                          <Form.Item
+                            name={[field.name, "notes"]}
+                            style={{ marginBottom: 0 }}
+                          >
+                            <Input placeholder="备注（选填）" maxLength={500} />
+                          </Form.Item>
+                          <Button
+                            type="text"
+                            danger
+                            onClick={() => remove(field.name)}
+                            aria-label="删除 SKU 配额"
+                          >
+                            移除
+                          </Button>
+                        </div>
+                      ))}
+                      <Button size="small" onClick={() => add({ sku: "", targetEpisodes: 50, notes: "" })}>
+                        + 添加 SKU 配额
+                      </Button>
+                      <Form.ErrorList errors={errors} />
+                    </>
+                  )}
+                </Form.List>
               </div>
               <span className={styles.fieldHint}>
                 探索性任务可不设目标；已设置的目标必须大于

@@ -192,6 +192,14 @@ class CollectionTaskService:
             payload.pop("upload_day_notes")
         if command.governance is None:
             payload.pop("governance", None)
+        if not command.model_instruction_zh:
+            payload.pop("model_instruction_zh", None)
+        if not command.model_instruction_en:
+            payload.pop("model_instruction_en", None)
+        if not command.qc_criteria:
+            payload.pop("qc_criteria", None)
+        if command.parent_task_spec_id is None:
+            payload.pop("parent_task_spec_id", None)
         fingerprint = request_fingerprint(payload)
         task_id = str(
             uuid5(_TASK_ID_NAMESPACE, f"{organization_id}\0{project_id}\0{idempotency_key}")
@@ -217,6 +225,13 @@ class CollectionTaskService:
                         "or let the task create a new dataset."
                     ),
                 )
+            if command.parent_task_spec_id is not None:
+                self._validate_parent_task(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    collection_task_id=task_id,
+                    parent_task_spec_id=command.parent_task_spec_id,
+                )
             return self.repository.create(
                 CollectionTaskRecord(
                     collection_task_id=task_id,
@@ -230,6 +245,10 @@ class CollectionTaskService:
                     upload_day_notes=command.upload_day_notes,
                     scenario=command.scenario,
                     description=command.description,
+                    model_instruction_zh=command.model_instruction_zh,
+                    model_instruction_en=command.model_instruction_en,
+                    qc_criteria=command.qc_criteria,
+                    parent_task_spec_id=command.parent_task_spec_id,
                     target=command.target,
                     quality_threshold=command.quality_threshold,
                     governance=command.governance,
@@ -353,6 +372,13 @@ class CollectionTaskService:
                         "or split workflow instead of changing its dataset."
                     ),
                 )
+        if "parent_task_spec_id" in changes and changes["parent_task_spec_id"] is not None:
+            self._validate_parent_task(
+                organization_id=organization_id,
+                project_id=project_id,
+                collection_task_id=collection_task_id,
+                parent_task_spec_id=str(changes["parent_task_spec_id"]),
+            )
         expected_version = ResourceVersion.from_etag(if_match).value
         return self.repository.update(
             organization_id=organization_id,
@@ -361,6 +387,46 @@ class CollectionTaskService:
             expected_version=expected_version,
             changes=changes,
         )
+
+    def _validate_parent_task(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        collection_task_id: str,
+        parent_task_spec_id: str,
+    ) -> None:
+        if parent_task_spec_id == collection_task_id:
+            raise problem(
+                status=422,
+                code="COLLECTION_TASK_INVALID_PARENT",
+                title="Invalid parent task",
+                detail="采集任务不能将自身设为父任务。",
+            )
+        visited: set[str] = {collection_task_id}
+        cursor_id: str | None = parent_task_spec_id
+        depth = 0
+        while cursor_id is not None and depth < 32:
+            if cursor_id in visited:
+                raise problem(
+                    status=422,
+                    code="COLLECTION_TASK_PARENT_CYCLE",
+                    title="Parent task cycle detected",
+                    detail="检测到父子任务循环引用，请选择其他父任务。",
+                )
+            parent = self.repository.get(organization_id, project_id, cursor_id)
+            if parent is None:
+                if depth == 0:
+                    raise problem(
+                        status=422,
+                        code="COLLECTION_TASK_PARENT_NOT_FOUND",
+                        title="Parent task not found",
+                        detail="指定的父任务不存在或不在当前项目中。",
+                    )
+                break
+            visited.add(cursor_id)
+            cursor_id = parent.parent_task_spec_id
+            depth += 1
 
     def close(
         self,
