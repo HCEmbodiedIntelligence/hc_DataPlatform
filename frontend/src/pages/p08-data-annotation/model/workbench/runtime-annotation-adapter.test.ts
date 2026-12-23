@@ -494,7 +494,7 @@ describe("P08 formal runtime annotation adapter", () => {
         ifMatch: fixture.task.etag,
         body: expect.objectContaining({
           expected_revision: fixture.task.current_revision,
-          operations: fixture.draft!.operations,
+          operations: [],
           tags: fixture.draft!.tags,
         }),
       }),

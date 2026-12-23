@@ -253,3 +253,7 @@ def get_problem_locations(project_id: str, region_code: str, digest: str, code: 
         raise problem(status=404, code="QC_REPORT_NOT_FOUND", title="未找到对应的质检报告",
                       detail="请刷新问题列表后再打开。")
     return locations
+
+from .model_qc_router import router as model_qc_router
+
+router.include_router(model_qc_router)

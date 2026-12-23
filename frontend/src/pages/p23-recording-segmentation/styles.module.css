@@ -1166,3 +1166,63 @@ thead th.actionCol {
   gap: 4px;
   min-width: 0;
 }
+
+.frameTrimModalTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.frameTrimBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.frameTrimField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.frameTrimField label,
+.frameTrimParam label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--hc-color-text);
+}
+
+.frameTrimParams {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.frameTrimParam {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.frameTrimResults {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.frameTrimStats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hc-color-border);
+  border-radius: 6px;
+  background: var(--hc-color-surface-subtle, #f7f8fa);
+}
+
+.frameTrimFooter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}

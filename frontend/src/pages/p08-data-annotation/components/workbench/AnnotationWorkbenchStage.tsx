@@ -79,6 +79,9 @@ export interface AnnotationWorkbenchStageProps {
   readonly onSelectTag: (tag: RuntimeAnnotationTag | null) => void;
   readonly onDeleteTag: (annotationId: string) => void;
   readonly onTagsChange: (tags: readonly RuntimeAnnotationTag[]) => void;
+  readonly onUpdateExclusions?: (
+    target: readonly import("../../../../features/annotation/runtime/exclusions").RuntimeExclusionRange[],
+  ) => void;
   readonly onReviewCommentChange: (comment: string) => void;
   readonly onToggleReviewIssue: (annotationId: string) => void;
   readonly onCreateAnnotation: () => void;
@@ -135,6 +138,7 @@ export function AnnotationWorkbenchStage({
   onSelectTag,
   onDeleteTag,
   onTagsChange,
+  onUpdateExclusions,
   onReviewCommentChange,
   onToggleReviewIssue,
   onCreateAnnotation,
@@ -250,6 +254,7 @@ export function AnnotationWorkbenchStage({
                       <TagEditorInspector
                         key={`${bundle.task.task_id}:${selectedTagId ?? "new"}`}
                         bundle={bundle}
+                        clock={clock}
                         tagSchemes={tagSchemes}
                         tagSchemesLoading={tagSchemesLoading}
                         selectedTagScheme={selectedTagScheme}
@@ -261,6 +266,7 @@ export function AnnotationWorkbenchStage({
                         editingId={selectedTagId}
                         onSelectTag={onSelectTag}
                         onDeleteTag={onDeleteTag}
+                        onUpdateExclusions={onUpdateExclusions}
                       />
                       {deletedTag &&
                       tags.length === deletedTag.after.length &&

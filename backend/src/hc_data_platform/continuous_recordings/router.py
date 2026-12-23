@@ -5,7 +5,19 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
+from hc_data_platform.annotation.internal.router_state import get_annotation_service
+from hc_data_platform.core.context import select_request_scope
+from hc_data_platform.core.errors import problem
+from hc_data_platform.episode_store.dependencies import PackageServices
 from hc_data_platform.security.http import VerifiedAuth
+from hc_data_platform.security.scope import ScopeGuard
+
+from .frame_trimming import (
+    FrameTrimBatchResponse,
+    FrameTrimRequest,
+    apply_dataset_frame_trim,
+    preview_dataset_frame_trim,
+)
 
 from .asset_models import (
     AuthorizeRecordingAssetPartsCommand,
@@ -582,4 +594,81 @@ def authorize_continuous_recording_episode_videos(
         region_code=region_code,
         recording_id=recording_id,
         episode_id=episode_id,
+    )
+
+
+@router.post(
+    "/frame-trim:preview",
+    operation_id="previewDatasetFrameTrim",
+    response_model=FrameTrimBatchResponse,
+    responses=PROBLEM_RESPONSES,
+)
+def preview_frame_trim(
+    project_id: str,
+    region_code: str,
+    command: FrameTrimRequest,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> FrameTrimBatchResponse:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    auth.require_capability("annotation_task.read", project_id, organization_id)
+    if packages is None:
+        raise problem(
+            status=503,
+            code="EPISODE_PACKAGES_UNAVAILABLE",
+            title="Episode package service unavailable",
+            detail="Episode package service is not configured.",
+        )
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    return preview_dataset_frame_trim(
+        packages=packages,
+        annotation_service=get_annotation_service(),
+        auth=auth,
+        organization_id=organization_id,
+        project_id=project_id,
+        region_code=region_code,
+        request=command,
+    )
+
+
+@router.post(
+    "/frame-trim:apply",
+    operation_id="applyDatasetFrameTrim",
+    response_model=FrameTrimBatchResponse,
+    responses=PROBLEM_RESPONSES,
+)
+def apply_frame_trim(
+    project_id: str,
+    region_code: str,
+    command: FrameTrimRequest,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> FrameTrimBatchResponse:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    auth.require_capability("annotation_task.read", project_id, organization_id)
+    auth.require_capability("annotation.save", project_id, organization_id)
+    if packages is None:
+        raise problem(
+            status=503,
+            code="EPISODE_PACKAGES_UNAVAILABLE",
+            title="Episode package service unavailable",
+            detail="Episode package service is not configured.",
+        )
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    return apply_dataset_frame_trim(
+        packages=packages,
+        annotation_service=get_annotation_service(),
+        auth=auth,
+        organization_id=organization_id,
+        project_id=project_id,
+        region_code=region_code,
+        request=command,
     )

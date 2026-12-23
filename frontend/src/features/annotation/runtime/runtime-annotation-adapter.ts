@@ -299,6 +299,7 @@ export async function saveRuntimeAnnotationDraft(
   draft: RuntimeAnnotationDraft,
   tags: readonly RuntimeAnnotationTag[],
   episodeOutcome?: RuntimeEpisodeOutcome,
+  operations: readonly components["schemas"]["AnnotationOperation"][] = [],
 ): Promise<RuntimeAnnotationRevision> {
   if (
     (task.status !== "DRAFT" && task.status !== "NEEDS_REVISION") ||
@@ -311,7 +312,8 @@ export async function saveRuntimeAnnotationDraft(
   const body = {
     client_mutation_id: createClientMutationId("save"),
     expected_revision: task.current_revision,
-    operations: draft.operations,
+    // Operations are append-only deltas; re-sending prior operation_ids triggers 409.
+    operations: [...operations],
     tags: [...tags],
     episode_outcome: episodeOutcome ?? normalizeEpisodeOutcome(draft.episode_outcome),
   } satisfies components["schemas"]["SaveDraftRequest"];
@@ -675,8 +677,8 @@ export function createRuntimeAnnotationCommands(
   scope: RuntimeAnnotationScope,
 ): RuntimeAnnotationCommands {
   return {
-    saveDraft: (task, draft, tags, episodeOutcome) =>
-      saveRuntimeAnnotationDraft(scope, task, draft, tags, episodeOutcome),
+    saveDraft: (task, draft, tags, episodeOutcome, operations) =>
+      saveRuntimeAnnotationDraft(scope, task, draft, tags, episodeOutcome, operations),
     submit: (task, revision, options) =>
       submitRuntimeAnnotationRevision(scope, task, revision, options),
     review: (task, submission, decision, comment) =>

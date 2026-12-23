@@ -87,6 +87,9 @@ export interface AnnotationWorkbenchViewProps {
   readonly onRefresh?: () => Promise<void>;
   readonly onDiscardChanges?: () => void;
   readonly onSave: () => Promise<void>;
+  readonly onUpdateExclusions?: (
+    target: readonly import("../../../../features/annotation/runtime/exclusions").RuntimeExclusionRange[],
+  ) => Promise<void>;
   readonly onPreSubmitCheck?: () => Promise<readonly TagReviewCheckResult[]>;
   readonly onSubmit: () => Promise<void>;
   readonly onRequestDelete?: (reason: string) => Promise<void>;
@@ -320,6 +323,11 @@ export function AnnotationWorkbenchView(
         onSelectTag={selectTag}
         onDeleteTag={deleteTag}
         onTagsChange={onTagsChange}
+        onUpdateExclusions={
+          props.onUpdateExclusions && permissions.canSave
+            ? (target) => void invoke("save", () => props.onUpdateExclusions!(target))
+            : undefined
+        }
         onReviewCommentChange={setReviewComment}
         onToggleReviewIssue={(annotationId) =>
           setReviewIssueIds((current) => {

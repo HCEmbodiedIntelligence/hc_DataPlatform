@@ -1,4 +1,4 @@
-import { Alert, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, Input, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useQualityRules } from "../../features/capture-schemes/model/api";
@@ -14,6 +14,7 @@ import { useOrganizationCapabilities } from "../../shared/auth/use-capabilities"
 import { StandardPageScaffold } from "../../shared/ui";
 import { inspectionDescriptions } from "./inspection-descriptions";
 import { AddRuleDialog } from "./AddRuleDialog";
+import { ModelQcSchemeManager } from "./ModelQcSchemeManager";
 
 const categories = [
   "自定义规则",
@@ -88,10 +89,28 @@ function Thresholds({ values }: { values: Values }) {
 
 export function Component() {
   const org = useCurrentOrganizationId();
-  return org ? (
-    <Library key={org} org={org} />
-  ) : (
-    <Alert type="info" title="请先选择组织" />
+  const [activeTab, setActiveTab] = useState("rules");
+  if (!org) {
+    return <Alert type="info" title="请先选择组织" />;
+  }
+  return (
+    <Tabs
+      activeKey={activeTab}
+      onChange={setActiveTab}
+      style={{ paddingInline: 24, paddingTop: 12 }}
+      items={[
+        {
+          key: "rules",
+          label: "L1 质检规则库",
+          children: <Library key={org} org={org} />,
+        },
+        {
+          key: "model-qc",
+          label: "模型质检方案",
+          children: <ModelQcSchemeManager />,
+        },
+      ]}
+    />
   );
 }
 

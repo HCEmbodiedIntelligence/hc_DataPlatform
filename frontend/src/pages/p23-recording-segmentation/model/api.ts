@@ -77,6 +77,69 @@ export interface RecordingGateway {
     expectedDraftRevision: number,
     etag: string,
   ): Promise<SliceRevisionEnvelope>;
+  previewFrameTrim?(
+    scope: RecordingScope,
+    command: FrameTrimRequest,
+    signal?: AbortSignal,
+  ): Promise<FrameTrimBatchResponse>;
+  applyFrameTrim?(
+    scope: RecordingScope,
+    command: FrameTrimRequest,
+  ): Promise<FrameTrimBatchResponse>;
+}
+
+export interface FrameTrimRequest {
+  readonly dataset_ids: readonly string[];
+  readonly threshold_rad: number;
+  readonly head_buffer_frames: number;
+  readonly tail_buffer_frames: number;
+  readonly reopen_approved: boolean;
+}
+
+export interface FrameTrimEpisodeItem {
+  readonly dataset_id: string;
+  readonly episode_id: string;
+  readonly data_version_id: string;
+  readonly source_file_name?: string | null;
+  readonly task_id?: string | null;
+  readonly annotation_status?: string | null;
+  readonly fps: number | null;
+  readonly total_frames: number;
+  readonly arm_joint_count: number;
+  readonly t_move: number | null;
+  readonly t_stop: number | null;
+  readonly keep_start: number;
+  readonly keep_end: number;
+  readonly head_trimmed: number;
+  readonly tail_trimmed: number;
+  readonly kept_frames: number;
+  readonly existing_excluded_frames: number;
+  readonly status:
+    | "WILL_TRIM"
+    | "TRIMMED"
+    | "NO_TRIM_NEEDED"
+    | "ALREADY_MATCHED"
+    | "NO_MOTION"
+    | "TOO_SHORT"
+    | "SKIPPED_SUBMITTED"
+    | "SKIPPED_APPROVED"
+    | "FAILED";
+  readonly message?: string | null;
+}
+
+export interface FrameTrimBatchResponse {
+  readonly threshold_rad: number;
+  readonly head_buffer_frames: number;
+  readonly tail_buffer_frames: number;
+  readonly total_episodes: number;
+  readonly affected_episodes: number;
+  readonly skipped_episodes: number;
+  readonly failed_episodes: number;
+  readonly total_frames_before: number;
+  readonly total_frames_after: number;
+  readonly total_head_trimmed: number;
+  readonly total_tail_trimmed: number;
+  readonly items: readonly FrameTrimEpisodeItem[];
 }
 
 function root(scope: RecordingScope): string {
@@ -168,5 +231,22 @@ export const recordingGateway: RecordingGateway = {
       scope,
       ifMatch: etag,
       body: { expected_draft_revision: expectedDraftRevision },
+    }),
+
+  previewFrameTrim: (scope, command, signal) =>
+    request<FrameTrimBatchResponse>({
+      method: "POST",
+      path: `${root(scope)}/frame-trim:preview`,
+      scope,
+      body: command,
+      ...(signal ? { signal } : {}),
+    }),
+
+  applyFrameTrim: (scope, command) =>
+    request<FrameTrimBatchResponse>({
+      method: "POST",
+      path: `${root(scope)}/frame-trim:apply`,
+      scope,
+      body: command,
     }),
 };

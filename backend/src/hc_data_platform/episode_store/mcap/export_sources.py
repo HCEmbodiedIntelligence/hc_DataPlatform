@@ -102,6 +102,7 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True,
         fields = (
             "source.timestamp_ns",
             "hc.timestamp_ns",
+            "timestamp",
             "hc.sample_valid",
             "task_index",
             "hc.annotation.excluded",
@@ -110,8 +111,12 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True,
     if "source.timestamp_ns" in table.column_names:
         stamps = table["source.timestamp_ns"].to_pylist()
         stamps = [s[0] if isinstance(s, list) else s for s in stamps]
-    else:
+    elif "hc.timestamp_ns" in table.column_names:
         stamps = table["hc.timestamp_ns"].to_pylist()
+    elif "timestamp" in table.column_names:
+        stamps = [round(float(t) * 1_000_000_000) for t in table["timestamp"].to_pylist()]
+    else:
+        raise ValueError("EXPORT_SOURCE_FRAME_MAP_REQUIRED: missing timestamp column")
     valid = (
         table["hc.sample_valid"].to_pylist()
         if "hc.sample_valid" in table.column_names
@@ -162,6 +167,10 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True,
             if not 0 <= span["start_step"] < span["end_step"] <= len(stamps):
                 raise ValueError("annotation exclusion outside parent")
             excluded.update(range(span["start_step"], span["end_step"]))
+    for start_step, end_step in getattr(selection, "approved_exclusions", ()):
+        if not 0 <= start_step < end_step <= len(stamps):
+            raise ValueError("approved exclusion outside parent")
+        excluded.update(range(start_step, end_step))
     result, segment_id, last = {}, -1, None
     source = package.document("hc/source.json")
     end = int(source.get("mcap", {}).get("source_origin_ns", 0)) + int(
@@ -192,6 +201,8 @@ def frame_selection(selection, *, compact_invalid=False, split_annotations=True,
         if selected_only:
             result[stamp]["annotation_id"] = annotation_segments[index][1]
         last = (task, index)
+    if not result:
+        raise ValueError("EXPORT_NO_SELECTED_FRAMES: all frames were excluded")
     return result
 
 

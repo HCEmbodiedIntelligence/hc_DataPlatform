@@ -9,7 +9,11 @@ import zipfile
 from hc_data_platform.annotation.delivery_models import RequestAnnotationDelivery
 from hc_data_platform.security import AuthContext
 
-from .collection_delivery_models import CollectionDeliveryMember, CollectionDeliveryPlan
+from .collection_delivery_models import (
+    ApprovedExclusionSpan,
+    CollectionDeliveryMember,
+    CollectionDeliveryPlan,
+)
 from .collection_export import (
     CollectionSource,
     contract,
@@ -66,6 +70,81 @@ def _resolve_robot_types(repository, organization_id: str, robot_ids: set[str]) 
     }
 
 
+def _resolve_approved_exclusions(
+    repository,
+    scope: tuple[str, str, str],
+    data_refs,
+) -> dict[str, tuple[ApprovedExclusionSpan, ...]]:
+    """Resolve effective exclusions from latest approved annotation tasks in one query."""
+    refs_by_version = {ref.data_version_id: ref for ref in data_refs}
+    if not refs_by_version or repository is None:
+        return {}
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return {}
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return {}
+    from hc_data_platform.annotation.internal.errors import _add_interval, _subtract_interval
+
+    with cm as cursor:
+        cursor.execute(
+            """
+            SELECT t.task_id, t.data_ref, o.kind, o.start_step, o.end_step
+            FROM annotation.annotation_tasks t
+            JOIN annotation.annotation_operations o
+              ON o.task_id = t.task_id AND o.revision <= t.approved_revision
+            WHERE t.organization_id = %s AND t.project_id = %s AND t.region_code = %s
+              AND t.data_ref->>'data_version_id' = ANY(%s)
+              AND t.status = 'APPROVED'
+              AND t.approved_revision = t.current_revision
+              AND t.approved_review_id IS NOT NULL
+            ORDER BY t.updated_at DESC, t.task_id, o.revision ASC, o.operation_sequence ASC
+            """,
+            (*scope, list(refs_by_version)),
+        )
+        rows = cursor.fetchall()
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return {}
+
+    chosen_task: dict[str, str] = {}
+    intervals_by_version: dict[str, list[tuple[int, int]]] = {}
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 5:
+            continue
+        task_id, data_ref_doc, kind, start_step, end_step = row
+        if not isinstance(data_ref_doc, dict):
+            continue
+        version_id = data_ref_doc.get("data_version_id")
+        if version_id not in refs_by_version:
+            continue
+        expected = refs_by_version[version_id].model_dump(mode="json")
+        if data_ref_doc != expected:
+            continue
+        task_key = str(task_id)
+        if version_id not in chosen_task:
+            chosen_task[version_id] = task_key
+        elif chosen_task[version_id] != task_key:
+            continue
+        current = intervals_by_version.get(version_id, [])
+        start_i, end_i = int(start_step), int(end_step)
+        if str(kind) == "EXCLUDE":
+            current = _add_interval(current, start_i, end_i)
+        else:
+            current = _subtract_interval(current, start_i, end_i)
+        intervals_by_version[version_id] = current
+
+    return {
+        version_id: tuple(
+            ApprovedExclusionSpan(start_step=start, end_step=end)
+            for start, end in intervals
+            if start < end
+        )
+        for version_id, intervals in intervals_by_version.items()
+        if intervals
+    }
+
+
 class CollectionDelivery:
     def __init__(self, owner):
         self.owner = owner
@@ -99,6 +178,11 @@ class CollectionDelivery:
             modalities = body.modalities
         members, sources, preselected = [], [], {}
         records = episode_records(self.owner.repository, scope_key(), [m.data for m in body.members], body.export_filter)
+        approved_exclusions_by_version = _resolve_approved_exclusions(
+            self.owner.repository,
+            scope_key(),
+            [m.data for m in body.members if m.annotation is None],
+        )
         for selected in sorted(body.members, key=lambda m: m.data.data_version_id):
             data = selected.data
             if data.identity.scope != scope_key():
@@ -168,6 +252,11 @@ class CollectionDelivery:
                     excluded_depth_features=tuple(sorted(depth))
                     if modalities == "rgb"
                     else (),
+                    approved_exclusions=(
+                        approved_exclusions_by_version.get(data.data_version_id, ())
+                        if annotation is None
+                        else ()
+                    ),
                 )
             )
             sources.append(CollectionSource(package))
@@ -278,7 +367,16 @@ class CollectionDelivery:
             ):
                 raise PackageConflict("collection depth selection differs from frozen plan")
             result.append(
-                CollectionSource(package, annotation, track, review, member.camera_calibration)
+                CollectionSource(
+                    package,
+                    annotation,
+                    track,
+                    review,
+                    member.camera_calibration,
+                    approved_exclusions=tuple(
+                        (span.start_step, span.end_step) for span in member.approved_exclusions
+                    ),
+                )
             )
         robot_types = _resolve_robot_types(
             getattr(self.owner, "repository", None),
@@ -294,6 +392,7 @@ class CollectionDelivery:
                     s.review_document,
                     s.camera_calibration,
                     robot_type=robot_types.get(s.package.manifest.input.robot_id),
+                    approved_exclusions=s.approved_exclusions,
                 )
                 for s in result
             ]

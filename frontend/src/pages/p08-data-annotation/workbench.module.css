@@ -2629,3 +2629,64 @@
   color: var(--hc-color-error-text);
   background: var(--hc-color-error-surface);
 }
+
+.frameTrimCard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-top: 6px;
+  border: 1px solid var(--hc-color-warning-border, #f5c26b);
+  border-radius: 6px;
+  background: var(--hc-color-warning-surface, #fff8eb);
+  font-size: 12px;
+}
+
+.frameTrimCard[data-excluded="true"] {
+  border-color: var(--hc-color-error);
+  background: var(--hc-color-error-surface);
+}
+
+.frameTrimCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.frameTrimPlayheadBadge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--hc-color-error);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.frameTrimReviewHint {
+  color: var(--hc-color-text-muted);
+  font-size: 11px;
+}
+
+.frameTrimCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.frameTrimCardActions button {
+  padding: 2px 8px;
+  border: 1px solid var(--hc-color-border);
+  border-radius: 4px;
+  background: var(--hc-color-surface);
+  color: var(--hc-color-text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.frameTrimCardActions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

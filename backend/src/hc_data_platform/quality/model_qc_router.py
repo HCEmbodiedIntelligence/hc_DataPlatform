@@ -1,0 +1,1100 @@
+"""HTTP routes and background job runner for manual 3-layer model quality inspection."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Annotated, Any, Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Header, Request, Response
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict
+
+from hc_data_platform.annotation.internal.router_state import get_annotation_service
+from hc_data_platform.annotation.model_router import ProjectModelSettings
+from hc_data_platform.annotation.models import (
+    AnnotationStatus,
+    AnnotationTag,
+    SubmissionKind,
+)
+from hc_data_platform.continuous_recordings.frame_trimming import (
+    FrameTrimBatchResponse,
+    FrameTrimRequest,
+    _lookup_existing_tasks,
+    apply_dataset_frame_trim,
+    build_trim_operations,
+)
+from hc_data_platform.core.context import (
+    RequestContext,
+    bind_request_context,
+    reset_request_context,
+    select_request_scope,
+)
+from hc_data_platform.core.errors import problem
+from hc_data_platform.episode_store.dependencies import PackageServices
+from hc_data_platform.security.http import VerifiedAuth
+from hc_data_platform.security.scope import ScopeGuard
+
+from .model_qc import (
+    DEFAULT_MODEL_QC_SCHEME,
+    BatchHealthReport,
+    ModelQcConfig,
+    ModelQcEpisodeItem,
+    ModelQcScheme,
+    ModelQcSyncItemResult,
+    ModelQcSyncRequest,
+    ModelQcSyncResponse,
+    run_model_qc_batch,
+)
+
+router = APIRouter(
+    prefix="/projects/{project_id}/regions/{region_code}/quality/model-qc",
+    tags=["quality"],
+)
+
+OrganizationHeader = Annotated[str, Header(alias="X-Organization-Id", min_length=1, max_length=128)]
+
+_JOB_LOCK = threading.Lock()
+_JOBS: dict[str, dict[str, Any]] = {}
+_SCHEME_LOCK = threading.Lock()
+_MEM_SCHEMES: dict[tuple[str, str, str], ModelQcScheme] = {}
+
+RECOVERY_TAG_LABEL = "A-Recovery（失败恢复）"
+
+
+class ModelQcStatusResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    model_configured: bool
+    model_name: str | None = None
+    endpoint: str | None = None
+
+
+class ModelQcJobStatus(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    job_id: str
+    status: Literal["queued", "running", "done", "cancelled", "failed"]
+    created_at: float
+    updated_at: float
+    processed_episodes: int = 0
+    total_episodes: int = 0
+    error: str | None = None
+    config: ModelQcConfig
+    items: tuple[ModelQcEpisodeItem, ...] = ()
+    report: BatchHealthReport | None = None
+
+
+class ModelQcSchemeStore:
+    """PostgreSQL store for project model QC schemes, with in-memory fallback for tests."""
+
+    def __init__(self, repository: Any, organization_id: str, project_id: str) -> None:
+        self.repo = repository
+        self.organization_id = organization_id
+        self.project_id = project_id
+        tx = getattr(repository, "transaction", None)
+        self._has_db = callable(tx)
+
+    @staticmethod
+    def _ensure_table(cursor: Any) -> None:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS quality.model_qc_schemes (
+                organization_id text NOT NULL,
+                project_id text NOT NULL,
+                name text NOT NULL,
+                revision integer NOT NULL DEFAULT 1 CHECK (revision >= 1),
+                model_name text,
+                instructions text NOT NULL DEFAULT '',
+                prompt text NOT NULL DEFAULT '',
+                enable_l1 boolean NOT NULL DEFAULT true,
+                enable_l2 boolean NOT NULL DEFAULT true,
+                enable_l3 boolean NOT NULL DEFAULT true,
+                thresholds jsonb NOT NULL DEFAULT '{}'::jsonb,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (organization_id, project_id, name)
+            )
+            """
+        )
+
+    def list(self) -> list[ModelQcScheme]:
+        if not self._has_db:
+            with _SCHEME_LOCK:
+                rows = [
+                    scheme
+                    for (org, proj, _), scheme in _MEM_SCHEMES.items()
+                    if org == self.organization_id and proj == self.project_id
+                ]
+            rows.sort(key=lambda s: s.name)
+            return rows if rows else [DEFAULT_MODEL_QC_SCHEME]
+
+        with self.repo.transaction() as cursor:
+            self._ensure_table(cursor)
+            cursor.execute(
+                """
+                SELECT name, revision, model_name, instructions, prompt,
+                       enable_l1, enable_l2, enable_l3, thresholds
+                FROM quality.model_qc_schemes
+                WHERE organization_id = %s AND project_id = %s
+                ORDER BY name
+                """,
+                (self.organization_id, self.project_id),
+            )
+            rows = cursor.fetchall()
+        if not rows:
+            return [DEFAULT_MODEL_QC_SCHEME]
+        return [
+            ModelQcScheme(
+                name=str(row[0]),
+                revision=int(row[1]),
+                model_name=str(row[2]) if row[2] else None,
+                instructions=str(row[3] or ""),
+                prompt=str(row[4] or ""),
+                enable_l1=bool(row[5]),
+                enable_l2=bool(row[6]),
+                enable_l3=bool(row[7]),
+                thresholds=dict(row[8] or {}),
+                is_default=False,
+            )
+            for row in rows
+        ]
+
+    def save(self, scheme: ModelQcScheme) -> ModelQcScheme:
+        clean_model = scheme.model_name.strip() if scheme.model_name else None
+        if not self._has_db:
+            key = (self.organization_id, self.project_id, scheme.name)
+            with _SCHEME_LOCK:
+                existing = _MEM_SCHEMES.get(key)
+                if scheme.revision == 0:
+                    if existing is not None:
+                        raise problem(
+                            status=409,
+                            code="MODEL_QC_SCHEME_CONFLICT",
+                            title="Scheme conflict",
+                            detail="同名质检方案已存在，请刷新后编辑。",
+                        )
+                    next_rev = 1
+                else:
+                    if existing is None or existing.revision != scheme.revision:
+                        raise problem(
+                            status=409,
+                            code="MODEL_QC_SCHEME_CONFLICT",
+                            title="Scheme conflict",
+                            detail="质检方案已更新，请刷新后重新保存。",
+                        )
+                    next_rev = existing.revision + 1
+                saved = scheme.model_copy(
+                    update={
+                        "revision": next_rev,
+                        "model_name": clean_model,
+                        "is_default": False,
+                    }
+                )
+                _MEM_SCHEMES[key] = saved
+                return saved
+
+        with self.repo.transaction() as cursor:
+            self._ensure_table(cursor)
+            if scheme.revision == 0:
+                cursor.execute(
+                    """
+                    INSERT INTO quality.model_qc_schemes
+                        (organization_id, project_id, name, revision, model_name,
+                         instructions, prompt, enable_l1, enable_l2, enable_l3, thresholds)
+                    VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (organization_id, project_id, name) DO NOTHING
+                    RETURNING revision
+                    """,
+                    (
+                        self.organization_id,
+                        self.project_id,
+                        scheme.name,
+                        clean_model,
+                        scheme.instructions,
+                        scheme.prompt,
+                        scheme.enable_l1,
+                        scheme.enable_l2,
+                        scheme.enable_l3,
+                        Jsonb(scheme.thresholds),
+                    ),
+                )
+            else:
+                cursor.execute(
+                    """
+                    UPDATE quality.model_qc_schemes
+                    SET revision = revision + 1,
+                        model_name = %s,
+                        instructions = %s,
+                        prompt = %s,
+                        enable_l1 = %s,
+                        enable_l2 = %s,
+                        enable_l3 = %s,
+                        thresholds = %s,
+                        updated_at = now()
+                    WHERE organization_id = %s AND project_id = %s
+                      AND name = %s AND revision = %s
+                    RETURNING revision
+                    """,
+                    (
+                        clean_model,
+                        scheme.instructions,
+                        scheme.prompt,
+                        scheme.enable_l1,
+                        scheme.enable_l2,
+                        scheme.enable_l3,
+                        Jsonb(scheme.thresholds),
+                        self.organization_id,
+                        self.project_id,
+                        scheme.name,
+                        scheme.revision,
+                    ),
+                )
+            row = cursor.fetchone()
+            if row is None:
+                raise problem(
+                    status=409,
+                    code="MODEL_QC_SCHEME_CONFLICT",
+                    title="Scheme conflict",
+                    detail="质检方案已更新或同名方案已存在，请刷新后重试。",
+                )
+            return scheme.model_copy(
+                update={
+                    "revision": int(row[0]),
+                    "model_name": clean_model,
+                    "is_default": False,
+                }
+            )
+
+    def delete(self, name: str) -> None:
+        if not self._has_db:
+            with _SCHEME_LOCK:
+                _MEM_SCHEMES.pop((self.organization_id, self.project_id, name), None)
+            return
+        with self.repo.transaction() as cursor:
+            self._ensure_table(cursor)
+            cursor.execute(
+                """
+                DELETE FROM quality.model_qc_schemes
+                WHERE organization_id = %s AND project_id = %s AND name = %s
+                """,
+                (self.organization_id, self.project_id, name),
+            )
+
+
+def _serialize_job(job: dict[str, Any]) -> ModelQcJobStatus:
+    return ModelQcJobStatus(
+        job_id=job["job_id"],
+        status=job["status"],
+        created_at=job["created_at"],
+        updated_at=job["updated_at"],
+        processed_episodes=job.get("processed", 0),
+        total_episodes=job.get("total", 0),
+        error=job.get("error"),
+        config=job["config"],
+        items=tuple(job.get("items", ())),
+        report=job.get("report"),
+    )
+
+
+def _read_model_credentials(
+    request: Request,
+    packages: Any,
+    organization_id: str,
+    project_id: str,
+) -> tuple[Any, str | None, dict[str, Any]]:
+    settings_obj = getattr(request.app.state, "settings", None)
+    secret = (
+        settings_obj.data_source_credential_key.get_secret_value()
+        if settings_obj is not None
+        else None
+    )
+    repo = getattr(packages, "repository", None)
+    if not secret or repo is None or not callable(getattr(repo, "transaction", None)):
+        return None, None, {"model_configured": False, "model_name": None, "endpoint": None}
+    store = ProjectModelSettings(repo, organization_id, project_id, secret)
+    try:
+        conn_status = store.connection()
+        cfg = conn_status.get("config")
+        if not cfg:
+            return None, None, {"model_configured": False, "model_name": None, "endpoint": None}
+        model_cfg, api_key = store.credentials()
+        return model_cfg, api_key, {
+            "model_configured": True,
+            "model_name": model_cfg.model,
+            "endpoint": model_cfg.endpoint,
+        }
+    except Exception:
+        return None, None, {"model_configured": False, "model_name": None, "endpoint": None}
+
+
+def _execute_job(
+    *,
+    job_id: str,
+    organization_id: str,
+    project_id: str,
+    region_code: str,
+    auth: Any,
+    packages: Any,
+    annotation_service: Any,
+    config: ModelQcConfig,
+    model_config: Any,
+    api_key: str | None,
+    cancel_event: threading.Event,
+) -> None:
+    is_platform_admin = bool(
+        hasattr(auth, "has_exact_platform_capability")
+        and auth.has_exact_platform_capability("platform.admin")
+    )
+    req_ctx = RequestContext(
+        organization_id=organization_id,
+        project_id=project_id,
+        region_code=region_code,
+        subject_id=getattr(auth, "subject_id", None),
+        request_id=str(uuid4()),
+        service_identity=bool(getattr(auth, "service_identity", False)),
+        platform_admin=is_platform_admin,
+    )
+    token = bind_request_context(req_ctx)
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if not job or cancel_event.is_set():
+            if job:
+                job["status"] = "cancelled"
+                job["updated_at"] = time.time()
+            return
+        job["status"] = "running"
+        job["updated_at"] = time.time()
+
+    def on_progress(done: int, total: int) -> None:
+        with _JOB_LOCK:
+            current = _JOBS.get(job_id)
+            if current:
+                current["processed"] = done
+                current["total"] = total
+                current["updated_at"] = time.time()
+
+    try:
+        effective_model_cfg = model_config
+        if effective_model_cfg is not None and config.model_name and config.model_name.strip():
+            effective_model_cfg = effective_model_cfg.model_copy(
+                update={"model": config.model_name.strip()}
+            )
+        items, report = run_model_qc_batch(
+            packages=packages,
+            annotation_service=annotation_service,
+            auth=auth,
+            organization_id=organization_id,
+            project_id=project_id,
+            region_code=region_code,
+            config=config,
+            model_config=effective_model_cfg,
+            api_key=api_key,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+        )
+        with _JOB_LOCK:
+            current = _JOBS.get(job_id)
+            if current:
+                current["items"] = items
+                current["report"] = report
+                current["processed"] = len(items)
+                current["total"] = max(current.get("total", 0), len(items))
+                current["status"] = "cancelled" if cancel_event.is_set() else "done"
+                current["updated_at"] = time.time()
+    except Exception as exc:
+        with _JOB_LOCK:
+            current = _JOBS.get(job_id)
+            if current:
+                current["status"] = "failed"
+                current["error"] = str(exc)
+                current["updated_at"] = time.time()
+    finally:
+        reset_request_context(token)
+
+
+def sync_qc_items_to_annotation(
+    *,
+    packages: Any,
+    annotation_service: Any,
+    auth: Any,
+    organization_id: str,
+    project_id: str,
+    region_code: str,
+    dataset_ids: tuple[str, ...],
+    items: tuple[ModelQcEpisodeItem, ...],
+    request: ModelQcSyncRequest,
+) -> ModelQcSyncResponse:
+    """Sync L2 trims, A-Recovery tags, and Reject DELETE_DATA submissions into annotation tasks."""
+    refs_by_version: dict[str, tuple[str, int, Any]] = {}
+    for ds_id in dict.fromkeys(dataset_ids):
+        snapshot = packages.collections.current(ds_id, project_id=project_id)
+        if snapshot is None:
+            continue
+        for ref in snapshot.episodes:
+            refs_by_version[ref.data_version_id] = (ds_id, snapshot.version, ref)
+
+    tasks_by_version: dict[str, Any] = {}
+    for ds_id in dict.fromkeys(dataset_ids):
+        ds_refs = [ref for d, _, ref in refs_by_version.values() if d == ds_id]
+        if ds_refs:
+            tasks_by_version.update(
+                _lookup_existing_tasks(
+                    packages,
+                    annotation_service,
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    region_code=region_code,
+                    dataset_id=ds_id,
+                    refs=ds_refs,
+                )
+            )
+
+    results: list[ModelQcSyncItemResult] = []
+    trimmed_count = 0
+    recovery_tagged_count = 0
+    deletion_submitted_count = 0
+    skipped_count = 0
+    failed_count = 0
+
+    for item in items:
+        entry = refs_by_version.get(item.data_version_id)
+        if entry is None:
+            skipped_count += 1
+            results.append(
+                ModelQcSyncItemResult(
+                    episode_id=item.episode_id,
+                    data_version_id=item.data_version_id,
+                    tier=item.tier,
+                    action="skipped_missing",
+                    message="未在当前数据集中找到该 Episode 版本",
+                )
+            )
+            continue
+        ds_id, ds_version, ref = entry
+        task = tasks_by_version.get(item.data_version_id)
+        try:
+            # Path 1: Reject -> submit DELETE_DATA review when opted in
+            if item.tier == "Reject":
+                if not request.submit_reject_deletion:
+                    skipped_count += 1
+                    results.append(
+                        ModelQcSyncItemResult(
+                            episode_id=item.episode_id,
+                            data_version_id=item.data_version_id,
+                            tier=item.tier,
+                            task_id=task.task_id if task else None,
+                            action="skipped_reject",
+                            message="未勾选提交删除审核",
+                        )
+                    )
+                    continue
+                if task is not None and task.status in {
+                    AnnotationStatus.SUBMITTED,
+                    AnnotationStatus.REJECTED,
+                }:
+                    skipped_count += 1
+                    results.append(
+                        ModelQcSyncItemResult(
+                            episode_id=item.episode_id,
+                            data_version_id=item.data_version_id,
+                            tier=item.tier,
+                            task_id=task.task_id,
+                            action="skipped_status",
+                            message=f"当前状态为 {task.status.value}，跳过重复提交",
+                        )
+                    )
+                    continue
+                if task is not None and task.status is AnnotationStatus.APPROVED and not request.reopen_approved:
+                    skipped_count += 1
+                    results.append(
+                        ModelQcSyncItemResult(
+                            episode_id=item.episode_id,
+                            data_version_id=item.data_version_id,
+                            tier=item.tier,
+                            task_id=task.task_id,
+                            action="skipped_approved",
+                            message="任务已审核通过，未启用重新打开",
+                        )
+                    )
+                    continue
+                if task is None:
+                    task = annotation_service.create_task(
+                        task_id=f"mqc_{ref.data_version_id[:24]}",
+                        project_id=project_id,
+                        region_code=region_code,
+                        dataset_id=ds_id,
+                        dataset_version=ds_version,
+                        rollout_id=ref.identity.rollout_id,
+                        base_lance_version=None,
+                        data_ref=ref,
+                        base_step_count=ref.frame_count,
+                        tag_schema_id="default-flat",
+                        tag_schema_version=1,
+                    )
+                if task.assignee_id is None and not (
+                    hasattr(auth, "has_capability")
+                    and auth.has_capability("annotation_task.assign", project_id, organization_id)
+                ):
+                    task = annotation_service.claim(task.task_id, auth)
+                if task.status is AnnotationStatus.APPROVED:
+                    latest = annotation_service.get_revision(task.task_id, task.current_revision, auth)
+                    annotation_service.save_draft(
+                        task.task_id,
+                        auth,
+                        (),
+                        tags=latest.tags,
+                        episode_outcome=latest.episode_outcome,
+                        expected_revision=task.current_revision,
+                        if_match=task.etag,
+                        client_mutation_id=f"mqc-reopen-{uuid4().hex}",
+                    )
+                    task = annotation_service.read_task(task.task_id, auth)
+                reason = f"模型质检 Reject：{', '.join(item.tier_reasons) or '质检未通过'}"
+                annotation_service.submit_for_review(
+                    task.task_id,
+                    auth,
+                    expected_revision=task.current_revision,
+                    if_match=task.etag,
+                    idempotency_key=f"mqc-del-{task.task_id}-{task.current_revision}",
+                    submission_kind=SubmissionKind.DELETE_DATA,
+                    reason=reason[:1800],
+                )
+                deletion_submitted_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id,
+                        action="deletion_submitted",
+                        message="已提交删除审核，等待审核人员确认",
+                    )
+                )
+                continue
+
+            # Path 2: Non-Reject -> apply L2 trim and/or A-Recovery tag in annotation draft
+            want_trim = request.apply_l2_trim and item.l2 is not None and item.l2.repaired
+            want_recovery_tag = request.tag_recovery and item.tier == "A-Recovery"
+            if not want_trim and not want_recovery_tag:
+                skipped_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id if task else None,
+                        action="no_change",
+                        message="无需写入裁剪或恢复标签",
+                    )
+                )
+                continue
+            if task is not None and task.status is AnnotationStatus.SUBMITTED:
+                skipped_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id,
+                        action="skipped_submitted",
+                        message="任务待审核中，跳过写入",
+                    )
+                )
+                continue
+            if task is not None and task.status is AnnotationStatus.APPROVED and not request.reopen_approved:
+                skipped_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id,
+                        action="skipped_approved",
+                        message="任务已审核通过，未启用重新打开",
+                    )
+                )
+                continue
+
+            if task is None:
+                total_steps = item.l2.total_frames if item.l2 else ref.frame_count
+                task = annotation_service.create_task(
+                    task_id=f"trim_{ref.data_version_id[:24]}",
+                    project_id=project_id,
+                    region_code=region_code,
+                    dataset_id=ds_id,
+                    dataset_version=ds_version,
+                    rollout_id=ref.identity.rollout_id,
+                    base_lance_version=None,
+                    data_ref=ref,
+                    base_step_count=total_steps,
+                    tag_schema_id="default-flat",
+                    tag_schema_version=1,
+                )
+            if task.assignee_id is None and not (
+                hasattr(auth, "has_capability")
+                and auth.has_capability("annotation_task.assign", project_id, organization_id)
+            ):
+                task = annotation_service.claim(task.task_id, auth)
+
+            latest = annotation_service.get_revision(task.task_id, task.current_revision, auth)
+            current_ranges = annotation_service.effective_exclusions(task.task_id, actor=auth)
+            current_exclusions = tuple((r.start_step, r.end_step) for r in current_ranges)
+            ops = (
+                build_trim_operations(
+                    current_exclusions,
+                    item.l2.exclusions,
+                    run_id=uuid4().hex[:12],
+                )
+                if want_trim and item.l2 is not None
+                else ()
+            )
+            tags = list(latest.tags)
+            added_recovery_tag = False
+            if want_recovery_tag and not any(t.label == RECOVERY_TAG_LABEL for t in tags):
+                start_s = item.l2.keep_start if item.l2 else 0
+                end_s = item.l2.keep_end if item.l2 else (task.base_step_count or ref.frame_count)
+                if end_s > start_s:
+                    tags.append(
+                        AnnotationTag(
+                            annotation_id=f"recovery-{uuid4().hex[:12]}",
+                            tag_id="a_recovery",
+                            path=("a_recovery",),
+                            label=RECOVERY_TAG_LABEL,
+                            start_step=start_s,
+                            end_step=end_s,
+                        )
+                    )
+                    added_recovery_tag = True
+
+            if not ops and not added_recovery_tag:
+                skipped_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id,
+                        action="already_synced",
+                        message="裁剪区间和恢复标签已存在",
+                    )
+                )
+                continue
+
+            annotation_service.save_draft(
+                task.task_id,
+                auth,
+                ops,
+                tags=tuple(tags),
+                episode_outcome=latest.episode_outcome,
+                expected_revision=task.current_revision,
+                if_match=task.etag,
+                client_mutation_id=f"mqc-sync-{uuid4().hex}",
+            )
+            actions = []
+            if ops:
+                trimmed_count += 1
+                actions.append("trimmed")
+            if added_recovery_tag:
+                recovery_tagged_count += 1
+                actions.append("recovery_tagged")
+            results.append(
+                ModelQcSyncItemResult(
+                    episode_id=item.episode_id,
+                    data_version_id=item.data_version_id,
+                    tier=item.tier,
+                    task_id=task.task_id,
+                    action="+".join(actions),
+                    message="已同步至数据标注草稿，请前往数据标注核对并提交审核",
+                )
+            )
+        except Exception as exc:
+            failed_count += 1
+            results.append(
+                ModelQcSyncItemResult(
+                    episode_id=item.episode_id,
+                    data_version_id=item.data_version_id,
+                    tier=item.tier,
+                    task_id=task.task_id if task else None,
+                    action="failed",
+                    message=str(exc),
+                )
+            )
+
+    return ModelQcSyncResponse(
+        trimmed_count=trimmed_count,
+        recovery_tagged_count=recovery_tagged_count,
+        deletion_submitted_count=deletion_submitted_count,
+        skipped_count=skipped_count,
+        failed_count=failed_count,
+        items=tuple(results),
+    )
+
+
+@router.get(
+    "/status",
+    operation_id="getModelQcStatus",
+    response_model=ModelQcStatusResponse,
+)
+def get_model_qc_status(
+    project_id: str,
+    region_code: str,
+    request: Request,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> ModelQcStatusResponse:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    _, _, status_info = _read_model_credentials(request, packages, organization_id, project_id)
+    return ModelQcStatusResponse(**status_info)
+
+
+@router.get(
+    "/schemes",
+    operation_id="listModelQcSchemes",
+    response_model=list[ModelQcScheme],
+)
+def list_model_qc_schemes(
+    project_id: str,
+    region_code: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> list[ModelQcScheme]:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    if not auth.has_capability("robot.read", project_id, organization_id):
+        auth.require_capability("dataset.read", project_id, organization_id)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    repo = getattr(packages, "repository", None)
+    return ModelQcSchemeStore(repo, organization_id, project_id).list()
+
+
+@router.put(
+    "/schemes",
+    operation_id="saveModelQcScheme",
+    response_model=ModelQcScheme,
+)
+def save_model_qc_scheme(
+    project_id: str,
+    region_code: str,
+    command: ModelQcScheme,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> ModelQcScheme:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    if not auth.has_capability("quality.manage", project_id, organization_id):
+        auth.require_capability("annotation.save", project_id, organization_id)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    repo = getattr(packages, "repository", None)
+    return ModelQcSchemeStore(repo, organization_id, project_id).save(command)
+
+
+@router.delete(
+    "/schemes/{scheme_name}",
+    operation_id="deleteModelQcScheme",
+    status_code=204,
+)
+def delete_model_qc_scheme(
+    project_id: str,
+    region_code: str,
+    scheme_name: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    if not auth.has_capability("quality.manage", project_id, organization_id):
+        auth.require_capability("annotation.save", project_id, organization_id)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    repo = getattr(packages, "repository", None)
+    ModelQcSchemeStore(repo, organization_id, project_id).delete(scheme_name)
+
+
+@router.post(
+    "/jobs",
+    operation_id="enqueueModelQcJob",
+    response_model=ModelQcJobStatus,
+    status_code=202,
+)
+def enqueue_model_qc_job(
+    project_id: str,
+    region_code: str,
+    command: ModelQcConfig,
+    request: Request,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> ModelQcJobStatus:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    if packages is None:
+        raise problem(
+            status=503,
+            code="EPISODE_PACKAGES_UNAVAILABLE",
+            title="Episode package service unavailable",
+            detail="Episode package service is not configured.",
+        )
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    model_cfg, api_key, _ = _read_model_credentials(
+        request, packages, organization_id, project_id
+    )
+    now = time.time()
+    job_id = f"mqc_{uuid4().hex[:16]}"
+    cancel_event = threading.Event()
+    job: dict[str, Any] = {
+        "job_id": job_id,
+        "scope": (organization_id, project_id, region_code),
+        "status": "queued",
+        "created_at": now,
+        "updated_at": now,
+        "processed": 0,
+        "total": 0,
+        "error": None,
+        "config": command,
+        "items": (),
+        "report": None,
+        "cancel_event": cancel_event,
+    }
+    with _JOB_LOCK:
+        _JOBS[job_id] = job
+        snapshot = _serialize_job(job)
+
+    thread = threading.Thread(
+        target=_execute_job,
+        kwargs={
+            "job_id": job_id,
+            "organization_id": organization_id,
+            "project_id": project_id,
+            "region_code": region_code,
+            "auth": auth,
+            "packages": packages,
+            "annotation_service": get_annotation_service(),
+            "config": command,
+            "model_config": model_cfg,
+            "api_key": api_key,
+            "cancel_event": cancel_event,
+        },
+        daemon=True,
+        name=f"model-qc-{job_id}",
+    )
+    thread.start()
+    return snapshot
+
+
+@router.get(
+    "/jobs",
+    operation_id="listModelQcJobs",
+    response_model=list[ModelQcJobStatus],
+)
+def list_model_qc_jobs(
+    project_id: str,
+    region_code: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+) -> list[ModelQcJobStatus]:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    scope = (organization_id, project_id, region_code)
+    with _JOB_LOCK:
+        jobs = [job for job in _JOBS.values() if job["scope"] == scope]
+        jobs.sort(key=lambda j: j["created_at"], reverse=True)
+        return [_serialize_job(j) for j in jobs[:20]]
+
+
+@router.get(
+    "/jobs/{job_id}",
+    operation_id="getModelQcJob",
+    response_model=ModelQcJobStatus,
+)
+def get_model_qc_job(
+    project_id: str,
+    region_code: str,
+    job_id: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+) -> ModelQcJobStatus:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    scope = (organization_id, project_id, region_code)
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if not job or job["scope"] != scope:
+            raise problem(
+                status=404,
+                code="MODEL_QC_JOB_NOT_FOUND",
+                title="Model QC job not found",
+                detail="未找到指定的模型质检任务。",
+            )
+        return _serialize_job(job)
+
+
+@router.post(
+    "/jobs/{job_id}/cancel",
+    operation_id="cancelModelQcJob",
+    response_model=ModelQcJobStatus,
+)
+def cancel_model_qc_job(
+    project_id: str,
+    region_code: str,
+    job_id: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+) -> ModelQcJobStatus:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    scope = (organization_id, project_id, region_code)
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if not job or job["scope"] != scope:
+            raise problem(
+                status=404,
+                code="MODEL_QC_JOB_NOT_FOUND",
+                title="Model QC job not found",
+                detail="未找到指定的模型质检任务。",
+            )
+        job["cancel_event"].set()
+        if job["status"] in {"queued", "running"}:
+            job["status"] = "cancelled"
+            job["updated_at"] = time.time()
+        return _serialize_job(job)
+
+
+@router.post(
+    "/jobs/{job_id}/apply-l2-trim",
+    operation_id="applyModelQcL2Trim",
+    response_model=FrameTrimBatchResponse,
+)
+def apply_model_qc_l2_trim(
+    project_id: str,
+    region_code: str,
+    job_id: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> FrameTrimBatchResponse:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    auth.require_capability("annotation_task.read", project_id, organization_id)
+    auth.require_capability("annotation.save", project_id, organization_id)
+    if packages is None:
+        raise problem(
+            status=503,
+            code="EPISODE_PACKAGES_UNAVAILABLE",
+            title="Episode package service unavailable",
+            detail="Episode package service is not configured.",
+        )
+    scope = (organization_id, project_id, region_code)
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if not job or job["scope"] != scope:
+            raise problem(
+                status=404,
+                code="MODEL_QC_JOB_NOT_FOUND",
+                title="Model QC job not found",
+                detail="未找到指定的模型质检任务。",
+            )
+        cfg: ModelQcConfig = job["config"]
+        items: tuple[ModelQcEpisodeItem, ...] = job.get("items", ())
+    version_ids = {
+        item.data_version_id
+        for item in items
+        if item.tier != "Reject" and item.l2 is not None and item.l2.repaired
+    }
+    trim_request = FrameTrimRequest(
+        dataset_ids=cfg.dataset_ids,
+        threshold_rad=cfg.threshold_rad,
+        head_buffer_frames=cfg.head_buffer_frames,
+        tail_buffer_frames=cfg.tail_buffer_frames,
+        velocity_threshold_rad_s=cfg.velocity_threshold_rad_s,
+        tracking_max_err_rad=cfg.tracking_max_err_rad,
+        mid_stall_seconds=cfg.mid_stall_seconds,
+        reopen_approved=True,
+    )
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    return apply_dataset_frame_trim(
+        packages=packages,
+        annotation_service=get_annotation_service(),
+        auth=auth,
+        organization_id=organization_id,
+        project_id=project_id,
+        region_code=region_code,
+        request=trim_request,
+        only_version_ids=version_ids,
+    )
+
+
+@router.post(
+    "/jobs/{job_id}/sync-to-annotation",
+    operation_id="syncModelQcToAnnotation",
+    response_model=ModelQcSyncResponse,
+)
+def sync_model_qc_to_annotation(
+    project_id: str,
+    region_code: str,
+    job_id: str,
+    command: ModelQcSyncRequest,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> ModelQcSyncResponse:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    auth.require_capability("annotation_task.read", project_id, organization_id)
+    auth.require_capability("annotation.save", project_id, organization_id)
+    if command.submit_reject_deletion:
+        auth.require_capability("annotation.submit", project_id, organization_id)
+    if packages is None:
+        raise problem(
+            status=503,
+            code="EPISODE_PACKAGES_UNAVAILABLE",
+            title="Episode package service unavailable",
+            detail="Episode package service is not configured.",
+        )
+    scope = (organization_id, project_id, region_code)
+    with _JOB_LOCK:
+        job = _JOBS.get(job_id)
+        if not job or job["scope"] != scope:
+            raise problem(
+                status=404,
+                code="MODEL_QC_JOB_NOT_FOUND",
+                title="Model QC job not found",
+                detail="未找到指定的模型质检任务。",
+            )
+        cfg: ModelQcConfig = job["config"]
+        items: tuple[ModelQcEpisodeItem, ...] = job.get("items", ())
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    return sync_qc_items_to_annotation(
+        packages=packages,
+        annotation_service=get_annotation_service(),
+        auth=auth,
+        organization_id=organization_id,
+        project_id=project_id,
+        region_code=region_code,
+        dataset_ids=cfg.dataset_ids,
+        items=items,
+        request=command,
+    )

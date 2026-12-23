@@ -31,6 +31,12 @@ import {
   timelineNsToStep,
 } from "../../../../features/annotation/runtime/contracts";
 import {
+  isStepExcluded,
+  resolveEffectiveExclusions,
+  summarizeExclusions,
+  type RuntimeExclusionRange,
+} from "../../../../features/annotation/runtime/exclusions";
+import {
   resolveOriginalRevision,
   resolveReviewRevision,
 } from "../../../../features/annotation/runtime/workbench-adapter";
@@ -146,8 +152,161 @@ function resolveEffectiveTagSchemeKey(
   return "";
 }
 
+function FrameTrimSummaryCard(props: {
+  readonly bundle: RuntimeAnnotationBundle;
+  readonly mode: "annotation" | "tag-review";
+  readonly clock?: PlaybackClock;
+  readonly disabled?: boolean;
+  readonly onUpdateExclusions?: (target: readonly RuntimeExclusionRange[]) => void;
+}): JSX.Element | null {
+  const exclusions = useMemo(
+    () => resolveEffectiveExclusions(props.bundle, props.mode),
+    [props.bundle, props.mode],
+  );
+  if (exclusions.length === 0) return null;
+  if (props.clock) {
+    return (
+      <FrameTrimSummaryCardWithClock
+        {...props}
+        clock={props.clock}
+        exclusions={exclusions}
+      />
+    );
+  }
+  return (
+    <FrameTrimSummaryCardBody
+      {...props}
+      currentStep={null}
+      exclusions={exclusions}
+    />
+  );
+}
+
+function FrameTrimSummaryCardWithClock(props: {
+  readonly bundle: RuntimeAnnotationBundle;
+  readonly mode: "annotation" | "tag-review";
+  readonly clock: PlaybackClock;
+  readonly exclusions: readonly RuntimeExclusionRange[];
+  readonly disabled?: boolean;
+  readonly onUpdateExclusions?: (target: readonly RuntimeExclusionRange[]) => void;
+}): JSX.Element {
+  const frequencyHz = bundleFrequencyHz(props.bundle);
+  const currentStep = useCurrentStep(props.clock, frequencyHz);
+  return <FrameTrimSummaryCardBody {...props} currentStep={currentStep} />;
+}
+
+function FrameTrimSummaryCardBody(props: {
+  readonly bundle: RuntimeAnnotationBundle;
+  readonly mode: "annotation" | "tag-review";
+  readonly clock?: PlaybackClock;
+  readonly currentStep: number | null;
+  readonly exclusions: readonly RuntimeExclusionRange[];
+  readonly disabled?: boolean;
+  readonly onUpdateExclusions?: (target: readonly RuntimeExclusionRange[]) => void;
+}): JSX.Element {
+  const frequencyHz = bundleFrequencyHz(props.bundle);
+  const { exclusions, currentStep } = props;
+
+  const baseStepCount = props.bundle.task.base_step_count ?? null;
+  const summary = summarizeExclusions(exclusions, baseStepCount, frequencyHz);
+  const playheadExcluded =
+    currentStep !== null && isStepExcluded(currentStep, exclusions);
+
+  const jumpToStep = (step: number) => {
+    if (!props.clock) return;
+    props.clock.seek(stepToTimelineNs(Math.max(0, step), frequencyHz));
+  };
+
+  const setHeadFromCurrent = () => {
+    if (!props.onUpdateExclusions || currentStep === null) return;
+    const limit = summary.keepEnd ?? baseStepCount;
+    if (limit !== null && currentStep >= limit) return;
+    const next: RuntimeExclusionRange[] = [];
+    if (currentStep > 0) next.push({ start_step: 0, end_step: currentStep, modality_scope: "ALL_MODALITIES" });
+    if (summary.tailTrim) next.push(summary.tailTrim);
+    next.push(...summary.middleExclusions);
+    props.onUpdateExclusions(next);
+  };
+
+  const setTailFromCurrent = () => {
+    if (!props.onUpdateExclusions || currentStep === null || baseStepCount === null) return;
+    const tailStart = currentStep + 1;
+    if (tailStart <= summary.keepStart) return;
+    const next: RuntimeExclusionRange[] = [];
+    if (summary.headTrim) next.push(summary.headTrim);
+    next.push(...summary.middleExclusions);
+    if (tailStart < baseStepCount) next.push({ start_step: tailStart, end_step: baseStepCount, modality_scope: "ALL_MODALITIES" });
+    props.onUpdateExclusions(next);
+  };
+
+  return (
+    <section
+      className={styles.frameTrimCard}
+      aria-label="帧级裁剪详情"
+      data-excluded={playheadExcluded || undefined}
+    >
+      <div className={styles.frameTrimCardHeader}>
+        <strong>{summary.summaryText}</strong>
+        {baseStepCount !== null && summary.keptFrames !== null ? (
+          <span>
+            保留 {summary.keptFrames} / {baseStepCount} 帧（裁掉 {summary.totalExcludedFrames} 帧）
+          </span>
+        ) : null}
+        {playheadExcluded ? (
+          <span className={styles.frameTrimPlayheadBadge} role="status">
+            当前第 {currentStep} 帧处于裁剪区间（审核通过后导出将移除）
+          </span>
+        ) : null}
+        {props.mode === "tag-review" ? (
+          <small className={styles.frameTrimReviewHint}>
+            包含帧级裁剪（裁掉 {summary.totalExcludedFrames} 帧），审核通过后正式生效并在导出时同步裁剪 parquet 与视频
+          </small>
+        ) : null}
+      </div>
+      <div className={styles.frameTrimCardActions}>
+        {summary.headTrim && props.clock ? (
+          <button type="button" onClick={() => jumpToStep(summary.keepStart)}>
+            跳至开头保留帧 ({summary.keepStart})
+          </button>
+        ) : null}
+        {summary.tailTrim && props.clock ? (
+          <button type="button" onClick={() => jumpToStep(Math.max(0, summary.tailTrim!.start_step - 1))}>
+            跳至结尾保留帧 ({Math.max(0, summary.tailTrim.start_step - 1)})
+          </button>
+        ) : null}
+        {props.mode === "annotation" && props.onUpdateExclusions ? (
+          <>
+            <button
+              type="button"
+              disabled={props.disabled || currentStep === null}
+              onClick={setHeadFromCurrent}
+            >
+              以当前帧为开头边界
+            </button>
+            <button
+              type="button"
+              disabled={props.disabled || currentStep === null || baseStepCount === null}
+              onClick={setTailFromCurrent}
+            >
+              以当前帧为结尾边界
+            </button>
+            <button
+              type="button"
+              disabled={props.disabled}
+              onClick={() => props.onUpdateExclusions?.([])}
+            >
+              撤销全部裁剪
+            </button>
+          </>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 function TagEditorInspectorInner(props: {
   readonly bundle: RuntimeAnnotationBundle;
+  readonly clock?: PlaybackClock;
   readonly tagSchemes?: readonly TagScheme[];
   readonly tagSchemesLoading?: boolean;
   readonly selectedTagScheme?: string | null;
@@ -159,6 +318,7 @@ function TagEditorInspectorInner(props: {
   readonly onSelectTag: (tag: RuntimeAnnotationTag | null) => void;
   readonly editingId: string | null;
   readonly onDeleteTag: (annotationId: string) => void;
+  readonly onUpdateExclusions?: (target: readonly RuntimeExclusionRange[]) => void;
 }): JSX.Element {
   const frequencyHz = bundleFrequencyHz(props.bundle);
   const index = useMemo(
@@ -433,6 +593,13 @@ function TagEditorInspectorInner(props: {
           ) : null}
         </div>
       </header>
+      <FrameTrimSummaryCard
+        bundle={props.bundle}
+        mode="annotation"
+        clock={props.clock}
+        disabled={props.disabled}
+        onUpdateExclusions={props.onUpdateExclusions}
+      />
     </section>
   );
 }
@@ -556,6 +723,11 @@ function ReviewInspectorInner(props: {
           <ChevronRight aria-hidden="true" size={13} />
         </button>
       </div>
+      <FrameTrimSummaryCard
+        bundle={props.bundle}
+        mode="tag-review"
+        clock={props.clock}
+      />
       <div id={detailsId} hidden={!expanded}>
         <div className={styles.inspectorScroll}>
           <section className={styles.panelSection}>

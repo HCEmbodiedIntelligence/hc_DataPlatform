@@ -88,7 +88,12 @@ def write_committed_collection(
     normalize_timestamps=False,
 ):
     root = Path(root)
-    if len(selections) > 1 or strip_hc_columns or clean_dataset:
+    if (
+        len(selections) > 1
+        or strip_hc_columns
+        or clean_dataset
+        or any(bool(getattr(s, "approved_exclusions", ())) for s in selections)
+    ):
         try:
             return (
                 _merge(
@@ -115,7 +120,10 @@ def write_committed_collection(
                 "independent LeRobot v3 package layout",
             }:
                 raise
-    if len(selections) == 1 and selections[0].annotation_file is not None:
+    if len(selections) == 1 and (
+        selections[0].annotation_file is not None
+        or bool(getattr(selections[0], "approved_exclusions", ()))
+    ):
         return _merge(root, selections, checkpoint, modalities=modalities), None
 
     root.mkdir(parents=True, exist_ok=False)

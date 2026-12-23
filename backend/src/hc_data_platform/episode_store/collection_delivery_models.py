@@ -84,6 +84,17 @@ class RequestCollectionDelivery(FrozenModel):
         return digest(value)
 
 
+class ApprovedExclusionSpan(FrozenModel):
+    start_step: int = Field(ge=0)
+    end_step: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if self.start_step >= self.end_step:
+            raise ValueError("end_step must be greater than start_step")
+        return self
+
+
 class CollectionDeliveryMember(FrozenModel):
     collection_record: CollectionRecord | None = Field(default=None, exclude_if=lambda v: v is None)
     data: DataVersionRef
@@ -92,12 +103,15 @@ class CollectionDeliveryMember(FrozenModel):
     selected_depth_profiles: dict[str, Digest]
     excluded_depth_features: tuple[str, ...]
     camera_calibration: ExportCameraCalibration | None = None
+    approved_exclusions: tuple[ApprovedExclusionSpan, ...] = ()
 
     @model_serializer(mode="wrap")
     def preserve_historical_plan(self, handler):
         document = handler(self)
         if self.camera_calibration is None:
             document.pop("camera_calibration", None)
+        if not self.approved_exclusions:
+            document.pop("approved_exclusions", None)
         return document
 
     @model_validator(mode="after")

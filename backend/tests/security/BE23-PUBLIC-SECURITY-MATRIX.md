@@ -536,3 +536,18 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | `DELETE /api/v1/projects/{project_id}/robot-ingest/identities/{ingest_identity_id}/credentials/{credential_id}` | 相同管理权限与归属检查；行锁内确认已撤销/过期，有效凭据返回 409。清除密文并标记删除，保留历史上传外键与幂等回执；重复删除 204，迟到的认证补存不能恢复密文。 |
 
 | `GET` | `/api/v1/organizations/{organization_id}/robots/{robot_id}/deletion-check` | bearerAuth | robot.manage in organization; project/region and data read grants filter reference details | robot deletion check API/DB tests |
+
+## 帧级裁剪与三层模型质检增量（2026-12-23）
+
+| Path | Methods | 验证 |
+| --- | --- | --- |
+| `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/frame-trim:preview` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；只读预览运动区间，不修改已入库包或草稿。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/frame-trim:apply` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；以追加 `RESTORE`/`EXCLUDE` 操作写入标注草稿，经审核 `APPROVED` 后才在导出生效。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/status` | GET | 运行时 VerifiedAuth + 项目/区域作用域校验；返回当前项目模型服务可用状态与默认配置。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/schemes` | GET/PUT | 运行时 VerifiedAuth + 项目/区域作用域校验；管理项目级模型质检方案（含可选 `model_name` 覆盖与提示词）。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/schemes/{scheme_name}` | DELETE | 运行时 VerifiedAuth + 项目/区域作用域校验；删除自定义模型质检方案（内置默认方案受保护）。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs` | GET/POST | 运行时 VerifiedAuth + 项目/区域作用域校验；手动创建与查询三层模型质检任务。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}` | GET | 运行时 VerifiedAuth + 项目/区域作用域校验；查询单个任务进度、回合分层结果与批次体检报告。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/cancel` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；取消运行中或排队中的质检任务。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/apply-l2-trim` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；`sync-to-annotation` 兼容别名，将 L2 裁剪同步到标注草稿。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/jobs/{job_id}/sync-to-annotation` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；统一将 L2 裁剪、`A-Recovery` 标签及 `Reject` 删除申请同步到标注草稿并走审核流。 |

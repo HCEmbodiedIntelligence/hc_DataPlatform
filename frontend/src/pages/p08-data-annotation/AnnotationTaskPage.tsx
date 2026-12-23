@@ -34,6 +34,10 @@ import {
   resolveReviewSubmission,
 } from "../../features/annotation/runtime/workbench-adapter";
 import {
+  buildExclusionUpdateOperations,
+  type RuntimeExclusionRange,
+} from "../../features/annotation/runtime/exclusions";
+import {
   createRuntimeAnnotationCommands,
   refreshRuntimeAnnotationBundle,
 } from "../../features/annotation/runtime/runtime-annotation-adapter";
@@ -521,6 +525,22 @@ function RuntimeAnnotationTaskPage({
     setRecoveryDraft(null);
     setDirty(false);
   };
+  const updateExclusions = async (target: readonly RuntimeExclusionRange[]) => {
+    if (!permissions.canSave) throw new Error("当前只读状态禁止修改裁剪区间。");
+    if (!bundle.draft) throw new Error("当前没有可保存的服务端草稿。");
+    const ops = buildExclusionUpdateOperations(
+      bundle.draft.effective_exclusions,
+      target,
+    );
+    if (ops.length === 0) return;
+    await cancelTaskReads();
+    await commands.saveDraft(bundle.task, bundle.draft, tags, episodeOutcome, ops);
+    const saved = await refreshRuntimeAnnotationBundle(scope, bundle);
+    updateBundle(saved);
+    if (recoveryIdentity) clearTagDraftRecovery(recoveryIdentity);
+    setRecoveryDraft(null);
+    setDirty(false);
+  };
   const restoreRevision = async (targetRevision: number) => {
     if (!permissions.canRevise)
       throw new Error("当前只读状态禁止写入数据修订。");
@@ -841,6 +861,7 @@ function RuntimeAnnotationTaskPage({
       onOpenRevisions={openRevisions}
       onRestoreRevision={restoreRevision}
       onSave={save}
+      onUpdateExclusions={updateExclusions}
       onPrepareTask={prepareTask}
       onSelectTask={selectTask}
       onRequestDelete={requestDelete}

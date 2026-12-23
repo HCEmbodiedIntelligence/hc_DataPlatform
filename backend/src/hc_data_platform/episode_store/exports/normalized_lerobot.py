@@ -146,7 +146,7 @@ def views(selection, parent_directory, checkpoint, modalities, *, compact_invali
             (root / EPISODES_PATH).parent.mkdir(parents=True)
             pq.write_table(pa.Table.from_pylist([episode]), root / EPISODES_PATH)
             stats = copy.deepcopy(parent.document("meta/stats.json"))
-            depth = parent.document("hc/modalities.json")["depth"]
+            depth = parent.document("hc/modalities.json").get("depth", {})
             operations = []
             window = DepthWindow(indexes[0], indexes[-1] + 1, count, fps, frames[0][0],
                 source_frames=tuple(indexes), target_timestamps_ns=tuple(stamp for stamp, _ in frames))

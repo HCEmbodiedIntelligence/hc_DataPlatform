@@ -32,6 +32,7 @@ import {
   type RuntimeAnnotationTask,
   type RuntimeManifestDiscovery,
 } from "./contracts";
+import { resolveEffectiveExclusions } from "./exclusions";
 import { buildTagTimelineTracks } from "./tag-timeline";
 
 function createAlignedMediaSource(
@@ -253,12 +254,40 @@ function tagTracks(
           : ("quality-pass" as const),
     })),
   } satisfies ViewerTimelineTrack;
-  if (mode === "annotation")
-    return intervalTracks("tag-intervals", "Tag", tags, "tag-level");
+  const effectiveExclusions = resolveEffectiveExclusions(bundle, mode);
+  const baseStepCount = bundle.task.base_step_count ?? null;
+  const exclusionTrack: ViewerTimelineTrack | null =
+    effectiveExclusions.length > 0
+      ? {
+          id: "frame-trim-exclusions",
+          label: "帧级裁剪（已排除）",
+          segments: effectiveExclusions.map((span) => {
+            const count = span.end_step - span.start_step;
+            const kindLabel =
+              span.start_step === 0
+                ? "开头裁剪"
+                : baseStepCount !== null && span.end_step === baseStepCount
+                  ? "结尾裁剪"
+                  : "排除";
+            return {
+              id: `exclusion-${span.start_step}-${span.end_step}`,
+              label: `${kindLabel} ${span.start_step}–${span.end_step} 帧 (${count}帧)`,
+              startNs: stepToTimelineNs(span.start_step, frequencyHz),
+              endNs: stepToTimelineNs(span.end_step, frequencyHz),
+              tone: "issue" as const,
+            };
+          }),
+        }
+      : null;
+  if (mode === "annotation") {
+    const baseTracks = intervalTracks("tag-intervals", "Tag", tags, "tag-level");
+    return exclusionTrack ? [...baseTracks, exclusionTrack] : baseTracks;
+  }
   const original = resolveOriginalRevision(bundle)?.tags ?? [];
   return [
     ...intervalTracks("original-tags", "原始 Tag", original, "phase"),
     ...intervalTracks("revised-tags", "修订 Tag", tags, "action"),
+    ...(exclusionTrack ? [exclusionTrack] : []),
     operations,
   ];
 }

@@ -20,7 +20,8 @@ export type RecordingQueueStage =
   | "INGESTING"
   | "PENDING"
   | "REVIEW"
-  | "SLICED";
+  | "SLICED"
+  | "CLEANUP";
 
 export function useRecordingScope(): RecordingScope | null {
   const shellScope = useShellStore((state) => state.scope);

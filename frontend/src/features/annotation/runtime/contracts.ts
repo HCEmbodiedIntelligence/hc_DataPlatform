@@ -147,6 +147,7 @@ export interface RuntimeAnnotationCommands {
     draft: RuntimeAnnotationDraft,
     tags: readonly RuntimeAnnotationTag[],
     episodeOutcome?: RuntimeEpisodeOutcome,
+    operations?: readonly components["schemas"]["AnnotationOperation"][],
   ) => Promise<RuntimeAnnotationRevision>;
   readonly submit: (
     task: RuntimeAnnotationTask,

@@ -283,6 +283,7 @@ EXPECTED_MANIFEST = (
     "ingest/044_annotation_tag_schemes.sql",
     "annotation/0023_model_annotation_jobs.sql",
     "annotation/0024_deletion_review_submissions.sql",
+    "quality/0003_model_qc_schemes.sql",
 )
 
 
