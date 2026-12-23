@@ -1407,29 +1407,25 @@ class ModelQcScheme(BaseModel):
 
 
 DEFAULT_MODEL_QC_SCHEME = ModelQcScheme(
-    name="通用三层模型质检方案（自动继承任务指令）",
+    name="通用模型语义质检方案（自动继承任务指令）",
     revision=1,
     model_name=None,
     instructions=(
-        "留空将自动读取数据集所属采集任务的「模型指令（ZH/EN）」、「采集/质检判据」与「A-Recovery 目标占比」。"
-        "基于已入库 Episode 执行模型语义质检（保护 A-Recovery 失败恢复回合）；帧级静止段裁剪请在「数据裁剪」页独立操作。"
+        "留空将自动读取数据集所属采集任务的「模型指令（ZH/EN）」、「采集/质检判据」与「A-Recovery 目标占比」，"
+        "执行模型语义质检（保护 A-Recovery 失败恢复回合）。"
     ),
     prompt="",
-    enable_l1=True,
-    enable_l2=True,
+    enable_l1=False,
+    enable_l2=False,
     enable_l3=True,
     thresholds={
-        "threshold_rad": 0.02,
-        "velocity_threshold_rad_s": 0.08,
-        "tracking_max_err_rad": 0.25,
-        "head_buffer_frames": 5,
-        "tail_buffer_frames": 10,
-        "mid_stall_seconds": 3.0,
-        "joint_jump_rad": 0.3,
-        "tracking_error_rad": 0.5,
-        "tracking_error_seconds": 0.5,
-        "start_pose_outlier_rad": 0.25,
         "sample_fps": 1.5,
+        "min_sample_frames": 12,
+        "max_sample_frames": 24,
+        "review_confidence_low": 0.4,
+        "review_confidence_high": 0.7,
+        "progress_end_threshold": 0.85,
+        "progress_recovery_drop": 0.2,
         "recovery_ratio_warn_threshold": 0.15,
     },
     is_default=True,

@@ -115,7 +115,7 @@ export function Component() {
       items={[
         {
           key: "rules",
-          label: "L1 质检规则库",
+          label: "入库质检规则库",
           children: <Library key={org} org={org} />,
         },
         {

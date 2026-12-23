@@ -14,15 +14,20 @@ vi.mock("../../features/quality/model-qc-api", () => ({
   })),
   listModelQcSchemes: vi.fn(async () => [
     {
-      name: "X1L 翻包三层清洗方案",
+      name: "通用模型语义质检方案（自动继承任务指令）",
       revision: 1,
       model_name: null,
-      instructions: "L1→L2→L3 保护恢复样本",
-      prompt: "判定翻包完成及是否包含恢复行为",
-      enable_l1: true,
-      enable_l2: true,
+      instructions: "自动继承采集任务指令并保护 A-Recovery 恢复样本",
+      prompt: "",
+      enable_l1: false,
+      enable_l2: false,
       enable_l3: true,
-      thresholds: { threshold_rad: 0.02, head_buffer_frames: 5, tail_buffer_frames: 10 },
+      thresholds: {
+        sample_fps: 1.5,
+        min_sample_frames: 12,
+        max_sample_frames: 24,
+        recovery_ratio_warn_threshold: 0.15,
+      },
       is_default: true,
     },
   ]),
@@ -34,6 +39,12 @@ import { ModelQcSchemeManager } from "./ModelQcSchemeManager";
 
 describe("ModelQcSchemeManager", () => {
   beforeEach(() => {
+    class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
     Object.defineProperty(window, "matchMedia", {
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
@@ -61,7 +72,7 @@ describe("ModelQcSchemeManager", () => {
     cleanup();
   });
 
-  it("renders built-in scheme preset, model status, and shortcut to P23 cleanup", async () => {
+  it("renders pure semantic model QC preset without L1/L2/L3 layer tags", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={qc}>
@@ -71,8 +82,13 @@ describe("ModelQcSchemeManager", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText("X1L 翻包三层清洗方案")).toBeTruthy();
+    expect(await screen.findByText("通用模型语义质检方案（自动继承任务指令）")).toBeTruthy();
     expect(screen.getByText("内置预设")).toBeTruthy();
+    expect(screen.getByText("抽帧与预警")).toBeTruthy();
+    expect(screen.queryByText("启用层级")).toBeNull();
+    expect(screen.queryByText("L1")).toBeNull();
+    expect(screen.queryByText("L2")).toBeNull();
+    expect(screen.queryByText("L3")).toBeNull();
     expect(screen.getByText("前往模型质检")).toBeTruthy();
     expect(screen.getByText("新建模型质检方案")).toBeTruthy();
   });
