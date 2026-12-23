@@ -424,3 +424,105 @@ def test_apply_dataset_frame_trim_auto_approve(tmp_path):
     assert task.status is AnnotationStatus.APPROVED
     assert task.approved_revision == task.current_revision
     assert task.approved_review_id is not None
+
+
+def test_frame_trim_filters_by_data_version_ids(tmp_path):
+    from contextlib import contextmanager
+
+    names = _x1l_names()
+    states = np.zeros((60, 18), dtype=np.float64)
+    states[20:45, 7] = np.linspace(0.08, 0.5, 25)
+    states[45:, 7] = 0.0
+
+    parquet_path = tmp_path / "data.parquet"
+    table = pa.table(
+        {
+            "observation.state": pa.FixedSizeListArray.from_arrays(
+                pa.array(states.reshape(-1), type=pa.float64()), 18
+            )
+        }
+    )
+    pq.write_table(table, parquet_path)
+
+    class _FakePackage:
+        def document(self, rel):
+            assert rel == "meta/info.json"
+            return {"fps": 30, "features": {"observation.state": {"names": names}}}
+
+        def file(self, _rel):
+            @contextmanager
+            def _cm():
+                yield parquet_path
+
+            return _cm()
+
+    ref_a = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep-a",
+            rollout_id="roll-ep-a",
+        ),
+        data_version_id="dv_" + "1" * 64,
+        version=1,
+        content_hash="a" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=60,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep-a",
+    )
+    ref_b = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep-b",
+            rollout_id="roll-ep-b",
+        ),
+        data_version_id="dv_" + "2" * 64,
+        version=1,
+        content_hash="b" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=60,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep-b",
+    )
+    packages = SimpleNamespace(
+        collections=SimpleNamespace(
+            current=lambda _ds, project_id=None: SimpleNamespace(version=1, episodes=(ref_a, ref_b))
+        ),
+        files=SimpleNamespace(open=lambda _ident, _dv: _FakePackage()),
+        repository=None,
+        deliveries=None,
+    )
+    service = InMemoryAnnotationService(
+        clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        self_review_policy=SelfReviewPolicy.ALLOW,
+    )
+    actor = AnnotationActor(
+        actor_id="annotator-1",
+        project_ids=frozenset({"proj-1"}),
+        capabilities=frozenset(
+            {"annotation_task.read", "annotation.save", "annotation_task.claim", "annotation_task.assign"}
+        ),
+    )
+    resp = preview_dataset_frame_trim(
+        packages=packages,
+        annotation_service=service,
+        auth=actor,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        request=FrameTrimRequest(
+            dataset_ids=("ds-1",),
+            data_version_ids=(ref_b.data_version_id,),
+            threshold_rad=0.02,
+            head_buffer_frames=5,
+            tail_buffer_frames=10,
+        ),
+    )
+    assert resp.total_episodes == 1
+    assert [item.data_version_id for item in resp.items] == [ref_b.data_version_id]

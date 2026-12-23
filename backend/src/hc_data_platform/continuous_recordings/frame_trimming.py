@@ -61,7 +61,8 @@ class FrameTrimDetection:
 class FrameTrimRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    dataset_ids: tuple[str, ...] = Field(min_length=1, max_length=20)
+    dataset_ids: tuple[str, ...] = Field(min_length=1, max_length=200)
+    data_version_ids: tuple[str, ...] | None = Field(default=None, min_length=1, max_length=5000)
     threshold_rad: float = Field(default=0.02, gt=0.0, le=1.0)
     head_buffer_frames: int = Field(default=5, ge=0, le=300)
     tail_buffer_frames: int = Field(default=10, ge=0, le=300)
@@ -625,6 +626,11 @@ def _run_dataset_frame_trim(
     apply_changes: bool,
     only_version_ids: set[str] | None = None,
 ) -> FrameTrimBatchResponse:
+    effective_version_ids = (
+        only_version_ids
+        if only_version_ids is not None
+        else (set(request.data_version_ids) if request.data_version_ids is not None else None)
+    )
     items: list[FrameTrimEpisodeItem] = []
     seen_datasets: set[str] = set()
     affected = 0
@@ -647,7 +653,7 @@ def _run_dataset_frame_trim(
             ref
             for ref in snapshot.episodes
             if ref.storage_format == "lerobot_v3"
-            and (only_version_ids is None or ref.data_version_id in only_version_ids)
+            and (effective_version_ids is None or ref.data_version_id in effective_version_ids)
         ]
         if not refs:
             continue

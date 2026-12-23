@@ -1,5 +1,6 @@
 import { request } from "../../shared/api/http-client";
 import type { Scope } from "../../shared/scope/model";
+import { useShellStore } from "../../shared/scope/shell-store";
 
 export interface ModelQcScope extends Scope {
   readonly projectId: string;
@@ -27,6 +28,7 @@ export interface ModelQcScheme {
 
 export interface ModelQcConfig {
   readonly dataset_ids: readonly string[];
+  readonly data_version_ids?: readonly string[];
   readonly scheme_name?: string | null;
   readonly model_name?: string | null;
   readonly instructions?: string;
@@ -295,5 +297,148 @@ export function syncModelQcToAnnotation(
     path: `${basePath(scope)}/jobs/${encodeURIComponent(jobId)}/sync-to-annotation`,
     scope,
     body,
+  });
+}
+
+export interface QcEpisodeUpload {
+  readonly batch_number: number;
+  readonly uploaded_at: string;
+}
+
+export interface QcEpisodeCandidate {
+  readonly task_id: string;
+  readonly dataset_id: string;
+  readonly data_version_id: string;
+  readonly episode_id: string;
+  readonly label: string;
+  readonly collection_task_id: string | null;
+  readonly collection_task_code: string | null;
+  readonly collection_task_name: string | null;
+  readonly source_file_name: string | null;
+  readonly source_display_name: string | null;
+  readonly duration_sec: number | null;
+  readonly annotation_status: "DRAFT" | "NEEDS_REVISION" | "SUBMITTED" | "APPROVED" | string;
+  readonly tag_count: number;
+  readonly excluded_frames: number;
+  readonly has_exclusions: boolean;
+  readonly uploads: readonly QcEpisodeUpload[];
+}
+
+export interface FrameTrimRequestPayload {
+  readonly dataset_ids: readonly string[];
+  readonly data_version_ids?: readonly string[];
+  readonly threshold_rad: number;
+  readonly head_buffer_frames: number;
+  readonly tail_buffer_frames: number;
+  readonly velocity_threshold_rad_s?: number;
+  readonly tracking_max_err_rad?: number;
+  readonly mid_stall_seconds?: number;
+  readonly reopen_approved: boolean;
+  readonly auto_approve?: boolean;
+}
+
+export interface FrameTrimEpisodeItem {
+  readonly dataset_id: string;
+  readonly episode_id: string;
+  readonly data_version_id: string;
+  readonly source_file_name?: string | null;
+  readonly task_id?: string | null;
+  readonly annotation_status?: string | null;
+  readonly fps?: number | null;
+  readonly total_frames: number;
+  readonly arm_joint_count: number;
+  readonly t_move?: number | null;
+  readonly t_stop?: number | null;
+  readonly keep_start: number;
+  readonly keep_end: number;
+  readonly head_trimmed: number;
+  readonly tail_trimmed: number;
+  readonly kept_frames: number;
+  readonly existing_excluded_frames?: number;
+  readonly mid_stall?: boolean;
+  readonly mid_stall_span?: readonly [number, number] | null;
+  readonly status:
+    | "WILL_TRIM"
+    | "TRIMMED"
+    | "NO_TRIM_NEEDED"
+    | "ALREADY_MATCHED"
+    | "NO_MOTION"
+    | "TOO_SHORT"
+    | "SKIPPED_SUBMITTED"
+    | "SKIPPED_APPROVED"
+    | "FAILED";
+  readonly message?: string | null;
+}
+
+export interface FrameTrimBatchResponse {
+  readonly threshold_rad: number;
+  readonly head_buffer_frames: number;
+  readonly tail_buffer_frames: number;
+  readonly total_episodes: number;
+  readonly affected_episodes: number;
+  readonly approved_episodes?: number;
+  readonly skipped_episodes: number;
+  readonly failed_episodes: number;
+  readonly total_frames_before: number;
+  readonly total_frames_after: number;
+  readonly total_head_trimmed: number;
+  readonly total_tail_trimmed: number;
+  readonly items: readonly FrameTrimEpisodeItem[];
+}
+
+export function useQualityScope(): ModelQcScope | null {
+  const scope = useShellStore((state) => state.scope);
+  if (!scope?.organizationId || !scope.projectId || !scope.regionCode) {
+    return null;
+  }
+  return {
+    organizationId: scope.organizationId,
+    projectId: scope.projectId,
+    regionCode: scope.regionCode,
+  };
+}
+
+export function listModelQcEpisodes(
+  scope: ModelQcScope,
+  signal?: AbortSignal,
+): Promise<readonly QcEpisodeCandidate[]> {
+  return request<readonly QcEpisodeCandidate[]>({
+    method: "GET",
+    path: `${basePath(scope)}/episodes`,
+    scope,
+    cache: "no-store",
+    ...(signal ? { signal } : {}),
+  });
+}
+
+function recordingsBasePath(scope: ModelQcScope): string {
+  return `/projects/${encodeURIComponent(scope.projectId)}/regions/${encodeURIComponent(scope.regionCode)}/continuous-recordings`;
+}
+
+export function previewFrameTrim(
+  scope: ModelQcScope,
+  body: FrameTrimRequestPayload,
+  signal?: AbortSignal,
+): Promise<FrameTrimBatchResponse> {
+  return request<FrameTrimBatchResponse>({
+    method: "POST",
+    path: `${recordingsBasePath(scope)}/frame-trim:preview`,
+    scope,
+    body,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export function applyFrameTrim(
+  scope: ModelQcScope,
+  body: FrameTrimRequestPayload,
+  signal?: AbortSignal,
+): Promise<FrameTrimBatchResponse> {
+  return request<FrameTrimBatchResponse>({
+    method: "POST",
+    path: `${recordingsBasePath(scope)}/frame-trim:apply`,
+    scope,
+    body,
+    ...(signal ? { signal } : {}),
   });
 }

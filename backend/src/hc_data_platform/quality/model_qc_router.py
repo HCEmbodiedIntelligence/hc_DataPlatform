@@ -14,12 +14,22 @@ from pydantic import BaseModel, ConfigDict
 
 from hc_data_platform.annotation.internal.router_state import get_annotation_service
 from hc_data_platform.annotation.model_router import ProjectModelSettings
+from hc_data_platform.annotation.internal.errors import _add_interval, _subtract_interval
+from hc_data_platform.annotation.internal.queue_sql import QUEUE_TASKS
 from hc_data_platform.annotation.models import (
     AnnotationStatus,
     AnnotationTag,
+    ModelEpisodeUpload,
     ReviewDecision,
     SubmissionKind,
 )
+from hc_data_platform.continuous_recordings.presentation import (
+    decoded_source_name,
+    duration_seconds_from_ns,
+    readable_source_display_name,
+)
+from hc_data_platform.dataset_registry.display_labels import annotation_task_label
+from hc_data_platform.episode_store.upload_candidates import admitted_upload_batches
 
 logger = logging.getLogger(__name__)
 from hc_data_platform.continuous_recordings.frame_trimming import (
@@ -1038,6 +1048,174 @@ def sync_qc_items_to_annotation(
         auto_approved_count=auto_approved_count,
         items=tuple(results),
     )
+
+
+
+
+class QcEpisodeCandidate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    task_id: str
+    dataset_id: str
+    data_version_id: str
+    episode_id: str
+    label: str
+    collection_task_id: str | None = None
+    collection_task_code: str | None = None
+    collection_task_name: str | None = None
+    source_file_name: str | None = None
+    source_display_name: str | None = None
+    duration_sec: float | None = None
+    annotation_status: str
+    tag_count: int = 0
+    excluded_frames: int = 0
+    has_exclusions: bool = False
+    uploads: tuple[ModelEpisodeUpload, ...] = ()
+
+
+_QC_QUEUE = QUEUE_TASKS.format(
+    columns="a.task_id,a.project_id,a.region_code,a.dataset_id,a.data_ref,a.status,"
+    "a.current_revision,a.updated_at",
+    predicate="a.project_id=%(project)s AND a.region_code=%(region)s AND a.data_ref IS NOT NULL "
+    "AND a.dataset_id IS NOT NULL AND a.status IN ('DRAFT','NEEDS_REVISION','SUBMITTED','APPROVED')",
+)
+_QC_EPISODES_SQL = (
+    admitted_upload_batches()
+    + f"""
+, queue AS ({_QC_QUEUE})
+SELECT q.task_id,q.dataset_id,q.data_ref->>'data_version_id',
+       q.data_ref #>> '{{identity,episode_id}}',q.queue_ordinal,q.queue_task_code,
+       q.queue_task_name,q.collection_task_id,q.status,q.current_revision,
+       coalesce(jsonb_array_length(r.tags),0),u.upload_batches,
+       q.queue_source_path,q.queue_storage_prefix,q.queue_duration_ns,
+       q.queue_capture_started_at,q.queue_capture_ended_at
+FROM queue q
+LEFT JOIN uploads u ON u.data_ref=q.data_ref
+LEFT JOIN annotation.annotation_revisions r ON r.task_id=q.task_id AND r.revision=q.current_revision
+ORDER BY q.updated_at DESC,q.task_id
+"""
+)
+
+
+def _replay_excluded_frames(ops: list[tuple[int, str, int, int]], max_revision: int) -> int:
+    intervals: list[tuple[int, int]] = []
+    for rev, kind, start_step, end_step in ops:
+        if rev <= 0 or rev > max_revision:
+            continue
+        if kind == "EXCLUDE":
+            intervals = _add_interval(intervals, int(start_step), int(end_step))
+        elif kind == "RESTORE":
+            intervals = _subtract_interval(intervals, int(start_step), int(end_step))
+    return sum(max(0, end - start) for start, end in intervals)
+
+
+def _list_qc_episodes(
+    repository: Any, organization_id: str, project_id: str, region_code: str
+) -> list[QcEpisodeCandidate]:
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return []
+    with repository.transaction() as cursor:
+        cursor.execute(
+            _QC_EPISODES_SQL,
+            dict(org=organization_id, project=project_id, region=region_code),
+        )
+        rows = cursor.fetchall()
+        task_ids = [row[0] for row in rows if row[0]]
+        ops_by_task: dict[str, list[tuple[int, str, int, int]]] = {}
+        if task_ids:
+            cursor.execute(
+                """
+                SELECT task_id, revision, kind, start_step, end_step
+                FROM annotation.annotation_operations
+                WHERE task_id = ANY(%s)
+                ORDER BY task_id, revision, operation_sequence
+                """,
+                (task_ids,),
+            )
+            for tid, rev, kind, start_step, end_step in cursor.fetchall():
+                ops_by_task.setdefault(tid, []).append(
+                    (int(rev), str(kind), int(start_step), int(end_step))
+                )
+    items: list[QcEpisodeCandidate] = []
+    for (
+        task_id,
+        dataset_id,
+        data_version_id,
+        episode_id,
+        ordinal,
+        code,
+        task_name,
+        collection_task_id,
+        status,
+        current_revision,
+        tag_count,
+        uploads,
+        source_path,
+        storage_prefix,
+        duration_ns,
+        started_at,
+        ended_at,
+    ) in rows:
+        if not dataset_id or not data_version_id:
+            continue
+        source_file_name = decoded_source_name(source_path)
+        source_display_name = readable_source_display_name(
+            source_path, storage_prefix=storage_prefix, capture_started_at=started_at
+        )
+        label_source = source_display_name or source_file_name
+        excluded = _replay_excluded_frames(
+            ops_by_task.get(task_id, []), int(current_revision or 0)
+        )
+        items.append(
+            QcEpisodeCandidate(
+                task_id=task_id,
+                dataset_id=dataset_id,
+                data_version_id=data_version_id,
+                episode_id=episode_id,
+                label=(
+                    annotation_task_label(ordinal, code, label_source)
+                    if ordinal is not None or label_source is not None
+                    else episode_id
+                ),
+                collection_task_id=collection_task_id,
+                collection_task_code=code,
+                collection_task_name=task_name,
+                source_file_name=source_file_name,
+                source_display_name=source_display_name,
+                duration_sec=duration_seconds_from_ns(
+                    duration_ns, started_at=started_at, ended_at=ended_at
+                ),
+                annotation_status=str(status),
+                tag_count=int(tag_count or 0),
+                excluded_frames=excluded,
+                has_exclusions=excluded > 0,
+                uploads=tuple(uploads or ()),
+            )
+        )
+    return items
+
+
+@router.get(
+    "/episodes",
+    operation_id="listModelQcEpisodes",
+    response_model=list[QcEpisodeCandidate],
+)
+def list_model_qc_episodes(
+    project_id: str,
+    region_code: str,
+    response: Response,
+    auth: VerifiedAuth,
+    organization_id: OrganizationHeader,
+    packages: PackageServices,
+) -> list[QcEpisodeCandidate]:
+    response.headers["Cache-Control"] = "no-store"
+    ScopeGuard.require(auth, project_id, region_code, organization_id)
+    auth.require_capability("dataset.read", project_id, organization_id)
+    auth.require_capability("annotation_task.read", project_id, organization_id)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    repo = getattr(packages, "repository", None)
+    return _list_qc_episodes(repo, organization_id, project_id, region_code)
 
 
 @router.get(

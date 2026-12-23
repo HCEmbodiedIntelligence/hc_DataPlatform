@@ -77,15 +77,6 @@ export interface RecordingGateway {
     expectedDraftRevision: number,
     etag: string,
   ): Promise<SliceRevisionEnvelope>;
-  previewFrameTrim?(
-    scope: RecordingScope,
-    command: FrameTrimRequest,
-    signal?: AbortSignal,
-  ): Promise<FrameTrimBatchResponse>;
-  applyFrameTrim?(
-    scope: RecordingScope,
-    command: FrameTrimRequest,
-  ): Promise<FrameTrimBatchResponse>;
 }
 
 export interface FrameTrimRequest {
@@ -233,22 +224,5 @@ export const recordingGateway: RecordingGateway = {
       scope,
       ifMatch: etag,
       body: { expected_draft_revision: expectedDraftRevision },
-    }),
-
-  previewFrameTrim: (scope, command, signal) =>
-    request<FrameTrimBatchResponse>({
-      method: "POST",
-      path: `${root(scope)}/frame-trim:preview`,
-      scope,
-      body: command,
-      ...(signal ? { signal } : {}),
-    }),
-
-  applyFrameTrim: (scope, command) =>
-    request<FrameTrimBatchResponse>({
-      method: "POST",
-      path: `${root(scope)}/frame-trim:apply`,
-      scope,
-      body: command,
     }),
 };

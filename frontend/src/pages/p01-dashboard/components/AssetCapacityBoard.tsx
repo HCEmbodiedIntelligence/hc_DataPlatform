@@ -40,7 +40,7 @@ const stageOrder = [
 const stageTargetRoutes: Record<TaskStageCode, string> = {
   TASK_EXECUTION: "/collection-tasks",
   PACKAGE_UPLOAD: "/ingest/uploads/records",
-  RAW_RECEIPT: "/recordings",
+  RAW_RECEIPT: "/data-trim",
   AUTOMATIC_VALIDATION: "/manual/issues",
   STANDARDIZATION: "/datasets",
   ANNOTATION: "/annotations/annotate",

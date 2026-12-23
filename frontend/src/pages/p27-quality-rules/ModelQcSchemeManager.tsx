@@ -206,9 +206,9 @@ export function ModelQcSchemeManager() {
             : "当前项目尚未配置 VLM 模型服务，请先在模型标注/平台设置中配置 HTTPS 模型服务后再运行 L3 模型语义质检。"
         }
         action={
-          <Link to="/recordings?stage=CLEANUP">
+          <Link to="/model-qc">
             <Button type="primary" icon={<Play aria-hidden="true" size={14} />}>
-              前往录制切片运行清理任务
+              前往模型质检
             </Button>
           </Link>
         }

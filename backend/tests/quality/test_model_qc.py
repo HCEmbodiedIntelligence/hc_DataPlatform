@@ -750,3 +750,26 @@ def test_sync_auto_approve_l2_trim_only_approves_non_reject():
 
     rej_task = service.read_task(f"mqc_{r_rej.data_version_id[:24]}", actor)
     assert rej_task.status is AnnotationStatus.SUBMITTED
+
+
+def test_replay_excluded_frames_and_data_version_filter() -> None:
+    from hc_data_platform.quality.model_qc_router import _replay_excluded_frames
+
+    assert _replay_excluded_frames(
+        [(1, "EXCLUDE", 0, 15), (1, "EXCLUDE", 50, 60), (2, "RESTORE", 5, 10)],
+        max_revision=2,
+    ) == 20
+    assert _replay_excluded_frames(
+        [(1, "EXCLUDE", 0, 15), (3, "EXCLUDE", 20, 30)],
+        max_revision=2,
+    ) == 15
+
+    cfg = ModelQcConfig(
+        dataset_ids=("ds-1",),
+        data_version_ids=("dv_only",),
+        enable_l1=True,
+        enable_l2=False,
+        enable_l3=False,
+    )
+    assert cfg.data_version_ids == ("dv_only",)
+    assert cfg.enable_l2 is False

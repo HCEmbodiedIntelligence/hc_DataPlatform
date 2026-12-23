@@ -8,7 +8,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useProblemLocations } from "../../features/quality/ProblemLocations";
 import {
   CameraViewToolbar,
@@ -47,7 +47,6 @@ import {
 import { recordingQualityLabel } from "./model/quality";
 import { buildRecordingJointAngleStream } from "./model/raw-joint-angle-stream";
 import { RecordingSliceTarget } from "./components/RecordingIngestProgress";
-import { RecordingListPage } from "./RecordingListPage";
 import { RecordingNavigator, type RecordingFilter } from "./components/RecordingNavigator";
 import {
   durationOf,
@@ -501,7 +500,7 @@ function RecordingSegmentationPage({
     }
     setPendingNavigation(path);
   };
-  const leaveToList = () => navigateFromRecording("/recordings");
+  const leaveToList = () => navigateFromRecording("/data-trim");
 
   if (scope === null) {
     return (
@@ -527,7 +526,7 @@ function RecordingSegmentationPage({
         header={{
           title: "录制切片",
           breadcrumbs: [
-            { key: "recordings", label: "录制切片", to: "/recordings" },
+            { key: "data-trim", label: "数据裁剪", to: "/data-trim" },
             { key: "recording", label: "录制详情" },
           ],
         }}
@@ -826,7 +825,13 @@ export default function RecordingSegmentationPageEntry({
     sameTask: true,
     stage: "all",
   });
-  return recordingId ? (
+  const [entrySearchParams] = useSearchParams();
+  if (!recordingId) {
+    const target =
+      entrySearchParams.get("stage") === "CLEANUP" ? "/model-qc" : "/data-trim";
+    return <Navigate replace to={target} />;
+  }
+  return (
     <RecordingSegmentationPage
       key={`${entryScope?.organizationId}:${entryScope?.projectId}:${entryScope?.regionCode}`}
       gateway={gateway}
@@ -836,11 +841,6 @@ export default function RecordingSegmentationPageEntry({
       onRecordingFilterChange={setRecordingFilter}
       navigatorCollapsed={navigatorCollapsed}
       onNavigatorToggle={() => setNavigatorCollapsed((value) => !value)}
-    />
-  ) : (
-    <RecordingListPage
-      gateway={gateway}
-      capabilityOverride={capabilityOverride}
     />
   );
 }

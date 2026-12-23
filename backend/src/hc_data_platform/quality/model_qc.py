@@ -37,7 +37,8 @@ EpisodeQcTier = Literal["A-Standard", "A-Recovery", "Review", "Reject"]
 class ModelQcConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    dataset_ids: tuple[str, ...] = Field(min_length=1, max_length=20)
+    dataset_ids: tuple[str, ...] = Field(min_length=1, max_length=200)
+    data_version_ids: tuple[str, ...] | None = Field(default=None, min_length=1, max_length=5000)
     collection_task_id: str | None = Field(default=None, max_length=128)
     scheme_name: str | None = Field(default=None, max_length=128)
     model_name: str | None = Field(default=None, max_length=256)
@@ -1093,6 +1094,9 @@ def run_model_qc_batch(
     )
     config, task_meta = apply_task_qc_defaults(config, task_ctx)
 
+    only_version_ids = (
+        set(config.data_version_ids) if config.data_version_ids is not None else None
+    )
     entries: list[dict[str, Any]] = []
     seen_datasets: set[str] = set()
     for dataset_id in config.dataset_ids:
@@ -1102,7 +1106,12 @@ def run_model_qc_batch(
         snapshot = packages.collections.current(dataset_id, project_id=project_id)
         if snapshot is None:
             continue
-        refs = [ref for ref in snapshot.episodes if ref.storage_format == "lerobot_v3"]
+        refs = [
+            ref
+            for ref in snapshot.episodes
+            if ref.storage_format == "lerobot_v3"
+            and (only_version_ids is None or ref.data_version_id in only_version_ids)
+        ]
         if not refs:
             continue
         file_names = _resolve_source_file_names(packages, [r.data_version_id for r in refs])

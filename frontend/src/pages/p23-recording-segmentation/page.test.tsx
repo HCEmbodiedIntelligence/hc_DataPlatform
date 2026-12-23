@@ -283,15 +283,21 @@ afterEach(() => {
 });
 
 describe("P23 recording segmentation", () => {
-  it("keeps the queue and columns visible without requesting recordings when no project is selected", async () => {
-    useShellStore.getState().clearActiveScopeState();
+  it("redirects legacy /recordings route to /data-trim without fetching recordings", async () => {
     const gateway = makeGateway();
-    renderPage(gateway, "/recordings?progress=old-recording");
-    expect(await screen.findByRole("columnheader", { name: "录制文件名" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    render(
+      <ProviderHarness>
+        <MemoryRouter initialEntries={["/recordings"]}>
+          <Routes>
+            <Route path="/recordings" element={<RecordingSegmentationPageEntry gateway={gateway} />} />
+            <Route path="/data-trim" element={<div>data-trim-target</div>} />
+            <Route path="/model-qc" element={<div>model-qc-target</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+    expect(await screen.findByText("data-trim-target")).toBeVisible();
     expect(gateway.list).not.toHaveBeenCalled();
-    expect(gateway.detail).not.toHaveBeenCalled();
   });
 
   it("resumes confirmed intervals on an already waiting reprocessed recording", async () => {
@@ -352,17 +358,21 @@ describe("P23 recording segmentation", () => {
     expect(gateway.saveDraft).not.toHaveBeenCalled();
   });
 
-  it("keeps unchecked recordings out of the slicing queue", async () => {
+  it("redirects legacy /recordings?stage=CLEANUP route to /model-qc", async () => {
     const gateway = makeGateway();
-    vi.mocked(gateway.list).mockResolvedValue({items: [
-      recording, { ...recording, recording_id: "unchecked", file_name: "unchecked.mcap", status: "PENDING_QC" },
-    ], total: 2});
-    renderPage(gateway, "/recordings");
-    expect(await screen.findByRole("button", { name: "开始切片" })).toBeVisible();
-    expect(screen.queryByText("unchecked.mcap")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("link", { name: /录制质检/ }));
-    expect(await screen.findByText("unchecked.mcap")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "开始切片" })).not.toBeInTheDocument();
+    render(
+      <ProviderHarness>
+        <MemoryRouter initialEntries={["/recordings?stage=CLEANUP"]}>
+          <Routes>
+            <Route path="/recordings" element={<RecordingSegmentationPageEntry gateway={gateway} />} />
+            <Route path="/data-trim" element={<div>data-trim-target</div>} />
+            <Route path="/model-qc" element={<div>model-qc-target</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ProviderHarness>,
+    );
+    expect(await screen.findByText("model-qc-target")).toBeVisible();
+    expect(gateway.list).not.toHaveBeenCalled();
   });
 
   it("starts video authorization while recording details are still loading", async () => {
@@ -631,79 +641,6 @@ describe("P23 recording segmentation", () => {
       expect(screen.queryByText("处理阶段")).not.toBeInTheDocument();
     },
   );
-
-  it("uses the shared workflow queue for pending, review, and sliced recordings", async () => {
-    const gateway = makeGateway();
-    vi.mocked(gateway.list).mockResolvedValue({
-      items: [
-        recording,
-        {
-          ...recording,
-          recording_id: "recording_with_draft",
-          current_revision: 2,
-          etag: '"v2"',
-        },
-        {
-          ...recording,
-          recording_id: "recording_sliced",
-          status: "SLICED",
-          current_revision: 3,
-          finalized_revision: 3,
-          etag: '"v3"',
-        },
-      ],
-      total: 3,
-    });
-    renderPage(gateway, "/recordings");
-
-    const stages = await screen.findByRole("navigation", {
-      name: "录制切片状态",
-    });
-    expect(
-      within(stages).getByRole("link", { name: /^切片与标注，.*1 项/u }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(
-      within(stages).getByRole("link", { name: /^待检查，.*1 项/u }),
-    ).toHaveAttribute("href", "/recordings?stage=REVIEW");
-    expect(
-      within(stages).getByRole("link", { name: /^历史切片，.*1 项/u }),
-    ).toHaveAttribute("href", "/recordings?stage=SLICED");
-  });
-
-  it("opens the manual cutter from the continuous-recording list", async () => {
-    const gateway = makeGateway();
-    const user = userEvent.setup();
-    renderPage(gateway, "/recordings");
-
-    expect(
-      await screen.findByRole("heading", { name: "录制切片" }),
-    ).toBeVisible();
-    expect(await screen.findByText(recording.file_name!)).toBeVisible();
-    expect(screen.getByText("G1 测试机")).toBeVisible();
-    expect(screen.getByText("任务 #1", { selector: "small" })).toBeVisible();
-    expect(screen.queryByText(recording.recording_id)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(recording.collection_task_id),
-    ).not.toBeInTheDocument();
-    await user.click(screen.getByText(recording.file_name!));
-    expect(screen.getByTestId("location")).toHaveTextContent(
-      "/recordings/recording_three_hours/slice",
-    );
-  });
-
-  it("can seek and mark after reopening a cached draft in Strict Mode", async () => {
-    const gateway = makeGateway();
-    const user = userEvent.setup();
-    renderPage(gateway, `/recordings/${recording.recording_id}/slice`, true);
-    await user.click(await screen.findByRole("button", { name: "返回录制列表" }));
-    await user.click(await screen.findByText(recording.file_name!));
-    await markFirstSlice(user);
-    await user.click(screen.getByRole("button", { name: "保存草稿" }));
-    await waitFor(() => expect(gateway.saveDraft).toHaveBeenCalledOnce());
-    expect(vi.mocked(gateway.saveDraft).mock.calls[0]?.[2].slices[0]).toMatchObject({
-      start_offset_ns: "0", end_offset_ns: "100000000",
-    });
-  });
 
   it("creates an I/O slice and saves canonical nanosecond boundaries", async () => {
     const gateway = makeGateway();
@@ -1020,81 +957,3 @@ describe("P23 recording segmentation", () => {
 });
 
 
-describe("ingest before interval authoring", () => {
-  function wholeGateway(status: "ALIGNING" | "READY" | "FAILED", annotationTask: string | null = "task-full") {
-    const gateway = makeGateway();
-    const source: ContinuousRecording = { ...recording, ingest_mode: "WHOLE_RECORDING",
-      status: "SLICED", current_revision: 1, finalized_revision: 1, whole_episode_status: status };
-    vi.mocked(gateway.detail).mockResolvedValue({ data: source, current_slice_revision: null });
-    vi.mocked(gateway.list).mockResolvedValue({ items: [source], total: 1 });
-    vi.mocked(gateway.processing).mockResolvedValue({ items: [{
-      schema_version: "recording-episode/v1", scope: recording.scope, recording_id: recording.recording_id,
-      episode_id: "episode_full_recording", finalized_revision: 1, start_offset_ns: "0", end_offset_ns: recording.duration_ns,
-      status, dataset_id: status === "READY" ? "dataset-full" : null,
-      annotation_task_id: status === "READY" ? annotationTask : null,
-    }], total: 1, qc_reports: [] });
-    return gateway;
-  }
-
-  it.each(["QC_FAILED", "QC_ERROR", "PENDING_QC", "SLICED"] as const)(
-    "opens original media from the progress panel with recording status %s and no published episode",
-    async status => {
-      const gateway = wholeGateway("FAILED");
-      const record = { ...recording, status, ingest_mode: "WHOLE_RECORDING" as const };
-      vi.mocked(gateway.list).mockResolvedValue({ items: [record], total: 1 });
-      vi.mocked(gateway.detail).mockResolvedValue({ data: record, current_slice_revision: null });
-      renderPage(gateway, `/recordings?progress=${recording.recording_id}`);
-      const panel = await screen.findByRole("dialog");
-      await userEvent.click(await within(panel).findByRole("link", { name: "预览原始数据" }));
-      expect(await screen.findByLabelText("front 媒体")).toBeVisible();
-      expect(screen.getByRole("slider", { name: "共享播放位置" })).toBeVisible();
-      expect(screen.queryByRole("button", { name: "提交成片" })).not.toBeInTheDocument();
-      expect(gateway.saveDraft).not.toHaveBeenCalled();
-      expect(gateway.finalize).not.toHaveBeenCalled();
-    },
-  );
-
-  it("waits for the data receipt and never offers pre-ingest slicing", async () => {
-    const gateway = wholeGateway("ALIGNING");
-    renderPage(gateway, `/recordings/${recording.recording_id}/slice`);
-    expect(within(await screen.findByRole("dialog")).getByText("正在对齐入库")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "提交成片" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "进入切片与标注" })).not.toBeInTheDocument();
-    expect(gateway.saveDraft).not.toHaveBeenCalled();
-    expect(gateway.finalize).not.toHaveBeenCalled();
-  });
-
-  it.each(["saved URL", "queue"])("opens the annotation workbench directly from %s", async entry => {
-    const gateway = wholeGateway("READY");
-    renderPage(gateway, entry === "queue" ? "/recordings" : `/recordings/${recording.recording_id}/slice`);
-    if (entry === "queue") {
-      await userEvent.setup().click(await screen.findByRole("button", { name: "切片与标注" }));
-    }
-    expect(await screen.findByRole("heading", { name: "标注时间线" })).toBeVisible();
-    expect(screen.getByTestId("location")).toHaveTextContent("/annotations/tasks/task-full");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(gateway.finalize).not.toHaveBeenCalled();
-  });
-
-  it("keeps an unconfigured annotation separate from successful ingestion", async () => {
-    const gateway = wholeGateway("READY", null);
-    renderPage(gateway, `/recordings/${recording.recording_id}/slice`);
-    expect(await screen.findByText("数据已入库，标注任务待准备")).toBeVisible();
-    expect(screen.getByRole("link", { name: "查看已入库数据" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "进入切片与标注" })).not.toBeInTheDocument();
-  });
-
-  it("shows failed ingestion without offering annotation", async () => {
-    const gateway = wholeGateway("FAILED");
-    renderPage(gateway, `/recordings/${recording.recording_id}/slice`);
-    expect(within(await screen.findByRole("dialog")).getByText("整段入库失败")).toBeVisible();
-    expect(screen.queryByRole("link", { name: "进入切片与标注" })).not.toBeInTheDocument();
-  });
-
-  it("keeps processing recordings out of the ready-to-author queue", async () => {
-    const gateway = wholeGateway("ALIGNING");
-    renderPage(gateway, "/recordings?stage=INGESTING");
-    expect(await screen.findByRole("link", { name: /^整段入库，.*1 项/u })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "查看入库进度" })).toBeVisible();
-  });
-});

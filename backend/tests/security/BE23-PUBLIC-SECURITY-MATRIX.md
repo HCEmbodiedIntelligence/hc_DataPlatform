@@ -543,6 +543,7 @@ production-like 环境持续至少 30 分钟做 E2E；不得用稀疏文件、�
 | --- | --- | --- |
 | `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/frame-trim:preview` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；只读预览运动区间，不修改已入库包或草稿。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/continuous-recordings/frame-trim:apply` | POST | 运行时 VerifiedAuth + 项目/区域作用域校验；以追加 `RESTORE`/`EXCLUDE` 操作写入标注草稿，经审核 `APPROVED` 后才在导出生效。 |
+| `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/episodes` | GET | 运行时 VerifiedAuth + 项目/区域作用域校验；返回当前项目可参与数据裁剪/模型质检的 Episode 列表与裁剪排除帧数摘要。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/status` | GET | 运行时 VerifiedAuth + 项目/区域作用域校验；返回当前项目模型服务可用状态与默认配置。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/schemes` | GET/PUT | 运行时 VerifiedAuth + 项目/区域作用域校验；管理项目级模型质检方案（含可选 `model_name` 覆盖与提示词）。 |
 | `/api/v1/projects/{project_id}/regions/{region_code}/quality/model-qc/schemes/{scheme_name}` | DELETE | 运行时 VerifiedAuth + 项目/区域作用域校验；删除自定义模型质检方案（内置默认方案受保护）。 |

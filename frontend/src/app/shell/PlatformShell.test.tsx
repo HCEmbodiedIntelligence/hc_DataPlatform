@@ -165,7 +165,8 @@ function renderShell(
                 pageAvailability={{
                   P01: true,
                   P03: true,
-                  P23: true,
+                  P31: true,
+                  P32: true,
                   P08: true,
                   P09: true,
                 }}
@@ -258,13 +259,12 @@ describe("PlatformShell", () => {
       "href",
       "/annotations/annotate",
     );
-    const recordingSliceLink = screen.getByRole("link", {
-      name: "录制切片",
-    });
-    expect(recordingSliceLink).toHaveAttribute("href", "/recordings");
-    expect(
-      recordingSliceLink.closest("li")?.querySelector("svg"),
-    ).not.toBeNull();
+    const trimLink = screen.getByRole("link", { name: "数据裁剪" });
+    expect(trimLink).toHaveAttribute("href", "/data-trim");
+    expect(trimLink.closest("li")?.querySelector("svg")).not.toBeNull();
+    const qcLink = screen.getByRole("link", { name: "模型质检" });
+    expect(qcLink).toHaveAttribute("href", "/model-qc");
+    expect(qcLink.closest("li")?.querySelector("svg")).not.toBeNull();
     expect(screen.getByText("采集与接收")).toBeVisible();
     expect(screen.getByText("数据生产")).toBeVisible();
     expect(screen.queryByText("数据清洗")).not.toBeInTheDocument();

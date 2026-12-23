@@ -102,18 +102,18 @@ export function SegmentationHeaderToolbar({
           type="text"
           icon={<ArrowLeft size={17} />}
           onClick={onLeaveToList}
-          aria-label="返回录制列表"
+          aria-label="返回数据裁剪"
         />
         <div>
           <nav aria-label="面包屑">
             <Link
-              to="/recordings"
+              to="/data-trim"
               onClick={(event) => {
                 event.preventDefault();
                 onLeaveToList();
               }}
             >
-              录制切片
+              数据裁剪
             </Link>
             <span>/</span>
             <span aria-current="page" title={recordingFileName(recording)}>

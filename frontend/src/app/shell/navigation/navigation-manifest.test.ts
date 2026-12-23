@@ -27,6 +27,8 @@ const allPages: PageAvailability = Object.freeze({
   P21: true,
   P22: true,
   P23: true,
+  P31: true,
+  P32: true,
   P25: true,
   P26: true,
 });
@@ -79,7 +81,8 @@ describe("navigation manifest", () => {
       "远程遥操作",
       "数据源",
       "数据上传",
-      "录制切片",
+      "数据裁剪",
+      "模型质检",
       "数据集",
       "数据标注",
       "数据导出",
@@ -90,17 +93,17 @@ describe("navigation manifest", () => {
     expect(items.every((item) => !("role" in item))).toBe(true);
   });
 
-  it("links the recording cutter to its list and deep workbench route", () => {
-    const item = navigationManifest
-      .flatMap((group) => group.items)
-      .find((candidate) => candidate.pageId === "P23");
-
-    expect(item).toMatchObject({
-      label: "录制切片",
-      path: "/recordings",
-      requiredCapability: "episode.read",
+  it("exposes standalone data-trim and model-qc entries without legacy recording list nav", () => {
+    const items = navigationManifest.flatMap((group) => group.items);
+    expect(items.find((candidate) => candidate.pageId === "P23")).toBeUndefined();
+    expect(items.find((candidate) => candidate.pageId === "P31")).toMatchObject({
+      label: "数据裁剪",
+      path: "/data-trim",
     });
-    expect(item?.activePatterns).toContain("/recordings/:recordingId/slice");
+    expect(items.find((candidate) => candidate.pageId === "P32")).toMatchObject({
+      label: "模型质检",
+      path: "/model-qc",
+    });
   });
 
   it("keeps schema authoring out of navigation for every role", () => {

@@ -73,7 +73,7 @@ describe("ModelQcSchemeManager", () => {
 
     expect(await screen.findByText("X1L 翻包三层清洗方案")).toBeTruthy();
     expect(screen.getByText("内置预设")).toBeTruthy();
-    expect(screen.getByText("前往录制切片运行清理任务")).toBeTruthy();
+    expect(screen.getByText("前往模型质检")).toBeTruthy();
     expect(screen.getByText("新建模型质检方案")).toBeTruthy();
   });
 });

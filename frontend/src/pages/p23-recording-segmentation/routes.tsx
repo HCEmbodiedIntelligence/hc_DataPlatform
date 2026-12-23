@@ -8,12 +8,6 @@ export const recordingSegmentationRoutes: PageRoute[] = [
   {
     path: "/recordings",
     requiredCapabilities: ["episode.read"],
-    navigation: {
-      label: "录制切片",
-      groupId: "production",
-      order: 10,
-      visibility: "discoverable",
-    },
     lazy: async () => ({ Component: (await import("./page")).default }),
   },
   {

@@ -1,5 +1,5 @@
 import { Button, Select } from "antd";
-import { ArrowRight, Plus, RefreshCw, Scissors, Tags, TriangleAlert } from "lucide-react";
+import { ArrowRight, Plus, RefreshCw, Scissors, ShieldCheck, Tags, TriangleAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -374,14 +374,26 @@ export function DashboardPage() {
         () => void analytics.refetch(),
       )}
       <nav className={styles.quickActionsGrid} aria-label="快捷业务入口">
-        <Link className={styles.quickActionCard} to="/recordings">
+        <Link className={styles.quickActionCard} to="/data-trim">
           <span className={styles.quickActionLeft}>
             <span className={styles.quickActionIcon} aria-hidden="true">
               <Scissors size={18} />
             </span>
             <span className={styles.quickActionText}>
-              <strong>录制切片</strong>
-              <span>进入连续录制工作台核对片段与切分边界</span>
+              <strong>数据裁剪</strong>
+              <span>按 Episode 批量预览与裁剪首尾无效静止段</span>
+            </span>
+          </span>
+          <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
+        </Link>
+        <Link className={styles.quickActionCard} to="/model-qc">
+          <span className={styles.quickActionLeft}>
+            <span className={styles.quickActionIcon} aria-hidden="true">
+              <ShieldCheck size={18} />
+            </span>
+            <span className={styles.quickActionText}>
+              <strong>模型质检</strong>
+              <span>运行 L1/L3 质检分层、体检报告与标注同步</span>
             </span>
           </span>
           <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
