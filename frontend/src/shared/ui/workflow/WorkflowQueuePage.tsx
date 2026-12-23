@@ -12,7 +12,7 @@ export interface WorkflowQueueStage<Key extends string> {
   readonly queueDescription: string;
   readonly emptyDescription: string;
   readonly icon: LucideIcon;
-  readonly count: number;
+  readonly count?: number;
   readonly href: string;
 }
 
@@ -40,6 +40,7 @@ export interface WorkflowQueuePageProps<Key extends string> {
   readonly resultLabel?: string;
   readonly tableLabel: string;
   readonly table: ReactNode;
+  readonly customPanel?: ReactNode;
   readonly pagination?: ReactNode;
   readonly emptyTitle?: string;
   readonly emptyDescription?: string;
@@ -93,7 +94,7 @@ export function WorkflowQueuePage<Key extends string>({
           return (
             <Link
               aria-current={selected ? "page" : undefined}
-              aria-label={`${stage.label}，${stage.description}，${stage.count} 项${selected ? "，当前队列" : ""}`}
+              aria-label={`${stage.label}，${stage.description}${typeof stage.count === "number" ? `，${stage.count} 项` : ""}${selected ? "，当前队列" : ""}`}
               className={styles.stageTab}
               key={stage.key}
               title={stage.description}
@@ -101,12 +102,15 @@ export function WorkflowQueuePage<Key extends string>({
             >
               <Icon aria-hidden="true" size={15} strokeWidth={1.9} />
               <strong>{stage.label}</strong>
-              <span className={styles.stageCountPill}>{stage.count}</span>
+              {typeof stage.count === "number" ? <span className={styles.stageCountPill}>{stage.count}</span> : null}
             </Link>
           );
         })}
       </nav>
 
+      {props.customPanel !== undefined ? (
+        props.customPanel
+      ) : (
       <section
         className={styles.queuePanel}
         aria-labelledby={`${props.search.id}-queue-title`}
@@ -189,6 +193,7 @@ export function WorkflowQueuePage<Key extends string>({
           </nav>
         ) : null}
       </section>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Alert, Button, Input, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from "antd";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQualityRules } from "../../features/capture-schemes/model/api";
 import { captureError } from "../../features/capture-schemes/model/presentation";
 import {
@@ -89,14 +90,27 @@ function Thresholds({ values }: { values: Values }) {
 
 export function Component() {
   const org = useCurrentOrganizationId();
-  const [activeTab, setActiveTab] = useState("rules");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab =
+    searchParams.get("tab") === "model-qc" ? "model-qc" : "rules";
+  const handleTabChange = (nextKey: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextKey === "model-qc") next.set("tab", "model-qc");
+        else next.delete("tab");
+        return next;
+      },
+      { replace: true },
+    );
+  };
   if (!org) {
     return <Alert type="info" title="请先选择组织" />;
   }
   return (
     <Tabs
       activeKey={activeTab}
-      onChange={setActiveTab}
+      onChange={handleTabChange}
       style={{ paddingInline: 24, paddingTop: 12 }}
       items={[
         {

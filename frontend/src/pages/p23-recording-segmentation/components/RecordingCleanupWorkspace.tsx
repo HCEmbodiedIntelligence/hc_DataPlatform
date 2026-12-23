@@ -1,29 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, Checkbox, Select } from "antd";
 import {
-  Alert,
-  Button,
-  Card,
-  Checkbox,
-  Progress,
-  Select,
-  Space,
-  Statistic,
-  Table,
-  Tag,
-  Typography,
-} from "antd";
-import type { ColumnsType } from "antd/es/table";
-import {
-  Copy,
-  Download,
+  Activity,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
+  FileBarChart2,
   Play,
   Scissors,
-  Send,
-  Settings2,
   StopCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   fetchDatasets,
   type DatasetListItemVm,
@@ -36,32 +23,51 @@ import {
   listModelQcJobs,
   listModelQcSchemes,
   syncModelQcToAnnotation,
-  type EpisodeQcTier,
-  type ModelQcEpisodeItem,
+  type ModelQcJobStatus,
   type ModelQcScope,
   type ModelQcSyncResponse,
 } from "../../../features/quality/model-qc-api";
 import { useCapabilities } from "../../../shared/auth/use-capabilities";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import type { RecordingScope } from "../model/api";
+import {
+  CleanupJobResultPanel,
+  JOB_STATUS_META,
+} from "./CleanupJobResultPanel";
+import styles from "./RecordingCleanupWorkspace.module.css";
 
-const TIER_META: Readonly<
-  Record<EpisodeQcTier, { label: string; color: string }>
-> = {
-  "A-Standard": { label: "A-Standard", color: "success" },
-  "A-Recovery": { label: "A-Recovery（黄金恢复）", color: "gold" },
-  Review: { label: "Review（人工复核）", color: "warning" },
-  Reject: { label: "Reject（建议剔除）", color: "error" },
-};
+const THRESHOLD_LABELS: readonly (readonly [string, string])[] = [
+  ["threshold_rad", "运动阈值 (rad)"],
+  ["head_buffer_frames", "开头缓冲 (帧)"],
+  ["tail_buffer_frames", "结尾缓冲 (帧)"],
+  ["mid_stall_seconds", "中段卡死 (s)"],
+  ["joint_jump_rad", "关节跳变 (rad)"],
+  ["tracking_error_rad", "跟踪误差 (rad)"],
+  ["start_pose_outlier_rad", "起始离群 (rad)"],
+  ["sample_fps", "L3 抽帧 (fps)"],
+  ["recovery_ratio_warn_threshold", "恢复占比预警"],
+];
 
-function downloadText(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+const jobTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function formatJobTime(createdAtSec: number): string {
+  const value = createdAtSec > 1e12 ? createdAtSec : createdAtSec * 1000;
+  try {
+    return jobTimeFormatter.format(new Date(value));
+  } catch {
+    return "";
+  }
+}
+
+export interface QuickTrimContext {
+  readonly datasetIds: readonly string[];
+  readonly thresholds?: Readonly<Record<string, number>>;
 }
 
 export function RecordingCleanupWorkspace({
@@ -69,7 +75,7 @@ export function RecordingCleanupWorkspace({
   onOpenQuickTrim,
 }: {
   readonly scope: RecordingScope | null;
-  readonly onOpenQuickTrim: () => void;
+  readonly onOpenQuickTrim: (ctx: QuickTrimContext) => void;
 }) {
   const queryClient = useQueryClient();
   const capabilities = useCapabilities();
@@ -88,17 +94,20 @@ export function RecordingCleanupWorkspace({
   const [selectedSchemeName, setSelectedSchemeName] = useState<string>("");
   const [selectedDatasetIds, setSelectedDatasetIds] = useState<string[]>([]);
   const [datasetQuery, setDatasetQuery] = useState("");
+  const [datasetCache, setDatasetCache] = useState<
+    Readonly<Record<string, DatasetListItemVm>>
+  >({});
+  const [schemeExpanded, setSchemeExpanded] = useState(false);
   const [enableL1, setEnableL1] = useState(true);
   const [enableL2, setEnableL2] = useState(true);
   const [enableL3, setEnableL3] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [tierFilter, setTierFilter] = useState<EpisodeQcTier | undefined>();
   const [syncTrim, setSyncTrim] = useState(true);
   const [syncRecoveryTag, setSyncRecoveryTag] = useState(true);
   const [syncRejectDelete, setSyncRejectDelete] = useState(false);
+  const [reopenApproved, setReopenApproved] = useState(true);
   const [autoApproveL2Trim, setAutoApproveL2Trim] = useState(false);
   const [syncResult, setSyncResult] = useState<ModelQcSyncResponse | null>(null);
-  const [copiedNotice, setCopiedNotice] = useState(false);
 
   const statusQuery = useQuery({
     queryKey: ["model-qc-status", scopeKey],
@@ -114,6 +123,7 @@ export function RecordingCleanupWorkspace({
     staleTime: 15_000,
   });
 
+  const modelConfigured = Boolean(statusQuery.data?.model_configured);
   const schemes = schemesQuery.data ?? [];
   const activeScheme = useMemo(
     () =>
@@ -132,11 +142,9 @@ export function RecordingCleanupWorkspace({
     if (activeScheme) {
       setEnableL1(activeScheme.enable_l1);
       setEnableL2(activeScheme.enable_l2);
-      setEnableL3(
-        activeScheme.enable_l3 && Boolean(statusQuery.data?.model_configured),
-      );
+      setEnableL3(activeScheme.enable_l3 && modelConfigured);
     }
-  }, [activeScheme?.name, statusQuery.data?.model_configured]);
+  }, [activeScheme?.name, modelConfigured]);
 
   const datasetsQuery = useQuery({
     queryKey: ["cleanup-datasets", scopeKey, datasetQuery || null],
@@ -153,6 +161,27 @@ export function RecordingCleanupWorkspace({
     staleTime: 15_000,
   });
 
+  useEffect(() => {
+    const items = datasetsQuery.data?.items;
+    if (!items || items.length === 0) return;
+    setDatasetCache((prev) => {
+      let changed = false;
+      const next: Record<string, DatasetListItemVm> = { ...prev };
+      for (const item of items) {
+        const existing = prev[item.datasetId];
+        if (
+          !existing ||
+          existing.name !== item.name ||
+          existing.episodeCount !== item.episodeCount
+        ) {
+          next[item.datasetId] = item;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [datasetsQuery.data?.items]);
+
   const jobsListQuery = useQuery({
     queryKey: ["model-qc-jobs", scopeKey],
     queryFn: ({ signal }) => listModelQcJobs(qcScope!, signal),
@@ -160,12 +189,14 @@ export function RecordingCleanupWorkspace({
     staleTime: 5_000,
   });
 
+  const jobs = jobsListQuery.data ?? [];
+
   useEffect(() => {
-    const firstJob = jobsListQuery.data?.[0];
+    const firstJob = jobs[0];
     if (!activeJobId && firstJob) {
       setActiveJobId(firstJob.job_id);
     }
-  }, [activeJobId, jobsListQuery.data]);
+  }, [activeJobId, jobs]);
 
   const activeJobQuery = useQuery({
     queryKey: ["model-qc-job", scopeKey, activeJobId],
@@ -188,9 +219,7 @@ export function RecordingCleanupWorkspace({
         enable_l1: enableL1,
         enable_l2: enableL2,
         enable_l3: enableL3,
-        task_prompt:
-          activeScheme?.prompt?.trim() ||
-          "X1L 翻包任务：双臂从头部视野外进入，抓取并翻转目标包体后稳定放置完成。",
+        task_prompt: activeScheme?.prompt?.trim() || "",
         ...(typeof th.threshold_rad === "number"
           ? { threshold_rad: th.threshold_rad }
           : {}),
@@ -238,7 +267,10 @@ export function RecordingCleanupWorkspace({
 
   const cancelMutation = useMutation({
     mutationFn: (jobId: string) => cancelModelQcJob(qcScope!, jobId),
-    onSuccess: () => void activeJobQuery.refetch(),
+    onSuccess: () => {
+      void activeJobQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["model-qc-jobs", scopeKey] });
+    },
   });
 
   const syncMutation = useMutation({
@@ -247,208 +279,190 @@ export function RecordingCleanupWorkspace({
         apply_l2_trim: syncTrim,
         tag_recovery: syncRecoveryTag,
         submit_reject_deletion: syncRejectDelete,
-        reopen_approved: true,
+        reopen_approved: reopenApproved,
         auto_approve_l2_trim: canAutoApprove && syncTrim && autoApproveL2Trim,
       }),
     onSuccess: (res) => setSyncResult(res),
   });
 
   const datasetOptions = useMemo(() => {
-    const items: readonly DatasetListItemVm[] = datasetsQuery.data?.items ?? [];
-    return items.map((item) => ({ value: item.datasetId, label: item.name }));
-  }, [datasetsQuery.data?.items]);
+    const items = datasetsQuery.data?.items ?? [];
+    const seen = new Set<string>();
+    const options: { value: string; label: string; count: string }[] = [];
+    for (const item of items) {
+      seen.add(item.datasetId);
+      options.push({
+        value: item.datasetId,
+        label: `${item.name}（${item.episodeCount} 回合）`,
+        count: item.episodeCount,
+      });
+    }
+    for (const id of selectedDatasetIds) {
+      if (seen.has(id)) continue;
+      const cached = datasetCache[id];
+      if (cached) {
+        options.push({
+          value: id,
+          label: `${cached.name}（${cached.episodeCount} 回合）`,
+          count: cached.episodeCount,
+        });
+      }
+    }
+    return options;
+  }, [datasetCache, datasetsQuery.data?.items, selectedDatasetIds]);
+
+  const selectedEpisodeTotal = useMemo(() => {
+    let total = 0;
+    for (const id of selectedDatasetIds) {
+      const count = Number(datasetCache[id]?.episodeCount ?? 0);
+      if (Number.isFinite(count)) total += count;
+    }
+    return total;
+  }, [datasetCache, selectedDatasetIds]);
 
   if (!qcScope) {
     return <Alert type="info" showIcon title="请先选择项目和 Region" />;
   }
 
-  const activeJob = activeJobQuery.data;
+  const activeJob: ModelQcJobStatus | undefined = activeJobQuery.data;
   const isRunning =
     activeJob?.status === "queued" || activeJob?.status === "running";
-  const report = activeJob?.report ?? null;
-  const filteredItems = (activeJob?.items ?? []).filter(
-    (item) => !tierFilter || item.tier === tierFilter,
-  );
-  const pct =
-    activeJob && activeJob.total_episodes > 0
-      ? Math.round(
-          (activeJob.processed_episodes / activeJob.total_episodes) * 100,
-        )
-      : activeJob?.status === "done"
-        ? 100
-        : 0;
+  const hasDataset = selectedDatasetIds.length > 0;
+  const hasLayer = enableL1 || enableL2 || enableL3;
+  const canStart = hasDataset && hasLayer && !isRunning;
 
-  const columns: ColumnsType<ModelQcEpisodeItem> = [
-    {
-      title: "Episode / 文件",
-      key: "episode",
-      width: 210,
-      ellipsis: true,
-      render: (_, row) => (
-        <span title={row.source_file_name ?? row.episode_id}>
-          {row.source_file_name ?? row.episode_id}
-        </span>
-      ),
-    },
-    {
-      title: "分级",
-      dataIndex: "tier",
-      width: 155,
-      render: (tier: EpisodeQcTier, row) => {
-        const meta = TIER_META[tier];
-        return (
-          <Tag color={meta.color} title={row.tier_reasons.join("、")}>
-            {meta.label}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: "L1 信号检查",
-      key: "l1",
-      width: 195,
-      render: (_, row) => (
-        <Space size={[4, 4]} wrap>
-          <Tag color={row.l1.passed ? "success" : "error"}>
-            {row.l1.passed ? "通过" : "硬伤拒收"}
-          </Tag>
-          {row.l1.flags.map((flag) => (
-            <Tag key={flag} color="orange">
-              {flag}
-            </Tag>
-          ))}
-          {row.l1.hard_reject_reasons.map((reason) => (
-            <Tag key={reason} color="red">
-              {reason}
-            </Tag>
-          ))}
-        </Space>
-      ),
-    },
-    {
-      title: "L2 帧级裁剪",
-      key: "l2",
-      width: 165,
-      render: (_, row) => {
-        if (!row.l2) return "—";
-        if (row.l2.repaired) {
-          return (
-            <span>
-              头 {row.l2.head_trimmed} / 尾 {row.l2.tail_trimmed}（留{" "}
-              {row.l2.kept_frames}）
-              {row.l2.mid_stall ? <Tag color="warning">mid_stall</Tag> : null}
-            </span>
-          );
-        }
-        return (
-          <span>
-            无需裁剪{" "}
-            {row.l2.mid_stall ? <Tag color="warning">mid_stall</Tag> : null}
-          </span>
-        );
-      },
-    },
-    {
-      title: "L3 模型语义",
-      key: "l3",
-      width: 220,
-      render: (_, row) => {
-        if (!row.l3 || !row.l3.executed) {
-          return (
-            <Typography.Text type="secondary">
-              {row.l3?.skipped_reason ?? "未开启"}
-            </Typography.Text>
-          );
-        }
-        return (
-          <Space size={[4, 4]} wrap>
-            <Tag color={row.l3.task_success ? "success" : "error"}>
-              {row.l3.task_success ? "成功" : "失败"}
-              {row.l3.confidence !== null
-                ? ` (${Math.round(row.l3.confidence * 100)}%)`
-                : ""}
-            </Tag>
-            {row.l3.has_recovery ? (
-              <Tag color="gold">
-                {row.l3.progress_recovery_triggered ? "W曲线恢复" : "含恢复"}
-              </Tag>
-            ) : null}
-            {row.l3.visual_anomaly && row.l3.visual_anomaly !== "none" ? (
-              <Tag color="volcano">{row.l3.visual_anomaly}</Tag>
-            ) : null}
-            {row.l3.object_cluster ? <Tag>{row.l3.object_cluster}</Tag> : null}
-          </Space>
-        );
-      },
-    },
-    {
-      title: "操作",
-      key: "action",
-      width: 100,
-      render: (_, row) =>
-        row.task_id ? (
-          <Link to={`/annotation/tasks/${encodeURIComponent(row.task_id)}`}>
-            查看标注
-          </Link>
-        ) : (
-          <Link to="/annotation">前往标注</Link>
-        ),
-    },
-  ];
+  const enabledLayerNames: string[] = [];
+  if (enableL1) enabledLayerNames.push("L1");
+  if (enableL2) enabledLayerNames.push("L2");
+  if (enableL3) enabledLayerNames.push("L3");
 
+  const statusText = !hasDataset
+    ? "请先选择至少 1 个需要清理的数据集"
+    : !hasLayer
+      ? "请至少启用 L1 / L2 / L3 中的一项"
+      : isRunning
+        ? "当前任务运行中，完成后可发起新任务"
+        : `已选 ${selectedDatasetIds.length} 个数据集（共约 ${selectedEpisodeTotal} 条回合）· 启用 ${enabledLayerNames.join(" / ")}，运行不改动入库原件`;
+
+  const th = activeScheme?.thresholds ?? {};
+  const l2Threshold = typeof th.threshold_rad === "number" ? th.threshold_rad : 0.02;
+  const l2Head =
+    typeof th.head_buffer_frames === "number" ? Math.trunc(th.head_buffer_frames) : 5;
+  const l2Tail =
+    typeof th.tail_buffer_frames === "number" ? Math.trunc(th.tail_buffer_frames) : 10;
+  const effectiveModelName =
+    activeScheme?.model_name || statusQuery.data?.model_name || null;
   const errorObj =
     enqueueMutation.error ?? cancelMutation.error ?? syncMutation.error;
 
+  const handleCardToggle = (
+    event: React.MouseEvent<HTMLDivElement>,
+    toggle: () => void,
+    disabled?: boolean,
+  ) => {
+    if (disabled) return;
+    if ((event.target as HTMLElement).closest("input,button,label,a")) return;
+    toggle();
+  };
+
   return (
-    <Space
-      direction="vertical"
-      size={14}
-      style={{ width: "100%", padding: "12px 16px 20px" }}
-    >
-      <Card
-        size="small"
-        title="手动运行清理任务（L2 帧级裁剪 + L3 模型语义质检）"
-        extra={
-          <Space wrap>
-            <Tag color={statusQuery.data?.model_configured ? "success" : "default"}>
-              {statusQuery.data?.model_configured
-                ? `模型服务：${statusQuery.data.model_name}`
-                : "未配置项目 VLM（仍可运行 L1/L2）"}
-            </Tag>
-            <Link to="/settings/quality-rules">
-              <Button size="small" icon={<Settings2 aria-hidden="true" size={14} />}>
-                配置质检方案
-              </Button>
-            </Link>
-            <Button
-              size="small"
-              icon={<Scissors aria-hidden="true" size={14} />}
-              onClick={onOpenQuickTrim}
-            >
-              仅 L2 快速预览裁剪
-            </Button>
-          </Space>
-        }
-      >
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(240px, 1fr) minmax(300px, 2fr)",
-              gap: 12,
-            }}
-          >
-            <div>
-              <label
-                htmlFor="cleanup-scheme"
-                style={{ display: "block", marginBottom: 4, fontWeight: 500 }}
-              >
-                选择模型质检方案
-              </label>
+    <div className={styles.workspace}>
+      <div className={styles.workflowStrip}>
+        <ol className={styles.flowSteps} aria-label="清理任务流程">
+          <li className={styles.flowStep}>
+            <span className={styles.flowStepNum}>1</span>
+            <span>选择数据集与清洗层</span>
+          </li>
+          <li className={styles.flowArrow} aria-hidden="true">→</li>
+          <li className={styles.flowStep}>
+            <span className={styles.flowStepNum}>2</span>
+            <span>生成批次体检报告</span>
+          </li>
+          <li className={styles.flowArrow} aria-hidden="true">→</li>
+          <li className={styles.flowStep}>
+            <span className={styles.flowStepNum}>3</span>
+            <span>同步标注审核（导出无损生效）</span>
+          </li>
+        </ol>
+        <div
+          className={`${styles.modelPill}${modelConfigured ? ` ${styles.modelPillReady}` : ""}`}
+        >
+          <span
+            aria-hidden="true"
+            className={modelConfigured ? styles.statusDotReady : styles.statusDotIdle}
+          />
+          {modelConfigured
+            ? `模型服务：${statusQuery.data?.model_name ?? "已配置"}`
+            : "未配置项目 VLM（仅可运行 L1/L2）"}
+        </div>
+      </div>
+
+      <section className={styles.panel} aria-label="配置清理任务">
+        <header className={styles.panelHeader}>
+          <div className={styles.panelTitleGroup}>
+            <h2 className={styles.panelTitle}>步骤 1 · 配置清理任务</h2>
+            <span className={styles.panelMeta}>
+              支持同时批量处理最多 20 个数据集
+            </span>
+          </div>
+        </header>
+
+        <div className={styles.panelBody}>
+          <div className={styles.selectorGrid}>
+            <div className={styles.fieldBlock}>
+              <div className={styles.fieldHeader}>
+                <label htmlFor="cleanup-datasets" className={styles.fieldLabel}>
+                  目标数据集
+                </label>
+                <span className={styles.fieldMeta}>
+                  {hasDataset
+                    ? `已选 ${selectedDatasetIds.length}/20 · 约 ${selectedEpisodeTotal} 回合`
+                    : "最多 20 个"}
+                </span>
+              </div>
+              <Select
+                id="cleanup-datasets"
+                mode="multiple"
+                allowClear
+                showSearch={{ filterOption: false, onSearch: setDatasetQuery }}
+                placeholder="搜索并选择一个或多个数据集"
+                loading={datasetsQuery.isFetching}
+                options={datasetOptions}
+                optionRender={(option) => {
+                  const data = option.data as { label: string; count: string };
+                  const cleanName = data.label.replace(/（\d+ 回合）$/, "");
+                  return (
+                    <div className={styles.datasetOption}>
+                      <span className={styles.datasetOptionName}>{cleanName}</span>
+                      <span className={styles.datasetOptionCount}>
+                        {data.count} 回合
+                      </span>
+                    </div>
+                  );
+                }}
+                value={selectedDatasetIds}
+                onChange={setSelectedDatasetIds}
+                style={{ width: "100%" }}
+                maxCount={20}
+              />
+            </div>
+
+            <div className={styles.fieldBlock}>
+              <div className={styles.fieldHeader}>
+                <label htmlFor="cleanup-scheme" className={styles.fieldLabel}>
+                  质检方案
+                </label>
+                {activeScheme ? (
+                  <span className={styles.fieldMeta}>
+                    版本 r{activeScheme.revision}
+                  </span>
+                ) : null}
+              </div>
               <Select
                 id="cleanup-scheme"
                 value={activeScheme?.name}
                 style={{ width: "100%" }}
+                placeholder="请选择模型质检方案"
                 options={schemes.map((s) => ({
                   value: s.name,
                   label: s.model_name ? `${s.name} · ${s.model_name}` : s.name,
@@ -456,65 +470,187 @@ export function RecordingCleanupWorkspace({
                 onChange={setSelectedSchemeName}
               />
             </div>
-            <div>
-              <label
-                htmlFor="cleanup-datasets"
-                style={{ display: "block", marginBottom: 4, fontWeight: 500 }}
-              >
-                选择需要清理的数据集
-              </label>
-              <Select
-                id="cleanup-datasets"
-                mode="multiple"
-                allowClear
-                showSearch={{ filterOption: false, onSearch: setDatasetQuery }}
-                placeholder="请选择一个或多个数据集（最多 20 个）"
-                loading={datasetsQuery.isFetching}
-                options={datasetOptions}
-                value={selectedDatasetIds}
-                onChange={setSelectedDatasetIds}
-                style={{ width: "100%" }}
-                maxCount={20}
-              />
-            </div>
           </div>
 
           {activeScheme ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              方案提示词：{activeScheme.prompt}
-            </Typography.Text>
+            <div className={styles.fieldBlock}>
+              <div
+                className={`${styles.schemeSummaryRow}${!enableL3 ? ` ${styles.schemeSummaryMuted}` : ""}`}
+              >
+                <span
+                  className={styles.schemeSummaryText}
+                  title={activeScheme.prompt || "自动读取所属采集任务的模型指令（ZH/EN）与质检判据"}
+                >
+                  提示词：{activeScheme.prompt || "自动继承采集任务指令"}
+                </span>
+                {!enableL3 ? (
+                  <span className={styles.schemeScopeNote}>仅在启用 L3 时生效</span>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.linkToggle}
+                  aria-expanded={schemeExpanded}
+                  onClick={() => setSchemeExpanded((prev) => !prev)}
+                >
+                  {schemeExpanded ? (
+                    <>
+                      收起详情 <ChevronUp aria-hidden="true" size={12} />
+                    </>
+                  ) : (
+                    <>
+                      查看提示词与阈值 <ChevronDown aria-hidden="true" size={12} />
+                    </>
+                  )}
+                </button>
+              </div>
+              {schemeExpanded ? (
+                <div className={styles.schemeDetails}>
+                  <div>
+                    <strong>任务提示词：</strong>
+                    {activeScheme.prompt || "自动读取所属采集任务的模型指令（ZH/EN）与采集/质检判据"}
+                  </div>
+                  {activeScheme.instructions ? (
+                    <div>
+                      <strong>方案说明：</strong>
+                      {activeScheme.instructions}
+                    </div>
+                  ) : null}
+                  <div className={styles.thresholdList}>
+                    {THRESHOLD_LABELS.map(([key, label]) => {
+                      const val = activeScheme.thresholds[key];
+                      if (typeof val !== "number") return null;
+                      return (
+                        <span key={key} className={styles.thresholdChip}>
+                          {label}: <strong>{val}</strong>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
-          <Space wrap size={16}>
-            <Checkbox
-              checked={enableL1}
-              onChange={(e) => setEnableL1(e.target.checked)}
+          <div className={styles.layerGrid} role="group" aria-label="选择清洗层级">
+            <div
+              className={`${styles.layerCard}${enableL1 ? ` ${styles.layerCardActive}` : ""}`}
+              onClick={(e) => handleCardToggle(e, () => setEnableL1((v) => !v))}
             >
-              L1 确定性信号硬过滤
-            </Checkbox>
-            <Checkbox
-              checked={enableL2}
-              onChange={(e) => setEnableL2(e.target.checked)}
-            >
-              L2 通用帧级自动裁剪
-            </Checkbox>
-            <Checkbox
-              checked={enableL3}
-              onChange={(e) => setEnableL3(e.target.checked)}
-            >
-              L3 模型语义质检（手动开启）
-            </Checkbox>
-          </Space>
+              <div className={styles.layerHeader}>
+                <Checkbox
+                  checked={enableL1}
+                  onChange={(e) => setEnableL1(e.target.checked)}
+                >
+                  <span className={styles.layerTitle}>L1 确定性信号硬过滤</span>
+                </Checkbox>
+                <span className={styles.layerBadge}>本地计算</span>
+              </div>
+              <p className={styles.layerDesc}>
+                坏帧、黑屏、时间戳跳变、关节跳变与零方差死轴检测。
+              </p>
+              <div className={styles.layerFooter}>
+                <span>零模型成本，自动拦截硬伤回合</span>
+              </div>
+            </div>
 
-          <Space wrap>
-            <Button
-              type="primary"
-              icon={<Play aria-hidden="true" size={14} />}
-              disabled={selectedDatasetIds.length === 0 || isRunning}
-              loading={enqueueMutation.isPending}
-              onClick={() => enqueueMutation.mutate()}
+            <div
+              className={`${styles.layerCard}${enableL2 ? ` ${styles.layerCardActive}` : ""}`}
+              onClick={(e) => handleCardToggle(e, () => setEnableL2((v) => !v))}
             >
-              开始清理任务
+              <div className={styles.layerHeader}>
+                <Checkbox
+                  checked={enableL2}
+                  onChange={(e) => setEnableL2(e.target.checked)}
+                >
+                  <span className={styles.layerTitle}>L2 通用帧级自动裁剪</span>
+                </Checkbox>
+                <span className={styles.layerBadge}>可预览</span>
+              </div>
+              <p className={styles.layerDesc}>
+                自动裁除首尾静止帧，写入草稿不改动原件，救活有效动作。
+              </p>
+              <div className={styles.layerFooter}>
+                <span>
+                  阈值 {l2Threshold} · 头 {l2Head} / 尾 {l2Tail} 帧
+                </span>
+                <Button
+                  size="small"
+                  type="link"
+                  style={{ paddingInline: 0, height: "auto", fontSize: 12 }}
+                  icon={<Scissors aria-hidden="true" size={12} />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenQuickTrim({
+                      datasetIds: selectedDatasetIds,
+                      thresholds: activeScheme?.thresholds,
+                    });
+                  }}
+                >
+                  参数预览
+                </Button>
+              </div>
+            </div>
+
+            <div
+              className={`${styles.layerCard}${
+                !modelConfigured
+                  ? ` ${styles.layerCardDisabled}`
+                  : enableL3
+                    ? ` ${styles.layerCardActive}`
+                    : ""
+              }`}
+              onClick={(e) =>
+                handleCardToggle(
+                  e,
+                  () => setEnableL3((v) => !v),
+                  !modelConfigured,
+                )
+              }
+            >
+              <div className={styles.layerHeader}>
+                <Checkbox
+                  checked={enableL3}
+                  disabled={!modelConfigured}
+                  onChange={(e) => setEnableL3(e.target.checked)}
+                >
+                  <span className={styles.layerTitle}>L3 模型语义质检</span>
+                </Checkbox>
+                <span className={`${styles.layerBadge} ${styles.layerBadgeModel}`}>
+                  模型
+                </span>
+              </div>
+              <p className={styles.layerDesc}>
+                任务成败判断、A-Recovery 恢复样本保护与视觉异常/长尾识别。
+              </p>
+              <div className={styles.layerFooter}>
+                <span>
+                  {modelConfigured
+                    ? `调用：${effectiveModelName ?? "默认项目 VLM"}`
+                    : "需先配置项目 VLM"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer className={styles.actionBar}>
+          <span
+            className={`${styles.actionStatus}${canStart ? ` ${styles.actionStatusReady}` : ""}`}
+            aria-live="polite"
+          >
+            {statusText}
+          </span>
+          <div className={styles.actionButtons}>
+            <Button
+              icon={<Scissors aria-hidden="true" size={14} />}
+              onClick={() =>
+                onOpenQuickTrim({
+                  datasetIds: selectedDatasetIds,
+                  thresholds: activeScheme?.thresholds,
+                })
+              }
+            >
+              L2 快速预览裁剪
             </Button>
             {activeJob && isRunning ? (
               <Button
@@ -526,9 +662,18 @@ export function RecordingCleanupWorkspace({
                 取消任务
               </Button>
             ) : null}
-          </Space>
-        </Space>
-      </Card>
+            <Button
+              type="primary"
+              icon={<Play aria-hidden="true" size={14} />}
+              disabled={!canStart}
+              loading={enqueueMutation.isPending}
+              onClick={() => enqueueMutation.mutate()}
+            >
+              开始清理任务
+            </Button>
+          </div>
+        </footer>
+      </section>
 
       {errorObj ? (
         <Alert
@@ -541,233 +686,107 @@ export function RecordingCleanupWorkspace({
         />
       ) : null}
 
-      {activeJob ? (
-        <Card
-          size="small"
-          title={`清理结果 ${activeJob.job_id}（${activeJob.status}）`}
-          extra={
-            report ? (
-              <Space wrap>
-                <Button
-                  size="small"
-                  icon={<Copy aria-hidden="true" size={14} />}
+      {jobs.length > 0 ? (
+        <div className={styles.jobSwitcherWrap}>
+          <span className={styles.jobSwitcherLabel}>
+            历史清理任务（{jobs.length}）
+          </span>
+          <div className={styles.jobSwitcher} role="tablist" aria-label="切换历史清理任务">
+            {jobs.map((job) => {
+              const meta = JOB_STATUS_META[job.status];
+              const isActive = job.job_id === activeJobId;
+              const dotClass =
+                styles[meta.dotClass as keyof typeof styles] ?? styles.statusDotIdle;
+              return (
+                <button
+                  key={job.job_id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`${styles.jobChip}${isActive ? ` ${styles.jobChipActive}` : ""}`}
                   onClick={() => {
-                    void navigator.clipboard?.writeText(report.markdown);
-                    setCopiedNotice(true);
-                    window.setTimeout(() => setCopiedNotice(false), 2_000);
+                    setActiveJobId(job.job_id);
+                    setSyncResult(null);
                   }}
                 >
-                  {copiedNotice ? "已复制 MD" : "复制 MD"}
-                </Button>
-                <Button
-                  size="small"
-                  icon={<Download aria-hidden="true" size={14} />}
-                  onClick={() =>
-                    downloadText(
-                      `cleanup-report-${activeJob.job_id}.md`,
-                      report.markdown,
-                      "text/markdown;charset=utf-8",
-                    )
-                  }
-                >
-                  下载 MD
-                </Button>
-                <Button
-                  size="small"
-                  icon={<Download aria-hidden="true" size={14} />}
-                  onClick={() =>
-                    downloadText(
-                      `cleanup-report-${activeJob.job_id}.json`,
-                      JSON.stringify(activeJob, null, 2),
-                      "application/json;charset=utf-8",
-                    )
-                  }
-                >
-                  下载 JSON
-                </Button>
-              </Space>
-            ) : null
-          }
-        >
-          {isRunning ? (
-            <Progress
-              percent={pct}
-              status="active"
-              format={() =>
-                `${activeJob.processed_episodes} / ${activeJob.total_episodes || "?"} 回合`
-              }
-            />
-          ) : null}
-
-          {report ? (
-            <Space
-              direction="vertical"
-              size={12}
-              style={{ width: "100%", marginBottom: 14 }}
-            >
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
-                  gap: 12,
-                }}
-              >
-                <Statistic
-                  title="A-Standard（直接入库）"
-                  value={report.tier_counts["A-Standard"] ?? 0}
-                />
-                <Statistic
-                  title="A-Recovery（黄金恢复）"
-                  value={report.tier_counts["A-Recovery"] ?? 0}
-                />
-                <Statistic
-                  title="L2 裁剪救活数"
-                  value={report.l2_repaired_count}
-                />
-                <Statistic
-                  title="Review（人工复核）"
-                  value={report.tier_counts.Review ?? 0}
-                />
-                <Statistic
-                  title="Reject（建议剔除）"
-                  value={report.tier_counts.Reject ?? 0}
-                />
-              </div>
-
-              {report.recovery_warning ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title="恢复样本占比偏低"
-                  description={report.recovery_warning}
-                />
-              ) : null}
-
-              {report.static_joints.length > 0 ? (
-                <Alert
-                  type="warning"
-                  showIcon
-                  title="零方差死轴预警（std < 1e-3 rad，不删回合，建议导出/训练侧剥离）"
-                  description={report.static_joints
-                    .map((j) => `${j.name} (std=${j.std_rad})`)
-                    .join("、")}
-                />
-              ) : null}
-
-              {report.long_tail_clusters.length > 0 ? (
-                <Alert
-                  type="info"
-                  showIcon
-                  title="极长尾目标物外观 / SKU 类别（≤2 条）"
-                  description={report.long_tail_clusters.join("、")}
-                />
-              ) : null}
-
-              <Card size="small" type="inner" title="同步到数据标注 / 审核（审核通过后导出正式生效）">
-                <Alert
-                  type="info"
-                  showIcon
-                  style={{ marginBottom: 10 }}
-                  title="导出生效说明"
-                  description="L2 裁剪写入标注草稿后，需审核通过才会进入导出；未审核草稿不会影响导出数据。"
-                />
-                <Space wrap size={16} style={{ marginBottom: 8 }}>
-                  <Checkbox
-                    checked={syncTrim}
-                    onChange={(e) => setSyncTrim(e.target.checked)}
-                  >
-                    写入 L2 帧级裁剪草稿（不修改入库原件，导出时同步裁剪）
-                  </Checkbox>
-                  <Checkbox
-                    checked={syncRecoveryTag}
-                    onChange={(e) => setSyncRecoveryTag(e.target.checked)}
-                  >
-                    为 A-Recovery 自动打恢复标签
-                  </Checkbox>
-                  <Checkbox
-                    checked={syncRejectDelete}
-                    onChange={(e) => setSyncRejectDelete(e.target.checked)}
-                  >
-                    为 Reject 回合提交删除审核
-                  </Checkbox>
-                  {canAutoApprove ? (
-                    <Checkbox
-                      checked={autoApproveL2Trim && syncTrim}
-                      disabled={!syncTrim}
-                      onChange={(e) => setAutoApproveL2Trim(e.target.checked)}
-                    >
-                      同步并自动审核通过 L2 裁剪（仅非 Reject 回合导出立即可用；Reject 删除仍需人工审核）
-                    </Checkbox>
-                  ) : null}
-                </Space>
-                <div>
-                  <Space wrap>
-                    <Button
-                      type="primary"
-                      icon={<Send aria-hidden="true" size={14} />}
-                      loading={syncMutation.isPending}
-                      disabled={
-                        isRunning ||
-                        (!syncTrim && !syncRecoveryTag && !syncRejectDelete)
-                      }
-                      onClick={() => syncMutation.mutate(activeJob.job_id)}
-                    >
-                      {canAutoApprove && syncTrim && autoApproveL2Trim
-                        ? "同步并自动通过 L2 裁剪"
-                        : "同步到数据标注（待审核）"}
-                    </Button>
-                    <Link to="/annotation">
-                      <Button>前往数据标注审核</Button>
-                    </Link>
-                    <Link to="/model-annotation">
-                      <Button>前往模型标注</Button>
-                    </Link>
-                  </Space>
-                </div>
-              </Card>
-
-              {syncResult ? (
-                <Alert
-                  type={syncResult.failed_count > 0 ? "warning" : "success"}
-                  showIcon
-                  title={`同步完成：裁剪 ${syncResult.trimmed_count} 条，自动通过 ${syncResult.auto_approved_count ?? 0} 条，恢复打标 ${syncResult.recovery_tagged_count} 条，提交删除审核 ${syncResult.deletion_submitted_count} 条，跳过 ${syncResult.skipped_count} 条，失败 ${syncResult.failed_count} 条`}
-                  description={
-                    (syncResult.auto_approved_count ?? 0) > 0
-                      ? "已自动审核通过的 L2 裁剪将在导出时直接生效；其余待审核标注及 Reject 删除需在“数据标注”审核通过后生效。"
-                      : "所有变更均需在“数据标注”页面提交审核并通过后生效。"
-                  }
-                />
-              ) : null}
-            </Space>
-          ) : null}
-
-          <Space style={{ marginBottom: 10 }}>
-            <Select
-              aria-label="按分级筛选"
-              placeholder="全部分级"
-              allowClear
-              value={tierFilter}
-              style={{ minWidth: 180 }}
-              options={(Object.keys(TIER_META) as EpisodeQcTier[]).map(
-                (tier) => ({
-                  value: tier,
-                  label: TIER_META[tier].label,
-                }),
-              )}
-              onChange={setTierFilter}
-            />
-          </Space>
-
-          <Table<ModelQcEpisodeItem>
-            size="small"
-            rowKey={(row) => `${row.dataset_id}:${row.data_version_id}`}
-            columns={columns}
-            dataSource={filteredItems}
-            pagination={{ pageSize: 12, hideOnSinglePage: true }}
-            scroll={{ x: 960 }}
-          />
-        </Card>
+                  <span aria-hidden="true" className={dotClass} />
+                  <span>{job.config.scheme_name ?? "自定义方案"}</span>
+                  <span>·</span>
+                  <span>{job.config.dataset_ids.length} 数据集</span>
+                  <span>
+                    {job.processed_episodes}/{job.total_episodes || "?"}
+                  </span>
+                  <span>{formatJobTime(job.created_at)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       ) : null}
-    </Space>
+
+      {activeJob ? (
+        <CleanupJobResultPanel
+          key={activeJob.job_id}
+          activeJob={activeJob}
+          isRunning={isRunning}
+          syncState={{
+            syncTrim,
+            syncRecoveryTag,
+            syncRejectDelete,
+            reopenApproved,
+            canAutoApprove,
+            autoApproveL2Trim,
+            onChange: (patch) => {
+              if (patch.syncTrim !== undefined) setSyncTrim(patch.syncTrim);
+              if (patch.syncRecoveryTag !== undefined)
+                setSyncRecoveryTag(patch.syncRecoveryTag);
+              if (patch.syncRejectDelete !== undefined)
+                setSyncRejectDelete(patch.syncRejectDelete);
+              if (patch.reopenApproved !== undefined)
+                setReopenApproved(patch.reopenApproved);
+              if (patch.autoApproveL2Trim !== undefined)
+                setAutoApproveL2Trim(patch.autoApproveL2Trim);
+            },
+          }}
+          syncResult={syncResult}
+          syncPending={syncMutation.isPending}
+          onSync={(jobId) => syncMutation.mutate(jobId)}
+        />
+      ) : (
+        <section className={styles.emptyWorkspace} aria-label="清理任务产出说明">
+          <div className={styles.emptyHeader}>
+            <strong>尚无清理任务记录</strong>
+            <span>选择上方数据集并点击“开始清理任务”后，将自动生成以下结果</span>
+          </div>
+          <div className={styles.emptyOutcome}>
+            <span className={styles.emptyOutcomeIcon}>
+              <FileBarChart2 aria-hidden="true" size={16} />
+            </span>
+            <div>
+              <strong>批次体检报告</strong>
+              <span>统计四级占比、恢复样本预警、死轴与长尾类别，支持 MD/JSON 导出。</span>
+            </div>
+          </div>
+          <div className={styles.emptyOutcome}>
+            <span className={styles.emptyOutcomeIcon}>
+              <Activity aria-hidden="true" size={16} />
+            </span>
+            <div>
+              <strong>逐回合 L1/L2/L3 诊断</strong>
+              <span>按分级和文件名快速筛查硬伤原因、裁剪帧数与模型语义判决理由。</span>
+            </div>
+          </div>
+          <div className={styles.emptyOutcome}>
+            <span className={styles.emptyOutcomeIcon}>
+              <ClipboardCheck aria-hidden="true" size={16} />
+            </span>
+            <div>
+              <strong>无损同步标注审核</strong>
+              <span>裁剪草稿、恢复标签与删除申请统一送审，通过后导出才正式生效。</span>
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

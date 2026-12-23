@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Drawer, Pagination } from "antd";
 import {
   BadgeCheck,
@@ -6,6 +6,7 @@ import {
   Clock3,
   RefreshCw,
   Scissors,
+  Settings2,
   Sparkles,
 } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
@@ -49,6 +50,11 @@ import styles from "./styles.module.css";
 
 const PAGE_SIZE = 10;
 
+type QuickTrimContext = {
+  readonly datasetIds: readonly string[];
+  readonly thresholds?: Readonly<Record<string, number>>;
+};
+
 export function RecordingListPage({
   gateway,
   capabilityOverride,
@@ -60,7 +66,10 @@ export function RecordingListPage({
   const scope = useRecordingScope();
   const scopeKey = useShellStore((state) => state.scopeKey);
   const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
   const [frameTrimOpen, setFrameTrimOpen] = useState(false);
+  const [quickTrimContext, setQuickTrimContext] =
+    useState<QuickTrimContext | null>(null);
   const query = searchParams.get("q") ?? "";
   const deferredQuery = useDeferredValue(query);
   const requestedStage = searchParams.get("stage");
@@ -224,31 +233,58 @@ export function RecordingListPage({
       <WorkflowQueuePage
         title="录制切片"
         breadcrumbs={[
-          { key: "ingest", label: "采集与接收" },
+          { key: "production", label: "数据生产" },
           { key: "recordings", label: "录制切片" },
         ]}
         density="compact"
         headerActions={
-          <>
-            {canManage ? (
+          stage === "CLEANUP" ? (
+            <>
+              <Link to="/settings/quality-rules?tab=model-qc">
+                <Settings2 aria-hidden="true" size={16} />
+                管理质检方案
+              </Link>
               <button
                 disabled={!scope}
                 type="button"
-                onClick={() => setFrameTrimOpen(true)}
+                onClick={() => {
+                  void Promise.all([
+                    queryClient.invalidateQueries({ queryKey: ["model-qc-status", scopeKey] }),
+                    queryClient.invalidateQueries({ queryKey: ["model-qc-schemes", scopeKey] }),
+                    queryClient.invalidateQueries({ queryKey: ["model-qc-jobs", scopeKey] }),
+                    queryClient.invalidateQueries({ queryKey: ["cleanup-datasets", scopeKey] }),
+                  ]);
+                }}
               >
-                <Scissors aria-hidden="true" size={16} />
-                帧级裁剪
+                <RefreshCw aria-hidden="true" size={16} />
+                刷新
               </button>
-            ) : null}
-            <button
-              disabled={!scope || list.isFetching}
-              type="button"
-              onClick={() => void list.refetch()}
-            >
-              <RefreshCw aria-hidden="true" size={16} />
-              {list.isFetching ? "刷新中…" : "刷新"}
-            </button>
-          </>
+            </>
+          ) : (
+            <>
+              {canManage ? (
+                <button
+                  disabled={!scope}
+                  type="button"
+                  onClick={() => {
+                    setQuickTrimContext(null);
+                    setFrameTrimOpen(true);
+                  }}
+                >
+                  <Scissors aria-hidden="true" size={16} />
+                  帧级裁剪
+                </button>
+              ) : null}
+              <button
+                disabled={!scope || list.isFetching}
+                type="button"
+                onClick={() => void list.refetch()}
+              >
+                <RefreshCw aria-hidden="true" size={16} />
+                {list.isFetching ? "刷新中…" : "刷新"}
+              </button>
+            </>
+          )
         }
         stages={[
           {
@@ -311,13 +347,12 @@ export function RecordingListPage({
               "手动选择数据集和质检方案运行 L2 帧级裁剪与 L3 模型语义质检，一键同步至数据标注审核。",
             emptyDescription: "选择数据集和质检方案后手动开始清理任务。",
             icon: Sparkles,
-            count: counts.CLEANUP,
             href: stageHref("CLEANUP"),
           },
         ]}
         selectedStage={stage}
         stageNavigationLabel="录制切片状态"
-        visibleCount={stage === "CLEANUP" ? 1 : rows.length}
+        visibleCount={rows.length}
         resultLabel="条录制"
         search={{
           id: "recording-search",
@@ -328,6 +363,17 @@ export function RecordingListPage({
           meta: `${counts[stage]} 条处于此状态 · 共 ${list.data?.total ?? 0} 条录制`,
           onChange: updateQuery,
         }}
+        customPanel={
+          stage === "CLEANUP" ? (
+            <RecordingCleanupWorkspace
+              scope={scope}
+              onOpenQuickTrim={(ctx) => {
+                setQuickTrimContext(ctx);
+                setFrameTrimOpen(true);
+              }}
+            />
+          ) : undefined
+        }
         pagination={
           stage === "CLEANUP" ? null : (
           <Pagination
@@ -346,14 +392,8 @@ export function RecordingListPage({
           />
           )
         }
-        tableLabel={stage === "CLEANUP" ? "清理任务" : "录制表"}
+        tableLabel="录制表"
         table={
-          stage === "CLEANUP" ? (
-            <RecordingCleanupWorkspace
-              scope={scope}
-              onOpenQuickTrim={() => setFrameTrimOpen(true)}
-            />
-          ) : (
           <table className={styles.recordingTable}>
             <caption>{stage} 录制列表</caption>
             <thead>
@@ -457,7 +497,6 @@ export function RecordingListPage({
               ))}
             </tbody>
           </table>
-          )
         }
         emptyActionLabel={query ? "清除搜索" : "重新检查队列"}
         emptyActionDisabled={!query && !scope}
@@ -494,9 +533,14 @@ export function RecordingListPage({
       </Drawer>
       <FrameTrimModal
         open={frameTrimOpen}
-        onClose={() => setFrameTrimOpen(false)}
+        onClose={() => {
+          setFrameTrimOpen(false);
+          setQuickTrimContext(null);
+        }}
         scope={scope}
         gateway={gateway}
+        initialDatasetIds={quickTrimContext?.datasetIds}
+        initialThresholds={quickTrimContext?.thresholds}
       />
     </>
   );

@@ -12,8 +12,9 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { Scissors } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { annotationRoutes } from "../../../features/annotation/routing";
 import {
   fetchDatasets,
   type DatasetListItemVm,
@@ -53,11 +54,15 @@ export function FrameTrimModal({
   onClose,
   scope,
   gateway,
+  initialDatasetIds,
+  initialThresholds,
 }: {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly scope: RecordingScope | null;
   readonly gateway: RecordingGateway;
+  readonly initialDatasetIds?: readonly string[];
+  readonly initialThresholds?: Readonly<Record<string, number>>;
 }) {
   const capabilities = useCapabilities();
   const canAutoApprove =
@@ -73,6 +78,29 @@ export function FrameTrimModal({
   const [searchText, setSearchText] = useState<string>("");
   const [result, setResult] = useState<FrameTrimBatchResponse | null>(null);
   const [resultKind, setResultKind] = useState<"preview" | "apply" | null>(null);
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      if (initialDatasetIds && initialDatasetIds.length > 0) {
+        setSelectedDatasetIds([...initialDatasetIds]);
+      }
+      if (initialThresholds) {
+        if (typeof initialThresholds.threshold_rad === "number") {
+          setThresholdRad(initialThresholds.threshold_rad);
+        }
+        if (typeof initialThresholds.head_buffer_frames === "number") {
+          setHeadBufferFrames(Math.trunc(initialThresholds.head_buffer_frames));
+        }
+        if (typeof initialThresholds.tail_buffer_frames === "number") {
+          setTailBufferFrames(Math.trunc(initialThresholds.tail_buffer_frames));
+        }
+      }
+      setResult(null);
+      setResultKind(null);
+    }
+    wasOpenRef.current = open;
+  }, [initialDatasetIds, initialThresholds, open]);
 
   const datasetsQuery = useQuery({
     queryKey: ["frame-trim-datasets", scopeKey, searchText || null],
@@ -93,7 +121,7 @@ export function FrameTrimModal({
     const items: readonly DatasetListItemVm[] = datasetsQuery.data?.items ?? [];
     return items.map((item) => ({
       value: item.datasetId,
-      label: item.name,
+      label: `${item.name}（${item.episodeCount} 回合）`,
     }));
   }, [datasetsQuery.data?.items]);
 
@@ -230,11 +258,16 @@ export function FrameTrimModal({
       }
       footer={
         <div className={styles.frameTrimFooter}>
+          {selectedDatasetIds.length === 0 ? (
+            <span style={{ marginRight: "auto", color: "var(--hc-color-text-muted, #64748b)", fontSize: 12, alignSelf: "center" }}>
+              请先选择数据集
+            </span>
+          ) : null}
           <Button onClick={onClose} disabled={busy}>
             关闭
           </Button>
           {resultKind === "apply" && result && result.affected_episodes > 0 ? (
-            <Link to="/annotation">
+            <Link to={annotationRoutes.annotate.build()}>
               <Button type="default">前往数据标注查看与审核</Button>
             </Link>
           ) : null}
