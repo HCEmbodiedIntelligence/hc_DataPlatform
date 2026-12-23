@@ -100,6 +100,7 @@ class ModelQcSchemeStore:
     def _ensure_table(cursor: Any) -> None:
         cursor.execute(
             """
+            CREATE SCHEMA IF NOT EXISTS quality;
             CREATE TABLE IF NOT EXISTS quality.model_qc_schemes (
                 organization_id text NOT NULL,
                 project_id text NOT NULL,

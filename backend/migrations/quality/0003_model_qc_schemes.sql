@@ -1,5 +1,7 @@
 -- Model QC scheme configurations per organization/project (reusable presets for P23 cleanup tasks).
 
+CREATE SCHEMA IF NOT EXISTS quality;
+
 CREATE TABLE IF NOT EXISTS quality.model_qc_schemes (
     organization_id text NOT NULL,
     project_id text NOT NULL,
