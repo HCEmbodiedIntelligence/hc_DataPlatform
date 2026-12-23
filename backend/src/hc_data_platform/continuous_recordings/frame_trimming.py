@@ -17,6 +17,7 @@ from hc_data_platform.annotation.models import (
     AnnotationStatus,
     AnnotationTask,
     OperationKind,
+    ReviewDecision,
 )
 from hc_data_platform.data_formats.lerobot_layout import DATA_PATH
 from hc_data_platform.episode_store.holobrain.schema import _classify_dual_arm_axes
@@ -68,6 +69,7 @@ class FrameTrimRequest(BaseModel):
     velocity_threshold_rad_s: float = Field(default=0.08, gt=0.0, le=10.0)
     tracking_max_err_rad: float = Field(default=0.25, gt=0.0, le=5.0)
     mid_stall_seconds: float = Field(default=3.0, gt=0.0, le=60.0)
+    auto_approve: bool = False
 
 
 class FrameTrimEpisodeItem(BaseModel):
@@ -104,6 +106,7 @@ class FrameTrimBatchResponse(BaseModel):
     tail_buffer_frames: int
     total_episodes: int
     affected_episodes: int
+    approved_episodes: int = 0
     skipped_episodes: int
     failed_episodes: int
     total_frames_before: int
@@ -295,7 +298,9 @@ def detect_static_trim_bounds(
         )
 
     t_move = int(moving_head[0])
-    keep_start = max(0, t_move - head_buffer_frames)
+    bad_before = np.flatnonzero(~tracking_ok[:t_move])
+    min_safe_start = int(bad_before[-1]) + 1 if bad_before.size > 0 else 0
+    keep_start = max(0, t_move - head_buffer_frames, min_safe_start)
 
     gripper_changed = np.zeros(total_frames, dtype=bool)
     if grippers is not None:
@@ -623,6 +628,7 @@ def _run_dataset_frame_trim(
     items: list[FrameTrimEpisodeItem] = []
     seen_datasets: set[str] = set()
     affected = 0
+    approved = 0
     skipped = 0
     failed = 0
     total_frames_before = 0
@@ -833,6 +839,58 @@ def _run_dataset_frame_trim(
                     run_id=uuid4().hex[:12],
                 )
                 if not ops:
+                    if (
+                        request.auto_approve
+                        and detection.exclusions
+                        and existing_task is not None
+                        and existing_task.status is AnnotationStatus.DRAFT
+                    ):
+                        t_sub = annotation_service.read_task(existing_task.task_id, auth)
+                        annotation_service.submit_for_review(
+                            t_sub.task_id,
+                            auth,
+                            expected_revision=t_sub.current_revision,
+                            if_match=t_sub.etag,
+                            idempotency_key=f"trim-auto-sub-{t_sub.task_id}-{t_sub.current_revision}",
+                        )
+                        t_rev = annotation_service.read_task(existing_task.task_id, auth)
+                        annotation_service.review(
+                            t_rev.task_id,
+                            auth,
+                            ReviewDecision.APPROVE,
+                            revision=t_rev.submitted_revision,
+                            if_match=t_rev.etag,
+                            submission_id=t_rev.current_submission_id,
+                            comment="L2 帧级裁剪自动审核通过",
+                        )
+                        approved_task = annotation_service.read_task(existing_task.task_id, auth)
+                        approved += 1
+                        items.append(
+                            FrameTrimEpisodeItem(
+                                dataset_id=dataset_id,
+                                episode_id=ref.identity.episode_id,
+                                data_version_id=ref.data_version_id,
+                                source_file_name=source_name,
+                                task_id=approved_task.task_id,
+                                annotation_status=approved_task.status.value,
+                                fps=fps,
+                                total_frames=detection.total_frames,
+                                arm_joint_count=detection.arm_joint_count,
+                                t_move=detection.t_move,
+                                t_stop=detection.t_stop,
+                                keep_start=detection.keep_start,
+                                keep_end=detection.keep_end,
+                                head_trimmed=detection.head_trimmed,
+                                tail_trimmed=detection.tail_trimmed,
+                                kept_frames=detection.kept_frames,
+                                existing_excluded_frames=existing_excluded_frames,
+                                mid_stall=detection.mid_stall,
+                                mid_stall_span=detection.mid_stall_span,
+                                status="TRIMMED",
+                                message="已自动审核通过，导出时将自动移除被裁剪的静止帧",
+                            )
+                        )
+                        continue
                     status_label: EpisodeTrimStatus = (
                         "ALREADY_MATCHED" if detection.exclusions else "NO_TRIM_NEEDED"
                     )
@@ -901,6 +959,28 @@ def _run_dataset_frame_trim(
                     client_mutation_id=f"frame-trim-{uuid4().hex}",
                 )
                 updated_task = annotation_service.read_task(task.task_id, auth)
+                trim_message = "已写入标注草稿，请前往数据标注核对并提交审核"
+                if request.auto_approve:
+                    annotation_service.submit_for_review(
+                        updated_task.task_id,
+                        auth,
+                        expected_revision=updated_task.current_revision,
+                        if_match=updated_task.etag,
+                        idempotency_key=f"trim-auto-sub-{updated_task.task_id}-{updated_task.current_revision}",
+                    )
+                    submitted_task = annotation_service.read_task(task.task_id, auth)
+                    annotation_service.review(
+                        submitted_task.task_id,
+                        auth,
+                        ReviewDecision.APPROVE,
+                        revision=submitted_task.submitted_revision,
+                        if_match=submitted_task.etag,
+                        submission_id=submitted_task.current_submission_id,
+                        comment="L2 帧级裁剪自动审核通过",
+                    )
+                    updated_task = annotation_service.read_task(task.task_id, auth)
+                    approved += 1
+                    trim_message = "已写入并自动审核通过，导出时将自动移除被裁剪的静止帧"
                 affected += 1
                 items.append(
                     FrameTrimEpisodeItem(
@@ -924,7 +1004,7 @@ def _run_dataset_frame_trim(
                         mid_stall=detection.mid_stall,
                         mid_stall_span=detection.mid_stall_span,
                         status="TRIMMED",
-                        message="已写入标注草稿，请前往数据标注核对并提交审核",
+                        message=trim_message,
                     )
                 )
             except Exception as exc:
@@ -959,6 +1039,7 @@ def _run_dataset_frame_trim(
         tail_buffer_frames=request.tail_buffer_frames,
         total_episodes=len(items),
         affected_episodes=affected,
+        approved_episodes=approved,
         skipped_episodes=skipped,
         failed_episodes=failed,
         total_frames_before=total_frames_before,

@@ -443,3 +443,310 @@ def test_sync_qc_items_to_annotation_trim_recovery_tag_and_reject_delete():
     assert rej_task.status is AnnotationStatus.SUBMITTED
     rej_sub = service.get_submission(rej_task_id, rej_task.current_submission_id, actor)
     assert rej_sub.submission_kind is SubmissionKind.DELETE_DATA
+
+
+def test_l1_startup_tracking_mismatch_does_not_reject_and_allows_l2_rescue():
+    from hc_data_platform.continuous_recordings.frame_trimming import (
+        CANONICAL_DUAL_ARM_JOINTS,
+        detect_static_trim_bounds,
+    )
+
+    n = 100
+    states = np.zeros((n, 14), dtype=np.float64)
+    actions = np.zeros((n, 14), dtype=np.float64)
+    # Frames 0..44 (1.5s > 0.5s): stationary arm, VR controller offset by 0.8 rad
+    actions[:45, 0] = 0.8
+    # Frames 45..85: aligned motion
+    ramp = np.linspace(0.05, 0.6, 41)
+    states[45:86, 0] = ramp
+    actions[45:86, 0] = ramp
+    states[86:, 0] = 0.6
+    actions[86:, 0] = 0.6
+
+    l1 = evaluate_episode_l1_signals(
+        states=states,
+        actions=actions,
+        timestamps=np.arange(n, dtype=np.float64) / 30.0,
+        fps=30.0,
+        joint_names=CANONICAL_DUAL_ARM_JOINTS,
+        video_stats={},
+        q_med=None,
+        static_joint_indices=(),
+        config=ModelQcConfig(dataset_ids=("ds-1",)),
+    )
+    assert l1.passed is True
+    assert "l1_tracking_runaway" not in l1.hard_reject_reasons
+    assert "startup_tracking_mismatch" in l1.flags
+
+    det = detect_static_trim_bounds(
+        states,
+        actions=actions,
+        fps=30.0,
+        threshold_rad=0.02,
+        head_buffer_frames=5,
+        tail_buffer_frames=10,
+        tracking_max_err_rad=0.25,
+    )
+    assert det.t_move == 45
+    assert det.keep_start == 45
+    assert det.exclusions[0] == (0, 45)
+
+
+def test_l1_mid_episode_tracking_runaway_still_rejects():
+    from hc_data_platform.continuous_recordings.frame_trimming import (
+        CANONICAL_DUAL_ARM_JOINTS,
+    )
+
+    n = 100
+    states = np.zeros((n, 14), dtype=np.float64)
+    actions = np.zeros((n, 14), dtype=np.float64)
+    ramp = np.linspace(0.05, 0.8, 80)
+    states[10:90, 0] = ramp
+    actions[10:90, 0] = ramp
+    # Mid-episode runaway: 20 frames (0.67s > 0.5s)
+    actions[40:60, 0] = states[40:60, 0] + 0.8
+    states[90:, 0] = 0.8
+    actions[90:, 0] = 0.8
+
+    l1 = evaluate_episode_l1_signals(
+        states=states,
+        actions=actions,
+        timestamps=np.arange(n, dtype=np.float64) / 30.0,
+        fps=30.0,
+        joint_names=CANONICAL_DUAL_ARM_JOINTS,
+        video_stats={},
+        q_med=None,
+        static_joint_indices=(),
+        config=ModelQcConfig(dataset_ids=("ds-1",)),
+    )
+    assert l1.passed is False
+    assert "l1_tracking_runaway" in l1.hard_reject_reasons
+
+
+def test_model_qc_job_store_persists_across_memory_clear():
+    from contextlib import contextmanager
+    from hc_data_platform.quality.model_qc import BatchHealthReport
+    from hc_data_platform.quality.model_qc_router import (
+        ModelQcJobStatus,
+        ModelQcJobStore,
+        _JOB_LOCK,
+        _JOBS,
+    )
+
+    rows: dict[str, tuple] = {}
+
+    class _FakeCursor:
+        def __init__(self):
+            self._one = None
+            self._many = []
+
+        def execute(self, sql, params=None):
+            s = " ".join(sql.split())
+            if s.startswith("INSERT INTO quality.model_qc_jobs"):
+                (
+                    job_id, org_id, proj_id, region_code,
+                    status, created_at, updated_at,
+                    processed, total, error,
+                    cfg_j, items_j, rep_j,
+                ) = params
+                rows[job_id] = (
+                    job_id, org_id, proj_id, region_code,
+                    status, created_at, updated_at,
+                    processed, total, error,
+                    cfg_j.obj, items_j.obj, rep_j.obj if rep_j is not None else None,
+                )
+            elif "FROM quality.model_qc_jobs WHERE job_id =" in s:
+                jid, org, proj, reg = params
+                r = rows.get(jid)
+                if r and r[1:4] == (org, proj, reg):
+                    self._one = (r[0], *r[4:])
+                else:
+                    self._one = None
+            elif "FROM quality.model_qc_jobs WHERE organization_id =" in s:
+                org, proj, reg, lim = params
+                matched = [r for r in rows.values() if r[1:4] == (org, proj, reg)]
+                matched.sort(key=lambda r: r[5], reverse=True)
+                self._many = [(r[0], *r[4:]) for r in matched[:lim]]
+            elif s.startswith("UPDATE quality.model_qc_jobs"):
+                now, jid, org, proj, reg = params
+                r = rows.get(jid)
+                if r and r[1:4] == (org, proj, reg) and r[4] in ("queued", "running"):
+                    nr = (*r[:4], "cancelled", r[5], now, *r[7:])
+                    rows[jid] = nr
+                    self._one = (nr[0], *nr[4:])
+                else:
+                    self._one = None
+
+        def fetchone(self):
+            return self._one
+
+        def fetchall(self):
+            return self._many
+
+    class _FakeRepo:
+        @contextmanager
+        def transaction(self):
+            yield _FakeCursor()
+
+    store = ModelQcJobStore(_FakeRepo(), "org-1", "proj-1", "cn-1")
+    cfg = ModelQcConfig(dataset_ids=("ds-1",))
+    report = BatchHealthReport(
+        total_episodes=1,
+        tier_counts={"A-Standard": 1, "A-Recovery": 0, "Review": 0, "Reject": 0},
+        tier_ratios={"A-Standard": 1.0, "A-Recovery": 0.0, "Review": 0.0, "Reject": 0.0},
+        l2_repaired_count=0,
+        top_reject_reasons=(),
+        static_joints=(),
+        recovery_ratio=0.0,
+        recovery_warning="A-Recovery ratio < 15%",
+        object_cluster_distribution=(),
+        long_tail_clusters=(),
+        markdown="# report",
+    )
+    snap = ModelQcJobStatus(
+        job_id="mqc_persist_01",
+        status="done",
+        created_at=100.0,
+        updated_at=105.0,
+        processed_episodes=1,
+        total_episodes=1,
+        error=None,
+        config=cfg,
+        items=(),
+        report=report,
+    )
+    store.upsert(snap)
+    with _JOB_LOCK:
+        _JOBS.clear()
+
+    loaded = store.get("mqc_persist_01")
+    assert loaded is not None
+    assert loaded.status == "done"
+    assert loaded.report is not None
+    assert loaded.report.recovery_warning == "A-Recovery ratio < 15%"
+    listed = store.list_recent(limit=10)
+    assert [j.job_id for j in listed] == ["mqc_persist_01"]
+
+
+def test_sync_auto_approve_l2_trim_only_approves_non_reject():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from hc_data_platform.annotation.models import (
+        AnnotationActor,
+        AnnotationStatus,
+        SelfReviewPolicy,
+    )
+    from hc_data_platform.annotation.service import InMemoryAnnotationService
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+    from hc_data_platform.quality.model_qc import (
+        L1EpisodeResult,
+        L2EpisodeResult,
+        ModelQcEpisodeItem,
+        ModelQcSyncRequest,
+    )
+    from hc_data_platform.quality.model_qc_router import sync_qc_items_to_annotation
+
+    def _ref(eid: str, dv: str):
+        ident = EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id=eid,
+            rollout_id=f"r-{eid}",
+        )
+        return DataVersionRef(
+            identity=ident,
+            data_version_id=dv,
+            version=1,
+            content_hash="a" * 64,
+            schema_snapshot_id="ss_1",
+            frame_count=60,
+            storage_format="lerobot_v3",
+            package_prefix=f"pkg/{eid}",
+        )
+
+    r_std = _ref("ep_std", "dv_" + "c" * 64)
+    r_rej = _ref("ep_rej", "dv_" + "d" * 64)
+    packages = SimpleNamespace(
+        collections=SimpleNamespace(
+            current=lambda ds_id, project_id=None: SimpleNamespace(
+                version=1, episodes=(r_std, r_rej)
+            )
+        ),
+        repository=None,
+    )
+    service = InMemoryAnnotationService(
+        clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        self_review_policy=SelfReviewPolicy.ALLOW,
+    )
+    actor = AnnotationActor(
+        actor_id="reviewer-1",
+        project_ids=frozenset({"proj-1"}),
+        capabilities=frozenset(
+            {
+                "annotation_task.read",
+                "annotation_task.claim",
+                "annotation_task.assign",
+                "annotation.save",
+                "annotation.submit",
+                "annotation.review",
+            }
+        ),
+    )
+    items = (
+        ModelQcEpisodeItem(
+            dataset_id="ds-1",
+            episode_id="ep_std",
+            data_version_id=r_std.data_version_id,
+            tier="A-Standard",
+            l1=L1EpisodeResult(passed=True),
+            l2=L2EpisodeResult(
+                total_frames=60,
+                keep_start=15,
+                keep_end=55,
+                head_trimmed=15,
+                tail_trimmed=5,
+                kept_frames=40,
+                status="WILL_TRIM",
+                exclusions=((0, 15), (55, 60)),
+                repaired=True,
+            ),
+        ),
+        ModelQcEpisodeItem(
+            dataset_id="ds-1",
+            episode_id="ep_rej",
+            data_version_id=r_rej.data_version_id,
+            tier="Reject",
+            tier_reasons=("l1_black_screen",),
+            l1=L1EpisodeResult(passed=False, hard_reject_reasons=("l1_black_screen",)),
+        ),
+    )
+    resp = sync_qc_items_to_annotation(
+        packages=packages,
+        annotation_service=service,
+        auth=actor,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        dataset_ids=("ds-1",),
+        items=items,
+        request=ModelQcSyncRequest(
+            apply_l2_trim=True,
+            tag_recovery=False,
+            submit_reject_deletion=True,
+            auto_approve_l2_trim=True,
+        ),
+    )
+    assert resp.trimmed_count == 1
+    assert resp.auto_approved_count == 1
+    assert resp.deletion_submitted_count == 1
+    assert resp.failed_count == 0
+
+    std_task = service.read_task(f"trim_{r_std.data_version_id[:24]}", actor)
+    assert std_task.status is AnnotationStatus.APPROVED
+    assert std_task.approved_review_id is not None
+
+    rej_task = service.read_task(f"mqc_{r_rej.data_version_id[:24]}", actor)
+    assert rej_task.status is AnnotationStatus.SUBMITTED

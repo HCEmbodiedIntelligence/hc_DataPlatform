@@ -170,6 +170,7 @@ export interface ModelQcSyncRequest {
   readonly tag_recovery: boolean;
   readonly submit_reject_deletion: boolean;
   readonly reopen_approved: boolean;
+  readonly auto_approve_l2_trim?: boolean;
 }
 
 export interface ModelQcSyncResponse {
@@ -178,6 +179,7 @@ export interface ModelQcSyncResponse {
   readonly deletion_submitted_count: number;
   readonly skipped_count: number;
   readonly failed_count: number;
+  readonly auto_approved_count?: number;
 }
 
 function basePath(scope: ModelQcScope): string {

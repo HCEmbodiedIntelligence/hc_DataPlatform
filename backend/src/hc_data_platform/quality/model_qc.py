@@ -359,10 +359,21 @@ def evaluate_episode_l1_signals(
 
             valid_pair = np.isfinite(act_arm) & np.isfinite(obs_arm)
             track_err = np.where(valid_pair, np.abs(act_arm - obs_arm), 0.0).max(axis=1)
-            runaway_frames = _longest_true_run(track_err > config.tracking_error_rad)
-            max_tracking_runaway_sec = runaway_frames / effective_fps
+            startup_runaway_frames = (
+                _longest_true_run(track_err[:startup_end] > config.tracking_error_rad)
+                if startup_end > 0
+                else 0
+            )
+            mid_runaway_frames = (
+                _longest_true_run(track_err[startup_end:] > config.tracking_error_rad)
+                if startup_end < n_frames
+                else 0
+            )
+            max_tracking_runaway_sec = mid_runaway_frames / effective_fps
             if max_tracking_runaway_sec > config.tracking_error_seconds:
                 reject_reasons.append("l1_tracking_runaway")
+            elif (startup_runaway_frames / effective_fps) > config.tracking_error_seconds:
+                flags.append("startup_tracking_mismatch")
 
     if q_med is not None and n_frames > 0 and active:
         valid_med = [i for i in active if i < q_med.size]
@@ -1178,6 +1189,7 @@ class ModelQcSyncRequest(BaseModel):
     tag_recovery: bool = True
     submit_reject_deletion: bool = False
     reopen_approved: bool = True
+    auto_approve_l2_trim: bool = False
 
 
 class ModelQcSyncItemResult(BaseModel):
@@ -1199,4 +1211,5 @@ class ModelQcSyncResponse(BaseModel):
     deletion_submitted_count: int
     skipped_count: int
     failed_count: int
+    auto_approved_count: int = 0
     items: tuple[ModelQcSyncItemResult, ...]

@@ -300,3 +300,127 @@ def test_preview_and_apply_dataset_trim_reopens_approved_and_skips_submitted(tmp
     assert updated_t1.approved_revision is None
     exclusions = service.effective_exclusions("task-ep1", actor=actor)
     assert [(r.start_step, r.end_step) for r in exclusions] == [(0, 15), (56, 60)]
+
+
+def test_l2_head_buffer_never_backsteps_over_vr_startup_spike():
+    states = np.zeros((80, 14), dtype=np.float64)
+    actions = np.zeros((80, 14), dtype=np.float64)
+    # Frames 34..35: VR startup spike (+0.68 rad) while arm is still stationary
+    actions[34:36, 0] = 0.68
+    # Frames 37..65: smooth aligned movement (> 0.02 rad)
+    ramp = np.linspace(0.03, 0.5, 29)
+    states[37:66, 0] = ramp
+    actions[37:66, 0] = ramp
+    states[66:, 0] = 0.5
+    actions[66:, 0] = 0.5
+
+    det = detect_static_trim_bounds(
+        states,
+        actions=actions,
+        fps=30.0,
+        threshold_rad=0.02,
+        head_buffer_frames=5,
+        tail_buffer_frames=10,
+        tracking_max_err_rad=0.25,
+    )
+    assert det.t_move == 37
+    # Must NOT back-step to frame 32 over the bad frames 34..35
+    assert det.keep_start == 36
+    assert det.exclusions[0] == (0, 36)
+
+
+def test_apply_dataset_frame_trim_auto_approve(tmp_path):
+    from contextlib import contextmanager
+
+    names = _x1l_names()
+    states = np.zeros((60, 18), dtype=np.float64)
+    states[20:45, 7] = np.linspace(0.08, 0.5, 25)
+    states[45:, 7] = 0.0
+
+    parquet_path = tmp_path / "data.parquet"
+    table = pa.table(
+        {
+            "observation.state": pa.FixedSizeListArray.from_arrays(
+                pa.array(states.reshape(-1), type=pa.float64()), 18
+            )
+        }
+    )
+    pq.write_table(table, parquet_path)
+
+    class _FakePackage:
+        def document(self, rel):
+            assert rel == "meta/info.json"
+            return {"fps": 30, "features": {"observation.state": {"names": names}}}
+
+        def file(self, _rel):
+            @contextmanager
+            def _cm():
+                yield parquet_path
+
+            return _cm()
+
+    ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep-auto",
+            rollout_id="roll-ep-auto",
+        ),
+        data_version_id="dv_" + "9" * 64,
+        version=1,
+        content_hash="a" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=60,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep-auto",
+    )
+    packages = SimpleNamespace(
+        collections=SimpleNamespace(
+            current=lambda _ds, project_id=None: SimpleNamespace(version=1, episodes=(ref,))
+        ),
+        files=SimpleNamespace(open=lambda _ident, _dv: _FakePackage()),
+        repository=None,
+        deliveries=None,
+    )
+    service = InMemoryAnnotationService(
+        clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        self_review_policy=SelfReviewPolicy.ALLOW,
+    )
+    actor = AnnotationActor(
+        actor_id="reviewer-1",
+        project_ids=frozenset({"proj-1"}),
+        capabilities=frozenset(
+            {
+                "annotation_task.read",
+                "annotation_task.claim",
+                "annotation_task.assign",
+                "annotation.save",
+                "annotation.submit",
+                "annotation.review",
+            }
+        ),
+    )
+    resp = apply_dataset_frame_trim(
+        packages=packages,
+        annotation_service=service,
+        auth=actor,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        request=FrameTrimRequest(
+            dataset_ids=("ds-1",),
+            threshold_rad=0.02,
+            head_buffer_frames=5,
+            tail_buffer_frames=10,
+            auto_approve=True,
+        ),
+    )
+    assert resp.affected_episodes == 1
+    assert resp.approved_episodes == 1
+    assert resp.items[0].annotation_status == "APPROVED"
+    task = service.read_task(resp.items[0].task_id, actor)
+    assert task.status is AnnotationStatus.APPROVED
+    assert task.approved_revision == task.current_revision
+    assert task.approved_review_id is not None

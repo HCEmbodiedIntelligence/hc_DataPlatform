@@ -18,6 +18,7 @@ import {
   fetchDatasets,
   type DatasetListItemVm,
 } from "../../../features/datasets/api";
+import { useCapabilities } from "../../../shared/auth/use-capabilities";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import type {
   FrameTrimBatchResponse,
@@ -58,12 +59,17 @@ export function FrameTrimModal({
   readonly scope: RecordingScope | null;
   readonly gateway: RecordingGateway;
 }) {
+  const capabilities = useCapabilities();
+  const canAutoApprove =
+    capabilities.has("annotation.review") &&
+    capabilities.has("annotation.submit");
   const scopeKey = useShellStore((state) => state.scopeKey);
   const [selectedDatasetIds, setSelectedDatasetIds] = useState<string[]>([]);
   const [thresholdRad, setThresholdRad] = useState<number>(0.02);
   const [headBufferFrames, setHeadBufferFrames] = useState<number>(5);
   const [tailBufferFrames, setTailBufferFrames] = useState<number>(10);
   const [reopenApproved, setReopenApproved] = useState<boolean>(true);
+  const [autoApprove, setAutoApprove] = useState<boolean>(false);
   const [searchText, setSearchText] = useState<string>("");
   const [result, setResult] = useState<FrameTrimBatchResponse | null>(null);
   const [resultKind, setResultKind] = useState<"preview" | "apply" | null>(null);
@@ -121,6 +127,7 @@ export function FrameTrimModal({
         head_buffer_frames: headBufferFrames,
         tail_buffer_frames: tailBufferFrames,
         reopen_approved: reopenApproved,
+        auto_approve: canAutoApprove && autoApprove,
       });
     },
     onSuccess: (data) => {
@@ -332,6 +339,20 @@ export function FrameTrimModal({
         >
           重新打开已审核通过的标注任务（写入新草稿后需重新审核生效）
         </Checkbox>
+        {canAutoApprove ? (
+          <Checkbox
+            checked={autoApprove}
+            onChange={(e) => setAutoApprove(e.target.checked)}
+          >
+            写入后自动提交并审核通过（导出立即生效）
+          </Checkbox>
+        ) : null}
+        <Alert
+          type="info"
+          showIcon
+          title="导出生效说明"
+          description="帧级裁剪写入标注草稿后，需审核通过才会在导出时移除静止帧；未审核草稿不会影响导出。"
+        />
 
         {activeError ? (
           <Alert
@@ -362,8 +383,12 @@ export function FrameTrimModal({
               <Alert
                 type={result.failed_episodes > 0 ? "warning" : "success"}
                 showIcon
-                title={`已处理 ${result.total_episodes} 条回合：写入草稿 ${result.affected_episodes} 条，跳过 ${result.skipped_episodes} 条，失败 ${result.failed_episodes} 条`}
-                description="请前往“数据标注”核对高亮显示的裁剪区间，提交审核且审核通过后导出才会移除这些静止帧。"
+                title={`已处理 ${result.total_episodes} 条回合：写入草稿 ${result.affected_episodes} 条，自动通过 ${result.approved_episodes ?? 0} 条，跳过 ${result.skipped_episodes} 条，失败 ${result.failed_episodes} 条`}
+                description={
+                  (result.approved_episodes ?? 0) > 0
+                    ? "已自动审核通过的回合在导出时将直接移除被裁剪静止帧；其余草稿需在“数据标注”审核通过后生效。"
+                    : "请前往“数据标注”核对高亮显示的裁剪区间，提交审核且审核通过后导出才会移除这些静止帧。"
+                }
               />
             ) : null}
 

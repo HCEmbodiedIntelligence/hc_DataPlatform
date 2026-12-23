@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Annotated, Any, Literal
@@ -16,8 +17,11 @@ from hc_data_platform.annotation.model_router import ProjectModelSettings
 from hc_data_platform.annotation.models import (
     AnnotationStatus,
     AnnotationTag,
+    ReviewDecision,
     SubmissionKind,
 )
+
+logger = logging.getLogger(__name__)
 from hc_data_platform.continuous_recordings.frame_trimming import (
     FrameTrimBatchResponse,
     FrameTrimRequest,
@@ -84,6 +88,226 @@ class ModelQcJobStatus(BaseModel):
     config: ModelQcConfig
     items: tuple[ModelQcEpisodeItem, ...] = ()
     report: BatchHealthReport | None = None
+
+
+class ModelQcJobStore:
+    """PostgreSQL store for model QC jobs & batch health reports, with in-memory fallback."""
+
+    def __init__(
+        self,
+        repository: Any,
+        organization_id: str,
+        project_id: str,
+        region_code: str,
+    ) -> None:
+        self.repo = repository
+        self.organization_id = organization_id
+        self.project_id = project_id
+        self.region_code = region_code
+        tx = getattr(repository, "transaction", None)
+        self._has_db = callable(tx)
+
+    @staticmethod
+    def _ensure_table(cursor: Any) -> None:
+        cursor.execute(
+            """
+            CREATE SCHEMA IF NOT EXISTS quality;
+            CREATE TABLE IF NOT EXISTS quality.model_qc_jobs (
+                job_id text PRIMARY KEY,
+                organization_id text NOT NULL,
+                project_id text NOT NULL,
+                region_code text NOT NULL,
+                status text NOT NULL CHECK (status IN ('queued', 'running', 'done', 'cancelled', 'failed')),
+                created_at double precision NOT NULL,
+                updated_at double precision NOT NULL,
+                processed_episodes integer NOT NULL DEFAULT 0,
+                total_episodes integer NOT NULL DEFAULT 0,
+                error text,
+                config_json jsonb NOT NULL,
+                items_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+                report_json jsonb,
+                CHECK (organization_id <> '' AND project_id <> '' AND region_code <> '')
+            );
+            CREATE INDEX IF NOT EXISTS model_qc_jobs_scope_created_idx
+                ON quality.model_qc_jobs (organization_id, project_id, region_code, created_at DESC);
+            """
+        )
+
+    @staticmethod
+    def _row_to_status(row: tuple[Any, ...]) -> ModelQcJobStatus:
+        (
+            job_id,
+            status,
+            created_at,
+            updated_at,
+            processed_episodes,
+            total_episodes,
+            error,
+            config_json,
+            items_json,
+            report_json,
+        ) = row
+        return ModelQcJobStatus.model_validate(
+            {
+                "job_id": job_id,
+                "status": status,
+                "created_at": created_at,
+                "updated_at": updated_at,
+                "processed_episodes": processed_episodes,
+                "total_episodes": total_episodes,
+                "error": error,
+                "config": config_json,
+                "items": items_json or [],
+                "report": report_json,
+            }
+        )
+
+    def upsert(self, snapshot: ModelQcJobStatus) -> None:
+        if not self._has_db:
+            return
+        dumped = snapshot.model_dump(mode="json")
+        with self.repo.transaction() as cursor:
+            self._ensure_table(cursor)
+            cursor.execute(
+                """
+                INSERT INTO quality.model_qc_jobs (
+                    job_id, organization_id, project_id, region_code,
+                    status, created_at, updated_at,
+                    processed_episodes, total_episodes, error,
+                    config_json, items_json, report_json
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (job_id) DO UPDATE SET
+                    status = EXCLUDED.status,
+                    updated_at = EXCLUDED.updated_at,
+                    processed_episodes = EXCLUDED.processed_episodes,
+                    total_episodes = EXCLUDED.total_episodes,
+                    error = EXCLUDED.error,
+                    config_json = EXCLUDED.config_json,
+                    items_json = EXCLUDED.items_json,
+                    report_json = EXCLUDED.report_json
+                """,
+                (
+                    snapshot.job_id,
+                    self.organization_id,
+                    self.project_id,
+                    self.region_code,
+                    snapshot.status,
+                    snapshot.created_at,
+                    snapshot.updated_at,
+                    snapshot.processed_episodes,
+                    snapshot.total_episodes,
+                    snapshot.error,
+                    Jsonb(dumped["config"]),
+                    Jsonb(dumped["items"]),
+                    Jsonb(dumped["report"]) if dumped["report"] is not None else None,
+                ),
+            )
+
+    def get(self, job_id: str) -> ModelQcJobStatus | None:
+        scope = (self.organization_id, self.project_id, self.region_code)
+        with _JOB_LOCK:
+            mem = _JOBS.get(job_id)
+            if mem is not None and mem["scope"] == scope:
+                return _serialize_job(mem)
+        if not self._has_db:
+            return None
+        with self.repo.transaction() as cursor:
+            self._ensure_table(cursor)
+            cursor.execute(
+                """
+                SELECT job_id, status, created_at, updated_at,
+                       processed_episodes, total_episodes, error,
+                       config_json, items_json, report_json
+                FROM quality.model_qc_jobs
+                WHERE job_id = %s
+                  AND organization_id = %s
+                  AND project_id = %s
+                  AND region_code = %s
+                """,
+                (job_id, self.organization_id, self.project_id, self.region_code),
+            )
+            row = cursor.fetchone()
+        return self._row_to_status(row) if row is not None else None
+
+    def list_recent(self, limit: int = 20) -> list[ModelQcJobStatus]:
+        scope = (self.organization_id, self.project_id, self.region_code)
+        by_id: dict[str, ModelQcJobStatus] = {}
+        if self._has_db:
+            with self.repo.transaction() as cursor:
+                self._ensure_table(cursor)
+                cursor.execute(
+                    """
+                    SELECT job_id, status, created_at, updated_at,
+                           processed_episodes, total_episodes, error,
+                           config_json, items_json, report_json
+                    FROM quality.model_qc_jobs
+                    WHERE organization_id = %s
+                      AND project_id = %s
+                      AND region_code = %s
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                    """,
+                    (self.organization_id, self.project_id, self.region_code, limit),
+                )
+                for row in cursor.fetchall():
+                    item = self._row_to_status(row)
+                    by_id[item.job_id] = item
+        with _JOB_LOCK:
+            for job in _JOBS.values():
+                if job["scope"] == scope:
+                    snap = _serialize_job(job)
+                    existing = by_id.get(snap.job_id)
+                    if existing is None or snap.updated_at >= existing.updated_at:
+                        by_id[snap.job_id] = snap
+        ordered = sorted(by_id.values(), key=lambda j: j.created_at, reverse=True)
+        return ordered[:limit]
+
+    def mark_cancelled(self, job_id: str) -> ModelQcJobStatus | None:
+        scope = (self.organization_id, self.project_id, self.region_code)
+        now = time.time()
+        mem_snap: ModelQcJobStatus | None = None
+        with _JOB_LOCK:
+            job = _JOBS.get(job_id)
+            if job is not None and job["scope"] == scope:
+                job["cancel_event"].set()
+                if job["status"] in {"queued", "running"}:
+                    job["status"] = "cancelled"
+                    job["updated_at"] = now
+                mem_snap = _serialize_job(job)
+        if self._has_db:
+            with self.repo.transaction() as cursor:
+                self._ensure_table(cursor)
+                cursor.execute(
+                    """
+                    UPDATE quality.model_qc_jobs
+                    SET status = 'cancelled', updated_at = %s
+                    WHERE job_id = %s
+                      AND organization_id = %s
+                      AND project_id = %s
+                      AND region_code = %s
+                      AND status IN ('queued', 'running')
+                    RETURNING job_id, status, created_at, updated_at,
+                              processed_episodes, total_episodes, error,
+                              config_json, items_json, report_json
+                    """,
+                    (now, job_id, self.organization_id, self.project_id, self.region_code),
+                )
+                row = cursor.fetchone()
+                if row is not None:
+                    return self._row_to_status(row)
+        if mem_snap is not None:
+            return mem_snap
+        return self.get(job_id)
+
+
+def _persist_job_safe(job_store: ModelQcJobStore | None, snapshot: ModelQcJobStatus) -> None:
+    if job_store is None:
+        return
+    try:
+        job_store.upsert(snapshot)
+    except Exception:
+        logger.warning("Failed to persist model QC job %s", snapshot.job_id, exc_info=True)
 
 
 class ModelQcSchemeStore:
@@ -343,6 +567,7 @@ def _execute_job(
     model_config: Any,
     api_key: str | None,
     cancel_event: threading.Event,
+    job_store: ModelQcJobStore | None = None,
 ) -> None:
     is_platform_admin = bool(
         hasattr(auth, "has_exact_platform_capability")
@@ -358,23 +583,40 @@ def _execute_job(
         platform_admin=is_platform_admin,
     )
     token = bind_request_context(req_ctx)
+    snap: ModelQcJobStatus | None = None
     with _JOB_LOCK:
         job = _JOBS.get(job_id)
         if not job or cancel_event.is_set():
             if job:
                 job["status"] = "cancelled"
                 job["updated_at"] = time.time()
-            return
-        job["status"] = "running"
-        job["updated_at"] = time.time()
+                snap = _serialize_job(job)
+        else:
+            job["status"] = "running"
+            job["updated_at"] = time.time()
+            snap = _serialize_job(job)
+    if snap is not None:
+        _persist_job_safe(job_store, snap)
+    if snap is None or snap.status == "cancelled":
+        reset_request_context(token)
+        return
+
+    last_persist = [time.monotonic()]
 
     def on_progress(done: int, total: int) -> None:
+        prog_snap: ModelQcJobStatus | None = None
+        now_mono = time.monotonic()
         with _JOB_LOCK:
             current = _JOBS.get(job_id)
             if current:
                 current["processed"] = done
                 current["total"] = total
                 current["updated_at"] = time.time()
+                if done == total or (now_mono - last_persist[0]) >= 1.0:
+                    last_persist[0] = now_mono
+                    prog_snap = _serialize_job(current)
+        if prog_snap is not None:
+            _persist_job_safe(job_store, prog_snap)
 
     try:
         effective_model_cfg = model_config
@@ -395,6 +637,7 @@ def _execute_job(
             cancel_event=cancel_event,
             on_progress=on_progress,
         )
+        final_snap: ModelQcJobStatus | None = None
         with _JOB_LOCK:
             current = _JOBS.get(job_id)
             if current:
@@ -404,13 +647,20 @@ def _execute_job(
                 current["total"] = max(current.get("total", 0), len(items))
                 current["status"] = "cancelled" if cancel_event.is_set() else "done"
                 current["updated_at"] = time.time()
+                final_snap = _serialize_job(current)
+        if final_snap is not None:
+            _persist_job_safe(job_store, final_snap)
     except Exception as exc:
+        err_snap: ModelQcJobStatus | None = None
         with _JOB_LOCK:
             current = _JOBS.get(job_id)
             if current:
                 current["status"] = "failed"
                 current["error"] = str(exc)
                 current["updated_at"] = time.time()
+                err_snap = _serialize_job(current)
+        if err_snap is not None:
+            _persist_job_safe(job_store, err_snap)
     finally:
         reset_request_context(token)
 
@@ -456,6 +706,7 @@ def sync_qc_items_to_annotation(
     trimmed_count = 0
     recovery_tagged_count = 0
     deletion_submitted_count = 0
+    auto_approved_count = 0
     skipped_count = 0
     failed_count = 0
 
@@ -669,7 +920,39 @@ def sync_qc_items_to_annotation(
                     )
                     added_recovery_tag = True
 
+            should_auto_approve = bool(request.auto_approve_l2_trim and want_trim)
             if not ops and not added_recovery_tag:
+                if should_auto_approve and task.status is AnnotationStatus.DRAFT:
+                    t_sub = annotation_service.read_task(task.task_id, auth)
+                    annotation_service.submit_for_review(
+                        t_sub.task_id,
+                        auth,
+                        expected_revision=t_sub.current_revision,
+                        if_match=t_sub.etag,
+                        idempotency_key=f"mqc-auto-submit-{t_sub.task_id}-{t_sub.current_revision}",
+                    )
+                    t_rev = annotation_service.read_task(task.task_id, auth)
+                    annotation_service.review(
+                        t_rev.task_id,
+                        auth,
+                        ReviewDecision.APPROVE,
+                        revision=t_rev.submitted_revision,
+                        if_match=t_rev.etag,
+                        submission_id=t_rev.current_submission_id,
+                        comment="L2 帧级裁剪自动审核通过",
+                    )
+                    auto_approved_count += 1
+                    results.append(
+                        ModelQcSyncItemResult(
+                            episode_id=item.episode_id,
+                            data_version_id=item.data_version_id,
+                            tier=item.tier,
+                            task_id=task.task_id,
+                            action="auto_approved",
+                            message="已同步并自动审核通过，导出时将自动移除被裁剪的静止帧",
+                        )
+                    )
+                    continue
                 skipped_count += 1
                 results.append(
                     ModelQcSyncItemResult(
@@ -700,6 +983,29 @@ def sync_qc_items_to_annotation(
             if added_recovery_tag:
                 recovery_tagged_count += 1
                 actions.append("recovery_tagged")
+            msg = "已同步至数据标注草稿，请前往数据标注核对并提交审核"
+            if should_auto_approve:
+                t_sub = annotation_service.read_task(task.task_id, auth)
+                annotation_service.submit_for_review(
+                    t_sub.task_id,
+                    auth,
+                    expected_revision=t_sub.current_revision,
+                    if_match=t_sub.etag,
+                    idempotency_key=f"mqc-auto-submit-{t_sub.task_id}-{t_sub.current_revision}",
+                )
+                t_rev = annotation_service.read_task(task.task_id, auth)
+                annotation_service.review(
+                    t_rev.task_id,
+                    auth,
+                    ReviewDecision.APPROVE,
+                    revision=t_rev.submitted_revision,
+                    if_match=t_rev.etag,
+                    submission_id=t_rev.current_submission_id,
+                    comment="L2 帧级裁剪自动审核通过",
+                )
+                auto_approved_count += 1
+                actions.append("auto_approved")
+                msg = "已同步并自动审核通过，导出时将自动移除被裁剪的静止帧"
             results.append(
                 ModelQcSyncItemResult(
                     episode_id=item.episode_id,
@@ -707,7 +1013,7 @@ def sync_qc_items_to_annotation(
                     tier=item.tier,
                     task_id=task.task_id,
                     action="+".join(actions),
-                    message="已同步至数据标注草稿，请前往数据标注核对并提交审核",
+                    message=msg,
                 )
             )
         except Exception as exc:
@@ -729,6 +1035,7 @@ def sync_qc_items_to_annotation(
         deletion_submitted_count=deletion_submitted_count,
         skipped_count=skipped_count,
         failed_count=failed_count,
+        auto_approved_count=auto_approved_count,
         items=tuple(results),
     )
 
@@ -870,9 +1177,13 @@ def enqueue_model_qc_job(
         "report": None,
         "cancel_event": cancel_event,
     }
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None), organization_id, project_id, region_code
+    )
     with _JOB_LOCK:
         _JOBS[job_id] = job
         snapshot = _serialize_job(job)
+    _persist_job_safe(job_store, snapshot)
 
     thread = threading.Thread(
         target=_execute_job,
@@ -888,6 +1199,7 @@ def enqueue_model_qc_job(
             "model_config": model_cfg,
             "api_key": api_key,
             "cancel_event": cancel_event,
+            "job_store": job_store,
         },
         daemon=True,
         name=f"model-qc-{job_id}",
@@ -907,15 +1219,19 @@ def list_model_qc_jobs(
     response: Response,
     auth: VerifiedAuth,
     organization_id: OrganizationHeader,
+    packages: PackageServices,
 ) -> list[ModelQcJobStatus]:
     response.headers["Cache-Control"] = "no-store"
     ScopeGuard.require(auth, project_id, region_code, organization_id)
     auth.require_capability("dataset.read", project_id, organization_id)
-    scope = (organization_id, project_id, region_code)
-    with _JOB_LOCK:
-        jobs = [job for job in _JOBS.values() if job["scope"] == scope]
-        jobs.sort(key=lambda j: j["created_at"], reverse=True)
-        return [_serialize_job(j) for j in jobs[:20]]
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None) if packages is not None else None,
+        organization_id,
+        project_id,
+        region_code,
+    )
+    return job_store.list_recent(limit=20)
 
 
 @router.get(
@@ -930,21 +1246,27 @@ def get_model_qc_job(
     response: Response,
     auth: VerifiedAuth,
     organization_id: OrganizationHeader,
+    packages: PackageServices,
 ) -> ModelQcJobStatus:
     response.headers["Cache-Control"] = "no-store"
     ScopeGuard.require(auth, project_id, region_code, organization_id)
     auth.require_capability("dataset.read", project_id, organization_id)
-    scope = (organization_id, project_id, region_code)
-    with _JOB_LOCK:
-        job = _JOBS.get(job_id)
-        if not job or job["scope"] != scope:
-            raise problem(
-                status=404,
-                code="MODEL_QC_JOB_NOT_FOUND",
-                title="Model QC job not found",
-                detail="未找到指定的模型质检任务。",
-            )
-        return _serialize_job(job)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None) if packages is not None else None,
+        organization_id,
+        project_id,
+        region_code,
+    )
+    snap = job_store.get(job_id)
+    if snap is None:
+        raise problem(
+            status=404,
+            code="MODEL_QC_JOB_NOT_FOUND",
+            title="Model QC job not found",
+            detail="未找到指定的模型质检任务。",
+        )
+    return snap
 
 
 @router.post(
@@ -959,25 +1281,27 @@ def cancel_model_qc_job(
     response: Response,
     auth: VerifiedAuth,
     organization_id: OrganizationHeader,
+    packages: PackageServices,
 ) -> ModelQcJobStatus:
     response.headers["Cache-Control"] = "no-store"
     ScopeGuard.require(auth, project_id, region_code, organization_id)
     auth.require_capability("dataset.read", project_id, organization_id)
-    scope = (organization_id, project_id, region_code)
-    with _JOB_LOCK:
-        job = _JOBS.get(job_id)
-        if not job or job["scope"] != scope:
-            raise problem(
-                status=404,
-                code="MODEL_QC_JOB_NOT_FOUND",
-                title="Model QC job not found",
-                detail="未找到指定的模型质检任务。",
-            )
-        job["cancel_event"].set()
-        if job["status"] in {"queued", "running"}:
-            job["status"] = "cancelled"
-            job["updated_at"] = time.time()
-        return _serialize_job(job)
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None) if packages is not None else None,
+        organization_id,
+        project_id,
+        region_code,
+    )
+    snap = job_store.mark_cancelled(job_id)
+    if snap is None:
+        raise problem(
+            status=404,
+            code="MODEL_QC_JOB_NOT_FOUND",
+            title="Model QC job not found",
+            detail="未找到指定的模型质检任务。",
+        )
+    return snap
 
 
 @router.post(
@@ -1006,18 +1330,20 @@ def apply_model_qc_l2_trim(
             title="Episode package service unavailable",
             detail="Episode package service is not configured.",
         )
-    scope = (organization_id, project_id, region_code)
-    with _JOB_LOCK:
-        job = _JOBS.get(job_id)
-        if not job or job["scope"] != scope:
-            raise problem(
-                status=404,
-                code="MODEL_QC_JOB_NOT_FOUND",
-                title="Model QC job not found",
-                detail="未找到指定的模型质检任务。",
-            )
-        cfg: ModelQcConfig = job["config"]
-        items: tuple[ModelQcEpisodeItem, ...] = job.get("items", ())
+    select_request_scope(project_id, region_code, organization_id=organization_id)
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None), organization_id, project_id, region_code
+    )
+    snap = job_store.get(job_id)
+    if snap is None:
+        raise problem(
+            status=404,
+            code="MODEL_QC_JOB_NOT_FOUND",
+            title="Model QC job not found",
+            detail="未找到指定的模型质检任务。",
+        )
+    cfg = snap.config
+    items = snap.items
     version_ids = {
         item.data_version_id
         for item in items
@@ -1068,6 +1394,9 @@ def sync_model_qc_to_annotation(
     auth.require_capability("annotation.save", project_id, organization_id)
     if command.submit_reject_deletion:
         auth.require_capability("annotation.submit", project_id, organization_id)
+    if command.auto_approve_l2_trim:
+        auth.require_capability("annotation.submit", project_id, organization_id)
+        auth.require_capability("annotation.review", project_id, organization_id)
     if packages is None:
         raise problem(
             status=503,
@@ -1075,19 +1404,20 @@ def sync_model_qc_to_annotation(
             title="Episode package service unavailable",
             detail="Episode package service is not configured.",
         )
-    scope = (organization_id, project_id, region_code)
-    with _JOB_LOCK:
-        job = _JOBS.get(job_id)
-        if not job or job["scope"] != scope:
-            raise problem(
-                status=404,
-                code="MODEL_QC_JOB_NOT_FOUND",
-                title="Model QC job not found",
-                detail="未找到指定的模型质检任务。",
-            )
-        cfg: ModelQcConfig = job["config"]
-        items: tuple[ModelQcEpisodeItem, ...] = job.get("items", ())
     select_request_scope(project_id, region_code, organization_id=organization_id)
+    job_store = ModelQcJobStore(
+        getattr(packages, "repository", None), organization_id, project_id, region_code
+    )
+    snap = job_store.get(job_id)
+    if snap is None:
+        raise problem(
+            status=404,
+            code="MODEL_QC_JOB_NOT_FOUND",
+            title="Model QC job not found",
+            detail="未找到指定的模型质检任务。",
+        )
+    cfg = snap.config
+    items = snap.items
     return sync_qc_items_to_annotation(
         packages=packages,
         annotation_service=get_annotation_service(),

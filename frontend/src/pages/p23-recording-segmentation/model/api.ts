@@ -94,6 +94,7 @@ export interface FrameTrimRequest {
   readonly head_buffer_frames: number;
   readonly tail_buffer_frames: number;
   readonly reopen_approved: boolean;
+  readonly auto_approve?: boolean;
 }
 
 export interface FrameTrimEpisodeItem {
@@ -133,6 +134,7 @@ export interface FrameTrimBatchResponse {
   readonly tail_buffer_frames: number;
   readonly total_episodes: number;
   readonly affected_episodes: number;
+  readonly approved_episodes?: number;
   readonly skipped_episodes: number;
   readonly failed_episodes: number;
   readonly total_frames_before: number;

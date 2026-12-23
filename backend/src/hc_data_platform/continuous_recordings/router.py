@@ -655,6 +655,9 @@ def apply_frame_trim(
     auth.require_capability("dataset.read", project_id, organization_id)
     auth.require_capability("annotation_task.read", project_id, organization_id)
     auth.require_capability("annotation.save", project_id, organization_id)
+    if command.auto_approve:
+        auth.require_capability("annotation.submit", project_id, organization_id)
+        auth.require_capability("annotation.review", project_id, organization_id)
     if packages is None:
         raise problem(
             status=503,

@@ -41,6 +41,7 @@ import {
   type ModelQcScope,
   type ModelQcSyncResponse,
 } from "../../../features/quality/model-qc-api";
+import { useCapabilities } from "../../../shared/auth/use-capabilities";
 import { useShellStore } from "../../../shared/scope/shell-store";
 import type { RecordingScope } from "../model/api";
 
@@ -71,6 +72,10 @@ export function RecordingCleanupWorkspace({
   readonly onOpenQuickTrim: () => void;
 }) {
   const queryClient = useQueryClient();
+  const capabilities = useCapabilities();
+  const canAutoApprove =
+    capabilities.has("annotation.review") &&
+    capabilities.has("annotation.submit");
   const scopeKey = useShellStore((s) => s.scopeKey);
   const qcScope: ModelQcScope | null = scope
     ? {
@@ -91,6 +96,7 @@ export function RecordingCleanupWorkspace({
   const [syncTrim, setSyncTrim] = useState(true);
   const [syncRecoveryTag, setSyncRecoveryTag] = useState(true);
   const [syncRejectDelete, setSyncRejectDelete] = useState(false);
+  const [autoApproveL2Trim, setAutoApproveL2Trim] = useState(false);
   const [syncResult, setSyncResult] = useState<ModelQcSyncResponse | null>(null);
   const [copiedNotice, setCopiedNotice] = useState(false);
 
@@ -242,6 +248,7 @@ export function RecordingCleanupWorkspace({
         tag_recovery: syncRecoveryTag,
         submit_reject_deletion: syncRejectDelete,
         reopen_approved: true,
+        auto_approve_l2_trim: canAutoApprove && syncTrim && autoApproveL2Trim,
       }),
     onSuccess: (res) => setSyncResult(res),
   });
@@ -657,6 +664,13 @@ export function RecordingCleanupWorkspace({
               ) : null}
 
               <Card size="small" type="inner" title="同步到数据标注 / 审核（审核通过后导出正式生效）">
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 10 }}
+                  title="导出生效说明"
+                  description="L2 裁剪写入标注草稿后，需审核通过才会进入导出；未审核草稿不会影响导出数据。"
+                />
                 <Space wrap size={16} style={{ marginBottom: 8 }}>
                   <Checkbox
                     checked={syncTrim}
@@ -676,6 +690,15 @@ export function RecordingCleanupWorkspace({
                   >
                     为 Reject 回合提交删除审核
                   </Checkbox>
+                  {canAutoApprove ? (
+                    <Checkbox
+                      checked={autoApproveL2Trim && syncTrim}
+                      disabled={!syncTrim}
+                      onChange={(e) => setAutoApproveL2Trim(e.target.checked)}
+                    >
+                      同步并自动审核通过 L2 裁剪（仅非 Reject 回合导出立即可用；Reject 删除仍需人工审核）
+                    </Checkbox>
+                  ) : null}
                 </Space>
                 <div>
                   <Space wrap>
@@ -689,7 +712,9 @@ export function RecordingCleanupWorkspace({
                       }
                       onClick={() => syncMutation.mutate(activeJob.job_id)}
                     >
-                      同步到数据标注（待审核）
+                      {canAutoApprove && syncTrim && autoApproveL2Trim
+                        ? "同步并自动通过 L2 裁剪"
+                        : "同步到数据标注（待审核）"}
                     </Button>
                     <Link to="/annotation">
                       <Button>前往数据标注审核</Button>
@@ -705,8 +730,12 @@ export function RecordingCleanupWorkspace({
                 <Alert
                   type={syncResult.failed_count > 0 ? "warning" : "success"}
                   showIcon
-                  title={`同步完成：裁剪 ${syncResult.trimmed_count} 条，恢复打标 ${syncResult.recovery_tagged_count} 条，提交删除审核 ${syncResult.deletion_submitted_count} 条，跳过 ${syncResult.skipped_count} 条，失败 ${syncResult.failed_count} 条`}
-                  description="所有变更均需在“数据标注”页面提交审核并通过后生效。"
+                  title={`同步完成：裁剪 ${syncResult.trimmed_count} 条，自动通过 ${syncResult.auto_approved_count ?? 0} 条，恢复打标 ${syncResult.recovery_tagged_count} 条，提交删除审核 ${syncResult.deletion_submitted_count} 条，跳过 ${syncResult.skipped_count} 条，失败 ${syncResult.failed_count} 条`}
+                  description={
+                    (syncResult.auto_approved_count ?? 0) > 0
+                      ? "已自动审核通过的 L2 裁剪将在导出时直接生效；其余待审核标注及 Reject 删除需在“数据标注”审核通过后生效。"
+                      : "所有变更均需在“数据标注”页面提交审核并通过后生效。"
+                  }
                 />
               ) : null}
             </Space>
