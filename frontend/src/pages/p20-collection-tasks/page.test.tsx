@@ -310,7 +310,11 @@ function LocationProbe() {
 async function fillMinimumCreateForm(user: ReturnType<typeof userEvent.setup>) {
   const drawer = screen.getByRole("dialog", { name: "新建采集任务" });
   await user.type(within(drawer).getByLabelText("任务名称"), "夜班工位采集");
-  await user.type(within(drawer).getByLabelText("采集描述（选填）"), "抓取采集");
+  const adv = within(drawer).getByTestId("advanced-config-section");
+  if (!adv.hasAttribute("open")) {
+    await user.click(adv.querySelector("summary")!);
+  }
+  await user.type(within(drawer).getByLabelText("排期 / 运营备注（选填）"), "抓取采集");
   await user.type(within(drawer).getByLabelText("采集场景"), "夜间灯光条件");
 }
 
@@ -803,7 +807,15 @@ describe("P20 collection tasks", () => {
     const drawer = screen.getByRole("dialog", { name: "新建采集任务" });
     await user.type(within(drawer).getByLabelText("任务名称"), "未分类任务");
     await user.type(within(drawer).getByLabelText("采集场景"), "桌面抓取");
-    expect(within(drawer).getByLabelText("采集描述（选填）")).toHaveValue("");
+    const adv = within(drawer).getByTestId("advanced-config-section");
+    expect(adv).not.toHaveAttribute("open");
+    await user.click(adv.querySelector("summary")!);
+    expect(within(drawer).getByLabelText("排期 / 运营备注（选填）")).toHaveValue("");
+    expect(within(drawer).getByLabelText("目标成片数（Episode）")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "填入 4 段标准判据模板" }));
+    expect(
+      (within(drawer).getByLabelText("采集 / 质检判据") as HTMLTextAreaElement).value,
+    ).toContain("A-Recovery 恢复定义");
     await user.click(screen.getByRole("button", { name: "创建任务" }));
     await waitFor(() => expect(gateway.create).toHaveBeenCalledTimes(1));
     expect(gateway.create).toHaveBeenCalledWith(

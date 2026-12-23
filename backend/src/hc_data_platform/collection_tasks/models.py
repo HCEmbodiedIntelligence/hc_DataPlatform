@@ -99,9 +99,15 @@ def resolve_tasks_parquet_instruction(
     model_instruction_zh: str = "",
     description: str = "",
     name: str = "",
+    preferred_lang: Literal["en", "zh"] = "en",
 ) -> str:
     """Pick the canonical single-string instruction written to meta/tasks.parquet."""
-    for candidate in (model_instruction_en, model_instruction_zh, description, name):
+    order = (
+        (model_instruction_zh, model_instruction_en, description, name)
+        if preferred_lang == "zh"
+        else (model_instruction_en, model_instruction_zh, description, name)
+    )
+    for candidate in order:
         cleaned = (candidate or "").strip()
         if cleaned:
             return cleaned

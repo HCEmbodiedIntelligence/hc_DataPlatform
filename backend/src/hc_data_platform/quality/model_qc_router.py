@@ -712,9 +712,21 @@ def sync_qc_items_to_annotation(
                 )
             )
 
+    if hasattr(auth, "has_capability"):
+        can_auto_approve_actor = bool(
+            auth.has_capability("annotation.submit", project_id, organization_id)
+            and auth.has_capability("annotation.review", project_id, organization_id)
+        )
+    elif isinstance(getattr(auth, "capabilities", None), (set, frozenset)):
+        caps = auth.capabilities
+        can_auto_approve_actor = "annotation.submit" in caps and "annotation.review" in caps
+    else:
+        can_auto_approve_actor = True
+
     results: list[ModelQcSyncItemResult] = []
     trimmed_count = 0
     recovery_tagged_count = 0
+    sku_tagged_count = 0
     deletion_submitted_count = 0
     auto_approved_count = 0
     skipped_count = 0
@@ -836,10 +848,21 @@ def sync_qc_items_to_annotation(
                 )
                 continue
 
-            # Path 2: Non-Reject -> apply L2 trim and/or A-Recovery tag in annotation draft
+            # Path 2: Non-Reject -> apply L2 trim, A-Recovery tag, and/or SKU cluster tag
             want_trim = request.apply_l2_trim and item.l2 is not None and item.l2.repaired
             want_recovery_tag = request.tag_recovery and item.tier == "A-Recovery"
-            if not want_trim and not want_recovery_tag:
+            raw_cluster = (
+                item.l3.object_cluster.strip()
+                if item.l3 is not None and item.l3.executed and isinstance(item.l3.object_cluster, str)
+                else ""
+            )
+            sku_cluster = (
+                raw_cluster[:64]
+                if raw_cluster and raw_cluster.casefold() not in {"none", "null", "n/a", "unknown"}
+                else ""
+            )
+            want_sku_tag = bool(request.tag_sku and sku_cluster)
+            if not want_trim and not want_recovery_tag and not want_sku_tag:
                 skipped_count += 1
                 results.append(
                     ModelQcSyncItemResult(
@@ -848,7 +871,7 @@ def sync_qc_items_to_annotation(
                         tier=item.tier,
                         task_id=task.task_id if task else None,
                         action="no_change",
-                        message="无需写入裁剪或恢复标签",
+                        message="无需写入裁剪、恢复或 SKU 标签",
                     )
                 )
                 continue
@@ -865,7 +888,8 @@ def sync_qc_items_to_annotation(
                     )
                 )
                 continue
-            if task is not None and task.status is AnnotationStatus.APPROVED and not request.reopen_approved:
+            was_approved = task is not None and task.status is AnnotationStatus.APPROVED
+            if was_approved and not request.reopen_approved:
                 skipped_count += 1
                 results.append(
                     ModelQcSyncItemResult(
@@ -912,26 +936,67 @@ def sync_qc_items_to_annotation(
                 if want_trim and item.l2 is not None
                 else ()
             )
+            # Never demote an already-APPROVED task (e.g., approved trim) back to DRAFT
+            # just to append metadata tags when caller lacks auto-review permissions.
+            if was_approved and not ops and not request.effective_auto_approve and not can_auto_approve_actor:
+                skipped_count += 1
+                results.append(
+                    ModelQcSyncItemResult(
+                        episode_id=item.episode_id,
+                        data_version_id=item.data_version_id,
+                        tier=item.tier,
+                        task_id=task.task_id,
+                        action="skipped_approved_no_review_perm",
+                        message="任务已有已审核裁剪且当前账号无自动复审权限，已跳过以免覆盖已生效裁剪",
+                    )
+                )
+                continue
+
             tags = list(latest.tags)
+            total_len = task.base_step_count or ref.frame_count
+            tag_start = item.l2.keep_start if item.l2 else 0
+            tag_end = item.l2.keep_end if item.l2 else total_len
+            if tag_end <= tag_start:
+                tag_start, tag_end = 0, total_len
+
             added_recovery_tag = False
             if want_recovery_tag and not any(t.label == RECOVERY_TAG_LABEL for t in tags):
-                start_s = item.l2.keep_start if item.l2 else 0
-                end_s = item.l2.keep_end if item.l2 else (task.base_step_count or ref.frame_count)
-                if end_s > start_s:
+                if tag_end > tag_start:
                     tags.append(
                         AnnotationTag(
                             annotation_id=f"recovery-{uuid4().hex[:12]}",
                             tag_id="a_recovery",
                             path=("a_recovery",),
                             label=RECOVERY_TAG_LABEL,
-                            start_step=start_s,
-                            end_step=end_s,
+                            start_step=tag_start,
+                            end_step=tag_end,
                         )
                     )
                     added_recovery_tag = True
 
-            should_auto_approve = bool(request.auto_approve_l2_trim and want_trim)
-            if not ops and not added_recovery_tag:
+            added_sku_tag = False
+            if want_sku_tag:
+                target_tag_id = f"sku:{sku_cluster}"
+                if not any(t.tag_id.casefold() == target_tag_id.casefold() for t in tags):
+                    tags = [t for t in tags if not t.annotation_id.startswith("sku-")]
+                    if tag_end > tag_start:
+                        tags.append(
+                            AnnotationTag(
+                                annotation_id=f"sku-{uuid4().hex[:12]}",
+                                tag_id=target_tag_id,
+                                path=(target_tag_id,),
+                                label=sku_cluster,
+                                start_step=tag_start,
+                                end_step=tag_end,
+                            )
+                        )
+                        added_sku_tag = True
+
+            should_auto_approve = bool(
+                request.effective_auto_approve
+                or (was_approved and not ops and can_auto_approve_actor)
+            )
+            if not ops and not added_recovery_tag and not added_sku_tag:
                 if should_auto_approve and task.status is AnnotationStatus.DRAFT:
                     t_sub = annotation_service.read_task(task.task_id, auth)
                     annotation_service.submit_for_review(
@@ -949,7 +1014,7 @@ def sync_qc_items_to_annotation(
                         revision=t_rev.submitted_revision,
                         if_match=t_rev.etag,
                         submission_id=t_rev.current_submission_id,
-                        comment="L2 帧级裁剪自动审核通过",
+                        comment="模型质检同步自动审核通过",
                     )
                     auto_approved_count += 1
                     results.append(
@@ -959,7 +1024,7 @@ def sync_qc_items_to_annotation(
                             tier=item.tier,
                             task_id=task.task_id,
                             action="auto_approved",
-                            message="已同步并自动审核通过，导出时将自动移除被裁剪的静止帧",
+                            message="已同步并自动审核通过，已生效的裁剪与标签将在导出时生效",
                         )
                     )
                     continue
@@ -971,7 +1036,7 @@ def sync_qc_items_to_annotation(
                         tier=item.tier,
                         task_id=task.task_id,
                         action="already_synced",
-                        message="裁剪区间和恢复标签已存在",
+                        message="裁剪区间、恢复标签和 SKU 标签已存在",
                     )
                 )
                 continue
@@ -993,6 +1058,9 @@ def sync_qc_items_to_annotation(
             if added_recovery_tag:
                 recovery_tagged_count += 1
                 actions.append("recovery_tagged")
+            if added_sku_tag:
+                sku_tagged_count += 1
+                actions.append("sku_tagged")
             msg = "已同步至数据标注草稿，请前往数据标注核对并提交审核"
             if should_auto_approve:
                 t_sub = annotation_service.read_task(task.task_id, auth)
@@ -1011,11 +1079,19 @@ def sync_qc_items_to_annotation(
                     revision=t_rev.submitted_revision,
                     if_match=t_rev.etag,
                     submission_id=t_rev.current_submission_id,
-                    comment="L2 帧级裁剪自动审核通过",
+                    comment=(
+                        "质检标签同步并保持已审核通过状态"
+                        if was_approved and not ops
+                        else "模型质检同步自动审核通过"
+                    ),
                 )
                 auto_approved_count += 1
                 actions.append("auto_approved")
-                msg = "已同步并自动审核通过，导出时将自动移除被裁剪的静止帧"
+                msg = (
+                    "已写入标签并保持已审核通过状态，既有静态裁剪继续生效"
+                    if was_approved and not ops
+                    else "已同步并自动审核通过，裁剪与标签将在导出时生效"
+                )
             results.append(
                 ModelQcSyncItemResult(
                     episode_id=item.episode_id,
@@ -1042,6 +1118,7 @@ def sync_qc_items_to_annotation(
     return ModelQcSyncResponse(
         trimmed_count=trimmed_count,
         recovery_tagged_count=recovery_tagged_count,
+        sku_tagged_count=sku_tagged_count,
         deletion_submitted_count=deletion_submitted_count,
         skipped_count=skipped_count,
         failed_count=failed_count,
@@ -1572,7 +1649,7 @@ def sync_model_qc_to_annotation(
     auth.require_capability("annotation.save", project_id, organization_id)
     if command.submit_reject_deletion:
         auth.require_capability("annotation.submit", project_id, organization_id)
-    if command.auto_approve_l2_trim:
+    if command.effective_auto_approve:
         auth.require_capability("annotation.submit", project_id, organization_id)
         auth.require_capability("annotation.review", project_id, organization_id)
     if packages is None:

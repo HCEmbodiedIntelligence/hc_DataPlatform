@@ -125,6 +125,8 @@ function ModelQcWorkspace({
   const rights = useCapabilities();
   const canSave = rights.has("annotation.save");
   const canSubmit = rights.has("annotation.submit");
+  const canAutoApprove =
+    rights.has("annotation.submit") && rights.has("annotation.review");
 
   const episodesKey = ["qc-episodes", session, scope];
   const jobsKey = ["model-qc-jobs", session, scope];
@@ -167,8 +169,10 @@ function ModelQcWorkspace({
   const [focusFilter, setFocusFilter] = useState<EpisodeFocusFilter | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [tagRecovery, setTagRecovery] = useState(true);
+  const [tagSku, setTagSku] = useState(true);
   const [submitRejectDeletion, setSubmitRejectDeletion] = useState(false);
   const [reopenApproved, setReopenApproved] = useState(false);
+  const [autoApprove, setAutoApprove] = useState(true);
   const [syncResult, setSyncResult] = useState<ModelQcSyncResponse | null>(null);
   const pickerRef = useRef<HTMLElement | null>(null);
 
@@ -244,8 +248,10 @@ function ModelQcWorkspace({
       syncModelQcToAnnotation(scope, jobId, {
         apply_l2_trim: false,
         tag_recovery: tagRecovery,
+        tag_sku: tagSku,
         submit_reject_deletion: canSubmit && submitRejectDeletion,
         reopen_approved: reopenApproved,
+        auto_approve: canAutoApprove && autoApprove,
         auto_approve_l2_trim: false,
       }),
     onSuccess: (resp) => {
@@ -664,6 +670,12 @@ function ModelQcWorkspace({
                   >
                     标记 A-Recovery 失败恢复标签
                   </Checkbox>
+                  <Checkbox
+                    checked={tagSku}
+                    onChange={(e) => setTagSku(e.target.checked)}
+                  >
+                    写入 SKU / 目标物分类标签（供导出分层切分）
+                  </Checkbox>
                   {canSubmit && (
                     <Checkbox
                       checked={submitRejectDeletion}
@@ -678,6 +690,14 @@ function ModelQcWorkspace({
                   >
                     重开已审核任务
                   </Checkbox>
+                  {canAutoApprove && (
+                    <Checkbox
+                      checked={autoApprove}
+                      onChange={(e) => setAutoApprove(e.target.checked)}
+                    >
+                      写入标签后自动审核通过（保留已有静态裁剪生效状态）
+                    </Checkbox>
+                  )}
                   <Button
                     size="small"
                     type="primary"
@@ -701,7 +721,7 @@ function ModelQcWorkspace({
                     <Alert
                       type="success"
                       showIcon
-                      title={`已标记 A-Recovery ${syncResult.recovery_tagged_count} 条，提交删除审核 ${syncResult.deletion_submitted_count} 条，跳过 ${syncResult.skipped_count} 条`}
+                      title={`已标记 A-Recovery ${syncResult.recovery_tagged_count} 条，SKU 标签 ${syncResult.sku_tagged_count ?? 0} 条，自动通过 ${syncResult.auto_approved_count ?? 0} 条，提交删除审核 ${syncResult.deletion_submitted_count} 条，跳过 ${syncResult.skipped_count} 条`}
                       action={
                         <Link to="/annotations">
                           <Button size="small" type="link">

@@ -212,6 +212,8 @@ describe("P32 Model QC page", () => {
           apply_l2_trim: false,
           auto_approve_l2_trim: false,
           tag_recovery: true,
+          tag_sku: true,
+          auto_approve: false,
         }),
       ),
     );

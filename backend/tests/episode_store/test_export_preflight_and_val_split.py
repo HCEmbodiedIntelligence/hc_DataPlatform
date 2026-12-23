@@ -428,3 +428,130 @@ def test_write_committed_collection_overrides_task_instruction_and_writes_split_
     assert len(sm["episodes"]) == 4
     assert {r["sku"] for r in sm["per_sku"]} == {"sku_a", "sku_b"}
     assert any(f["path"] == "meta/split_manifest.json" for f in manifest["files"])
+
+
+def test_task_instruction_lang_hash_stability_and_resolution() -> None:
+    from hc_data_platform.collection_tasks.models import resolve_tasks_parquet_instruction
+    from hc_data_platform.episode_store.collection_delivery_models import (
+        CollectionEpisodeSelection,
+        RequestCollectionDelivery,
+    )
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+
+    assert (
+        resolve_tasks_parquet_instruction(
+            model_instruction_en="Pick up the box",
+            model_instruction_zh="抓起箱子",
+            preferred_lang="en",
+        )
+        == "Pick up the box"
+    )
+    assert (
+        resolve_tasks_parquet_instruction(
+            model_instruction_en="Pick up the box",
+            model_instruction_zh="抓起箱子",
+            preferred_lang="zh",
+        )
+        == "抓起箱子"
+    )
+    assert (
+        resolve_tasks_parquet_instruction(
+            model_instruction_en="Pick up the box",
+            model_instruction_zh="",
+            preferred_lang="zh",
+        )
+        == "Pick up the box"
+    )
+
+    ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep_lang",
+            rollout_id="roll_lang",
+        ),
+        data_version_id="dv_" + "f" * 64,
+        version=1,
+        content_hash="f" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=10,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep_lang",
+    )
+    req_default = RequestCollectionDelivery(
+        members=(CollectionEpisodeSelection(data=ref),),
+        output_format="lerobot",
+        modalities="auto",
+    )
+    req_en = RequestCollectionDelivery(
+        members=(CollectionEpisodeSelection(data=ref),),
+        output_format="lerobot",
+        modalities="auto",
+        task_instruction_lang="en",
+    )
+    req_zh = RequestCollectionDelivery(
+        members=(CollectionEpisodeSelection(data=ref),),
+        output_format="lerobot",
+        modalities="auto",
+        task_instruction_lang="zh",
+    )
+    assert req_default.request_sha256 == req_en.request_sha256
+    assert req_default.request_sha256 != req_zh.request_sha256
+
+
+def test_preflight_warns_on_pending_deletion_and_latest_model_qc_reject(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import hc_data_platform.episode_store.export_preflight as ep_mod
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+
+    ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep_risk",
+            rollout_id="roll_risk",
+        ),
+        data_version_id="dv_" + "1" * 64,
+        version=1,
+        content_hash="1" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=10,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep_risk",
+    )
+    monkeypatch.setattr(ep_mod, "_resolve_approved_exclusions", lambda *_a, **_kw: {})
+    monkeypatch.setattr(
+        ep_mod,
+        "_resolve_task_metadata_for_versions",
+        lambda *_a, preferred_lang="en", **_kw: {
+            ref.data_version_id: {
+                "task_instruction": "抓起箱子" if preferred_lang == "zh" else "Pick up the box",
+                "scene_fingerprint": None,
+                "sku_quotas": (),
+            }
+        },
+    )
+    monkeypatch.setattr(ep_mod, "_count_pending_deletion_episodes", lambda *_a, **_kw: 2)
+    monkeypatch.setattr(ep_mod, "_count_latest_model_qc_reject_episodes", lambda *_a, **_kw: 1)
+
+    svc = SimpleNamespace(repository=None, packages=None)
+    preview = ep_mod.compute_export_preflight_preview(
+        svc,
+        ep_mod.RequestExportPreflightPreview(
+            members=(ref,),
+            output_format="lerobot",
+            modalities="auto",
+            task_instruction_lang="zh",
+        ),
+        ("org-1", "proj-1", "cn-1"),
+    )
+    assert preview.resolved_task_instructions == ("抓起箱子",)
+    assert preview.pending_deletion_episode_count == 2
+    assert preview.latest_model_qc_reject_episode_count == 1
+    assert any("DELETE_DATA" in w for w in preview.warnings)
+    assert any("Reject" in w for w in preview.warnings)

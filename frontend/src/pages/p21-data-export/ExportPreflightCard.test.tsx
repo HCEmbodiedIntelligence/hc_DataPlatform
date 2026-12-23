@@ -52,6 +52,8 @@ describe("ExportPreflightCard", () => {
       approved_exclusions_episode_count: 3,
       approved_exclusions_span_count: 4,
       approved_exclusions_frame_count: 120,
+      pending_deletion_episode_count: 2,
+      latest_model_qc_reject_episode_count: 1,
       static_joints: [{ index: 2, name: "Joint3_R", std_rad: 0.0001 }],
       scene_fingerprints: ["fp-a", "fp-b"],
       scene_fingerprint_mismatch: true,
@@ -87,6 +89,8 @@ describe("ExportPreflightCard", () => {
     expect(screen.getByTestId("preflight-split-hint")).toHaveTextContent("--dataset.episodes");
     expect(screen.getByTestId("preflight-split-hint")).toHaveTextContent("0:9");
     expect(screen.getByText(/指纹混库风险/)).toBeInTheDocument();
+    expect(screen.getByTestId("preflight-risk-episodes")).toHaveTextContent("待删除审核 2 条");
+    expect(screen.getByTestId("preflight-risk-episodes")).toHaveTextContent("模型质检 Reject 1 条");
   });
 
   it("omits the lerobot-train split hint when val_count is 0", async () => {
@@ -103,6 +107,8 @@ describe("ExportPreflightCard", () => {
       approved_exclusions_episode_count: 0,
       approved_exclusions_span_count: 0,
       approved_exclusions_frame_count: 0,
+      pending_deletion_episode_count: 0,
+      latest_model_qc_reject_episode_count: 0,
       static_joints: [],
       scene_fingerprints: [],
       scene_fingerprint_mismatch: false,

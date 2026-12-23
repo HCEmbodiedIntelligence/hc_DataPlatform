@@ -33,6 +33,7 @@ class RequestCollectionDelivery(FrozenModel):
     merge_gripper_into_action: bool = True
     include_waist: bool = False
     val_split_ratio: float | None = Field(default=None, ge=0.0, le=0.3, allow_inf_nan=False)
+    task_instruction_lang: Literal["en", "zh"] = "en"
 
     @property
     def adapter(self):
@@ -92,6 +93,8 @@ class RequestCollectionDelivery(FrozenModel):
             exclude.add("include_waist")
         if self.val_split_ratio is None or self.adapter.archive not in TRAINING_LEROBOT_ARCHIVES:
             exclude.add("val_split_ratio")
+        if self.task_instruction_lang == "en" or self.adapter.archive not in TRAINING_LEROBOT_ARCHIVES:
+            exclude.add("task_instruction_lang")
         value = self.model_dump(mode="json", exclude=exclude)
         value["members"].sort(key=lambda m: m["data"]["data_version_id"])
         return digest(value)
@@ -152,6 +155,7 @@ class CollectionDeliveryPlan(FrozenModel):
     merge_gripper_into_action: bool | None = None
     include_waist: bool | None = None
     val_split_ratio: float | None = Field(default=None, ge=0.01, le=0.3, allow_inf_nan=False)
+    task_instruction_lang: Literal["en", "zh"] | None = None
 
     @model_serializer(mode="wrap")
     def preserve_historical_plan(self, handler):
@@ -162,6 +166,8 @@ class CollectionDeliveryPlan(FrozenModel):
             document.pop("include_waist", None)
         if self.val_split_ratio is None:
             document.pop("val_split_ratio", None)
+        if self.task_instruction_lang is None:
+            document.pop("task_instruction_lang", None)
         return document
 
     @model_validator(mode="after")

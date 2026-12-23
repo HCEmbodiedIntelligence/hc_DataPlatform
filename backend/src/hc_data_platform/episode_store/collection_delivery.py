@@ -74,6 +74,8 @@ def _resolve_task_metadata_for_versions(
     repository,
     scope: tuple[str, str, str],
     data_refs,
+    *,
+    preferred_lang: str = "en",
 ) -> dict[str, dict]:
     """Resolve owning collection task instruction/fingerprint/SKU quotas per data_version_id."""
     refs_by_version = {ref.data_version_id: ref for ref in data_refs}
@@ -153,6 +155,7 @@ def _resolve_task_metadata_for_versions(
                 model_instruction_zh=str(instr_zh or ""),
                 description=str(desc or ""),
                 name=str(name or ""),
+                preferred_lang="zh" if preferred_lang == "zh" else "en",
             )
             if has_structured_instr
             else None
@@ -504,6 +507,12 @@ class CollectionDelivery:
                     and adapter.archive in TRAINING_LEROBOT_ARCHIVES
                     else None
                 ),
+                task_instruction_lang=(
+                    "zh"
+                    if body.task_instruction_lang == "zh"
+                    and adapter.archive in TRAINING_LEROBOT_ARCHIVES
+                    else None
+                ),
             ),
             None,
             None,
@@ -593,7 +602,10 @@ class CollectionDelivery:
         )
         task_meta = (
             _resolve_task_metadata_for_versions(
-                repo, scope_key(), [m.data for m in plan.members]
+                repo,
+                scope_key(),
+                [m.data for m in plan.members],
+                preferred_lang=(getattr(plan, "task_instruction_lang", None) or "en"),
             )
             if adapter.archive in TRAINING_LEROBOT_ARCHIVES
             else {}

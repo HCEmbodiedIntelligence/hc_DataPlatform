@@ -461,18 +461,18 @@ def select_l3_sample_steps(
     min_frames: int = 12,
     max_frames: int = 24,
 ) -> tuple[int, ...]:
-    """Select event-driven (start/end/gripper transitions) + uniform frames for L3 VLM."""
+    """Select event-driven (window start/end/gripper transitions) + uniform frames strictly within [keep_start, keep_end)."""
     if total_frames <= 0:
         return ()
-    if total_frames <= min_frames:
-        return tuple(range(total_frames))
+    span_start = max(0, min(keep_start, total_frames - 1))
+    span_end = max(span_start + 1, min(keep_end, total_frames))
+    span_last = span_end - 1
+    span_len = span_end - span_start
+    if span_len <= min_frames:
+        return tuple(range(span_start, span_end))
 
     effective_fps = float(fps) if fps and fps > 0 else 30.0
-    anchors: set[int] = {0, total_frames - 1}
-    if 0 <= keep_start < total_frames:
-        anchors.add(keep_start)
-    if 0 < keep_end <= total_frames:
-        anchors.add(keep_end - 1)
+    anchors: set[int] = {span_start, span_last}
 
     if grippers is not None:
         g = np.asarray(grippers, dtype=np.float64)
@@ -482,20 +482,19 @@ def select_l3_sample_steps(
             diff = _frame_step_max_diff(g)
             for idx in np.flatnonzero(diff > 1e-3):
                 t = int(idx)
-                anchors.add(max(0, t - 1))
-                anchors.add(min(total_frames - 1, t + 1))
+                if span_start <= t < span_end:
+                    anchors.add(max(span_start, t - 1))
+                    anchors.add(min(span_last, t + 1))
 
     uniform: set[int] = set()
-    span_start = max(0, min(keep_start, total_frames - 1))
-    span_end = max(span_start + 1, min(keep_end, total_frames))
     stride = max(1, round(effective_fps / max(0.2, sample_fps)))
     for t in range(span_start, span_end, stride):
         uniform.add(t)
 
     combined = sorted(anchors | uniform)
     if len(combined) > max_frames:
-        # Keep frame 0, last frame, and sample remaining evenly prioritizing anchors.
-        must_keep = {0, total_frames - 1}
+        # Keep window start/end frames, and sample remaining evenly prioritizing anchors.
+        must_keep = {span_start, span_last}
         remaining_anchors = sorted(anchors - must_keep)
         if len(remaining_anchors) + len(must_keep) <= max_frames:
             picked = set(must_keep) | set(remaining_anchors)
@@ -510,7 +509,7 @@ def select_l3_sample_steps(
             picked = set(must_keep) | {combined[int(i)] for i in idx}
             combined = sorted(picked)[:max_frames]
     elif len(combined) < min_frames:
-        fill = [int(i) for i in np.linspace(0, total_frames - 1, min_frames, dtype=int)]
+        fill = [int(i) for i in np.linspace(span_start, span_last, min_frames, dtype=int)]
         combined = sorted(set(combined) | set(fill))
     return tuple(combined)
 
@@ -592,6 +591,32 @@ def _parse_l3_json(raw: str) -> dict[str, Any]:
     return parsed
 
 
+def _format_sku_quota_prompt(sku_quotas: Sequence[dict[str, Any]]) -> tuple[str, dict[str, str]]:
+    lines: list[str] = []
+    lookup: dict[str, str] = {}
+    for item in sku_quotas:
+        if not isinstance(item, dict):
+            continue
+        sku = str(item.get("sku") or "").strip()
+        if not sku:
+            continue
+        key = sku.casefold()
+        if key in lookup:
+            continue
+        lookup[key] = sku
+        notes = str(item.get("notes") or "").strip()
+        lines.append(f"- {sku}（{notes}）" if notes else f"- {sku}")
+    if not lines:
+        return "", {}
+    block = (
+        "标准 SKU 候选清单（object_cluster 必须优先从以下精确值中择一返回，严禁自行改写名称；"
+        '若画面目标物不在清单中，返回 "other:<简短描述>"）：\n'
+        + "\n".join(lines)
+        + "\n"
+    )
+    return block, lookup
+
+
 def run_l3_vlm_qc(
     *,
     model_config: Any,
@@ -600,6 +625,7 @@ def run_l3_vlm_qc(
     info: dict[str, Any],
     sample_steps: Sequence[int],
     config: ModelQcConfig,
+    sku_quotas: Sequence[dict[str, Any]] = (),
 ) -> L3ModelVerdict:
     """Extract stitched multi-camera keyframes and call configured VLM for 5-field semantic QC."""
     rgb_cameras = sorted(
@@ -632,12 +658,19 @@ def run_l3_vlm_qc(
                     shutil.copy2(src_path, local_mp4)
             frames_by_cam[cam] = _decode_selected_frames(local_mp4, step_set)
 
+    sku_prompt_block, sku_lookup = _format_sku_quota_prompt(sku_quotas)
+    object_cluster_schema = (
+        '- object_cluster (string|null): 优先从上方标准 SKU 候选清单中精确选择对应 SKU 名称；若确实不匹配任何候选，返回 "other:<简短描述>"\n'
+        if sku_lookup
+        else "- object_cluster (string|null): 目标物外观/品类简短标签，用于批次 SKU 分布统计\n"
+    )
     content: list[dict[str, Any]] = [
         {
             "type": "text",
             "text": (
                 f"任务描述：{config.task_prompt}\n"
                 + (f"质检说明：{config.instructions}\n" if config.instructions.strip() else "")
+                + sku_prompt_block
                 + "请逐帧审查下方按时间排序的多视角拼接画面（主视角 + 腕部相机）。\n"
                 "严格只返回 JSON 对象，包含字段：\n"
                 "- task_success (bool): 从最终结果画面判定任务是否真正完成（不是手臂动完就算成功）\n"
@@ -645,8 +678,8 @@ def run_l3_vlm_qc(
                 "- has_recovery (bool): 过程中是否发生抓空/打滑/掉落，但随后人工接管重新抓起并最终成功\n"
                 "- start_scene_valid (bool): 首帧是否合法（若半途开录/双臂已异常伸入箱内/无目标物误录则为 false）\n"
                 '- visual_anomaly (string): "none" | "heavy_occlusion" | "empty_scene" | "severe_blur_glare"\n'
-                "- object_cluster (string|null): 目标物外观/品类简短标签，用于批次 SKU 分布统计\n"
-                "- progress_scores (float[]|null): 每帧对应的 0~1 任务进度估计（允许先升后降再升，不要把恢复过程判失败）\n"
+                + object_cluster_schema
+                + "- progress_scores (float[]|null): 每帧对应的 0~1 任务进度估计（允许先升后降再升，不要把恢复过程判失败）\n"
                 "- reasoning (string): 简短中文说明\n"
                 "重要：若出现抓偏/滑落但最终重抓成功，必须标记 task_success=true 且 has_recovery=true！"
             ),
@@ -704,6 +737,8 @@ def run_l3_vlm_qc(
     object_cluster = (
         str(cluster_raw).strip()[:64] if isinstance(cluster_raw, str) and cluster_raw.strip() else None
     )
+    if object_cluster and sku_lookup and object_cluster.casefold() in sku_lookup:
+        object_cluster = sku_lookup[object_cluster.casefold()]
     reasoning_raw = data.get("reasoning")
     reasoning = str(reasoning_raw).strip()[:500] if isinstance(reasoning_raw, str) else None
 
@@ -930,6 +965,7 @@ def apply_task_qc_defaults(
             task_ctx.a_recovery_target_ratio if task_ctx else None
         ),
         "scene_fingerprint": task_ctx.scene_fingerprint if task_ctx else None,
+        "sku_quotas": list(task_ctx.sku_quotas) if task_ctx and task_ctx.sku_quotas else [],
     }
     return resolved, meta
 
@@ -1352,6 +1388,7 @@ def run_model_qc_batch(
                         info=sig["info"],
                         sample_steps=steps,
                         config=config,
+                        sku_quotas=(task_ctx.sku_quotas if task_ctx else ()),
                     )
                 except Exception as exc:
                     item_error = str(exc)
@@ -1437,9 +1474,15 @@ class ModelQcSyncRequest(BaseModel):
 
     apply_l2_trim: bool = True
     tag_recovery: bool = True
+    tag_sku: bool = True
     submit_reject_deletion: bool = False
     reopen_approved: bool = True
+    auto_approve: bool | None = None
     auto_approve_l2_trim: bool = False
+
+    @property
+    def effective_auto_approve(self) -> bool:
+        return bool(self.auto_approve) if self.auto_approve is not None else bool(self.auto_approve_l2_trim)
 
 
 class ModelQcSyncItemResult(BaseModel):
@@ -1458,6 +1501,7 @@ class ModelQcSyncResponse(BaseModel):
 
     trimmed_count: int
     recovery_tagged_count: int
+    sku_tagged_count: int = 0
     deletion_submitted_count: int
     skipped_count: int
     failed_count: int

@@ -269,6 +269,9 @@ export function errorTitle(error: unknown): string {
   if (error.problemCode === "COLLECTION_TASK_DATASET_REASSIGNMENT_BLOCKED") {
     return "不能更改关联数据集";
   }
+  if (error.problemCode === "COLLECTION_TASK_SCENE_FINGERPRINT_MISMATCH") {
+    return "标定指纹与目标数据集不一致";
+  }
   if (error.code === "FORBIDDEN" || error.code === "UNAUTHENTICATED") {
     return "当前授权不允许此操作";
   }

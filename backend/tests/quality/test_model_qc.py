@@ -141,8 +141,8 @@ def test_l3_sampling_includes_anchors_and_gripper_transitions():
         min_frames=12,
         max_frames=24,
     )
-    assert steps[0] == 0
-    assert steps[-1] == 299
+    assert steps[0] == 15
+    assert steps[-1] == 284
     assert 12 <= len(steps) <= 24
     assert 79 in steps or 81 in steps
 
@@ -887,7 +887,211 @@ def test_run_model_qc_batch_uses_approved_exclusions_for_l3_when_l2_disabled(mon
     assert items[0].l2 is None
     assert len(captured_steps) == 1
     steps = captured_steps[0]
-    # Keep window is [40, 90): anchors include 0, 40, 89, 119; interior uniform samples stay inside [40, 90).
-    interior = [s for s in steps if s not in (0, 119)]
-    assert interior
-    assert all(40 <= s < 90 for s in interior)
+    # Keep window is [40, 90): ALL sampled frames (no 0 or 119 leak) stay strictly inside [40, 90).
+    assert steps
+    assert 0 not in steps
+    assert 119 not in steps
+    assert all(40 <= s < 90 for s in steps)
+
+
+def test_sync_preserves_approved_trim_when_tagging_recovery_and_sku() -> None:
+    """P0-1 & P0-2: Approved trim must stay APPROVED after label-only sync, and SKU tags must be written."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from hc_data_platform.annotation.models import (
+        AnnotationActor,
+        AnnotationStatus,
+        SelfReviewPolicy,
+    )
+    from hc_data_platform.annotation.service import InMemoryAnnotationService
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+    from hc_data_platform.quality.model_qc import (
+        L1EpisodeResult,
+        L2EpisodeResult,
+        L3ModelVerdict,
+        ModelQcEpisodeItem,
+        ModelQcSyncRequest,
+    )
+    from hc_data_platform.quality.model_qc_router import sync_qc_items_to_annotation
+
+    ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep_trim",
+            rollout_id="r-ep_trim",
+        ),
+        data_version_id="dv_" + "e" * 64,
+        version=1,
+        content_hash="e" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=100,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep_trim",
+    )
+    packages = SimpleNamespace(
+        collections=SimpleNamespace(
+            current=lambda _ds, project_id=None: SimpleNamespace(version=1, episodes=(ref,))
+        ),
+        repository=None,
+    )
+    service = InMemoryAnnotationService(
+        clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        self_review_policy=SelfReviewPolicy.ALLOW,
+    )
+    reviewer = AnnotationActor(
+        actor_id="reviewer-1",
+        project_ids=frozenset({"proj-1"}),
+        capabilities=frozenset(
+            {
+                "annotation_task.read",
+                "annotation_task.claim",
+                "annotation_task.assign",
+                "annotation.save",
+                "annotation.submit",
+                "annotation.review",
+            }
+        ),
+    )
+    annotator_only = AnnotationActor(
+        actor_id="annotator-1",
+        project_ids=frozenset({"proj-1"}),
+        capabilities=frozenset(
+            {
+                "annotation_task.read",
+                "annotation_task.claim",
+                "annotation_task.assign",
+                "annotation.save",
+            }
+        ),
+    )
+
+    # Step 1: Trim and auto-approve (APPROVED with [0, 15) and [85, 100) excluded).
+    trim_item = ModelQcEpisodeItem(
+        dataset_id="ds-1",
+        episode_id="ep_trim",
+        data_version_id=ref.data_version_id,
+        tier="A-Standard",
+        l1=L1EpisodeResult(passed=True),
+        l2=L2EpisodeResult(
+            total_frames=100,
+            keep_start=15,
+            keep_end=85,
+            head_trimmed=15,
+            tail_trimmed=15,
+            kept_frames=70,
+            status="WILL_TRIM",
+            exclusions=((0, 15), (85, 100)),
+            repaired=True,
+        ),
+    )
+    r1 = sync_qc_items_to_annotation(
+        packages=packages,
+        annotation_service=service,
+        auth=reviewer,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        dataset_ids=("ds-1",),
+        items=(trim_item,),
+        request=ModelQcSyncRequest(apply_l2_trim=True, tag_recovery=False, auto_approve=True),
+    )
+    assert r1.trimmed_count == 1
+    assert r1.auto_approved_count == 1
+    task_id = r1.items[0].task_id
+    assert task_id is not None
+
+    # Step 2a: Annotator without review permission must NOT demote APPROVED trim back to DRAFT.
+    qc_item = ModelQcEpisodeItem(
+        dataset_id="ds-1",
+        episode_id="ep_trim",
+        data_version_id=ref.data_version_id,
+        tier="A-Recovery",
+        l1=L1EpisodeResult(passed=True),
+        l2=None,
+        l3=L3ModelVerdict(
+            executed=True,
+            task_success=True,
+            confidence=0.95,
+            has_recovery=True,
+            object_cluster="box_red",
+        ),
+    )
+    r_no_perm = sync_qc_items_to_annotation(
+        packages=packages,
+        annotation_service=service,
+        auth=annotator_only,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        dataset_ids=("ds-1",),
+        items=(qc_item,),
+        request=ModelQcSyncRequest(
+            apply_l2_trim=False,
+            tag_recovery=True,
+            tag_sku=True,
+            reopen_approved=True,
+            auto_approve=False,
+        ),
+    )
+    assert r_no_perm.items[0].action == "skipped_approved_no_review_perm"
+    assert service.read_task(task_id, reviewer).status is AnnotationStatus.APPROVED
+
+    # Step 2b: Reviewer running with apply_l2_trim=False and auto_approve_l2_trim=False
+    # still keeps APPROVED status and writes both a_recovery and sku:box_red tags while preserving trim exclusions.
+    r2 = sync_qc_items_to_annotation(
+        packages=packages,
+        annotation_service=service,
+        auth=reviewer,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        dataset_ids=("ds-1",),
+        items=(qc_item,),
+        request=ModelQcSyncRequest(
+            apply_l2_trim=False,
+            tag_recovery=True,
+            tag_sku=True,
+            reopen_approved=True,
+            auto_approve_l2_trim=False,
+        ),
+    )
+    assert r2.recovery_tagged_count == 1
+    assert r2.sku_tagged_count == 1
+    assert r2.auto_approved_count == 1
+    task_after = service.read_task(task_id, reviewer)
+    assert task_after.status is AnnotationStatus.APPROVED
+    assert task_after.approved_revision == task_after.current_revision
+    rev = service.get_revision(task_id, task_after.approved_revision, reviewer)
+    tag_ids = {t.tag_id for t in rev.tags}
+    assert "a_recovery" in tag_ids
+    assert "sku:box_red" in tag_ids
+    exclusions = service.effective_exclusions(task_id, actor=reviewer)
+    assert [(e.start_step, e.end_step) for e in exclusions] == [(0, 15), (85, 100)]
+
+
+def test_format_sku_quota_prompt_and_canonicalization() -> None:
+    from hc_data_platform.quality.model_qc import _format_sku_quota_prompt
+
+    empty_block, empty_lookup = _format_sku_quota_prompt(())
+    assert empty_block == ""
+    assert empty_lookup == {}
+
+    block, lookup = _format_sku_quota_prompt(
+        [
+            {"sku": "Box_Red", "target_episodes": 10, "notes": "红色纸箱"},
+            {"sku": "Bag_Blue", "target_episodes": 10, "notes": ""},
+            {"sku": "Bottle_Green", "target_episodes": 10},
+        ]
+    )
+    assert "标准 SKU 候选清单" in block
+    assert "Box_Red（红色纸箱）" in block
+    assert "Bag_Blue" in block
+    assert "Bottle_Green" in block
+    assert "other:<简短描述>" in block
+    assert lookup["box_red"] == "Box_Red"
+    assert lookup["bag_blue"] == "Bag_Blue"
+    assert lookup["bottle_green"] == "Bottle_Green"

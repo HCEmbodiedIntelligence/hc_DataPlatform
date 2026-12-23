@@ -16,6 +16,7 @@ export interface ExportPreflightCardProps {
   readonly mergeGripperIntoAction: boolean;
   readonly includeWaist: boolean;
   readonly valSplitRatio: number | null;
+  readonly taskInstructionLang?: "en" | "zh";
 }
 
 export function ExportPreflightCard({
@@ -25,6 +26,7 @@ export function ExportPreflightCard({
   mergeGripperIntoAction,
   includeWaist,
   valSplitRatio,
+  taskInstructionLang = "en",
 }: Readonly<ExportPreflightCardProps>) {
   const signature = useMemo(
     () =>
@@ -34,8 +36,9 @@ export function ExportPreflightCard({
         mergeGripperIntoAction,
         includeWaist,
         valSplitRatio,
+        taskInstructionLang,
       }),
-    [selections, mode, mergeGripperIntoAction, includeWaist, valSplitRatio],
+    [selections, mode, mergeGripperIntoAction, includeWaist, valSplitRatio, taskInstructionLang],
   );
   const [debouncedSig, setDebouncedSig] = useState(signature);
   useEffect(() => {
@@ -59,6 +62,7 @@ export function ExportPreflightCard({
           mergeGripperIntoAction,
           includeWaist,
           valSplitRatio,
+          taskInstructionLang,
         },
         signal,
       ),
@@ -87,7 +91,7 @@ export function ExportPreflightCard({
           导出前自检预览（只读）
         </strong>
         {preview ? (
-          <Tag color={preview.static_joints.length || preview.scene_fingerprint_mismatch ? "warning" : "success"} style={{ marginInlineEnd: 0 }}>
+          <Tag color={preview.static_joints.length || preview.scene_fingerprint_mismatch || preview.pending_deletion_episode_count > 0 || preview.latest_model_qc_reject_episode_count > 0 ? "warning" : "success"} style={{ marginInlineEnd: 0 }}>
             {preview.robot_type} · {preview.fps ?? "?"} fps
           </Tag>
         ) : null}
@@ -128,6 +132,24 @@ export function ExportPreflightCard({
                 <span>0 条（无已审裁剪区间）</span>
               )}
             </span>
+
+            {preview.pending_deletion_episode_count > 0 || preview.latest_model_qc_reject_episode_count > 0 ? (
+              <>
+                <span style={{ color: "var(--hc-color-text-secondary, #6b7280)" }}>风险样本</span>
+                <Space size={4} wrap data-testid="preflight-risk-episodes">
+                  {preview.pending_deletion_episode_count > 0 ? (
+                    <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                      待删除审核 {preview.pending_deletion_episode_count} 条
+                    </Tag>
+                  ) : null}
+                  {preview.latest_model_qc_reject_episode_count > 0 ? (
+                    <Tag color="error" style={{ marginInlineEnd: 0 }}>
+                      模型质检 Reject {preview.latest_model_qc_reject_episode_count} 条
+                    </Tag>
+                  ) : null}
+                </Space>
+              </>
+            ) : null}
 
             <span style={{ color: "var(--hc-color-text-secondary, #6b7280)" }}>死轴预警</span>
             <span data-testid="preflight-static-joints">
@@ -214,10 +236,17 @@ export function ExportPreflightCard({
 
           {preview.warnings.length > 0 ? (
             <Alert
+              data-testid="preflight-warnings"
               type="warning"
               showIcon
               title="导出前提示"
-              description={preview.warnings.join(" ")}
+              description={
+                <ul style={{ margin: 0, paddingLeft: 16 }}>
+                  {preview.warnings.map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              }
             />
           ) : null}
         </>

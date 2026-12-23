@@ -38,6 +38,7 @@ class RequestExportPreflightPreview(FrozenModel):
     merge_gripper_into_action: bool = True
     include_waist: bool = False
     val_split_ratio: float | None = Field(default=None, ge=0.0, le=0.3, allow_inf_nan=False)
+    task_instruction_lang: Literal["en", "zh"] = "en"
 
 
 class StaticJointWarning(FrozenModel):
@@ -73,12 +74,92 @@ class ExportPreflightPreview(FrozenModel):
     approved_exclusions_episode_count: int = 0
     approved_exclusions_span_count: int = 0
     approved_exclusions_frame_count: int = 0
+    pending_deletion_episode_count: int = 0
+    latest_model_qc_reject_episode_count: int = 0
     static_joints: tuple[StaticJointWarning, ...] = ()
     scene_fingerprints: tuple[str, ...] = ()
     scene_fingerprint_mismatch: bool = False
     resolved_task_instructions: tuple[str, ...] = ()
     split_preview: ExportSplitPreview | None = None
     warnings: tuple[str, ...] = ()
+
+
+def _count_pending_deletion_episodes(
+    repository: Any,
+    scope: tuple[str, str, str],
+    data_refs: list[DataVersionRef],
+) -> int:
+    version_ids = [ref.data_version_id for ref in data_refs]
+    if not version_ids or repository is None:
+        return 0
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return 0
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return 0
+    try:
+        with cm as cursor:
+            cursor.execute(
+                """
+                SELECT COUNT(DISTINCT t.data_ref->>'data_version_id')
+                FROM annotation.annotation_tasks t
+                JOIN annotation.annotation_submissions s
+                  ON s.task_id = t.task_id
+                 AND s.submission_id = t.current_submission_id
+                WHERE t.organization_id = %s AND t.project_id = %s AND t.region_code = %s
+                  AND t.data_ref->>'data_version_id' = ANY(%s)
+                  AND t.status = 'SUBMITTED'
+                  AND s.submission_kind = 'DELETE_DATA'
+                """,
+                (*scope, version_ids),
+            )
+            row = cursor.fetchone()
+            return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _count_latest_model_qc_reject_episodes(
+    repository: Any,
+    scope: tuple[str, str, str],
+    data_refs: list[DataVersionRef],
+) -> int:
+    version_ids = [ref.data_version_id for ref in data_refs]
+    if not version_ids or repository is None:
+        return 0
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return 0
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return 0
+    try:
+        with cm as cursor:
+            cursor.execute(
+                """
+                SELECT DISTINCT ON (item->>'data_version_id')
+                       item->>'data_version_id' AS data_version_id,
+                       item->>'tier' AS tier
+                FROM quality.model_qc_jobs j,
+                     LATERAL jsonb_array_elements(COALESCE(j.items_json, '[]'::jsonb)) AS item
+                WHERE j.organization_id = %s
+                  AND j.project_id = %s
+                  AND j.region_code = %s
+                  AND j.status = 'done'
+                  AND item->>'data_version_id' = ANY(%s)
+                ORDER BY item->>'data_version_id', j.created_at DESC
+                """,
+                (*scope, version_ids),
+            )
+            rows = cursor.fetchall() or ()
+            return sum(
+                1
+                for row in rows
+                if isinstance(row, (list, tuple)) and len(row) >= 2 and str(row[1]) == "Reject"
+            )
+    except Exception:
+        return 0
 
 
 def _pick_sample_indices(total: int, max_samples: int = _MAX_SAMPLED_PACKAGES) -> list[int]:
@@ -124,7 +205,14 @@ def compute_export_preflight_preview(
         for span in spans
     )
 
-    task_meta = _resolve_task_metadata_for_versions(repo, scope, refs)
+    pending_deletion_count = _count_pending_deletion_episodes(repo, scope, refs)
+    latest_qc_reject_count = _count_latest_model_qc_reject_episodes(repo, scope, refs)
+    task_meta = _resolve_task_metadata_for_versions(
+        repo,
+        scope,
+        refs,
+        preferred_lang=body.task_instruction_lang,
+    )
     fingerprints = tuple(
         sorted({m["scene_fingerprint"] for m in task_meta.values() if m.get("scene_fingerprint")})
     )
@@ -268,6 +356,14 @@ def compute_export_preflight_preview(
         warnings.append(
             f"所选数据包含 {len(fingerprints)} 个不同的 scene_fingerprint，可能存在跨标定混库风险。"
         )
+    if pending_deletion_count > 0:
+        warnings.append(
+            f"所选集合包含 {pending_deletion_count} 条待删除审核（SUBMITTED / DELETE_DATA）的 Episode，建议先处理删除审核或取消勾选。"
+        )
+    if latest_qc_reject_count > 0:
+        warnings.append(
+            f"所选集合包含 {latest_qc_reject_count} 条最近一次模型质检判为 Reject 的 Episode，建议先剔除或取消勾选。"
+        )
 
     return ExportPreflightPreview(
         selected_episodes=len(refs),
@@ -282,6 +378,8 @@ def compute_export_preflight_preview(
         approved_exclusions_episode_count=excl_ep_count,
         approved_exclusions_span_count=excl_span_count,
         approved_exclusions_frame_count=excl_frame_count,
+        pending_deletion_episode_count=pending_deletion_count,
+        latest_model_qc_reject_episode_count=latest_qc_reject_count,
         static_joints=static_warnings,
         scene_fingerprints=fingerprints,
         scene_fingerprint_mismatch=fp_mismatch,

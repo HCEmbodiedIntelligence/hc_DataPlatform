@@ -170,14 +170,17 @@ export interface ModelQcJobStatus {
 export interface ModelQcSyncRequest {
   readonly apply_l2_trim: boolean;
   readonly tag_recovery: boolean;
+  readonly tag_sku?: boolean;
   readonly submit_reject_deletion: boolean;
   readonly reopen_approved: boolean;
+  readonly auto_approve?: boolean;
   readonly auto_approve_l2_trim?: boolean;
 }
 
 export interface ModelQcSyncResponse {
   readonly trimmed_count: number;
   readonly recovery_tagged_count: number;
+  readonly sku_tagged_count?: number;
   readonly deletion_submitted_count: number;
   readonly skipped_count: number;
   readonly failed_count: number;

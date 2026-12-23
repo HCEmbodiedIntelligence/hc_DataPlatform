@@ -67,6 +67,7 @@ function formatName(job: PackageJob) {
       ...(plan.include_waist === true ? ["含腰部"] : []),
       ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
       ...(plan.val_split_ratio ? [`val ${Math.round(plan.val_split_ratio * 100)}%`] : []),
+      ...(plan.task_instruction_lang === "zh" ? ["中文指令"] : []),
     ];
     return tags.length ? `LeRobot（RGB · ${tags.join(" · ")}）` : "LeRobot（RGB）";
   }
@@ -75,6 +76,7 @@ function formatName(job: PackageJob) {
       ...(plan.include_waist === true ? ["含腰部"] : []),
       ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
       ...(plan.val_split_ratio ? [`val ${Math.round(plan.val_split_ratio * 100)}%`] : []),
+      ...(plan.task_instruction_lang === "zh" ? ["中文指令"] : []),
     ];
     return tags.length ? `LeRobot（RGB-D · ${tags.join(" · ")}）` : "LeRobot（RGB-D）";
   }
@@ -235,6 +237,7 @@ export function PackageBatchPanel({
   const [includeWaist, setIncludeWaist] = useState(false);
   const [enableValSplit, setEnableValSplit] = useState(false);
   const [valSplitRatio, setValSplitRatio] = useState<number>(0.1);
+  const [taskInstructionLang, setTaskInstructionLang] = useState<"en" | "zh">("en");
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const qcBundle = filter?.stage === "qc_passed";
   const [showIndividual, setShowIndividual] = useState(false);
@@ -414,6 +417,7 @@ export function PackageBatchPanel({
             mergeGripperIntoAction,
             includeWaist,
             ...(enableValSplit ? { valSplitRatio } : {}),
+            ...(taskInstructionLang === "zh" ? { taskInstructionLang } : {}),
           }
         : {}),
     });
@@ -430,7 +434,7 @@ export function PackageBatchPanel({
       if (action === "create") setCreatingCount(c => Math.max(0, c - 1));
     };
     void startPackageExport({
-      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, includeWaist: isTrainingLerobot ? includeWaist : undefined, valSplitRatio: isTrainingLerobot && enableValSplit ? valSplitRatio : null, selections: members, filter, datasetNumbers, destination, action, job, key,
+      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, includeWaist: isTrainingLerobot ? includeWaist : undefined, valSplitRatio: isTrainingLerobot && enableValSplit ? valSplitRatio : null, ...(isTrainingLerobot && taskInstructionLang === "zh" ? { taskInstructionLang } : {}), selections: members, filter, datasetNumbers, destination, action, job, key,
       onSettledRequest: settleRequest,
       label: `${title} · ${job?.plan.members.length ?? members.length} 条`,
       onJob: updated => {
@@ -870,6 +874,22 @@ export function PackageBatchPanel({
                   />
                 ) : null}
               </Space>
+              <Space size={8} align="center" wrap>
+                <span style={{ fontSize: 12, color: "var(--hc-color-text-secondary, #6b7280)" }}>
+                  tasks.parquet 指令语言
+                </span>
+                <Select
+                  aria-label="tasks.parquet 指令语言"
+                  size="small"
+                  value={taskInstructionLang}
+                  style={{ width: 150 }}
+                  onChange={(v) => setTaskInstructionLang(v)}
+                  options={[
+                    { value: "en", label: "英文优先（默认）" },
+                    { value: "zh", label: "中文优先" },
+                  ]}
+                />
+              </Space>
               <span id="merge-gripper-hint" className={styles.annotationHint}>
                 默认导出纯上肢 14 → 16 维（x1l 剔除 4 个腰部死轴并将 left_grip/right_grip 二值化并入 action）；勾选“包含腰部关节”导出 18 → 20 维。取消勾选夹爪合并则保留独立 action.hand.*。
               </span>
@@ -916,6 +936,7 @@ export function PackageBatchPanel({
             mergeGripperIntoAction={mergeGripperIntoAction}
             includeWaist={includeWaist}
             valSplitRatio={enableValSplit ? valSplitRatio : null}
+            taskInstructionLang={taskInstructionLang}
           />
           <p className={styles.submitHint}>{submitHint}</p>
           <ExportControls
@@ -986,6 +1007,21 @@ export function PackageBatchPanel({
                     )}
                   </span>
                   <time dateTime={job.created_at}>创建于 {new Date(job.created_at).toLocaleString("zh-CN")}</time>
+                  {job.plan.format === "hc-collection-delivery-plan/1" &&
+                  typeof job.plan.val_split_ratio === "number" &&
+                  job.plan.val_split_ratio > 0 ? (
+                    <div
+                      data-testid="export-result-split-hint"
+                      style={{
+                        fontSize: 11,
+                        lineHeight: 1.45,
+                        color: "var(--hc-color-text-secondary, #6b7280)",
+                      }}
+                    >
+                      LeRobot 0.7.2 训练时请按 <code>meta/info.json[&quot;splits&quot;][&quot;train&quot;]</code> 传入{" "}
+                      <code>--dataset.episodes</code>，避免 <code>val</code> 集被一并训入。
+                    </div>
+                  ) : null}
                   <ExportContents scope={scope} items={job.plan.members.map(member => ({
                     ...episodeItem(member.data),
                     taskId: member.collection_record?.collection_task_id,

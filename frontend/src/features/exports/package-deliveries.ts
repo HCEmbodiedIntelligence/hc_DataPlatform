@@ -68,6 +68,7 @@ const collectionPlan = z
     merge_gripper_into_action: z.boolean().nullish(),
     include_waist: z.boolean().nullish(),
     val_split_ratio: z.number().min(0.01).max(0.3).nullish(),
+    task_instruction_lang: z.enum(["en", "zh"]).nullish(),
   })
   .strict();
 const jobWire = z.union([
@@ -449,7 +450,7 @@ export async function createPackageBatch(
   key: string,
   signal?: AbortSignal,
   filter?: PackageExportFilter,
-  options?: { mergeGripperIntoAction?: boolean; includeWaist?: boolean; valSplitRatio?: number | null },
+  options?: { mergeGripperIntoAction?: boolean; includeWaist?: boolean; valSplitRatio?: number | null; taskInstructionLang?: "en" | "zh" },
 ) {
   if (!members.length) throw new Error("请至少选择一条 Episode。");
   const limit = mode === "independent" ? 100 : MAX_EXPORT_ITEMS;
@@ -491,6 +492,9 @@ export async function createPackageBatch(
                 include_waist: options?.includeWaist ?? false,
                 ...(options?.valSplitRatio && options.valSplitRatio > 0
                   ? { val_split_ratio: options.valSplitRatio }
+                  : {}),
+                ...(options?.taskInstructionLang === "zh"
+                  ? { task_instruction_lang: "zh" }
                   : {}),
               }
             : {}),
@@ -780,6 +784,8 @@ const preflightPreviewWire = z.object({
   approved_exclusions_episode_count: count,
   approved_exclusions_span_count: count,
   approved_exclusions_frame_count: count,
+  pending_deletion_episode_count: count.optional().default(0),
+  latest_model_qc_reject_episode_count: count.optional().default(0),
   static_joints: z.array(
     z.object({
       index: z.number().int(),
@@ -817,6 +823,7 @@ export async function loadExportPreflightPreview(
     mergeGripperIntoAction: boolean;
     includeWaist: boolean;
     valSplitRatio?: number | null;
+    taskInstructionLang?: "en" | "zh";
   },
   signal?: AbortSignal,
 ): Promise<ExportPreflightPreview> {
@@ -840,6 +847,9 @@ export async function loadExportPreflightPreview(
         include_waist: params.includeWaist,
         ...(params.valSplitRatio && params.valSplitRatio > 0
           ? { val_split_ratio: params.valSplitRatio }
+          : {}),
+        ...(params.taskInstructionLang === "zh"
+          ? { task_instruction_lang: "zh" }
           : {}),
       },
     }),
