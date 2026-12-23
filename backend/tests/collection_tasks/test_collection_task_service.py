@@ -1070,3 +1070,138 @@ def test_governance_and_two_stage_acceptance_with_rollback() -> None:
     assert prog_fail.acceptance.rollback_triggered is True
     assert prog_fail.acceptance.feedback_sla_days == 1
     assert prog_fail.acceptance.effective_billable_duration_seconds == 300.0
+
+
+def test_scene_fingerprint_mismatch_blocks_binding_existing_dataset() -> None:
+    repository = InMemoryCollectionTaskRepository(
+        assignable_datasets=(
+            (ORGANIZATION_ID, "project-a", "dataset_shared_fp"),
+            (ORGANIZATION_ID, "project-a", "dataset_other_fp"),
+        )
+    )
+    service = CollectionTaskService(repository=repository)
+
+    first = service.create(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        command=CreateCollectionTask(
+            name="Calib A Task 1",
+            type="COLLECTION",
+            scenario="tabletop",
+            dataset_id="dataset_shared_fp",
+            target=CollectionTarget(package_count=5, scene_fingerprint="calib-v1"),
+        ),
+        idempotency_key="fp-t1",
+    ).record
+    assert first.target is not None and first.target.scene_fingerprint == "calib-v1"
+
+    # Same fingerprint on same dataset succeeds.
+    second = service.create(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        command=CreateCollectionTask(
+            name="Calib A Task 2",
+            type="COLLECTION",
+            scenario="tabletop",
+            dataset_id="dataset_shared_fp",
+            target=CollectionTarget(package_count=5, scene_fingerprint="calib-v1"),
+        ),
+        idempotency_key="fp-t2",
+    ).record
+    assert second.dataset_id == "dataset_shared_fp"
+
+    # Different fingerprint on same dataset is rejected with 409.
+    with pytest.raises(ProblemException) as conflict:
+        service.create(
+            organization_id=ORGANIZATION_ID,
+            project_id="project-a",
+            command=CreateCollectionTask(
+                name="Calib B Task",
+                type="COLLECTION",
+                scenario="tabletop",
+                dataset_id="dataset_shared_fp",
+                target=CollectionTarget(package_count=5, scene_fingerprint="calib-v2"),
+            ),
+            idempotency_key="fp-t3",
+        )
+    assert conflict.value.problem.status == 409
+    assert_problem(conflict, "COLLECTION_TASK_SCENE_FINGERPRINT_MISMATCH")
+
+    # Updating a task on dataset_shared_fp to a conflicting fingerprint is blocked.
+    with pytest.raises(ProblemException) as upd_conflict:
+        service.update(
+            organization_id=ORGANIZATION_ID,
+            project_id="project-a",
+            collection_task_id=second.collection_task_id,
+            command=UpdateCollectionTask(
+                target=CollectionTarget(package_count=5, scene_fingerprint="calib-v2")
+            ),
+            if_match=service.etag(second),
+        )
+    assert upd_conflict.value.problem.status == 409
+    assert_problem(upd_conflict, "COLLECTION_TASK_SCENE_FINGERPRINT_MISMATCH")
+
+    # Sole task on dataset_other_fp can freely update its own scene_fingerprint.
+    solo = service.create(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        command=CreateCollectionTask(
+            name="Solo Task",
+            type="COLLECTION",
+            scenario="tabletop",
+            dataset_id="dataset_other_fp",
+            target=CollectionTarget(package_count=5, scene_fingerprint="calib-v2"),
+        ),
+        idempotency_key="fp-solo",
+    ).record
+    solo_updated = service.update(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        collection_task_id=solo.collection_task_id,
+        command=UpdateCollectionTask(
+            target=CollectionTarget(package_count=5, scene_fingerprint="calib-v3")
+        ),
+        if_match=service.etag(solo),
+    )
+    assert solo_updated.target is not None and solo_updated.target.scene_fingerprint == "calib-v3"
+
+    # Moving solo task onto dataset_shared_fp with conflicting calib-v3 is blocked.
+    with pytest.raises(ProblemException) as move_conflict:
+        service.update(
+            organization_id=ORGANIZATION_ID,
+            project_id="project-a",
+            collection_task_id=solo_updated.collection_task_id,
+            command=UpdateCollectionTask(dataset_id="dataset_shared_fp"),
+            if_match=service.etag(solo_updated),
+        )
+    assert move_conflict.value.problem.status == 409
+    assert_problem(move_conflict, "COLLECTION_TASK_SCENE_FINGERPRINT_MISMATCH")
+
+    # Cancelling both active tasks on dataset_shared_fp frees the dataset for a new fingerprint.
+    service.cancel(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        collection_task_id=first.collection_task_id,
+        if_match=service.etag(first),
+        idempotency_key="fp-cancel-1",
+    )
+    service.cancel(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        collection_task_id=second.collection_task_id,
+        if_match=service.etag(second),
+        idempotency_key="fp-cancel-2",
+    )
+    after_cancel = service.create(
+        organization_id=ORGANIZATION_ID,
+        project_id="project-a",
+        command=CreateCollectionTask(
+            name="Fresh Calib C",
+            type="COLLECTION",
+            scenario="tabletop",
+            dataset_id="dataset_shared_fp",
+            target=CollectionTarget(package_count=5, scene_fingerprint="calib-v3"),
+        ),
+        idempotency_key="fp-t4",
+    ).record
+    assert after_cancel.target is not None and after_cancel.target.scene_fingerprint == "calib-v3"

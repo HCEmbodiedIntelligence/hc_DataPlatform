@@ -95,6 +95,28 @@ class InMemoryCollectionTaskRepository:
         with self._lock:
             return (organization_id, project_id, dataset_id) in self._assignable_datasets
 
+    def dataset_scene_fingerprints(
+        self,
+        organization_id: str,
+        project_id: str,
+        dataset_id: str,
+        *,
+        exclude_task_id: str | None = None,
+    ) -> tuple[str, ...]:
+        with self._lock:
+            fps = {
+                rec.target.scene_fingerprint
+                for rec in self._tasks.values()
+                if rec.organization_id == organization_id
+                and rec.project_id == project_id
+                and rec.dataset_id == dataset_id
+                and rec.status != CollectionTaskStatus.CANCELLED
+                and rec.collection_task_id != exclude_task_id
+                and rec.target is not None
+                and rec.target.scene_fingerprint
+            }
+            return tuple(sorted(fps))
+
     def has_received_packages(
         self, organization_id: str, project_id: str, collection_task_id: str
     ) -> bool:

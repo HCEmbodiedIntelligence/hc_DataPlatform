@@ -408,6 +408,48 @@ def evaluate_episode_l1_signals(
     )
 
 
+def keep_window_from_exclusions(
+    total_frames: int,
+    exclusions: Sequence[Any],
+) -> tuple[int, int]:
+    """Compute leading/trailing kept [keep_start, keep_end) window from exclusion spans."""
+    if total_frames <= 0 or not exclusions:
+        return (0, max(0, total_frames))
+
+    raw_spans: list[tuple[int, int]] = []
+    for item in exclusions:
+        if hasattr(item, "start_step") and hasattr(item, "end_step"):
+            s_val, e_val = int(item.start_step), int(item.end_step)
+        elif isinstance(item, dict) and "start_step" in item and "end_step" in item:
+            s_val, e_val = int(item["start_step"]), int(item["end_step"])
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            s_val, e_val = int(item[0]), int(item[1])
+        else:
+            continue
+        s_clamped = max(0, min(total_frames, s_val))
+        e_clamped = max(0, min(total_frames, e_val))
+        if e_clamped > s_clamped:
+            raw_spans.append((s_clamped, e_clamped))
+
+    if not raw_spans:
+        return (0, total_frames)
+
+    raw_spans.sort()
+    merged: list[tuple[int, int]] = [raw_spans[0]]
+    for s_val, e_val in raw_spans[1:]:
+        prev_s, prev_e = merged[-1]
+        if s_val <= prev_e:
+            merged[-1] = (prev_s, max(prev_e, e_val))
+        else:
+            merged.append((s_val, e_val))
+
+    keep_start = merged[0][1] if merged[0][0] == 0 else 0
+    keep_end = merged[-1][0] if merged[-1][1] == total_frames else total_frames
+    if keep_start >= keep_end:
+        return (0, total_frames)
+    return (keep_start, keep_end)
+
+
 def select_l3_sample_steps(
     *,
     total_frames: int,
@@ -1136,6 +1178,22 @@ def run_model_qc_batch(
                 }
             )
 
+    # When L2 is disabled but L3 is enabled, reuse approved exclusions so L3 samples valid frames.
+    approved_exclusions_by_version: dict[str, tuple[Any, ...]] = {}
+    if not config.enable_l2 and config.enable_l3 and entries:
+        try:
+            from hc_data_platform.episode_store.collection_delivery import (
+                _resolve_approved_exclusions,
+            )
+
+            approved_exclusions_by_version = _resolve_approved_exclusions(
+                getattr(packages, "repository", None),
+                (organization_id, project_id, region_code),
+                [entry["ref"] for entry in entries],
+            )
+        except Exception:
+            approved_exclusions_by_version = {}
+
     # Pass 1: Load signals & compute batch joint stats (static dead axes + frame-0 median).
     loaded: list[dict[str, Any]] = []
     for entry in entries:
@@ -1262,6 +1320,10 @@ def run_model_qc_batch(
                 mid_stall_span=det.mid_stall_span,
                 status=det.status,
             )
+        elif not config.enable_l2 and l1_result.passed:
+            approved_spans = approved_exclusions_by_version.get(ref.data_version_id)
+            if approved_spans:
+                keep_start, keep_end = keep_window_from_exclusions(n_frames, approved_spans)
 
         # L3 (only runs if manually enabled, L1 passed, and model credentials configured)
         l3_result: L3ModelVerdict | None = None

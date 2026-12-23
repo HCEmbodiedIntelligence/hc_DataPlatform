@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExportPreflightCard } from "./ExportPreflightCard";
 import { loadExportPreflightPreview, type PackageData } from "../../features/exports/package-deliveries";
 
@@ -34,6 +34,8 @@ const sampleData: PackageData = {
   package_prefix: "pkg/1",
   frame_count: 30,
 };
+
+afterEach(() => cleanup());
 
 describe("ExportPreflightCard", () => {
   it("renders dims, approved exclusions, static joint warnings, fingerprint mismatch and val split", async () => {
@@ -81,6 +83,54 @@ describe("ExportPreflightCard", () => {
     expect(screen.getByTestId("preflight-exclusions")).toHaveTextContent("生效 3/10 条");
     expect(screen.getByTestId("preflight-static-joints")).toHaveTextContent("Joint3_R");
     expect(screen.getByTestId("preflight-split")).toHaveTextContent("val 1（10%）");
+    expect(screen.getByTestId("preflight-split-hint")).toHaveTextContent("lerobot-train");
+    expect(screen.getByTestId("preflight-split-hint")).toHaveTextContent("--dataset.episodes");
+    expect(screen.getByTestId("preflight-split-hint")).toHaveTextContent("0:9");
     expect(screen.getByText(/指纹混库风险/)).toBeInTheDocument();
+  });
+
+  it("omits the lerobot-train split hint when val_count is 0", async () => {
+    vi.mocked(loadExportPreflightPreview).mockResolvedValueOnce({
+      selected_episodes: 1,
+      sampled_episodes: 1,
+      robot_type: "x1l",
+      fps: 30,
+      state_dim: 14,
+      state_names: ["Joint1_R"],
+      action_dim: 16,
+      action_names: ["Joint1_R", "left_grip", "right_grip"],
+      stripped_waist_joints: [],
+      approved_exclusions_episode_count: 0,
+      approved_exclusions_span_count: 0,
+      approved_exclusions_frame_count: 0,
+      static_joints: [],
+      scene_fingerprints: [],
+      scene_fingerprint_mismatch: false,
+      resolved_task_instructions: [],
+      split_preview: {
+        val_split_ratio: 0.1,
+        train_count: 1,
+        val_count: 0,
+        sku_groups: [{ sku: "box-a", total: 1, train: 1, val: 0 }],
+      },
+      warnings: [],
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ExportPreflightCard
+          scope={scope}
+          selections={[sampleData]}
+          mode="lerobot"
+          mergeGripperIntoAction={true}
+          includeWaist={false}
+          valSplitRatio={0.1}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("preflight-split")).toHaveTextContent("val 0（10%）");
+    expect(screen.queryByTestId("preflight-split-hint")).not.toBeInTheDocument();
   });
 });

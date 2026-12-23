@@ -458,12 +458,28 @@ def write_collection(
         "meta/stats.json": statistics,
     }
     if split_result is not None:
+        n_train = len(split_result.train_indices)
+        train_ep_indices = list(range(n_train))
+        val_ep_indices = list(range(n_train, len(sources)))
         documents["meta/split_manifest.json"] = {
             "format": "hc-episode-split/1",
             "val_split_ratio": float(val_split_ratio),
-            "train_count": len(split_result.train_indices),
+            "train_count": n_train,
             "val_count": len(split_result.val_indices),
             "splits": split_result.splits,
+            "train_episode_indices": train_ep_indices,
+            "val_episode_indices": val_ep_indices,
+            "lerobot_train_episodes_arg": f"--dataset.episodes=[{','.join(str(i) for i in train_ep_indices)}]",
+            "lerobot_exclude_val_episodes_arg": (
+                f"--dataset.exclude_episodes=[{','.join(str(i) for i in val_ep_indices)}]"
+                if val_ep_indices
+                else None
+            ),
+            "lerobot_train_note": (
+                "LeRobot 0.7.2 lerobot-train loads all episodes by default and ignores "
+                "meta/info.json['splits']. Pass --dataset.episodes from train_episode_indices "
+                "(or --dataset.exclude_episodes from val_episode_indices) to exclude held-out val episodes."
+            ),
             "per_sku": list(split_result.per_sku),
             "episodes": [
                 {

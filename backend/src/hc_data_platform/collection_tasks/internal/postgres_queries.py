@@ -48,6 +48,33 @@ class _PostgresCollectionTaskQueryMixin:
             )
             row = cursor.fetchone()
             return bool(row and row[0])
+
+    def dataset_scene_fingerprints(
+        self,
+        organization_id: str,
+        project_id: str,
+        dataset_id: str,
+        *,
+        exclude_task_id: str | None = None,
+    ) -> tuple[str, ...]:
+        with self._db() as (connection, cursor):
+            cursor.execute(
+                """
+                SELECT DISTINCT btrim(target_json->>'scene_fingerprint') AS fp
+                  FROM collection_tasks.collection_tasks
+                 WHERE organization_id = %s
+                   AND project_id = %s
+                   AND dataset_id = %s
+                   AND status <> 'CANCELLED'
+                   AND (%s::text IS NULL OR collection_task_id <> %s)
+                   AND target_json ? 'scene_fingerprint'
+                   AND NULLIF(btrim(target_json->>'scene_fingerprint'), '') IS NOT NULL
+                 ORDER BY fp ASC
+                """,
+                (organization_id, project_id, dataset_id, exclude_task_id, exclude_task_id),
+            )
+            return tuple(str(row[0]) for row in cursor.fetchall() if row and row[0])
+
     def list(
         self,
         *,

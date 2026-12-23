@@ -419,6 +419,12 @@ def test_write_committed_collection_overrides_task_instruction_and_writes_split_
     assert sm["format"] == "hc-episode-split/1"
     assert sm["train_count"] == 3
     assert sm["val_count"] == 1
+    assert sm["train_episode_indices"] == [0, 1, 2]
+    assert sm["val_episode_indices"] == [3]
+    assert sm["lerobot_train_episodes_arg"] == "--dataset.episodes=[0,1,2]"
+    assert sm["lerobot_exclude_val_episodes_arg"] == "--dataset.exclude_episodes=[3]"
+    assert "lerobot-train" in sm["lerobot_train_note"]
+    assert "0.7.2" in sm["lerobot_train_note"]
     assert len(sm["episodes"]) == 4
     assert {r["sku"] for r in sm["per_sku"]} == {"sku_a", "sku_b"}
     assert any(f["path"] == "meta/split_manifest.json" for f in manifest["files"])

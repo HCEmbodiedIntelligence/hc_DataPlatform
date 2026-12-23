@@ -773,3 +773,121 @@ def test_replay_excluded_frames_and_data_version_filter() -> None:
     )
     assert cfg.data_version_ids == ("dv_only",)
     assert cfg.enable_l2 is False
+
+
+def test_keep_window_from_exclusions_variants() -> None:
+    from types import SimpleNamespace
+
+    from hc_data_platform.quality.model_qc import keep_window_from_exclusions
+
+    assert keep_window_from_exclusions(100, ()) == (0, 100)
+    assert keep_window_from_exclusions(0, [(0, 10)]) == (0, 0)
+    # Head trim only
+    assert keep_window_from_exclusions(100, [(0, 20)]) == (20, 100)
+    # Tail trim only
+    assert keep_window_from_exclusions(100, [SimpleNamespace(start_step=80, end_step=100)]) == (0, 80)
+    # Head + tail + middle (middle does not shrink outer window)
+    assert keep_window_from_exclusions(
+        100,
+        [{"start_step": 0, "end_step": 15}, (40, 50), (85, 100)],
+    ) == (15, 85)
+    # Overlapping & adjacent head spans merged
+    assert keep_window_from_exclusions(100, [(0, 10), (10, 25), (20, 30)]) == (30, 100)
+    # Full exclusion falls back to full episode
+    assert keep_window_from_exclusions(100, [(0, 60), (60, 100)]) == (0, 100)
+
+
+def test_run_model_qc_batch_uses_approved_exclusions_for_l3_when_l2_disabled(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import hc_data_platform.quality.model_qc as model_qc_mod
+    from hc_data_platform.episode_store.models import DataVersionRef, EpisodeIdentity
+
+    ref = DataVersionRef(
+        identity=EpisodeIdentity(
+            organization_id="org-1",
+            project_id="proj-1",
+            region_code="cn-1",
+            dataset_id="ds-1",
+            episode_id="ep_1",
+            rollout_id="roll_1",
+        ),
+        data_version_id="dv_" + "c" * 64,
+        version=1,
+        content_hash="c" * 64,
+        schema_snapshot_id="ss_1",
+        frame_count=120,
+        storage_format="lerobot_v3",
+        package_prefix="pkg/ep_1",
+    )
+    states = np.zeros((120, 14), dtype=np.float64)
+    states[:, 0] = np.linspace(0.0, 1.0, 120)
+    fake_signals = {
+        "info": {"fps": 30.0, "features": {}},
+        "fps": 30.0,
+        "joint_names": tuple(f"j{i}" for i in range(14)),
+        "states": states,
+        "actions": states.copy(),
+        "timestamps": np.arange(120, dtype=np.float64) / 30.0,
+        "grippers": None,
+        "rgb_cameras": (),
+    }
+    captured_steps: list[tuple[int, ...]] = []
+
+    monkeypatch.setattr(model_qc_mod, "load_episode_signals", lambda _pkg: fake_signals)
+    monkeypatch.setattr(
+        "hc_data_platform.episode_store.collection_delivery._resolve_approved_exclusions",
+        lambda _repo, _scope, _refs: {
+            ref.data_version_id: (
+                SimpleNamespace(start_step=0, end_step=40),
+                SimpleNamespace(start_step=90, end_step=120),
+            )
+        },
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.continuous_recordings.frame_trimming._resolve_source_file_names",
+        lambda _pkgs, _vids: {},
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.continuous_recordings.frame_trimming._lookup_existing_tasks",
+        lambda *_a, **_kw: {},
+    )
+
+    def _fake_l3(*, sample_steps, **_kw):
+        captured_steps.append(tuple(sample_steps))
+        return model_qc_mod.L3ModelVerdict(executed=True, task_success=True, confidence=0.9)
+
+    monkeypatch.setattr(model_qc_mod, "run_l3_vlm_qc", _fake_l3)
+
+    packages = SimpleNamespace(
+        repository=object(),
+        collections=SimpleNamespace(current=lambda _ds, project_id=None: SimpleNamespace(episodes=(ref,))),
+        files=SimpleNamespace(open=lambda _ident, _vid: object()),
+    )
+    items, _report = model_qc_mod.run_model_qc_batch(
+        packages=packages,
+        annotation_service=None,
+        auth=None,
+        organization_id="org-1",
+        project_id="proj-1",
+        region_code="cn-1",
+        config=ModelQcConfig(
+            dataset_ids=("ds-1",),
+            enable_l1=False,
+            enable_l2=False,
+            enable_l3=True,
+            sample_fps=1.0,
+            min_sample_frames=2,
+            max_sample_frames=24,
+        ),
+        model_config=object(),
+        api_key="sk-test",
+    )
+    assert len(items) == 1
+    assert items[0].l2 is None
+    assert len(captured_steps) == 1
+    steps = captured_steps[0]
+    # Keep window is [40, 90): anchors include 0, 40, 89, 119; interior uniform samples stay inside [40, 90).
+    interior = [s for s in steps if s not in (0, 119)]
+    assert interior
+    assert all(40 <= s < 90 for s in interior)

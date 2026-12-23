@@ -176,6 +176,22 @@ export function ExportPreflightCard({
                   <Tag color="purple" style={{ marginInlineEnd: 0 }}>
                     val {preview.split_preview.val_count}（{Math.round(preview.split_preview.val_split_ratio * 100)}%）
                   </Tag>
+                  {preview.split_preview.val_count > 0 ? (
+                    <div
+                      data-testid="preflight-split-hint"
+                      style={{
+                        fontSize: 11,
+                        lineHeight: 1.45,
+                        color: "var(--hc-color-text-secondary, #6b7280)",
+                        marginTop: 4,
+                      }}
+                    >
+                      LeRobot 0.7.2 的 <code>lerobot-train</code> 默认读取全量 episode（不会自动忽略{" "}
+                      <code>val</code>）。开训时请按 <code>meta/info.json[&quot;splits&quot;][&quot;train&quot;]</code>（
+                      <code>0:{preview.split_preview.train_count}</code>）显式传 <code>--dataset.episodes</code>，或按{" "}
+                      <code>meta/split_manifest.json</code> 传 <code>--dataset.exclude_episodes</code>。
+                    </div>
+                  ) : null}
                 </span>
               </>
             ) : null}

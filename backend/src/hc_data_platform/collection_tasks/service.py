@@ -53,6 +53,15 @@ class CollectionTaskRepositoryPort(Protocol):
         self, organization_id: str, project_id: str, dataset_id: str
     ) -> bool: ...
 
+    def dataset_scene_fingerprints(
+        self,
+        organization_id: str,
+        project_id: str,
+        dataset_id: str,
+        *,
+        exclude_task_id: str | None = None,
+    ) -> tuple[str, ...]: ...
+
     def has_received_packages(
         self, organization_id: str, project_id: str, collection_task_id: str
     ) -> bool: ...
@@ -225,6 +234,16 @@ class CollectionTaskService:
                         "or let the task create a new dataset."
                     ),
                 )
+            if command.dataset_id is not None:
+                self._validate_dataset_scene_fingerprint(
+                    organization_id=organization_id,
+                    project_id=project_id,
+                    dataset_id=command.dataset_id,
+                    scene_fingerprint=(
+                        command.target.scene_fingerprint if command.target is not None else None
+                    ),
+                    exclude_task_id=task_id,
+                )
             if command.parent_task_spec_id is not None:
                 self._validate_parent_task(
                     organization_id=organization_id,
@@ -379,6 +398,26 @@ class CollectionTaskService:
                 collection_task_id=collection_task_id,
                 parent_task_spec_id=str(changes["parent_task_spec_id"]),
             )
+        effective_dataset_id = (
+            requested_dataset_id
+            if isinstance(requested_dataset_id, str)
+            else current.dataset_id
+        )
+        effective_fp = (
+            (command.target.scene_fingerprint if command.target is not None else None)
+            if "target" in changes
+            else (current.target.scene_fingerprint if current.target is not None else None)
+        )
+        if effective_dataset_id and effective_fp and (
+            effective_dataset_id != current.dataset_id or "target" in changes
+        ):
+            self._validate_dataset_scene_fingerprint(
+                organization_id=organization_id,
+                project_id=project_id,
+                dataset_id=effective_dataset_id,
+                scene_fingerprint=effective_fp,
+                exclude_task_id=collection_task_id,
+            )
         expected_version = ResourceVersion.from_etag(if_match).value
         return self.repository.update(
             organization_id=organization_id,
@@ -387,6 +426,41 @@ class CollectionTaskService:
             expected_version=expected_version,
             changes=changes,
         )
+
+    def _validate_dataset_scene_fingerprint(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        dataset_id: str,
+        scene_fingerprint: str | None,
+        exclude_task_id: str | None = None,
+    ) -> None:
+        if not scene_fingerprint:
+            return
+        existing = self.repository.dataset_scene_fingerprints(
+            organization_id,
+            project_id,
+            dataset_id,
+            exclude_task_id=exclude_task_id,
+        )
+        conflicts = tuple(fp for fp in existing if fp != scene_fingerprint)
+        if conflicts:
+            existing_text = "、".join(conflicts)
+            raise problem(
+                status=409,
+                code="COLLECTION_TASK_SCENE_FINGERPRINT_MISMATCH",
+                title="Dataset scene fingerprint mismatch",
+                detail=(
+                    f"目标数据集已绑定不同标定指纹（{existing_text}），与当前任务的 "
+                    f"scene_fingerprint（{scene_fingerprint}）不一致。换标定或调整桌面后请新建专属数据集。"
+                ),
+                details={
+                    "dataset_id": dataset_id,
+                    "requested_scene_fingerprint": scene_fingerprint,
+                    "existing_scene_fingerprints": list(conflicts),
+                },
+            )
 
     def _validate_parent_task(
         self,
