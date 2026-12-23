@@ -21,8 +21,12 @@ from ..exports.lerobot_language import (
     build_persistent_subtasks,
 )
 from ..exports.lerobot_training import (
+    array_2d_to_fixed_size_list,
+    extract_body_joint_2d,
     merge_gripper_action_array,
+    plan_body_joint_selection,
     plan_gripper_merge,
+    sanitize_waist_action_values,
     verify_exported_video_frames,
 )
 from ..exports.normalized_lerobot import LEGACY_PROCESSOR as LEGACY_SELECTED_PROCESSOR
@@ -52,8 +56,9 @@ def uses_selected_views(selection, processor):
 
 @contextmanager
 def collection_views(selection, parent, checkpoint, modalities, processor, *, clean_dataset=False):
+    has_approved_exclusions = bool(getattr(selection, "approved_exclusions", ()))
     if clean_dataset:
-        if uses_selected_views(selection, processor) or selection.annotation_file is not None:
+        if uses_selected_views(selection, processor) or selection.annotation_file is not None or has_approved_exclusions:
             from ..exports.normalized_lerobot import views
             yield views(selection, parent, checkpoint, modalities,
                         compact_invalid=True,
@@ -62,11 +67,13 @@ def collection_views(selection, parent, checkpoint, modalities, processor, *, cl
         else:
             with prepared(selection, parent, checkpoint, compact_invalid=True) as view:
                 yield (view,)
-    elif uses_selected_views(selection, processor):
+    elif uses_selected_views(selection, processor) or has_approved_exclusions:
         from ..exports.normalized_lerobot import views
+        has_annotation = selection.annotation_file is not None
         yield views(selection, parent, checkpoint, modalities,
-                    compact_invalid=processor != LEGACY_SELECTED_PROCESSOR,
-                    split_annotations=processor == SELECTED_PROCESSOR)
+                    compact_invalid=processor != LEGACY_SELECTED_PROCESSOR or has_approved_exclusions,
+                    split_annotations=has_annotation and processor == SELECTED_PROCESSOR,
+                    apply_tag_tasks=has_annotation)
     else:
         with prepared(selection, parent, checkpoint, compact_invalid=processor in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR}) as view:
             yield (view,)
@@ -95,6 +102,7 @@ def _write_member(
     cast_float64_to_float32=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     normalize_timestamps=False,
     data_writer=None,
     source_selected=None,
@@ -119,6 +127,7 @@ def _write_member(
             clean_dataset=clean_dataset,
             strip_non_training_columns=strip_non_training_columns,
             merge_gripper_into_action=merge_gripper_into_action,
+            include_waist=include_waist,
             robot_type=selection.robot_type,
         )
     )
@@ -160,6 +169,16 @@ def _write_member(
                         }
                     )
     episode_stats = {key: Moments() for key in numeric}
+    state_plan = (
+        plan_body_joint_selection(local_info["features"].get("observation.state"), include_waist=include_waist)
+        if strip_non_training_columns
+        else None
+    )
+    action_plan = (
+        plan_body_joint_selection(local_info["features"].get("action"), include_waist=include_waist)
+        if strip_non_training_columns
+        else None
+    )
     gripper_plan = plan_gripper_merge(local_info["features"]) if merge_gripper_into_action else None
     fps = float(info["fps"])
     data_chunk_index = index // 1000
@@ -183,7 +202,15 @@ def _write_member(
             ):
                 continue
             field_type = _cast_float64_type(f.type) if cast_float64_to_float32 else f.type
-            if gripper_plan is not None and f.name == "action":
+            if f.name == "observation.state" and state_plan is not None:
+                target_width = int(source_info["features"]["observation.state"]["shape"][0])
+                value_type = (
+                    field_type.value_type
+                    if pa.types.is_fixed_size_list(field_type) or pa.types.is_list(field_type) or pa.types.is_large_list(field_type)
+                    else field_type
+                )
+                field_type = pa.list_(value_type, target_width)
+            elif f.name == "action" and (action_plan is not None or gripper_plan is not None):
                 merged_width = int(source_info["features"]["action"]["shape"][0])
                 value_type = (
                     field_type.value_type
@@ -220,6 +247,30 @@ def _write_member(
             schema = schema.append(pa.field("subtask_index", pa.int64()))
             if not strip_hc_columns:
                 schema = schema.append(pa.field("hc.annotation.excluded", pa.bool_()))
+        state_waist_stationary = False
+        if (
+            strip_non_training_columns
+            and include_waist
+            and action_plan is not None
+            and state_plan is not None
+            and action_plan.waist_output_indices
+            and action_plan.waist_names == state_plan.waist_names
+            and "observation.state" in parquet.schema_arrow.names
+        ):
+            ep_state_col = parquet.read(columns=["observation.state"])["observation.state"]
+            ep_state_2d = extract_body_joint_2d(
+                pa.table({"observation.state": ep_state_col}),
+                "observation.state",
+                state_plan,
+                np.dtype(np.float64),
+            )
+            if len(ep_state_2d) > 0:
+                ep_state_waist = ep_state_2d[:, list(state_plan.waist_output_indices)]
+                finite_rows = np.all(np.isfinite(ep_state_waist), axis=1)
+                if np.any(finite_rows):
+                    state_waist_stationary = bool(
+                        np.all(np.ptp(ep_state_waist[finite_rows], axis=0) < 0.01)
+                    )
         with (nullcontext(None) if data_writer is not None else pq.ParquetWriter(destination, schema)) as output:
             for batch in parquet.iter_batches(batch_size=1024):
                 checkpoint()
@@ -243,7 +294,54 @@ def _write_member(
                 }
                 if normalize_timestamps and "timestamp" in schema.names:
                     replacements["timestamp"] = [float(np.float32(n / fps)) for n in frames]
-                if gripper_plan is not None and "action" in schema.names:
+                if strip_non_training_columns:
+                    state_2d = None
+                    if "observation.state" in schema.names:
+                        st_type = schema.field("observation.state").type
+                        if pa.types.is_fixed_size_list(st_type):
+                            st_np_dtype = np.dtype(
+                                np.float32 if pa.types.is_float32(st_type.value_type) else np.float64
+                            )
+                            state_2d = extract_body_joint_2d(
+                                raw_table, "observation.state", state_plan, st_np_dtype
+                            )
+                            replacements["observation.state"] = array_2d_to_fixed_size_list(
+                                state_2d, st_type, feature_name="observation.state"
+                            )
+                    if "action" in schema.names:
+                        ac_type = schema.field("action").type
+                        if pa.types.is_fixed_size_list(ac_type):
+                            ac_np_dtype = np.dtype(
+                                np.float32 if pa.types.is_float32(ac_type.value_type) else np.float64
+                            )
+                            action_2d = extract_body_joint_2d(
+                                raw_table, "action", action_plan, ac_np_dtype
+                            )
+                            if (
+                                include_waist
+                                and action_plan is not None
+                                and action_plan.waist_output_indices
+                            ):
+                                action_2d = sanitize_waist_action_values(
+                                    action_2d,
+                                    state_2d,
+                                    action_plan,
+                                    state_plan,
+                                    state_waist_stationary=state_waist_stationary,
+                                )
+                            if gripper_plan is not None:
+                                replacements["action"] = merge_gripper_action_array(
+                                    raw_table, gripper_plan, ac_type, base_action_2d=action_2d
+                                )
+                            else:
+                                replacements["action"] = array_2d_to_fixed_size_list(
+                                    action_2d, ac_type, feature_name="action"
+                                )
+                        elif gripper_plan is not None:
+                            replacements["action"] = merge_gripper_action_array(
+                                raw_table, gripper_plan, ac_type
+                            )
+                elif gripper_plan is not None and "action" in schema.names:
                     replacements["action"] = merge_gripper_action_array(
                         raw_table, gripper_plan, schema.field("action").type
                     )

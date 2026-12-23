@@ -61,6 +61,20 @@ function formatName(job: PackageJob) {
     return "HoloBrain（16维，双臂和夹爪）";
   if (plan.archive_format.startsWith("holobrain_collection_zip/"))
     return "HoloBrain（19维，含腰部）";
+  if (plan.archive_format === "lerobot_collection_zip/5") {
+    const tags = [
+      ...(plan.include_waist === true ? ["含腰部"] : []),
+      ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
+    ];
+    return tags.length ? `LeRobot（RGB · ${tags.join(" · ")}）` : "LeRobot（RGB）";
+  }
+  if (plan.archive_format === "lerobot_rgbd_collection_zip/3") {
+    const tags = [
+      ...(plan.include_waist === true ? ["含腰部"] : []),
+      ...(plan.merge_gripper_into_action === false ? ["分离手部"] : []),
+    ];
+    return tags.length ? `LeRobot（RGB-D · ${tags.join(" · ")}）` : "LeRobot（RGB-D）";
+  }
   if (plan.archive_format === "lerobot_collection_zip/4")
     return plan.merge_gripper_into_action === false ? "LeRobot（RGB · 分离手部）" : "LeRobot（RGB）";
   if (plan.archive_format === "lerobot_rgbd_collection_zip/2")
@@ -215,6 +229,7 @@ export function PackageBatchPanel({
   >({});
   const [mode, setMode] = useState<BatchMode>("lerobot");
   const [mergeGripperIntoAction, setMergeGripperIntoAction] = useState(true);
+  const [includeWaist, setIncludeWaist] = useState(false);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const qcBundle = filter?.stage === "qc_passed";
   const [showIndividual, setShowIndividual] = useState(false);
@@ -389,7 +404,7 @@ export function PackageBatchPanel({
       mode,
       members,
       filter,
-      ...(isTrainingLerobot ? { mergeGripperIntoAction } : {}),
+      ...(isTrainingLerobot ? { mergeGripperIntoAction, includeWaist } : {}),
     });
     if (pending.current?.signature !== signature)
       pending.current = { signature, key: crypto.randomUUID() };
@@ -404,7 +419,7 @@ export function PackageBatchPanel({
       if (action === "create") setCreatingCount(c => Math.max(0, c - 1));
     };
     void startPackageExport({
-      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, selections: members, filter, datasetNumbers, destination, action, job, key,
+      scope, mode, mergeGripperIntoAction: isTrainingLerobot ? mergeGripperIntoAction : undefined, includeWaist: isTrainingLerobot ? includeWaist : undefined, selections: members, filter, datasetNumbers, destination, action, job, key,
       onSettledRequest: settleRequest,
       label: `${title} · ${job?.plan.members.length ?? members.length} 条`,
       onJob: updated => {
@@ -815,8 +830,15 @@ export function PackageBatchPanel({
               >
                 将左右夹爪并入 action（推荐，适配 ACT / π0.5）
               </Checkbox>
+              <Checkbox
+                checked={includeWaist}
+                aria-describedby="merge-gripper-hint"
+                onChange={(e) => setIncludeWaist(e.target.checked)}
+              >
+                包含腰部关节（全身任务，自动过滤腰部默认值尖峰）
+              </Checkbox>
               <span id="merge-gripper-hint" className={styles.annotationHint}>
-                自动合并 x1l（left_grip/right_grip → 20 维）或 x1（L_ban/R_ban → 19 维）并精简非训练列；取消勾选则保留独立 action.hand.*。
+                默认导出纯上肢 14 → 16 维（x1l 剔除 4 个腰部死轴并将 left_grip/right_grip 二值化并入 action）；勾选“包含腰部关节”导出 18 → 20 维。取消勾选夹爪合并则保留独立 action.hand.*。
               </span>
             </div>
           )}

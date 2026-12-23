@@ -66,6 +66,7 @@ const collectionPlan = z
     archive_version: z.literal("hc-collection-archive/1"),
     reader_version: z.string().min(1),
     merge_gripper_into_action: z.boolean().nullish(),
+    include_waist: z.boolean().nullish(),
   })
   .strict();
 const jobWire = z.union([
@@ -447,7 +448,7 @@ export async function createPackageBatch(
   key: string,
   signal?: AbortSignal,
   filter?: PackageExportFilter,
-  options?: { mergeGripperIntoAction?: boolean },
+  options?: { mergeGripperIntoAction?: boolean; includeWaist?: boolean },
 ) {
   if (!members.length) throw new Error("请至少选择一条 Episode。");
   const limit = mode === "independent" ? 100 : MAX_EXPORT_ITEMS;
@@ -463,8 +464,8 @@ export async function createPackageBatch(
     throw new Error("带选定标注的批量交付请选择 LeRobot 集合。");
   const modalities = mode === "rgb" || mode === "hc_lerobot" || mode === "lerobot" ? "rgb" : "rgbd";
   const expectedArchive =
-    mode === "lerobot" ? "lerobot_collection_zip/4"
-    : mode === "lerobot_rgbd" ? "lerobot_rgbd_collection_zip/2"
+    mode === "lerobot" ? "lerobot_collection_zip/5"
+    : mode === "lerobot_rgbd" ? "lerobot_rgbd_collection_zip/3"
     : mode === "rgb" || mode === "rgbd"
       ? "lerobot_collection_zip/1"
       : mode === "independent"
@@ -484,7 +485,10 @@ export async function createPackageBatch(
           modalities: mode === "lerobot" || mode === "lerobot_rgbd" ? "auto" : modalities,
           ...(mode !== "rgb" && mode !== "rgbd" ? { output_format: mode } : {}),
           ...(mode === "lerobot" || mode === "lerobot_rgbd"
-            ? { merge_gripper_into_action: options?.mergeGripperIntoAction ?? true }
+            ? {
+                merge_gripper_into_action: options?.mergeGripperIntoAction ?? true,
+                include_waist: options?.includeWaist ?? false,
+              }
             : {}),
         };
   const job = checkedPackageJob(
@@ -517,7 +521,8 @@ export async function createPackageBatch(
       job.plan.modalities !== modalities ||
       job.plan.archive_format !== expectedArchive ||
       ((mode === "lerobot" || mode === "lerobot_rgbd") &&
-        job.plan.merge_gripper_into_action !== (options?.mergeGripperIntoAction ?? true))
+        (job.plan.merge_gripper_into_action !== (options?.mergeGripperIntoAction ?? true) ||
+          job.plan.include_waist !== (options?.includeWaist ?? false)))
     )
       throw new Error("集合模态与所选格式不一致。");
     for (const m of job.plan.members) {

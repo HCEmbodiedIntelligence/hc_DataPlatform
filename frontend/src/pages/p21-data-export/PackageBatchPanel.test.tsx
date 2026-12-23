@@ -367,7 +367,7 @@ it("requests only completed candidates and exports approved annotations after se
       expect.any(String),
       expect.any(AbortSignal),
       undefined,
-      { mergeGripperIntoAction: true },
+      { mergeGripperIntoAction: true, includeWaist: false },
     ),
   );
   expect(
@@ -515,7 +515,7 @@ it("exports the current RGB selection and automatically downloads that job once,
     expect.any(String),
     expect.any(AbortSignal),
     undefined,
-    { mergeGripperIntoAction: true },
+    { mergeGripperIntoAction: true, includeWaist: false },
   );
 });
 
@@ -920,8 +920,8 @@ it("handles omitted source_file_names (undefined) without crashing", async () =>
 
 
 it.each([
-  { label: "LeRobot（RGB，默认）", mode: "lerobot", archive: "lerobot_collection_zip/4" },
-  { label: "LeRobot（RGB-D，含深度）", mode: "lerobot_rgbd", archive: "lerobot_rgbd_collection_zip/2" },
+  { label: "LeRobot（RGB，默认）", mode: "lerobot", archive: "lerobot_collection_zip/5" },
+  { label: "LeRobot（RGB-D，含深度）", mode: "lerobot_rgbd", archive: "lerobot_rgbd_collection_zip/3" },
 ])("exports the entire QC selection as one merged $mode collection", async ({ label, mode, archive }) => {
   const { data, scope } = packageDeliveryFixture();
   const second = { ...data, data_version_id: "dv_" + "2".repeat(64),
@@ -937,6 +937,7 @@ it.each([
       ...f.job.plan,
       archive_format: archive,
       merge_gripper_into_action: true,
+      include_waist: false,
       modalities: mode === "lerobot" ? "rgb" as const : "rgbd" as const,
       members: [data, second].map((item) => ({
         ...f.job.plan.members[0]!,
@@ -971,7 +972,7 @@ it.each([
     expect.any(String),
     expect.any(AbortSignal),
     filter,
-    { mergeGripperIntoAction: true },
+    { mergeGripperIntoAction: true, includeWaist: false },
   ));
   expect(downloadEpisodeBundle).not.toHaveBeenCalled();
 });

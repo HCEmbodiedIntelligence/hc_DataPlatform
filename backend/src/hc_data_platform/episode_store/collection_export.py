@@ -25,9 +25,11 @@ from hc_data_platform.data_formats.lerobot_layout import EPISODES_PATH, VIDEO_PA
 from .exports.lerobot_language import LANGUAGE_FEATURES, normalize_clean_video_feature_info
 from .exports.lerobot_training import (
     PackedDataWriter,
+    apply_body_joint_selection_to_info,
     apply_gripper_merge_to_info,
     is_kept_training_feature,
     is_unresolved_robot_type,
+    plan_body_joint_selection,
     plan_gripper_merge,
     resolve_clean_robot_type,
 )
@@ -110,6 +112,7 @@ def write_collection(
     cast_float64_to_float32=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
 ):
@@ -132,6 +135,7 @@ def write_collection(
         clean_dataset=clean_dataset,
         strip_non_training_columns=strip_non_training_columns,
         merge_gripper_into_action=merge_gripper_into_action,
+        include_waist=include_waist,
         assert_scope_fn=assert_scope,
         selected_info_fn=selected_info,
     )
@@ -194,14 +198,21 @@ def write_collection(
                 selected_tasks = set()
                 for source in sources:
                     if clean_dataset:
-                        if uses_selected_views(source, metadata.processor_version) or source.annotation_file is not None:
+                        if (
+                            uses_selected_views(source, metadata.processor_version)
+                            or source.annotation_file is not None
+                            or bool(getattr(source, "approved_exclusions", ()))
+                        ):
                             selected_tasks.update(row["task"] for row in frame_selection(
                                 source, split_annotations=False, apply_tag_tasks=False
                             ).values())
                         else:
                             with source.package.file("meta/tasks.parquet") as path:
                                 selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
-                    elif uses_selected_views(source, metadata.processor_version):
+                    elif (
+                        uses_selected_views(source, metadata.processor_version)
+                        or bool(getattr(source, "approved_exclusions", ()))
+                    ):
                         selected_tasks.update(row["task"] for row in frame_selection(
                             source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
                         ).values())
@@ -234,6 +245,7 @@ def write_collection(
                     cast_float64_to_float32=cast_float64_to_float32,
                     strip_non_training_columns=strip_non_training_columns,
                     merge_gripper_into_action=merge_gripper_into_action,
+                    include_waist=include_waist,
                     normalize_timestamps=normalize_timestamps,
                     data_writer=data_writer,
                     source_selected=source_selected,
@@ -349,9 +361,14 @@ def write_collection(
         }
     )
     if clean_dataset:
+        if isinstance(info.get("fps"), float) and info["fps"].is_integer():
+            info["fps"] = int(info["fps"])
         for feature_spec in info["features"].values():
             if feature_spec.get("dtype") == "video":
                 normalize_clean_video_feature_info(feature_spec, info["fps"])
+                vinfo = feature_spec.get("info", {})
+                if isinstance(vinfo.get("video.fps"), float) and vinfo["video.fps"].is_integer():
+                    vinfo["video.fps"] = int(vinfo["video.fps"])
         if is_unresolved_robot_type(info.get("robot_type")):
             resolved_types = {
                 resolve_clean_robot_type(None, getattr(s, "robot_type", None))
@@ -412,6 +429,7 @@ def write_collection(
         compact_invalid=metadata.processor_version != LEGACY_SELECTED_PROCESSOR,
         strip_non_training_columns=strip_non_training_columns,
         merge_gripper_into_action=merge_gripper_into_action,
+        include_waist=include_waist,
         pack_data_files=pack_data_files,
         normalize_timestamps=normalize_timestamps,
     )
@@ -465,6 +483,7 @@ def selected_info(
     clean_dataset=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     robot_type=None,
 ):
     info = copy.deepcopy(package.document("meta/info.json"))
@@ -474,6 +493,20 @@ def selected_info(
         key for key, value in info["features"].items() if value.get("info", {}).get("is_depth_map")
     }
     excluded = depth if modalities == "rgb" else set()
+    state_plan = (
+        plan_body_joint_selection(info["features"].get("observation.state"), include_waist=include_waist)
+        if strip_non_training_columns
+        else None
+    )
+    action_plan = (
+        plan_body_joint_selection(info["features"].get("action"), include_waist=include_waist)
+        if strip_non_training_columns
+        else None
+    )
+    if state_plan is not None:
+        apply_body_joint_selection_to_info(info["features"], "observation.state", state_plan)
+    if action_plan is not None:
+        apply_body_joint_selection_to_info(info["features"], "action", action_plan)
     gripper_plan = plan_gripper_merge(info["features"]) if merge_gripper_into_action else None
     # HC columns for excluded streams cannot masquerade as selected modalities.
     excluded_columns = {
@@ -510,9 +543,14 @@ def selected_info(
             if spec.get("dtype") == "float64":
                 spec["dtype"] = "float32"
     if clean_dataset:
+        if isinstance(info.get("fps"), float) and info["fps"].is_integer():
+            info["fps"] = int(info["fps"])
         for spec in info["features"].values():
             if spec.get("dtype") == "video":
                 normalize_clean_video_feature_info(spec, info["fps"])
+                vinfo = spec.get("info", {})
+                if isinstance(vinfo.get("video.fps"), float) and vinfo["video.fps"].is_integer():
+                    vinfo["video.fps"] = int(vinfo["video.fps"])
         info["robot_type"] = resolve_clean_robot_type(
             info.get("robot_type"),
             robot_type,
@@ -554,6 +592,7 @@ def preflight(
     clean_dataset=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     preselected=None,
 ):
     sources, tasks, metadata, _ = _preflight_details(
@@ -567,6 +606,7 @@ def preflight(
         clean_dataset=clean_dataset,
         strip_non_training_columns=strip_non_training_columns,
         merge_gripper_into_action=merge_gripper_into_action,
+        include_waist=include_waist,
         preselected=preselected,
         assert_scope_fn=assert_scope,
         selected_info_fn=selected_info,
@@ -597,6 +637,7 @@ def write_member(
     cast_float64_to_float32=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     normalize_timestamps=False,
     data_writer=None,
     source_selected=None,
@@ -623,6 +664,7 @@ def write_member(
         cast_float64_to_float32=cast_float64_to_float32,
         strip_non_training_columns=strip_non_training_columns,
         merge_gripper_into_action=merge_gripper_into_action,
+        include_waist=include_waist,
         normalize_timestamps=normalize_timestamps,
         data_writer=data_writer,
         source_selected=source_selected,

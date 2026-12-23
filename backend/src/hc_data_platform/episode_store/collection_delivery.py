@@ -86,11 +86,15 @@ class CollectionDelivery:
     def freeze(self, body, auth):
         if body.export_filter is not None:
             self.owner.verify_export_filter(body.export_filter, [m.data for m in body.members], auth)
-        from .export_formats import CLEAN_LEROBOT_ARCHIVES, TRAINING_LEROBOT_ARCHIVES
+        from .export_formats import (
+            CLEAN_LEROBOT_ARCHIVES,
+            TRAINING_LEROBOT_ARCHIVES,
+            WAIST_SELECTABLE_LEROBOT_ARCHIVES,
+        )
 
         adapter = body.adapter
         if body.modalities == "auto":
-            modalities = "rgb" if adapter.archive in {"lerobot_collection_zip/3", "lerobot_collection_zip/4"} else "rgbd"
+            modalities = "rgb" if adapter.archive in {"lerobot_collection_zip/3", "lerobot_collection_zip/4", "lerobot_collection_zip/5"} else "rgbd"
         else:
             modalities = body.modalities
         members, sources, preselected = [], [], {}
@@ -199,6 +203,11 @@ class CollectionDelivery:
                 merge_gripper_into_action=(
                     body.merge_gripper_into_action
                     if adapter.archive in TRAINING_LEROBOT_ARCHIVES
+                    else None
+                ),
+                include_waist=(
+                    body.include_waist
+                    if adapter.archive in WAIST_SELECTABLE_LEROBOT_ARCHIVES
                     else None
                 ),
             ),
@@ -324,6 +333,12 @@ class CollectionDelivery:
                 {"merge_gripper_into_action": bool(plan.merge_gripper_into_action)}
                 if getattr(plan, "merge_gripper_into_action", None) is not None
                 and "merge_gripper_into_action" in inspect.signature(adapter.writer).parameters
+                else {}
+            ),
+            **(
+                {"include_waist": bool(plan.include_waist)}
+                if getattr(plan, "include_waist", None) is not None
+                and "include_waist" in inspect.signature(adapter.writer).parameters
                 else {}
             ),
         )

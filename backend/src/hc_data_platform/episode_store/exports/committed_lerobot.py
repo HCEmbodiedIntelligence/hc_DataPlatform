@@ -43,6 +43,7 @@ def _merge(
     cast_float64_to_float32=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
 ):
@@ -58,6 +59,7 @@ def _merge(
         cast_float64_to_float32=cast_float64_to_float32,
         strip_non_training_columns=strip_non_training_columns,
         merge_gripper_into_action=merge_gripper_into_action,
+        include_waist=include_waist,
         pack_data_files=pack_data_files,
         normalize_timestamps=normalize_timestamps,
     )
@@ -81,6 +83,7 @@ def write_committed_collection(
     cast_float64_to_float32=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     pack_data_files=False,
     normalize_timestamps=False,
 ):
@@ -98,6 +101,7 @@ def write_committed_collection(
                     cast_float64_to_float32=cast_float64_to_float32,
                     strip_non_training_columns=strip_non_training_columns,
                     merge_gripper_into_action=merge_gripper_into_action,
+                    include_waist=include_waist,
                     pack_data_files=pack_data_files,
                     normalize_timestamps=normalize_timestamps,
                 ),
@@ -132,6 +136,7 @@ def write_committed_collection(
                 cast_float64_to_float32=cast_float64_to_float32,
                 strip_non_training_columns=strip_non_training_columns,
                 merge_gripper_into_action=merge_gripper_into_action,
+                include_waist=include_waist,
                 pack_data_files=pack_data_files,
                 normalize_timestamps=normalize_timestamps,
             )["files"]

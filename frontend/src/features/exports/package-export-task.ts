@@ -24,6 +24,7 @@ interface Options {
   label: string;
   mode: BatchMode;
   mergeGripperIntoAction?: boolean;
+  includeWaist?: boolean;
   selections: PackageSelection[];
   filter?: PackageExportFilter;
   datasetNumbers?: ReadonlyMap<string, string>;
@@ -45,13 +46,14 @@ const serverPhases: Record<string, string> = {
 };
 
 export function startPackageExport(options: Options) {
-  const { scope, mode, mergeGripperIntoAction, selections, destination, filter, action, onJob, saveMode = "browser", onSettledRequest } = options;
+  const { scope, mode, mergeGripperIntoAction, includeWaist, selections, destination, filter, action, onJob, saveMode = "browser", onSettledRequest } = options;
   const data = options.job ? options.job.plan.members.map(member => member.data) : selections.map(item => item.data);
   const format = options.job
     ? options.job.plan.archive_format === "lerobot_collection_zip/1"
       ? options.job.plan.modalities
       : options.job.plan.archive_format === "lerobot_rgbd_collection_zip/1" ||
-          options.job.plan.archive_format === "lerobot_rgbd_collection_zip/2"
+          options.job.plan.archive_format === "lerobot_rgbd_collection_zip/2" ||
+          options.job.plan.archive_format === "lerobot_rgbd_collection_zip/3"
         ? "lerobot_rgbd"
         : options.job.plan.archive_format.split("_")[0]!
     : mode;
@@ -67,7 +69,7 @@ export function startPackageExport(options: Options) {
     let job: PackageJob;
     try {
       await checkpoint();
-      job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter, { mergeGripperIntoAction })
+      job = action === "create" ? await createPackageBatch(scope, selections, mode, options.key, signal, filter, { mergeGripperIntoAction, includeWaist })
         : action === "retry" ? await commandPackageJob(scope, options.job!, "retry", signal) : options.job!;
     } finally {
       onSettledRequest?.();

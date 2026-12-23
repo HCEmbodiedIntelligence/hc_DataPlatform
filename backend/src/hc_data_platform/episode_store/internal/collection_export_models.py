@@ -51,6 +51,7 @@ def describe_export_transforms(
     compact_invalid: bool = True,
     strip_non_training_columns: bool = False,
     merge_gripper_into_action: bool = False,
+    include_waist: bool = True,
     pack_data_files: bool = False,
     normalize_timestamps: bool = False,
 ) -> dict[str, object]:
@@ -67,6 +68,7 @@ def describe_export_transforms(
     }
     if strip_non_training_columns:
         summary["strip_non_training_columns"] = True
+        summary["include_waist"] = bool(include_waist)
     if merge_gripper_into_action:
         summary["merge_gripper_into_action"] = True
     if pack_data_files:
@@ -114,6 +116,7 @@ class CollectionSource:
     review_document: object = None
     camera_calibration: object = None
     robot_type: str | None = None
+    approved_exclusions: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self):
         if (self.annotation_file is None) != (self.track is None):
@@ -236,6 +239,7 @@ def _preflight_details(
     clean_dataset=False,
     strip_non_training_columns=False,
     merge_gripper_into_action=False,
+    include_waist=True,
     preselected=None,
     assert_scope_fn=None,
     selected_info_fn=None,
@@ -264,6 +268,8 @@ def _preflight_details(
         extra_opts["strip_non_training_columns"] = True
     if merge_gripper_into_action:
         extra_opts["merge_gripper_into_action"] = True
+    if not include_waist:
+        extra_opts["include_waist"] = False
     selected = [
         preselected[id(s.package)]
         if id(s.package) in preselected
