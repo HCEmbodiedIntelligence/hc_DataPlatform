@@ -629,13 +629,19 @@
   .workbenchFrame[data-workspace-layout="synchronized"] .cameraToolbar {
     min-height: 42px;
     flex: 0 0 auto;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 8px;
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 6px 10px;
     padding: 6px 10px;
     border-color: #1e293b;
     color: #e2e8f0;
+  }
+
+  .workbenchFrame[data-workspace-layout="synchronized"]
+    .cameraToolbarSummary {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: visible;
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"]
@@ -658,8 +664,10 @@
   }
 
   .workbenchFrame[data-workspace-layout="synchronized"] .cameraToolbarTools {
-    flex-wrap: nowrap;
-    flex: 0 0 auto;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    min-width: 0;
     gap: 6px;
   }
 
