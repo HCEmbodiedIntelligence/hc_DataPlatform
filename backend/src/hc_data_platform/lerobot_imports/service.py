@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
@@ -49,6 +52,7 @@ if TYPE_CHECKING:
 
 
 _INITIAL_GRANT_PART_BUDGET = 64
+_COMMIT_IO_WORKERS = 8
 
 
 class LeRobotWebUploadService:
@@ -506,6 +510,43 @@ class LeRobotWebUploadService:
             )
         root = self._root(organization_id, command.manifest.dataset_id, import_id)
         reference = session.get("oss_reference")
+        if not reference:
+            existing = self.raw_sources.get_source(
+                organization_id=organization_id,
+                project_id=project_id,
+                region_code=region_code,
+                raw_source_id=import_id,
+            )
+            if (
+                existing is not None
+                and existing.committed_at is not None
+                and existing.dataset_id == command.manifest.dataset_id
+                and existing.file_count == len(command.manifest.files)
+                and self._storage.head(f"{root}/manifest.json") is not None
+            ):
+                process_mcap = (
+                    command.manifest.source_format == "MCAP"
+                    and command.manifest.processing_mode == "PROCESS"
+                )
+                if command.manifest.processing_mode == "STORE_ONLY" or process_mcap:
+                    return LeRobotImportAcceptedV1(
+                        import_id=import_id,
+                        episode_count=command.manifest.episode_count,
+                        source_file_count=existing.file_count,
+                    )
+                episode_plan_key = (
+                    f"derived/lerobot-imports/{organization_id}/"
+                    f"{command.manifest.dataset_id}/{import_id}/plan.json"
+                )
+                if self._storage.head(episode_plan_key) is not None:
+                    return LeRobotImportAcceptedV1(
+                        import_id=import_id,
+                        status="EPISODES_QUEUED",
+                        episode_count=command.manifest.episode_count,
+                        source_file_count=len(command.manifest.files),
+                        episode_task_count=command.manifest.episode_count,
+                        episode_plan_key=episode_plan_key,
+                    )
         references = {item["path"]: item for item in reference["files"]} if reference else {}
         source_prefix = reference["source_prefix"] if reference else f"{root}/source"
         deferred = bool(reference and command.manifest.source_format == "MCAP")
@@ -513,69 +554,109 @@ class LeRobotWebUploadService:
         if deferred and self._storage.head(f"{root}/manifest.json"):
             frozen = json.loads(read_bounded(self._storage, f"{root}/manifest.json", 8 * 1024**2))
             frozen_files = {item["path"]: item for item in frozen["files"]}
-        raw_files: list[dict[str, object]] = []
-        total_size = 0
-        for source in command.manifest.files:
-            descriptor = references.get(source.path)
-            source_key = descriptor["object_key"] if descriptor else f"{root}/source/{source.path}"
-            if deferred and descriptor and inspected_files and inspected_files.get(source.path) == descriptor:
-                from types import SimpleNamespace
-                metadata = SimpleNamespace(size=descriptor["size"], etag=descriptor["etag"])
-            else:
-                metadata = self._storage.head(source_key)
-            if metadata is None or metadata.size != source.size:
-                raise problem(
-                    status=409,
-                    code="LEROBOT_IMPORT_FILES_INCOMPLETE",
-                    title="LeRobot import is incomplete",
-                    detail=(
-                        "Every selected original LeRobot source file must be complete "
-                        "before commit."
+        abort = threading.Event()
+
+        def _verify_file(source: Any) -> dict[str, object] | None:
+            if abort.is_set():
+                return None
+            try:
+                descriptor = references.get(source.path)
+                source_key = (
+                    descriptor["object_key"] if descriptor else f"{root}/source/{source.path}"
+                )
+                if (
+                    deferred
+                    and descriptor
+                    and inspected_files
+                    and inspected_files.get(source.path) == descriptor
+                ):
+                    from types import SimpleNamespace
+                    metadata = SimpleNamespace(size=descriptor["size"], etag=descriptor["etag"])
+                else:
+                    metadata = self._storage.head(source_key)
+                if metadata is None or metadata.size != source.size:
+                    raise problem(
+                        status=409,
+                        code="LEROBOT_IMPORT_FILES_INCOMPLETE",
+                        title="LeRobot import is incomplete",
+                        detail=(
+                            "Every selected original LeRobot source file must be complete "
+                            "before commit."
+                        ),
+                    )
+                if descriptor and metadata.etag != descriptor["etag"]:
+                    raise problem(
+                        status=409,
+                        code="OSS_IMPORT_SOURCE_CHANGED",
+                        title="OSS 文件已变化",
+                        detail="请重新检查 OSS 来源。",
+                    )
+                if deferred and descriptor and metadata.etag:
+                    from .mcap_reference import receipt_key
+
+                    frozen_file = frozen_files.get(source.path)
+                    if frozen_file is not None:
+                        frozen_sig = (
+                            frozen_file.get("source_etag"),
+                            frozen_file.get("object_key"),
+                            frozen_file["size"],
+                        )
+                        if frozen_sig != (
+                            metadata.etag, source_key, source.size
+                        ):
+                            raise problem(
+                                status=409,
+                                code="OSS_IMPORT_SOURCE_CHANGED",
+                                title="OSS 原始文件版本已变化",
+                                detail="请重新检查并登记当前版本。",
+                            )
+                        return dict(frozen_file)
+                    return dict(path=source.path, size=source.size, sha256=None,
+                                object_key=source_key, source_etag=metadata.etag,
+                                verification_key=receipt_key(root, source.path))
+                if abort.is_set():
+                    return None
+                digest, received = registration_digest(
+                    self._storage, (organization_id, project_id, region_code), source_key, metadata,
+                    cacheable=(
+                        command.manifest.source_format == "MCAP"
+                        and source.path.lower().endswith(".mcap")
                     ),
                 )
-            if descriptor and metadata.etag != descriptor["etag"]:
-                raise problem(
-                    status=409,
-                    code="OSS_IMPORT_SOURCE_CHANGED",
-                    title="OSS 文件已变化",
-                    detail="请重新检查 OSS 来源。",
-                )
-            if deferred and descriptor and metadata.etag:
-                from .mcap_reference import receipt_key
+                if received != source.size or (
+                    descriptor and self._storage.head(source_key) != metadata
+                ):
+                    raise problem(
+                        status=409,
+                        code="OSS_IMPORT_SOURCE_CHANGED",
+                        title="原始文件已变化",
+                        detail="文件在登记期间发生变化，请重新检查。",
+                    )
+                entry: dict[str, object] = {
+                    "path": source.path,
+                    "size": source.size,
+                    "sha256": digest,
+                }
+                if descriptor:
+                    entry.update(object_key=source_key, source_etag=descriptor["etag"])
+                return entry
+            except Exception:
+                abort.set()
+                raise
 
-                frozen_file = frozen_files.get(source.path)
-                if frozen_file is not None:
-                    if (frozen_file.get("source_etag"), frozen_file.get("object_key"), frozen_file["size"]) != (
-                        metadata.etag, source_key, source.size
-                    ):
-                        raise problem(status=409, code="OSS_IMPORT_SOURCE_CHANGED", title="OSS 原始文件版本已变化",
-                                      detail="请重新检查并登记当前版本。")
-                    raw_files.append(frozen_file)
-                else:
-                    raw_files.append(dict(path=source.path, size=source.size, sha256=None,
-                                          object_key=source_key, source_etag=metadata.etag,
-                                          verification_key=receipt_key(root, source.path)))
-                total_size += source.size
-                continue
-            digest, received = registration_digest(
-                self._storage, (organization_id, project_id, region_code), source_key, metadata,
-                cacheable=command.manifest.source_format == "MCAP" and source.path.lower().endswith(".mcap"),
-            )
-            if received != source.size or (
-                descriptor and self._storage.head(source_key) != metadata
-            ):
-                raise problem(
-                    status=409,
-                    code="OSS_IMPORT_SOURCE_CHANGED",
-                    title="原始文件已变化",
-                    detail="文件在登记期间发生变化，请重新检查。",
-                )
-            raw_files.append(
-                {"path": source.path, "size": source.size, "sha256": digest}
-            )
-            if descriptor:
-                raw_files[-1].update(object_key=source_key, source_etag=descriptor["etag"])
-            total_size += source.size
+        if len(command.manifest.files) <= 1:
+            verified = [_verify_file(source) for source in command.manifest.files]
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(_COMMIT_IO_WORKERS, len(command.manifest.files))
+            ) as pool:
+                futures = [
+                    pool.submit(copy_context().run, _verify_file, source)
+                    for source in command.manifest.files
+                ]
+                verified = [future.result() for future in futures]
+        raw_files: list[dict[str, object]] = [item for item in verified if item is not None]
+        total_size = sum(int(source.size) for source in command.manifest.files)
 
         info_body = (
             read_bounded(
@@ -744,12 +825,26 @@ class LeRobotWebUploadService:
         plan_root = (
             f"derived/lerobot-imports/{organization_id}/{command.manifest.dataset_id}/{import_id}"
         )
-        for episode_task in episode_plan.episode_tasks:
+        def _put_episode_task(episode_task: Any) -> None:
             self._storage.put_json(
                 f"{plan_root}/episodes/{episode_task.source.episode_index:06d}.json",
                 episode_task.model_dump(mode="json"),
                 if_none_match=False,
             )
+
+        if len(episode_plan.episode_tasks) <= 1:
+            for episode_task in episode_plan.episode_tasks:
+                _put_episode_task(episode_task)
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(_COMMIT_IO_WORKERS, len(episode_plan.episode_tasks))
+            ) as pool:
+                futures = [
+                    pool.submit(copy_context().run, _put_episode_task, episode_task)
+                    for episode_task in episode_plan.episode_tasks
+                ]
+                for future in futures:
+                    future.result()
         episode_plan_key = f"{plan_root}/plan.json"
         self._storage.put_json(
             episode_plan_key,

@@ -253,3 +253,253 @@ def test_multipart_immutable_writer_propagates_request_context_to_part_workers()
     assert verified.sha256 == digest
     assert len(part_orgs) == 2
     assert all(org == "01" for _, org in part_orgs)
+
+
+def test_lerobot_web_upload_commit_propagates_request_context_to_io_workers() -> None:
+    """Verify LeRobotWebUploadService.commit propagates RequestContext to all pool workers."""
+    import json
+
+    from hc_data_platform.lerobot_imports.models import (
+        CommitLeRobotImportV1,
+        CompleteLeRobotAssetV1,
+        CreateLeRobotImportV1,
+        LeRobotSourceFileV1,
+    )
+    from hc_data_platform.lerobot_imports.service import LeRobotWebUploadService
+    from hc_data_platform.object_storage.memory import InMemoryObjectStorage
+    from hc_data_platform.security.auth import AuthContext
+    from hc_data_platform.tools.hf_unitree_g1_to_mcap import CAMERAS
+
+    lock = threading.Lock()
+    seen_calls: list[tuple[str, str, str | None, int]] = []
+
+    class _ContextCheckingMemoryStorage(InMemoryObjectStorage):
+        def head(self, key: str):
+            ctx = current_request_context()
+            with lock:
+                seen_calls.append(("head", key, ctx.organization_id, threading.get_ident()))
+            return super().head(key)
+
+        def read_chunks(self, key: str, chunk_size: int = 8 * 1024 * 1024):
+            ctx = current_request_context()
+            with lock:
+                seen_calls.append(("read_chunks", key, ctx.organization_id, threading.get_ident()))
+            yield from super().read_chunks(key, chunk_size=chunk_size)
+
+        def put_json(self, key: str, value: dict, *, if_none_match: bool):
+            ctx = current_request_context()
+            with lock:
+                seen_calls.append(("put_json", key, ctx.organization_id, threading.get_ident()))
+            return super().put_json(key, value, if_none_match=if_none_match)
+
+    backing = _ContextCheckingMemoryStorage()
+    directory = _make_org_directory(lambda _cfg: (backing,))
+    scoped_storage = ScopedObjectStore(directory, 0)
+    service = LeRobotWebUploadService(storage=scoped_storage)
+    auth = AuthContext(
+        subject_id="uploader-01",
+        organization_ids=frozenset({"01"}),
+        project_ids=frozenset({"01"}),
+        region_codes=frozenset({"global"}),
+        capabilities=frozenset({"upload.read", "upload.manage"}),
+        scope_pairs=frozenset({("01", "global")}),
+        organization_scope_triples=frozenset({("01", "01", "global")}),
+    )
+
+    def _upload_all(manifest: CreateLeRobotImportV1, bodies: dict[str, bytes]) -> str:
+        grant = service.begin(
+            auth=auth,
+            organization_id="01",
+            project_id="01",
+            region_code="global",
+            manifest=manifest,
+        )
+        for asset in grant.assets:
+            assert asset.multipart_upload_id is not None
+            body = bodies[asset.path]
+            service.upload_part(
+                auth=auth,
+                organization_id="01",
+                project_id="01",
+                region_code="global",
+                import_id=grant.import_id,
+                dataset_id=manifest.dataset_id,
+                path=asset.path,
+                multipart_upload_id=asset.multipart_upload_id,
+                part_number=1,
+                body=io.BytesIO(body),
+                size=len(body),
+            )
+            service.complete_asset(
+                auth=auth,
+                organization_id="01",
+                project_id="01",
+                region_code="global",
+                import_id=grant.import_id,
+                command=CompleteLeRobotAssetV1(
+                    dataset_id=manifest.dataset_id,
+                    path=asset.path,
+                    multipart_upload_id=asset.multipart_upload_id,
+                    size=len(body),
+                    part_count=1,
+                ),
+            )
+        return grant.import_id
+
+    token = bind_request_context(
+        RequestContext(organization_id="01", project_id="01", region_code="global")
+    )
+    try:
+        # Case A: Multi-file MCAP STORE_ONLY upload + idempotent re-commit fast-path.
+        mcap_bodies = {f"session-{i}.mcap": f"mcap-payload-{i}".encode() for i in range(4)}
+        mcap_manifest = CreateLeRobotImportV1(
+            dataset_id="dataset-mcap",
+            collection_task_id="task-mcap",
+            robot_id="robot-mcap",
+            source_format="MCAP",
+            processing_mode="STORE_ONLY",
+            files=tuple(
+                LeRobotSourceFileV1(path=path, size=len(body), part_count=1)
+                for path, body in mcap_bodies.items()
+            ),
+        )
+        mcap_import_id = _upload_all(mcap_manifest, mcap_bodies)
+        seen_calls.clear()
+        accepted_mcap = service.commit(
+            auth=auth,
+            organization_id="01",
+            project_id="01",
+            region_code="global",
+            import_id=mcap_import_id,
+            command=CommitLeRobotImportV1(manifest=mcap_manifest),
+        )
+        assert accepted_mcap.source_file_count == 4
+        mcap_read_orgs = [
+            org for op, key, org, _ in seen_calls if op == "read_chunks" and "/source/" in key
+        ]
+        assert len(mcap_read_orgs) == 4
+        assert all(org == "01" for org in mcap_read_orgs)
+        accepted_mcap_again = service.commit(
+            auth=auth,
+            organization_id="01",
+            project_id="01",
+            region_code="global",
+            import_id=mcap_import_id,
+            command=CommitLeRobotImportV1(manifest=mcap_manifest),
+        )
+        assert accepted_mcap_again == accepted_mcap
+
+        # Case B: Multi-episode LEROBOT_V3 PROCESS upload verifying both pools.
+        features = {
+            "observation.state.ee_state": {},
+            "observation.state.hand_state": {},
+            "observation.state.robot_q_current": {},
+            "action.ee_action": {},
+            "action.hand_cmd": {},
+            "action.robot_q_desired": {},
+            **{camera.feature_key: {"dtype": "video"} for camera in CAMERAS},
+        }
+        info = {
+            "codebase_version": "v3.0",
+            "robot_type": "unitree_g1",
+            "total_episodes": 3,
+            "fps": 30,
+            "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+            "video_path": "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
+            "features": features,
+        }
+        lerobot_bodies = {
+            "meta/info.json": json.dumps(info).encode(),
+            "meta/episodes/chunk-000/file-000.parquet": b"ep-parquet",
+            "data/chunk-000/file-000.parquet": b"data-parquet",
+            **{
+                f"videos/{camera.feature_key}/chunk-000/file-000.mp4": (
+                    f"video-{camera.feature_key}".encode()
+                )
+                for camera in CAMERAS
+            },
+        }
+        lerobot_manifest = CreateLeRobotImportV1(
+            dataset_id="dataset-lerobot",
+            collection_task_id="task-lerobot",
+            robot_id="robot-lerobot",
+            source_format="LEROBOT_V3",
+            processing_mode="PROCESS",
+            info=info,
+            files=tuple(
+                LeRobotSourceFileV1(path=path, size=len(body), part_count=1)
+                for path, body in lerobot_bodies.items()
+            ),
+        )
+        lerobot_import_id = _upload_all(lerobot_manifest, lerobot_bodies)
+        seen_calls.clear()
+        accepted_lerobot = service.commit(
+            auth=auth,
+            organization_id="01",
+            project_id="01",
+            region_code="global",
+            import_id=lerobot_import_id,
+            command=CommitLeRobotImportV1(manifest=lerobot_manifest),
+        )
+        assert accepted_lerobot.status == "EPISODES_QUEUED"
+        assert accepted_lerobot.episode_task_count == 3
+        episode_puts = [
+            org for op, key, org, _ in seen_calls if op == "put_json" and "/episodes/" in key
+        ]
+        assert len(episode_puts) == 3
+        assert all(org == "01" for org in episode_puts)
+        read_orgs = [
+            org for op, key, org, _ in seen_calls if op == "read_chunks" and "/source/" in key
+        ]
+        assert len(read_orgs) >= len(lerobot_bodies)
+        assert all(org == "01" for org in read_orgs)
+    finally:
+        reset_request_context(token)
+
+
+# Call sites verified not to inherit RequestContext because they either bind it
+# explicitly inside the worker function or never touch ScopedObjectStore.
+_VERIFIED_THREADPOOL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("annotation/model_router.py", "_run_job_item"),
+        ("episode_store/governance/releases.py", "_verify_remote_one"),
+        ("episode_store/capture/media.py", "select"),
+        ("episode_store/validation.py", "check_video"),
+        ("storage/usage_objects.py", "list_interval"),
+        ("continuous_recordings/internal/mcap_native_prepare.py", "writers[topic].write"),
+    }
+)
+
+
+def test_all_threadpool_submissions_propagate_or_bind_request_context() -> None:
+    """Guard against new ThreadPoolExecutor submit/map calls dropping RequestContext."""
+    import ast
+    from pathlib import Path
+
+    src_root = Path(__file__).resolve().parents[2] / "src" / "hc_data_platform"
+    assert src_root.is_dir(), f"source root missing: {src_root}"
+    violations: list[str] = []
+    for py_file in sorted(src_root.rglob("*.py")):
+        source = py_file.read_text(encoding="utf-8", errors="ignore")
+        if "ThreadPoolExecutor" not in source:
+            continue
+        rel = py_file.relative_to(src_root).as_posix()
+        tree = ast.parse(source, filename=str(py_file))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("submit", "map")
+                and node.args
+            ):
+                target = ast.unparse(node.args[0])
+                if "copy_context" in target or "caller.copy" in target:
+                    continue
+                if (rel, target) in _VERIFIED_THREADPOOL_ALLOWLIST:
+                    continue
+                violations.append(f"{rel}:{node.lineno}: {ast.unparse(node)[:140]}")
+    assert not violations, (
+        "Found ThreadPoolExecutor submit/map calls without copy_context().run; "
+        "use pool.submit(copy_context().run, fn, ...) so ScopedObjectStore keeps "
+        "RequestContext:\n" + "\n".join(violations)
+    )
