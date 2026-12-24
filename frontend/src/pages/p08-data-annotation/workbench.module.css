@@ -212,10 +212,11 @@
 .workspaceBar {
   display: flex;
   min-width: 0;
-  min-height: 62px;
+  min-height: 56px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--hc-space-3);
+  gap: 6px var(--hc-space-3);
   padding: 6px 8px;
   border-bottom: 1px solid var(--hc-color-border-subtle);
 }
@@ -223,8 +224,8 @@
 .workspaceModes {
   display: flex;
   min-width: 0;
-  flex: 1 1 auto;
-  gap: var(--hc-space-2);
+  flex: 1 1 420px;
+  gap: 6px;
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -232,13 +233,14 @@
 .workspaceMode {
   position: relative;
   display: grid;
-  min-width: 132px;
-  min-height: 50px;
-  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 44px;
+  flex: 1 1 104px;
+  max-width: 210px;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 5px 8px;
   border: 1px solid var(--hc-color-border);
   border-radius: 9px;
   color: var(--hc-color-text);
