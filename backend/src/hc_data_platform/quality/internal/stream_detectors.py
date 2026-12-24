@@ -772,87 +772,90 @@ _CLOCK_DRIFT_MIN_DURATION_NS = 5_000_000_000
 _CLOCK_DRIFT_MIN_T_STAT = 3.5
 
 
-def _unwrap_periodic_offsets_ms(ms: array) -> array:
-    """Unwrap nearest-neighbor periodic phase wraps while preserving real steps/noise."""
-    n = len(ms)
-    if n < 20:
-        return ms
-    lo = min(ms)
-    hi = max(ms)
-    span = hi - lo
-    if span <= 0.5:
-        return ms
+def _quantile_sorted(sorted_vals: list[float], q: float) -> float:
+    idx = max(0, min(len(sorted_vals) - 1, math.ceil(q * len(sorted_vals)) - 1))
+    return sorted_vals[idx]
 
+
+def _is_bounded_periodic_nearest_neighbor_beat(raw_ms: array) -> bool:
+    """Detect stationary zero-centered nearest-neighbor beat against a fixed sampling grid.
+
+    For example, a healthy 100 Hz joint stream aligned to a fixed 30.0000 Hz grid forms
+    a 3-lane sawtooth strictly bounded within [-5, +5] ms whose phase precesses under
+    microsecond timer tolerances. Unwrapping that sawtooth turns normal beat into fake
+    clock drift and amplifies single-packet jitter into +-10 ms slope errors.
+    """
+    n = len(raw_ms)
+    if n < 20:
+        return False
+    s = sorted(raw_ms)
+    lo_q = _quantile_sorted(s, 0.05)
+    hi_q = _quantile_sorted(s, 0.95)
+    span_q = hi_q - lo_q
+    if span_q <= 0.5:
+        return False
+    if not (lo_q < 0.0 < hi_q):
+        return False
+    if abs(lo_q + hi_q) > 0.45 * span_q:
+        return False
+    if max(abs(lo_q), abs(hi_q)) > 20.0:
+        return False
+    half = n // 2
+    p95_first = _quantile_sorted(sorted(abs(x) for x in raw_ms[:half]), 0.95)
+    p95_second = _quantile_sorted(sorted(abs(x) for x in raw_ms[half:]), 0.95)
+    if abs(p95_second - p95_first) > 2.5:
+        return False
+
+    med_1 = median(abs(raw_ms[i] - raw_ms[i - 1]) for i in range(1, n))
     best_k = 1
-    best_med = float("inf")
-    med_1 = 0.0
-    for k in range(1, 7):
+    best_med = med_1
+    for k in range(2, 7):
         if n < 3 * k + 10:
             break
-        m = median(abs(ms[i] - ms[i - k]) for i in range(k, n))
-        if k == 1:
-            med_1 = m
-        if m < best_med * 0.9:
-            best_med = m
+        mk = median(abs(raw_ms[i] - raw_ms[i - k]) for i in range(k, n))
+        if mk < best_med * 0.9:
+            best_med = mk
             best_k = k
+    if best_k >= 2 and best_med <= 0.15 * span_q and med_1 >= 3.0 * max(best_med, 1e-6):
+        return True
 
-    if best_med > 0.10 * span:
-        return ms
-
-    jump_floor = max(1.5, 10.0 * best_med, 0.45 * span)
-    jumps = [
-        abs(ms[i] - ms[i - best_k])
-        for i in range(best_k, n)
-        if abs(ms[i] - ms[i - best_k]) >= jump_floor
-    ]
-    if not jumps:
-        return ms
-
-    period = median(jumps)
-    if period > 100.0:
-        return ms
-    consistent = sum(1 for j in jumps if 0.8 * period <= j <= 1.2 * period)
-    if consistent * 2 < len(jumps):
-        return ms
-
-    if best_k == 1:
-        first_idx = next(i for i in range(1, n) if abs(ms[i] - ms[i - 1]) >= jump_floor)
-        pre_span = max(ms[:first_idx]) - min(ms[:first_idx]) if first_idx >= 2 else 0.0
-        post_span = max(ms[first_idx:]) - min(ms[first_idx:]) if n - first_idx >= 2 else 0.0
-        if max(pre_span, post_span) < 0.05 * period:
-            return ms
-    elif med_1 <= 3.0 * max(best_med, 1e-6):
-        return ms
-
-    half = 0.5 * period
-    out = array("d", ms)
-    for lane in range(best_k):
-        acc = 0.0
-        prev = ms[lane]
-        for idx in range(lane + best_k, n, best_k):
-            cur = ms[idx]
-            diff = cur - prev
-            if abs(diff) > half:
-                acc -= round(diff / period) * period
-            out[idx] = cur + acc
-            prev = cur
-    return out
+    # Single-lane wrapped sawtooth (e.g., 30/60/90 Hz against a 30 Hz grid).
+    if med_1 <= 0.10 * span_q:
+        jump_floor = max(1.5, 10.0 * med_1, 0.45 * span_q)
+        jumps = [
+            abs(raw_ms[i] - raw_ms[i - 1])
+            for i in range(1, n)
+            if abs(raw_ms[i] - raw_ms[i - 1]) >= jump_floor
+        ]
+        if jumps:
+            period = median(jumps)
+            consistent = sum(1 for j in jumps if 0.8 * period <= j <= 1.2 * period)
+            if period <= 40.0 and consistent * 2 >= len(jumps):
+                first_idx = next(
+                    i for i in range(1, n) if abs(raw_ms[i] - raw_ms[i - 1]) >= jump_floor
+                )
+                pre_span = (
+                    max(raw_ms[:first_idx]) - min(raw_ms[:first_idx]) if first_idx >= 2 else 0.0
+                )
+                post_span = (
+                    max(raw_ms[first_idx:]) - min(raw_ms[first_idx:]) if n - first_idx >= 2 else 0.0
+                )
+                if max(pre_span, post_span) >= 0.05 * period:
+                    return True
+    return False
 
 
 def _clock_drift_ms_per_min(values: Iterable[int], duration_ns: int) -> float | None:
     if duration_ns < _CLOCK_DRIFT_MIN_DURATION_NS:
         return None
-    it = iter(values)
-    first = next(it, None)
-    if first is None:
-        return None
-    ms = array("d", [0.0])
-    for value in it:
-        ms.append((value - first) / 1_000_000.0)
-    n = len(ms)
+    raw_ms = array("d", (value / 1_000_000.0 for value in values))
+    n = len(raw_ms)
     if n < 10:
         return None
-    ms = _unwrap_periodic_offsets_ms(ms)
+    if _is_bounded_periodic_nearest_neighbor_beat(raw_ms):
+        return 0.0
+    first = raw_ms[0]
+    ms = array("d", (v - first for v in raw_ms))
     sum_y = sum(ms)
     sum_iy = sum(i * dy for i, dy in enumerate(ms))
     sum_yy = sum(dy * dy for dy in ms)

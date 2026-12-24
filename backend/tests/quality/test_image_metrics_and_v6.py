@@ -293,30 +293,53 @@ def test_v6_clock_drift_ignores_periodic_nearest_neighbor_phase_wrap():
     assert drift_findings == []
 
 
-def test_v6_clock_drift_catches_real_drift_across_periodic_wraps():
-    cases = [
-        ("v6-drift-wrap-single", 30.0, -10.0, 9.5, 10.5),
-        ("v6-drift-wrap-multi", 60.0, 25.0, 24.0, 26.0),
-    ]
+def test_v6_clock_drift_ignores_100hz_on_30hz_beat_with_rate_offset_and_jitter():
     step_ns = 33_333_333
-    for rollout_id, dur_s, drift, lo, hi in cases:
-        offsets = _wrapped_100hz_on_30hz_offsets(dur_s, drift, phase0_ms=-4.77)
+    for beat_ms_per_min in (-2.5, 2.4, 12.8):
+        offsets = list(_wrapped_100hz_on_30hz_offsets(40.0, beat_ms_per_min, phase0_ms=3.47))
+        # Inject a single-frame 20 ms scheduling jitter spike like fail_014 / fail_020.
+        offsets[len(offsets) // 3] += 20_000_000
         stamps = tuple(i * step_ns for i in range(len(offsets)))
         data = QualityInputV1(
-            rollout_id=rollout_id,
+            rollout_id=f"v6-drift-beat-{beat_ms_per_min}",
             source_sha256="2" * 64,
             start_ns=0,
-            end_ns=int(dur_s * SECOND),
+            end_ns=40 * SECOND,
             topic_timestamps_ns={"/camera/front": stamps},
-            modality_offsets_ns={"/action": offsets},
+            modality_offsets_ns={"/observation/state": tuple(offsets)},
         )
         evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
         drift_findings = [
             f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
         ]
-        assert len(drift_findings) == 1
-        assert drift_findings[0].severity == FindingSeverity.ERROR
-        assert lo <= float(drift_findings[0].observed) <= hi
+        assert drift_findings == []
+
+
+def test_v6_clock_drift_catches_real_unbounded_drift_over_periodic_beat():
+    dur_s = 60.0
+    step_ns = 33_333_333
+    base_offsets = _wrapped_100hz_on_30hz_offsets(dur_s, 0.0, phase0_ms=-4.77)
+    n = len(base_offsets)
+    # Genuine unbounded +8.0 ms/min cross-modality clock drift shifts offsets out of [-5, +5] ms.
+    offsets = tuple(
+        base + round(i * (8_000_000 / max(1, n - 1))) for i, base in enumerate(base_offsets)
+    )
+    stamps = tuple(i * step_ns for i in range(n))
+    data = QualityInputV1(
+        rollout_id="v6-drift-unbounded-over-beat",
+        source_sha256="4" * 64,
+        start_ns=0,
+        end_ns=int(dur_s * SECOND),
+        topic_timestamps_ns={"/camera/front": stamps},
+        modality_offsets_ns={"/observation/state": offsets},
+    )
+    evaluation = QualityEngine().evaluate_with_evidence(data, _v6_profile())
+    drift_findings = [
+        f for f in evaluation.report.findings if f.code == QualityCode.CLOCK_DRIFT_EXCESSIVE
+    ]
+    assert len(drift_findings) == 1
+    assert drift_findings[0].severity == FindingSeverity.ERROR
+    assert 7.0 <= float(drift_findings[0].observed) <= 9.0
 
 
 def test_v6_clock_drift_does_not_unwrap_flat_clock_step():
