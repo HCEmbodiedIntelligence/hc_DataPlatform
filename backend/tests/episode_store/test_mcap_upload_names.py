@@ -57,9 +57,12 @@ def test_named_exports_have_separate_cache_identity(monkeypatch):
     from hc_data_platform.episode_store.collection_delivery_models import CollectionDeliveryPlan
 
     current = get_format("mcap")
-    assert current.archive == "mcap_collection_zip/11"
+    assert current.archive == "mcap_collection_zip/16"
     assert current.writer.keywords["aligned_x1"]
     assert current.writer.keywords["split_annotations"] is False
+    assert current.writer.keywords["normalize_legacy_x1"] is True
+    assert from_archive("mcap_collection_zip/15").writer.keywords["split_annotations"] is False
+    assert "normalize_legacy_x1" not in from_archive("mcap_collection_zip/15").writer.keywords
     assert current.reader_version == "hc-x1-aligned-mcap/1"
     assert from_archive("mcap_collection_zip/10").writer.keywords["aligned_x1"]
     assert "split_annotations" not in from_archive("mcap_collection_zip/10").writer.keywords
@@ -68,7 +71,7 @@ def test_named_exports_have_separate_cache_identity(monkeypatch):
     assert from_archive("mcap_collection_zip/6").writer.keywords["upload_names"]
     assert "upload_names" not in from_archive("mcap_collection_zip/5").writer.keywords
 
-    plan = CollectionDeliveryPlan.model_construct(archive_format="mcap_collection_zip/11")
+    plan = CollectionDeliveryPlan.model_construct(archive_format="mcap_collection_zip/16")
     checked = []
     monkeypatch.setattr(episode_bundle, "read_part", lambda svc, pid: checked.append(pid) or None)
     assert episode_bundle.cached_part(None, plan, "part-10") is None

@@ -14,7 +14,7 @@ from hc_data_platform.lerobot_imports.source_archive import ArchiveFile
 def prepared(name, kind, files):
     payload = io.BytesIO()
     with ZipFile(payload, "w") as archive:
-        if kind in {"mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10", "mcap_collection_zip/11"}:
+        if kind in {"mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10", "mcap_collection_zip/11", "mcap_collection_zip/15", "mcap_collection_zip/16"}:
             archive.comment = kind.encode("ascii")
         else:
             archive.writestr("delivery.json", json.dumps({"plan": {"archive_format": kind}}))
@@ -72,7 +72,7 @@ def test_mcap_bundle_rejects_damaged_part(tmp_path):
         b"".join(stream_episode_bundle(storage, [part], {}, tmp_path))
 
 
-@pytest.mark.parametrize("kind", ["mcap_collection_zip/6", "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10", "mcap_collection_zip/11"])
+@pytest.mark.parametrize("kind", ["mcap_collection_zip/6", "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9", "mcap_collection_zip/10", "mcap_collection_zip/11", "mcap_collection_zip/15", "mcap_collection_zip/16"])
 def test_mcap_only_bundle_has_no_platform_files(kind, tmp_path):
     payload = {
         "collection/upload_hash.mcap": b"capture",

@@ -3,6 +3,7 @@
 import io
 import json
 import math
+import struct
 from collections import Counter
 from contextlib import ExitStack, closing
 from fractions import Fraction
@@ -37,6 +38,12 @@ IMAGE_TOPICS = {
     DEPTH: "/observation/cameras/head/depth/compressed",
 }
 PARAMETERS = ("/observation/cameras/head/calibration", "/observation/cameras/head/extrinsics")
+LEGACY_HEAD_CALIBRATION_TOPIC = "/observation/cameras/head/calibration"
+HEAD_CAMERA_INFO_TOPIC = "/observation/cameras/head/camera_info"
+HEAD_EXTRINSICS_TOPIC = "/observation/cameras/head/extrinsics"
+ANNOTATION_INFO_TOPIC = "/annotation/info"
+ANNOTATION_STAGE_TOPIC = "/annotation/stage"
+_DEFAULT_STAGE_IDS = (("接近", 1), ("抓取", 2), ("上提", 3), ("移动放物品", 4), ("复位", 5))
 
 
 def matches(cfg):
@@ -76,6 +83,7 @@ _ROS_DEFINITIONS = {
     "sensor_msgs/msg/CompressedImage": "std_msgs/Header header\nstring format\nuint8[] data"
     + _HEADER,
     "std_msgs/msg/String": "string data\n",
+    "std_msgs/msg/Int32": "int32 data\n",
     "sensor_msgs/msg/CameraInfo": "\n".join(
         (
             "std_msgs/Header header",
@@ -399,7 +407,58 @@ def _episode_base_task(package, fallback_task):
     return fallback_task
 
 
-def _build_mcap_annotations(selected, emitted):
+def _encode_cdr_int32(value: int) -> bytes:
+    return b"\x00\x01\x00\x00" + struct.pack("<i", int(value))
+
+
+def _encode_cdr_string(value: str) -> bytes:
+    raw = value.encode("utf-8") + b"\x00"
+    return b"\x00\x01\x00\x00" + struct.pack("<I", len(raw)) + raw
+
+
+def _resolve_stage_ids(raw_doc: dict, kept_tags) -> tuple[dict[str, int], dict[str, str]]:
+    schema_nodes = raw_doc.get("tag_schema", {}).get("document", {}).get("nodes") or ()
+    schema_by_id = {
+        n["tag_id"]: (idx, n.get("display_name") or n.get("code") or n["tag_id"])
+        for idx, n in enumerate(schema_nodes, 1)
+    }
+    stage_map: dict[str, str] = {"0": "未标注"}
+    tag_id_to_stage: dict[str, int] = {}
+    default_ids = dict(_DEFAULT_STAGE_IDS)
+
+    if kept_tags and all(tag.tag_id in schema_by_id for tag in kept_tags):
+        for idx, n in enumerate(schema_nodes, 1):
+            tag_id_to_stage[n["tag_id"]] = idx
+            stage_map[str(idx)] = n.get("display_name") or n.get("code") or n["tag_id"]
+    elif any((tag.label or tag.tag_id) in default_ids for tag in kept_tags):
+        label_to_id = dict(default_ids)
+        for name, sid in _DEFAULT_STAGE_IDS:
+            stage_map[str(sid)] = name
+        next_id = len(_DEFAULT_STAGE_IDS) + 1
+        for tag in kept_tags:
+            if tag.tag_id in tag_id_to_stage:
+                continue
+            label = tag.label or tag.tag_id
+            if label in label_to_id:
+                sid = label_to_id[label]
+            else:
+                sid = next_id
+                next_id += 1
+                label_to_id[label] = sid
+                stage_map[str(sid)] = label
+            tag_id_to_stage[tag.tag_id] = sid
+    else:
+        next_id = 1
+        for tag in kept_tags:
+            if tag.tag_id in tag_id_to_stage:
+                continue
+            tag_id_to_stage[tag.tag_id] = next_id
+            stage_map[str(next_id)] = tag.label or tag.tag_id
+            next_id += 1
+    return tag_id_to_stage, dict(sorted(stage_map.items(), key=lambda kv: int(kv[0])))
+
+
+def _build_mcap_annotations(selected, emitted, *, task_name=None):
     annotation_file = getattr(selected, "annotation_file", None)
     if annotation_file is None:
         return None
@@ -418,11 +477,13 @@ def _build_mcap_annotations(selected, emitted):
     selected_ids = set(track.annotation_ids) if track and track.annotation_ids else set()
     if selected_ids:
         kept_tags = [tag for tag in saved.tags if tag.annotation_id in selected_ids]
-        selection_mode = "selected_tags"
     else:
         kept_tags = list(saved.tags)
-        selection_mode = "all_revision_tags"
     kept_tags.sort(key=lambda tag: (tag.start_step, tag.end_step, tag.annotation_id))
+    tag_id_to_stage, stage_map = _resolve_stage_ids(raw_doc, kept_tags)
+
+    frame_count = len(emitted)
+    frame_stages = [0] * frame_count
     segments = []
     for tag in kept_tags:
         matched_i = [
@@ -430,47 +491,312 @@ def _build_mcap_annotations(selected, emitted):
             for i, (_stamp, frame, _matched) in enumerate(emitted)
             if tag.start_step <= frame["parent_frame_index"] < tag.end_step
         ]
-        if matched_i:
-            frame_start = matched_i[0]
-            frame_end = matched_i[-1] + 1
-            start_ns = emitted[matched_i[0]][0]
-            end_ns = emitted[matched_i[-1]][1]["end_ns"]
-        else:
-            frame_start = None
-            frame_end = None
-            start_ns = None
-            end_ns = None
-        dumped = tag.model_dump(mode="json")
+        if not matched_i:
+            continue
+        sid = tag_id_to_stage[tag.tag_id]
+        label = tag.label or stage_map.get(str(sid)) or tag.tag_id
+        frame_start = matched_i[0]
+        frame_end = matched_i[-1] + 1
+        keyframe = matched_i[-1]
+        start_ns = emitted[frame_start][0]
+        end_ns = emitted[keyframe][1]["end_ns"]
+        for i in matched_i:
+            frame_stages[i] = sid
         segments.append(
             {
-                "annotation_id": dumped["annotation_id"],
-                "parent_annotation_id": dumped["parent_annotation_id"],
-                "tag_id": dumped["tag_id"],
-                "label": dumped["label"] or dumped["tag_id"],
-                "path": dumped["path"],
-                "start_step": dumped["start_step"],
-                "end_step": dumped["end_step"],
-                "frame_start": frame_start,
-                "frame_end": frame_end,
+                "stage": sid,
+                "label": label,
+                "start_frame": frame_start,
+                "end_frame": frame_end,
+                "keyframe": keyframe,
                 "start_ns": start_ns,
                 "end_ns": end_ns,
-                "subject": dumped["subject"],
-                "attributes": dumped["attributes"],
-                "relations": dumped["relations"],
             }
         )
-    return {
-        "format": "hc-mcap-annotations/1",
-        "task_id": saved.task_id,
-        "revision": saved.revision,
-        "revision_content_hash": saved.content_hash,
-        "tag_schema_id": saved.tag_schema_id,
-        "tag_schema_version": saved.tag_schema_version,
-        "episode_outcome": outcome_fields(saved.episode_outcome)["episode_outcome"],
-        "selection_mode": selection_mode,
-        "segment_count": len(segments),
+    annotations_doc = {
+        "format": "hc-mcap-annotations/2",
+        "task": task_name,
+        "outcome": outcome_fields(saved.episode_outcome)["episode_outcome"],
+        "frame_count": frame_count,
+        "stage_map": stage_map,
         "segments": segments,
-        "effective_exclusions": list(raw_doc.get("effective_exclusions", [])),
+    }
+    return annotations_doc, frame_stages, stage_map
+
+
+
+
+# Exact X1 waist kinematic chain from hc_tj_robot.urdf:
+#   leg_1: base_link -> leg_1_Link, origin=(0.14903, -0.072533, 0.347), axis=(0, -1, 0)
+#   leg_2: leg_1_Link -> leg_2_Link, origin=(0.0026826, 0.00018389, 0.37383), axis=(0, 1, 0)
+#   zhi:   leg_2_Link -> zhi_Link,   origin=(0.0, -0.0066, 0.35), axis=(0, 1, 0)
+_X1_WAIST_CHAIN = (
+    ((0.14903, -0.072533, 0.347), -1.0),
+    ((0.0026826, 0.00018389, 0.37383), 1.0),
+    ((0.0, -0.0066, 0.35), 1.0),
+)
+
+
+def _quat_xyzw_to_matrix(qx: float, qy: float, qz: float, qw: float) -> np.ndarray:
+    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if norm <= 0.0 or not math.isfinite(norm):
+        raise ValueError("LEGACY_X1_EXTRINSICS_INVALID_QUATERNION")
+    x, y, z, w = qx / norm, qy / norm, qz / norm, qw / norm
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _rot_matrix_to_quat_xyzw(rot: np.ndarray) -> tuple[float, float, float, float]:
+    trace = float(rot[0, 0] + rot[1, 1] + rot[2, 2])
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        w = 0.25 * s
+        x = float(rot[2, 1] - rot[1, 2]) / s
+        y = float(rot[0, 2] - rot[2, 0]) / s
+        z = float(rot[1, 0] - rot[0, 1]) / s
+    elif rot[0, 0] > rot[1, 1] and rot[0, 0] > rot[2, 2]:
+        s = math.sqrt(1.0 + float(rot[0, 0] - rot[1, 1] - rot[2, 2])) * 2.0
+        w = float(rot[2, 1] - rot[1, 2]) / s
+        x = 0.25 * s
+        y = float(rot[0, 1] + rot[1, 0]) / s
+        z = float(rot[0, 2] + rot[2, 0]) / s
+    elif rot[1, 1] > rot[2, 2]:
+        s = math.sqrt(1.0 + float(rot[1, 1] - rot[0, 0] - rot[2, 2])) * 2.0
+        w = float(rot[0, 2] - rot[2, 0]) / s
+        x = float(rot[0, 1] + rot[1, 0]) / s
+        y = 0.25 * s
+        z = float(rot[1, 2] + rot[2, 1]) / s
+    else:
+        s = math.sqrt(1.0 + float(rot[2, 2] - rot[0, 0] - rot[1, 1])) * 2.0
+        w = float(rot[1, 0] - rot[0, 1]) / s
+        x = float(rot[0, 2] + rot[2, 0]) / s
+        y = float(rot[1, 2] + rot[2, 1]) / s
+        z = 0.25 * s
+    norm = math.sqrt(x * x + y * y + z * z + w * w)
+    if norm <= 0.0:
+        raise ValueError("LEGACY_X1_EXTRINSICS_INVALID_ROTATION")
+    x, y, z, w = x / norm, y / norm, z / norm, w / norm
+    if w < 0.0:
+        x, y, z, w = -x, -y, -z, -w
+    return (x, y, z, w)
+
+
+def _x1_base_to_zhi_transform(leg_1: float, leg_2: float, zhi: float) -> np.ndarray:
+    """Compute 4x4 homogeneous transform T_base_link^zhi_Link from X1 waist joints."""
+    mat = np.eye(4, dtype=np.float64)
+    for (ox, oy, oz), sign in _X1_WAIST_CHAIN:
+        angle = sign * (leg_1 if sign < 0 else (leg_2 if ox > 0 else zhi))
+        ca, sa = math.cos(angle), math.sin(angle)
+        step = np.array(
+            [
+                [ca, 0.0, sa, ox],
+                [0.0, 1.0, 0.0, oy],
+                [-sa, 0.0, ca, oz],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        mat = mat @ step
+    return mat
+
+
+def _parse_legacy_camera_calibration(raw_text: str) -> dict:
+    """Parse legacy hc_camera_calibration/v1 JSON into CameraInfo numeric fields."""
+    value = json.loads(raw_text)
+    if value.get("schema") != "hc_camera_calibration/v1":
+        raise ValueError(f"LEGACY_X1_CALIBRATION_SCHEMA_INVALID: {value.get('schema')!r}")
+    color_res = value["resolution"]["color"]
+    width, height = int(color_res["width"]), int(color_res["height"])
+    if width <= 0 or height <= 0:
+        raise ValueError("LEGACY_X1_CALIBRATION_RESOLUTION_INVALID")
+    rgb = value["rgb"]
+    fx, fy, cx, cy = float(rgb["fx"]), float(rgb["fy"]), float(rgb["cx"]), float(rgb["cy"])
+    if not all(math.isfinite(v) for v in (fx, fy, cx, cy)) or min(fx, fy) <= 0.0:
+        raise ValueError("LEGACY_X1_CALIBRATION_INTRINSIC_INVALID")
+    if rgb.get("distortion_order") != ["k1", "k2", "p1", "p2", "k3"]:
+        raise ValueError(f"LEGACY_X1_CALIBRATION_DISTORTION_ORDER: {rgb.get('distortion_order')!r}")
+    d = [float(v) for v in rgb["distortion_coefficients"]]
+    if len(d) != 5 or not all(math.isfinite(v) for v in d):
+        raise ValueError("LEGACY_X1_CALIBRATION_DISTORTION_INVALID")
+    return {
+        "width": width,
+        "height": height,
+        "distortion_model": "plumb_bob",
+        "d": d,
+        "k": [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0],
+        "r": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        "p": [fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0],
+    }
+
+
+def _parse_legacy_extrinsics(raw_text: str) -> np.ndarray:
+    """Parse legacy hc_robot_camera_extrinsics/v1 JSON into 4x4 T_zhi_Link^camera_head."""
+    value = json.loads(raw_text)
+    if value.get("schema") != "hc_robot_camera_extrinsics/v1":
+        raise ValueError(f"LEGACY_X1_EXTRINSICS_SCHEMA_INVALID: {value.get('schema')!r}")
+    if value.get("common_frame") != "zhi_Link":
+        raise ValueError(f"LEGACY_X1_EXTRINSICS_COMMON_FRAME: {value.get('common_frame')!r}")
+    matches_tf = [
+        item
+        for item in value.get("transforms", ())
+        if item.get("parent_frame") == "zhi_Link" and item.get("child_frame") == "camera_head"
+    ]
+    if len(matches_tf) != 1:
+        raise ValueError("LEGACY_X1_EXTRINSICS_CAMERA_HEAD_REQUIRED")
+    tf = matches_tf[0]
+    tx, ty, tz = (float(v) for v in tf["translation_m"])
+    if not all(math.isfinite(v) for v in (tx, ty, tz)):
+        raise ValueError("LEGACY_X1_EXTRINSICS_TRANSLATION_INVALID")
+    qx, qy, qz, qw = (float(v) for v in tf["rotation_xyzw"])
+    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+    if not math.isclose(norm, 1.0, rel_tol=0.0, abs_tol=1e-4):
+        raise ValueError("LEGACY_X1_EXTRINSICS_QUATERNION_UNNORMALIZED")
+    mat = np.eye(4, dtype=np.float64)
+    mat[:3, :3] = _quat_xyzw_to_matrix(qx, qy, qz, qw)
+    mat[:3, 3] = (tx, ty, tz)
+    return mat
+
+
+def _target_joint_names(provenance: dict, topic: str) -> tuple[str, ...] | None:
+    cfg = provenance.get("config") or {}
+    if topic == "/observation/joint_states":
+        names = cfg.get("state_joint_names")
+        if not names:
+            names = ((cfg.get("semantic_output") or {}).get("features") or {}).get(
+                "observation.state", {}
+            ).get("names")
+    elif topic == "/action/joint_states":
+        names = cfg.get("action_joint_names")
+        if not names:
+            names = ((cfg.get("semantic_output") or {}).get("features") or {}).get(
+                "action", {}
+            ).get("names")
+    else:
+        return None
+    if isinstance(names, (list, tuple)) and names:
+        return tuple(str(n) for n in names)
+    return None
+
+
+def _decode_cdr_ros_msg(schema: Schema, raw_bytes: bytes, decoder):
+    return decoder.probe(
+        message_encoding="cdr",
+        schema_encoding=schema.encoding,
+        schema_name=schema.name,
+        schema_data=schema.data,
+        message_data=raw_bytes,
+    )
+
+
+def _extract_string_from_cdr(schema: Schema, raw_bytes: bytes, decoder) -> str:
+    from .mcap_images import get_field
+
+    val = _decode_cdr_ros_msg(schema, raw_bytes, decoder)
+    data = get_field(val, "data", None)
+    if not isinstance(data, str):
+        raise ValueError("LEGACY_X1_STRING_PAYLOAD_INVALID")
+    return data
+
+
+def _filter_joint_state_cdr(
+    schema: Schema,
+    raw_bytes: bytes,
+    target_names: tuple[str, ...] | None,
+    decoder,
+    encoder,
+    *,
+    extract_waist: bool = False,
+) -> tuple[bytes, tuple[float, float, float] | None]:
+    from .mcap_images import get_field
+
+    if target_names is None and not extract_waist:
+        return raw_bytes, None
+    val = _decode_cdr_ros_msg(schema, raw_bytes, decoder)
+    raw_names = [str(n) for n in (get_field(val, "name", ()) or ())]
+    raw_pos = [float(v) for v in (get_field(val, "position", ()) or ())]
+    waist = None
+    if extract_waist and all(w in raw_names for w in ("leg_1", "leg_2", "zhi")):
+        waist = (
+            raw_pos[raw_names.index("leg_1")],
+            raw_pos[raw_names.index("leg_2")],
+            raw_pos[raw_names.index("zhi")],
+        )
+    if target_names is None or tuple(raw_names) == target_names:
+        return raw_bytes, waist
+    if not (set(target_names) <= set(raw_names)):
+        return raw_bytes, waist
+    idx_map = {n: i for i, n in enumerate(raw_names)}
+    raw_vel = list(get_field(val, "velocity", ()) or ())
+    raw_eff = list(get_field(val, "effort", ()) or ())
+    header = get_field(val, "header", {}) or {}
+    stamp_obj = get_field(header, "stamp", {}) or {}
+    msg_dict = {
+        "header": {
+            "stamp": {
+                "sec": int(get_field(stamp_obj, "sec", 0)),
+                "nanosec": int(get_field(stamp_obj, "nanosec", 0)),
+            },
+            "frame_id": str(get_field(header, "frame_id", "")),
+        },
+        "name": list(target_names),
+        "position": [float(raw_pos[idx_map[n]]) for n in target_names],
+        "velocity": (
+            [float(raw_vel[idx_map[n]]) for n in target_names]
+            if len(raw_vel) == len(raw_names)
+            else []
+        ),
+        "effort": (
+            [float(raw_eff[idx_map[n]]) for n in target_names]
+            if len(raw_eff) == len(raw_names)
+            else []
+        ),
+    }
+    return encoder(msg_dict), waist
+
+
+def _build_camera_info_msg(cal: dict, stamp: int, frame_id: str = "camera_head") -> dict:
+    sec, ns = divmod(int(stamp), 10**9)
+    return {
+        "header": {"stamp": {"sec": sec, "nanosec": ns}, "frame_id": frame_id},
+        "height": int(cal["height"]),
+        "width": int(cal["width"]),
+        "distortion_model": str(cal["distortion_model"]),
+        "d": list(cal["d"]),
+        "k": list(cal["k"]),
+        "r": list(cal["r"]),
+        "p": list(cal["p"]),
+        "binning_x": 0,
+        "binning_y": 0,
+        "roi": {"x_offset": 0, "y_offset": 0, "height": 0, "width": 0, "do_rectify": False},
+    }
+
+
+def _build_transform_stamped_msg(
+    mat: np.ndarray,
+    stamp: int,
+    *,
+    parent_frame: str = "base_link",
+    child_frame: str = "camera_head",
+) -> dict:
+    sec, ns = divmod(int(stamp), 10**9)
+    qx, qy, qz, qw = _rot_matrix_to_quat_xyzw(mat[:3, :3])
+    return {
+        "header": {"stamp": {"sec": sec, "nanosec": ns}, "frame_id": parent_frame},
+        "child_frame_id": child_frame,
+        "transform": {
+            "translation": {
+                "x": float(mat[0, 3]),
+                "y": float(mat[1, 3]),
+                "z": float(mat[2, 3]),
+            },
+            "rotation": {"x": qx, "y": qy, "z": qz, "w": qw},
+        },
     }
 
 
@@ -488,6 +814,7 @@ def write_x1_aligned_episodes(
     action_labels=None,
     legacy_sync=False,
     split_annotations=True,
+    normalize_legacy_x1=False,
 ):
     """Align all present X1 topics onto the selected 30 Hz frame grid as CDR ROS2 MCAPs."""
     from bisect import bisect_right
@@ -520,7 +847,12 @@ def write_x1_aligned_episodes(
 
     decoder = McapRos2DecoderProbe()
     schemas: dict[str, Schema] = {}
+    source_schemas: dict[str, Schema] = {}
     json_encoders: dict[str, object] = {}
+    legacy_cal_raw: tuple[Schema, str, bytes] | None = None
+    scan_topics = (
+        {*X1_ALL_TOPICS, LEGACY_HEAD_CALIBRATION_TOPIC} if normalize_legacy_x1 else set(X1_ALL_TOPICS)
+    )
     records: dict[str, list[tuple[int, int]]] = {}
     topic_counts: Counter = Counter()
     source_file = Path(source_path)
@@ -533,12 +865,17 @@ def write_x1_aligned_episodes(
         for schema, channel, msg in reader.iter_messages(log_time_order=False):
             checkpoint()
             topic = channel.topic
-            if topic not in X1_ALL_TOPICS:
+            if topic not in scan_topics:
                 continue
             if schema is None:
                 raise ValueError(f"MCAP_ROS_SCHEMA_REQUIRED: {topic}")
             kind = ros_type(schema.name)
+            if normalize_legacy_x1 and topic == LEGACY_HEAD_CALIBRATION_TOPIC:
+                if legacy_cal_raw is None:
+                    legacy_cal_raw = (schema, channel.message_encoding, msg.data)
+                continue
             if topic not in schemas:
+                source_schemas[topic] = schema
                 if channel.message_encoding == "json":
                     if kind not in _ROS_DEFINITIONS:
                         raise ValueError(f"MCAP_ROS_SCHEMA_REQUIRED: {topic}")
@@ -562,9 +899,16 @@ def write_x1_aligned_episodes(
             if channel.message_encoding == "json" and stash_cdr_blobs:
                 stash_cdr_blobs = False
                 stashed_blobs.clear()
-            stamp = fast_cdr_header_stamp(
-                schema, channel, msg, decoder, metadata=(topic in metadata_topics)
-            )
+            if (
+                normalize_legacy_x1
+                and topic == HEAD_EXTRINSICS_TOPIC
+                and kind == "std_msgs/msg/String"
+            ):
+                stamp = int(msg.log_time)
+            else:
+                stamp = fast_cdr_header_stamp(
+                    schema, channel, msg, decoder, metadata=(topic in metadata_topics)
+                )
             idx = topic_counts[topic]
             topic_counts[topic] = idx + 1
             records.setdefault(topic, []).append((stamp, idx))
@@ -580,6 +924,42 @@ def write_x1_aligned_episodes(
             data=defn.encode(),
         )
 
+    legacy_camera_info = None
+    legacy_cam_info_encoder = None
+    legacy_tf_encoder = None
+    if normalize_legacy_x1:
+        if topic_counts.get(HEAD_CAMERA_INFO_TOPIC, 0) == 0 and legacy_cal_raw is not None:
+            cal_schema, cal_enc, cal_bytes = legacy_cal_raw
+            if cal_enc == "json":
+                cal_text = json.loads(cal_bytes)["data"]
+            else:
+                cal_text = _extract_string_from_cdr(cal_schema, cal_bytes, decoder)
+            legacy_camera_info = _parse_legacy_camera_calibration(cal_text)
+            cam_info_defn = _ROS_DEFINITIONS["sensor_msgs/msg/CameraInfo"]
+            schemas[HEAD_CAMERA_INFO_TOPIC] = Schema(
+                id=0,
+                name="sensor_msgs/msg/CameraInfo",
+                encoding="ros2msg",
+                data=cam_info_defn.encode(),
+            )
+            legacy_cam_info_encoder = serialize_dynamic(
+                "sensor_msgs/msg/CameraInfo", cam_info_defn
+            )["sensor_msgs/msg/CameraInfo"]
+        if (
+            HEAD_EXTRINSICS_TOPIC in source_schemas
+            and ros_type(source_schemas[HEAD_EXTRINSICS_TOPIC].name) == "std_msgs/msg/String"
+        ):
+            tf_defn = _ROS_DEFINITIONS["geometry_msgs/msg/TransformStamped"]
+            schemas[HEAD_EXTRINSICS_TOPIC] = Schema(
+                id=0,
+                name="geometry_msgs/msg/TransformStamped",
+                encoding="ros2msg",
+                data=tf_defn.encode(),
+            )
+            legacy_tf_encoder = serialize_dynamic(
+                "geometry_msgs/msg/TransformStamped", tf_defn
+            )["geometry_msgs/msg/TransformStamped"]
+
     active_cameras = detect_active_cameras(topic_counts, require_rgbd_metadata=False)
     active_cam_topics = {
         X1_CAMERAS[cam][role]
@@ -587,6 +967,8 @@ def write_x1_aligned_episodes(
         for role in ("color", "depth", "camera_info", "extrinsics")
         if topic_counts.get(X1_CAMERAS[cam][role], 0) > 0
     }
+    if legacy_camera_info is not None:
+        active_cam_topics.add(HEAD_CAMERA_INFO_TOPIC)
     present_topics = tuple(
         t
         for t in X1_ALL_TOPICS
@@ -635,6 +1017,8 @@ def write_x1_aligned_episodes(
             if idx is None:
                 return None
             return ("blob", sorted_indices[topic][idx])
+        if topic == HEAD_CAMERA_INFO_TOPIC and legacy_camera_info is not None:
+            return ("synth_camera_info", 0)
         if not times:
             return None
         if topic in HANDS:
@@ -767,7 +1151,13 @@ def write_x1_aligned_episodes(
                 "task": _episode_base_task(package, first_frame["task"]),
             }
             span.pop("annotation_id", None)
-        annotations_doc = _build_mcap_annotations(selected, emitted)
+        annotation_bundle = _build_mcap_annotations(selected, emitted, task_name=span.get("task"))
+        if annotation_bundle is not None:
+            annotations_doc, frame_stages, stage_map = annotation_bundle
+            exported_topics = [*present_topics, ANNOTATION_INFO_TOPIC, ANNOTATION_STAGE_TOPIC]
+        else:
+            annotations_doc = frame_stages = stage_map = None
+            exported_topics = list(present_topics)
         doc = {
             "format": "hc-x1-aligned-mcap/1",
             "span": span,
@@ -779,11 +1169,9 @@ def write_x1_aligned_episodes(
             "selected_sha256": file.object.sha256,
             "annotation_revision": annotation_rev,
             "active_cameras": list(active_cameras),
-            "topics": list(present_topics),
+            "topics": exported_topics,
             "topic_policy": "x1_aligned_topics/v1",
         }
-        if annotations_doc is not None:
-            doc["annotations"] = annotations_doc
         counts = Counter()
         with target.open("wb") as out:
             writer = Writer(out, enable_crcs=True, enable_data_crcs=True)
@@ -796,17 +1184,139 @@ def write_x1_aligned_episodes(
                         schema.name, schema.encoding, schema.data
                     )
                 channels[topic] = writer.register_channel(topic, "cdr", schema_ids[schema.name])
+            if annotations_doc is not None:
+                for schema_name in ("std_msgs/msg/String", "std_msgs/msg/Int32"):
+                    if schema_name not in schema_ids:
+                        schema_ids[schema_name] = writer.register_schema(
+                            schema_name,
+                            "ros2msg",
+                            _ROS_DEFINITIONS[schema_name].encode(),
+                        )
+                channels[ANNOTATION_INFO_TOPIC] = writer.register_channel(
+                    ANNOTATION_INFO_TOPIC,
+                    "cdr",
+                    schema_ids["std_msgs/msg/String"],
+                )
+                channels[ANNOTATION_STAGE_TOPIC] = writer.register_channel(
+                    ANNOTATION_STAGE_TOPIC,
+                    "cdr",
+                    schema_ids["std_msgs/msg/Int32"],
+                    metadata=stage_map,
+                )
+                info_json = json.dumps(stage_map, ensure_ascii=False, separators=(",", ":"))
+                writer.add_message(
+                    channels[ANNOTATION_INFO_TOPIC],
+                    first_stamp,
+                    _encode_cdr_string(info_json),
+                    first_stamp,
+                    0,
+                )
+                counts[ANNOTATION_INFO_TOPIC] += 1
+            joint_targets = (
+                {
+                    jt: _target_joint_names(provenance, jt)
+                    for jt in ("/observation/joint_states", "/action/joint_states")
+                }
+                if normalize_legacy_x1
+                else {}
+            )
+            joint_encoders = {}
+            if normalize_legacy_x1:
+                for jt in ("/observation/joint_states", "/action/joint_states"):
+                    if joint_targets.get(jt) is not None and jt in schemas:
+                        js_sc = schemas[jt]
+                        joint_encoders[jt] = serialize_dynamic(
+                            js_sc.name, js_sc.data.decode()
+                        )[js_sc.name]
+            filtered_joint_cache: dict[tuple[str, int], tuple[bytes, tuple[float, float, float] | None]] = {}
+            t_zhi_cache: dict[int, np.ndarray] = {}
             for i, (stamp, _frame, matched) in enumerate(emitted):
                 checkpoint()
+                waist_angles = None
+                if normalize_legacy_x1 and (
+                    legacy_tf_encoder is not None
+                    or joint_targets.get("/observation/joint_states") is not None
+                ):
+                    ok, ov = matched["/observation/joint_states"]
+                    if ok == "blob":
+                        cache_key = ("/observation/joint_states", ov)
+                        if cache_key not in filtered_joint_cache:
+                            obs_raw = payloads[cache_key]
+                            filtered_joint_cache[cache_key] = _filter_joint_state_cdr(
+                                schemas["/observation/joint_states"],
+                                obs_raw,
+                                joint_targets.get("/observation/joint_states"),
+                                decoder,
+                                joint_encoders.get("/observation/joint_states"),
+                                extract_waist=(legacy_tf_encoder is not None),
+                            )
+                        waist_angles = filtered_joint_cache[cache_key][1]
                 for topic in present_topics:
                     kind, val = matched[topic]
-                    payload = val if kind == "raw" else payloads[(topic, val)]
+                    if kind == "raw":
+                        payload = val
+                    elif kind == "synth_camera_info":
+                        payload = legacy_cam_info_encoder(
+                            _build_camera_info_msg(legacy_camera_info, stamp, "camera_head")
+                        )
+                    elif (
+                        normalize_legacy_x1
+                        and topic in ("/observation/joint_states", "/action/joint_states")
+                        and (joint_targets.get(topic) is not None or (topic == "/observation/joint_states" and legacy_tf_encoder is not None))
+                    ):
+                        cache_key = (topic, val)
+                        if cache_key not in filtered_joint_cache:
+                            filtered_joint_cache[cache_key] = _filter_joint_state_cdr(
+                                schemas[topic],
+                                payloads[cache_key],
+                                joint_targets.get(topic),
+                                decoder,
+                                joint_encoders.get(topic),
+                                extract_waist=False,
+                            )
+                        payload = filtered_joint_cache[cache_key][0]
+                    elif (
+                        normalize_legacy_x1
+                        and topic == HEAD_EXTRINSICS_TOPIC
+                        and legacy_tf_encoder is not None
+                    ):
+                        if val not in t_zhi_cache:
+                            ext_sc = Schema(id=0, name="std_msgs/msg/String", encoding="ros2msg", data=_ROS_DEFINITIONS["std_msgs/msg/String"].encode())
+                            ext_text = _extract_string_from_cdr(ext_sc, payloads[(topic, val)], decoder)
+                            t_zhi_cache[val] = _parse_legacy_extrinsics(ext_text)
+                        leg_1, leg_2, zhi = waist_angles if waist_angles is not None else (0.0, 0.0, 0.0)
+                        t_base_cam = _x1_base_to_zhi_transform(leg_1, leg_2, zhi) @ t_zhi_cache[val]
+                        payload = legacy_tf_encoder(
+                            _build_transform_stamped_msg(
+                                t_base_cam, stamp, parent_frame="base_link", child_frame="camera_head"
+                            )
+                        )
+                    else:
+                        payload = payloads[(topic, val)]
                     writer.add_message(channels[topic], stamp, payload, stamp, i)
                     counts[topic] += 1
+                if annotations_doc is not None:
+                    writer.add_message(
+                        channels[ANNOTATION_STAGE_TOPIC],
+                        stamp,
+                        _encode_cdr_int32(frame_stages[i]),
+                        stamp,
+                        i,
+                    )
+                    counts[ANNOTATION_STAGE_TOPIC] += 1
             writer.add_metadata("hc.capture.selection", {"document": canonical(doc).decode()})
             if annotations_doc is not None:
                 writer.add_metadata(
-                    "hc.annotations", {"document": canonical(annotations_doc).decode()}
+                    "hc.annotations",
+                    {
+                        "document": json.dumps(
+                            annotations_doc,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                            allow_nan=False,
+                        )
+                    },
                 )
             writer.finish()
         members.append({**doc, "path": target.name, "message_counts": dict(counts)})

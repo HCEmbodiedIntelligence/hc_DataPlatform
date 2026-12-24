@@ -56,10 +56,12 @@ class ExportFormat:
     transforms: ExportTransformPolicy = DEFAULT_FRAME_FILTER_TRANSFORMS
 
 
-MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/11"
+MCAP_PAYLOAD_ARCHIVE = "mcap_collection_zip/16"
 MCAP_PAYLOAD_ARCHIVES = {
     "mcap_collection_zip/7", "mcap_collection_zip/8", "mcap_collection_zip/9",
-    "mcap_collection_zip/10", MCAP_PAYLOAD_ARCHIVE,
+    "mcap_collection_zip/10", "mcap_collection_zip/11", "mcap_collection_zip/12",
+    "mcap_collection_zip/13", "mcap_collection_zip/14", "mcap_collection_zip/15",
+    MCAP_PAYLOAD_ARCHIVE,
 }
 CLEAN_LEROBOT_ARCHIVES = frozenset({
     "lerobot_collection_zip/3", "lerobot_collection_zip/4", "lerobot_collection_zip/5",
@@ -147,13 +149,15 @@ def training_lerobot(root, selections, *, storage, modalities, checkpoint,
 
 def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True,
          committed_rows=False, upload_names=False, legacy_sync=True,
-         fast_png=False, hash_files=True, aligned_x1=False):
+         fast_png=False, hash_files=True, aligned_x1=False,
+         normalize_legacy_x1=False):
     from .normalized_export import write_mcap_collection
     return write_mcap_collection(
         root, selections, storage=storage, checkpoint=checkpoint,
         split_annotations=split_annotations, committed_rows=committed_rows,
         upload_names=upload_names, legacy_sync=legacy_sync,
         fast_png=fast_png, hash_files=hash_files, aligned_x1=aligned_x1,
+        normalize_legacy_x1=normalize_legacy_x1,
     )
 
 
@@ -224,7 +228,8 @@ register(ExportFormat("lerobot_rgbd", "lerobot_rgbd_collection_zip/3", "LeRobot�
 register(ExportFormat("mcap", MCAP_PAYLOAD_ARCHIVE, "MCAP", False,
                       partial(mcap, aligned_x1=True, committed_rows=True,
                               upload_names=True, legacy_sync=False,
-                              split_annotations=False),
+                              split_annotations=False,
+                              normalize_legacy_x1=True),
                       reader_version="hc-x1-aligned-mcap/1"))
 register(ExportFormat("original", "original_collection_zip/1", "原始文件", False, original, True,
                       transforms=PRESERVE_RAW_TRANSFORMS))
@@ -242,6 +247,7 @@ _M6 = {**_M5, "upload_names": True}
 _M8 = {**_M6, "legacy_sync": False}
 _M9 = {**_M8, "fast_png": True}
 _M10 = {**_M8, "aligned_x1": True}
+_M11 = {**_M10, "split_annotations": False}
 _H5 = {"config_name": "16dof"}
 _H6 = {**_H5, "use_committed_actions": True}
 _H7 = {**_H6, "legacy_sync": False}
@@ -298,7 +304,12 @@ _LEGACY_ARCHIVE_SPECS: dict[str, ExportFormat] = {
             (5, "hc-selected-mcap/3", _M5), (6, "hc-selected-mcap/3", _M6),
             (7, "hc-selected-mcap/3", _M6), (8, "hc-selected-mcap/3", _M8),
             (9, "hc-selected-mcap/3", _M9),
-            (10, "hc-x1-aligned-mcap/1", _M10))},
+            (10, "hc-x1-aligned-mcap/1", _M10),
+            (11, "hc-x1-aligned-mcap/1", _M11),
+            (12, "hc-x1-aligned-mcap/1", _M11),
+            (13, "hc-x1-aligned-mcap/1", _M11),
+            (14, "hc-x1-aligned-mcap/1", _M11),
+            (15, "hc-x1-aligned-mcap/1", _M11))},
     **{f"holobrain_collection_zip/{v}": ExportFormat(
         "holobrain", f"holobrain_collection_zip/{v}", title, False,
         partial(holobrain, **kw), reader_version=rv, standalone_dataset=sd)

@@ -23,7 +23,7 @@ from .native_sources import export_source, resolve_mcap_source_and_frames
 
 
 def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
-                          compact_invalid=True, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=False, fast_png=False, hash_files=True, aligned_x1=False):
+                          compact_invalid=True, split_annotations=True, committed_rows=False, upload_names=False, legacy_sync=False, fast_png=False, hash_files=True, aligned_x1=False, normalize_legacy_x1=False):
     from tempfile import TemporaryDirectory
 
     from mcap.reader import make_reader
@@ -85,6 +85,7 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
                     action_labels=action_labels,
                     legacy_sync=legacy_sync,
                     split_annotations=split_annotations,
+                    normalize_legacy_x1=normalize_legacy_x1,
                 )
             if not members:
                 raise ValueError("MCAP_NO_SELECTED_FRAMES")

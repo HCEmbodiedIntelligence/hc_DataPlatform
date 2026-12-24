@@ -443,13 +443,11 @@ def test_unaligned_raw_mcap_fallback_for_mcap_and_holobrain(tmp_path, snapshot):
         msgs = list(reader.iter_messages(topics=["/observation/joint_states"]))
     assert len(msgs) == 5
     ann_doc = meta_by_name["hc.annotations"]
-    assert meta_by_name["hc.capture.selection"]["annotations"] == ann_doc
-    assert ann_doc["selection_mode"] == "selected_tags"
-    assert ann_doc["segment_count"] == 1
-    assert ann_doc["segments"][0]["annotation_id"] == "seg-1"
+    assert ann_doc["format"] == "hc-mcap-annotations/2"
+    assert ann_doc["frame_count"] == 5
+    assert len(ann_doc["segments"]) == 1
     assert ann_doc["segments"][0]["label"] == "抓取"
-    assert (ann_doc["segments"][0]["start_step"], ann_doc["segments"][0]["end_step"]) == (1, 4)
-    assert (ann_doc["segments"][0]["frame_start"], ann_doc["segments"][0]["frame_end"]) == (1, 4)
+    assert (ann_doc["segments"][0]["start_frame"], ann_doc["segments"][0]["end_frame"], ann_doc["segments"][0]["keyframe"]) == (1, 4, 3)
 
     hb_out = tmp_path / "hb_unaligned"
     write_holobrain_collection(hb_out, [selected], storage=storage, modalities="rgbd")

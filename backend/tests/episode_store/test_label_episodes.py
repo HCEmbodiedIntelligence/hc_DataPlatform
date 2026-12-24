@@ -246,17 +246,24 @@ def test_download_zip_has_three_same_name_episodes_and_exact_selected_media(
         assert "hc.annotations" in meta_by_name
         sel_doc = meta_by_name["hc.capture.selection"]
         ann_doc = meta_by_name["hc.annotations"]
-        assert sel_doc["annotations"] == ann_doc
         assert sel_doc["span"]["segment"] == 0
         assert "annotation_id" not in sel_doc["span"]
-        assert ann_doc["format"] == "hc-mcap-annotations/1"
-        assert ann_doc["selection_mode"] == "selected_tags"
-        assert ann_doc["segment_count"] == 3
-        assert [(s["annotation_id"], s["start_step"], s["end_step"], s["frame_start"], s["frame_end"], s["start_ns"], s["end_ns"]) for s in ann_doc["segments"]] == [
-            ("label-0", 1, 2, 1, 2, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
-            ("label-1", 2, 3, 2, 3, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
-            ("label-2", 4, 5, 4, 5, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
+        assert ann_doc["format"] == "hc-mcap-annotations/2"
+        assert ann_doc["outcome"] == sel_doc["episode_outcome"]
+        assert ann_doc["frame_count"] == 5
+        assert [(s["start_frame"], s["end_frame"], s["keyframe"], s["start_ns"], s["end_ns"]) for s in ann_doc["segments"]] == [
+            (1, 2, 1, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
+            (2, 3, 2, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
+            (4, 5, 4, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
         ]
+        with path.open("rb") as stream:
+            r2 = make_reader(stream, decoder_factories=[DecoderFactory()])
+            info_msgs = list(r2.iter_decoded_messages(topics=["/annotation/info"]))
+            stage_msgs = list(r2.iter_decoded_messages(topics=["/annotation/stage"]))
+        assert len(info_msgs) == 1
+        assert json.loads(info_msgs[0].decoded_message.data) == ann_doc["stage_map"]
+        assert len(stage_msgs) == 5
+        assert stage_msgs[0].channel.metadata == ann_doc["stage_map"]
 
 
 def test_mcap_export_embeds_all_tags_without_splitting_when_track_ids_empty(
@@ -308,7 +315,7 @@ def test_mcap_export_embeds_all_tags_without_splitting_when_track_ids_empty(
     delivery = CollectionDelivery(SimpleNamespace(repository=repository, storage=storage))
     monkeypatch.setattr(delivery, "sources", lambda _: [selected])
     archive_format = get_format("mcap").archive
-    assert archive_format == "mcap_collection_zip/11"
+    assert archive_format == "mcap_collection_zip/16"
     plan = SimpleNamespace(
         archive_format=archive_format,
         modalities="rgbd",
@@ -333,16 +340,14 @@ def test_mcap_export_embeds_all_tags_without_splitting_when_track_ids_empty(
     assert len(stamps) == 5
     sel_doc = meta_by_name["hc.capture.selection"]
     ann_doc = meta_by_name["hc.annotations"]
-    assert sel_doc["annotations"] == ann_doc
-    assert ann_doc["format"] == "hc-mcap-annotations/1"
-    assert ann_doc["selection_mode"] == "all_revision_tags"
-    assert ann_doc["episode_outcome"] == sel_doc["episode_outcome"]
-    assert ann_doc["segment_count"] == 3
+    assert ann_doc["format"] == "hc-mcap-annotations/2"
+    assert ann_doc["outcome"] == sel_doc["episode_outcome"]
+    assert ann_doc["frame_count"] == 5
     assert [
-        (s["annotation_id"], s["label"], s["start_step"], s["end_step"], s["frame_start"], s["frame_end"], s["start_ns"], s["end_ns"])
+        (s["label"], s["start_frame"], s["end_frame"], s["keyframe"], s["start_ns"], s["end_ns"])
         for s in ann_doc["segments"]
     ] == [
-        ("label-0", "dagger", 1, 2, 1, 2, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
-        ("label-1", "dagger", 2, 3, 2, 3, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
-        ("label-2", "dagger", 4, 5, 4, 5, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
+        ("dagger", 1, 2, 1, 10**12 + 1 * 33_000_000, 10**12 + 2 * 33_000_000),
+        ("dagger", 2, 3, 2, 10**12 + 2 * 33_000_000, 10**12 + 3 * 33_000_000),
+        ("dagger", 4, 5, 4, 10**12 + 4 * 33_000_000, 10**12 + 5 * 33_000_000),
     ]
