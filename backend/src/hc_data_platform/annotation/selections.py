@@ -29,7 +29,7 @@ class AnnotationSelections:
             )
         return task
 
-    def freeze_selection(self, task_id, body, auth):
+    def freeze_selection(self, task_id, body, auth, *, parent_manifest_sha256=None):
         self.authorize(task_id, auth)
         download = self.files.download(
             task_id,
@@ -40,7 +40,9 @@ class AnnotationSelections:
         )
         history = self.files.annotation.get_history(task_id, auth)
         data = history.task.data_ref
-        package = self.package_files.open(data.identity, data.data_version_id)
+        if parent_manifest_sha256 is None:
+            package = self.package_files.open(data.identity, data.data_version_id)
+            parent_manifest_sha256 = package.receipt.manifest_sha256
         try:
             projection = SubtaskProjection.freeze(
                 json.loads(download.content), data, download.file.content_sha256, body.track
@@ -67,7 +69,7 @@ class AnnotationSelections:
             ),
             approval=review,
             submission=submission,
-            parent_manifest_sha256=package.receipt.manifest_sha256,
+            parent_manifest_sha256=parent_manifest_sha256,
         )
         return FrozenAnnotationSelection(plan, download)
 

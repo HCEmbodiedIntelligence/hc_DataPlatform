@@ -5,9 +5,11 @@ import inspect
 import io
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from hc_data_platform.annotation.delivery_models import RequestAnnotationDelivery
-from hc_data_platform.security import AuthContext
+from hc_data_platform.security import AuthContext, ScopeGuard
 
 from .collection_delivery_models import (
     ApprovedExclusionSpan,
@@ -351,17 +353,57 @@ class CollectionDelivery:
         self.owner = owner
 
     def authorize(self, plan, auth, *, metadata_only=False):
-        for member in plan.members:
-            if member.annotation is not None:
-                if self.owner.annotations is None:
-                    raise failure(
-                        "ANNOTATIONS_UNAVAILABLE", "Annotation delivery is not configured.", 503
+        annotated = [member for member in plan.members if member.annotation is not None]
+        if not annotated:
+            return
+        if self.owner.annotations is None:
+            raise failure(
+                "ANNOTATIONS_UNAVAILABLE", "Annotation delivery is not configured.", 503
+            )
+        tx = getattr(self.owner.repository, "transaction", None)
+        if len(annotated) > 1 and callable(tx) and hasattr(self.owner.annotations, "files"):
+            organization, project, region = scope_key()
+            ScopeGuard.require(auth, project, region, organization)
+            capability = "annotation_task.read" if metadata_only else "export.download"
+            auth.require_capability(capability, project, organization)
+            cm = tx()
+            if hasattr(cm, "__enter__") and hasattr(cm, "__exit__"):
+                task_ids = sorted({member.annotation.binding.task_id for member in annotated})
+                with cm as cursor:
+                    cursor.execute(
+                        """SELECT task_id, data_ref
+                        FROM annotation.annotation_tasks
+                        WHERE organization_id=%s AND project_id=%s AND region_code=%s
+                          AND task_id = ANY(%s)""",
+                        (organization, project, region, task_ids),
                     )
-                task = self.owner.annotations.authorize(
-                    member.annotation.binding.task_id, auth, metadata_only=metadata_only
-                )
-                if task.data_ref != member.data:
-                    raise PackageConflict("selected annotation task differs from collection data")
+                    rows = cursor.fetchall()
+                if isinstance(rows, (list, tuple)):
+                    refs_by_task = {
+                        str(row[0]): row[1]
+                        for row in rows
+                        if isinstance(row, (list, tuple)) and len(row) == 2
+                    }
+                    missing = [
+                        member
+                        for member in annotated
+                        if member.annotation.binding.task_id not in refs_by_task
+                        or refs_by_task[member.annotation.binding.task_id] is None
+                    ]
+                    if not missing:
+                        for member in annotated:
+                            expected = member.data.model_dump(mode="json")
+                            if refs_by_task[member.annotation.binding.task_id] != expected:
+                                raise PackageConflict(
+                                    "selected annotation task differs from collection data"
+                                )
+                        return
+        for member in annotated:
+            task = self.owner.annotations.authorize(
+                member.annotation.binding.task_id, auth, metadata_only=metadata_only
+            )
+            if task.data_ref != member.data:
+                raise PackageConflict("selected annotation task differs from collection data")
 
     def freeze(self, body, auth):
         if body.export_filter is not None:
@@ -384,9 +426,17 @@ class CollectionDelivery:
             scope_key(),
             [m.data for m in body.members if m.annotation is None],
         )
-        for selected in sorted(body.members, key=lambda m: m.data.data_version_id):
+        ordered = sorted(body.members, key=lambda m: m.data.data_version_id)
+        scope = scope_key()
+        pass_parent_manifest = (
+            self.owner.annotations is not None
+            and "parent_manifest_sha256"
+            in inspect.signature(self.owner.annotations.freeze_selection).parameters
+        )
+
+        def _freeze_member(selected):
             data = selected.data
-            if data.identity.scope != scope_key():
+            if data.identity.scope != scope:
                 raise PermissionError("collection selection differs from authorized scope")
             package = self.owner.packages.files.open(data.identity, data.data_version_id)
             if package.receipt.data != data:
@@ -423,16 +473,21 @@ class CollectionDelivery:
                     raise failure(
                         "ANNOTATION_CHANGED", "当前标注已更新，请刷新后重新确认导出。", 409
                     )
+                freeze_kwargs = (
+                    {"parent_manifest_sha256": package.receipt.manifest_sha256}
+                    if pass_parent_manifest
+                    else {}
+                )
                 selection = self.owner.annotations.freeze_selection(
                     selected.annotation.task_id,
                     RequestAnnotationDelivery(
                         **selected.annotation.model_dump(exclude={"task_id"})
                     ),
                     auth,
+                    **freeze_kwargs,
                 )
                 annotation = selection.plan
             sel_tuple = selected_info(package, modalities)
-            preselected[id(package)] = sel_tuple
             _, depth, _ = sel_tuple
             evidence = package.document("hc/modalities.json")["depth"]
             profiles = {
@@ -442,25 +497,38 @@ class CollectionDelivery:
                 for feature in depth
                 if modalities == "rgbd"
             }
-            members.append(
-                CollectionDeliveryMember(
-                    data=data,
-                    manifest_sha256=package.receipt.manifest_sha256,
-                    annotation=annotation,
-                    camera_calibration=calibration,
-                    collection_record=records.get(data.data_version_id),
-                    selected_depth_profiles=profiles,
-                    excluded_depth_features=tuple(sorted(depth))
-                    if modalities == "rgb"
-                    else (),
-                    approved_exclusions=(
-                        approved_exclusions_by_version.get(data.data_version_id, ())
-                        if annotation is None
-                        else ()
-                    ),
-                )
+            member = CollectionDeliveryMember(
+                data=data,
+                manifest_sha256=package.receipt.manifest_sha256,
+                annotation=annotation,
+                camera_calibration=calibration,
+                collection_record=records.get(data.data_version_id),
+                selected_depth_profiles=profiles,
+                excluded_depth_features=tuple(sorted(depth))
+                if modalities == "rgb"
+                else (),
+                approved_exclusions=(
+                    approved_exclusions_by_version.get(data.data_version_id, ())
+                    if annotation is None
+                    else ()
+                ),
             )
-            sources.append(CollectionSource(package))
+            return member, CollectionSource(package), id(package), sel_tuple
+
+        if len(ordered) > 1:
+            workers = min(6, len(ordered))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(copy_context().run, _freeze_member, item)
+                    for item in ordered
+                ]
+                frozen_items = [future.result() for future in futures]
+        else:
+            frozen_items = [_freeze_member(selected) for selected in ordered]
+        for member, source_item, package_id, sel_tuple in frozen_items:
+            members.append(member)
+            sources.append(source_item)
+            preselected[package_id] = sel_tuple
         if adapter.homogeneous:
             # freeze() has resolved the annotation plan but has no worker snapshot yet.
             # Explicit intervals must use the same selection processor on replay.

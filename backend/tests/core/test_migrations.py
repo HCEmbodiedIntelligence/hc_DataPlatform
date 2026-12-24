@@ -287,6 +287,7 @@ EXPECTED_MANIFEST = (
     "quality/0004_model_qc_jobs.sql",
     "collection_tasks/0012_task_truth_source_and_lineage.sql",
     "episode_store/0024_delivery_oss_exports.sql",
+    "episode_store/0025_delivery_trigger_collection_limit_and_oss_exports.sql",
 )
 
 
@@ -1087,5 +1088,21 @@ def test_remaining_table_and_query_optimization_migration_has_indexes() -> None:
         "mcap_processing_files_duplicate_of_idx",
         "DROP INDEX IF EXISTS storage.storage_inventory_facts_project_role_idx",
         "DROP INDEX IF EXISTS ingest.recording_quality_reports_recording_report_idx",
+    ):
+        assert token in sql
+
+
+def test_delivery_trigger_migration_relaxes_collection_limit_and_ready_oss_exports() -> None:
+    migrations = {migration.version: migration for migration in load_migrations()}
+    sql = migrations[
+        "episode_store/0025_delivery_trigger_collection_limit_and_oss_exports.sql"
+    ].path.read_text(encoding="utf-8")
+    for token in (
+        "CREATE OR REPLACE FUNCTION episode_store.protect_delivery_identity()",
+        "jsonb_array_length(NEW.plan->'members') < 1",
+        "jsonb_array_length(NEW.plan->'members') > 100",
+        "holobrain_collection_zip/%",
+        "jsonb_array_length(NEW.plan->'members') > 10000",
+        "jsonb_typeof(NEW.oss_exports) IS DISTINCT FROM 'array'",
     ):
         assert token in sql
