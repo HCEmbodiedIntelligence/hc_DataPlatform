@@ -57,9 +57,9 @@ def ordinary_session(path, cfg):
     from hc_data_platform.hc_lerobot.inputs import read_recording_metadata
 
     if (
-        cfg.normalization
-        or cfg.postprocessing_rules
-        and getattr(cfg.postprocessing_rules, "active", True)
+        cfg.semantic_output is not None
+        or cfg.normalization
+        or (cfg.postprocessing_rules and getattr(cfg.postprocessing_rules, "active", True))
     ):
         return None
     meta = read_recording_metadata(path)

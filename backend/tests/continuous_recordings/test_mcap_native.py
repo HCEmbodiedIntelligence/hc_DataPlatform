@@ -838,3 +838,42 @@ def test_depth_evidence_ignores_constant_ros2_zero_sequence(tmp_path):
         feature_key="observation.images.head_depth",
     )
     assert validated_transitional["repeated_frames"] == 2
+
+
+def test_x1_ordinary_session_bypasses_when_semantic_output_configured(tmp_path):
+    from hc_data_platform.continuous_recordings.mcap_contracts import McapProcessingConfig
+    from hc_data_platform.continuous_recordings.x1_replay import ordinary_session
+    from tests.episode_store.hc_recorder_sample import archive
+
+    raw = tmp_path / "raw_x1.mcap"
+    archive(raw, with_camera=True)
+
+    base = McapProcessingConfig(
+        state_topic="/observation/joint_states",
+        action_topic="/action/joint_states",
+        primary_camera="/camera/front/compressed",
+        fps=100,
+    )
+    meta = ordinary_session(raw, base)
+    assert meta is not None
+
+    semantic_cfg = base.model_copy(
+        update={
+            "semantic_output": {
+                "algorithm": "capture-structure/v2",
+                "time_source": "RGB_LOG_TIME",
+                "frequency_policy": "PRESERVE",
+                "validity_max_age_ms": 50.0,
+                "features": {
+                    "observation.state": {
+                        "dtype": "float64",
+                        "shape": [1],
+                        "names": ["j0"],
+                        "units": ["rad"],
+                        "role": "state",
+                    },
+                },
+            }
+        }
+    )
+    assert ordinary_session(raw, semantic_cfg) is None
