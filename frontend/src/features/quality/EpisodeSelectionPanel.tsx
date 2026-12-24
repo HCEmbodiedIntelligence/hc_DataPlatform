@@ -81,7 +81,11 @@ export function EpisodeSelectionPanel({
         const num =
           item.collection_task_code?.replace(/^0+(?=\d)/u, "") ??
           item.collection_task_id;
-        map.set(item.collection_task_id, `任务 ${num}`);
+        const title = item.collection_task_name?.trim();
+        map.set(
+          item.collection_task_id,
+          title ? `${title} · ${num}` : `任务 ${num}`,
+        );
       }
     }
     return map;

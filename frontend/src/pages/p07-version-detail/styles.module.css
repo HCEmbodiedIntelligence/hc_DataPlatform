@@ -15,7 +15,8 @@
 
 .section {
   gap: var(--hc-space-3, 12px);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: visible;
 }
 
 .stack > .section + .section {

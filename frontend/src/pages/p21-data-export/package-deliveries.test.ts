@@ -394,3 +394,29 @@ it("caches verified PackageJob across polling calls and keeps sameData strict", 
   expect(sameData(f.data, { ...f.data, frame_count: f.data.frame_count + 1 })).toBe(false);
   expect(() => sameData(f.data, { ...f.data, frame_count: 0 })).toThrow();
 });
+
+it("accepts approved_exclusions on collection plan members from trimmed qc_passed exports", async () => {
+  const f = packageDeliveryFixture(false);
+  if (f.job.plan.format !== "hc-collection-delivery-plan/1") throw new Error("fixture");
+  const withExclusions = {
+    ...f.job,
+    plan: {
+      ...f.job.plan,
+      members: [
+        {
+          ...f.job.plan.members[0]!,
+          approved_exclusions: [{ start_step: 0, end_step: 63 }],
+        },
+        ...f.job.plan.members.slice(1),
+      ],
+    },
+  };
+  vi.mocked(request).mockResolvedValueOnce(withExclusions);
+  const parsed = await loadPackageJob(f.scope, withExclusions);
+  expect(parsed.plan.format).toBe("hc-collection-delivery-plan/1");
+  if (parsed.plan.format === "hc-collection-delivery-plan/1") {
+    expect(parsed.plan.members[0]?.approved_exclusions).toEqual([
+      { start_step: 0, end_step: 63 },
+    ]);
+  }
+});

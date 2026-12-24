@@ -374,7 +374,11 @@ function DataTrimWorkspace({
             busy={isRunning}
             loading={episodesQuery.isLoading}
             renderSubtitle={(item) => (
-              <small>数据集 {item.dataset_id}</small>
+              <small>
+                {item.collection_task_name?.trim()
+                  ? `${item.collection_task_name.trim()}${item.collection_task_code ? ` · ${item.collection_task_code}` : ""}`
+                  : `数据集 ${item.dataset_id}`}
+              </small>
             )}
             renderStatus={(item) => {
               const annTag = ANNOTATION_STATUS_TAG[item.annotation_status];

@@ -22,7 +22,7 @@ const hasAllowedTags = (item: Pick<Episode, "allowed_tags">) =>
   Array.isArray(item.allowed_tags) && item.allowed_tags.some((tag) => tag.trim().length > 0);
 const disabledCheckboxReason = (item: Episode, blockMessage?: string, tagSchemeSelected = false) =>
   !tagSchemeSelected && !hasAllowedTags(item)
-    ? "采集方案尚未配置可用标签，请先前往采集方案或标签库配置"
+    ? "采集方案尚未配置可用标签：请先在右侧「标注标签方案」中选择方案，或前往采集方案配置"
     : blockMessage;
 const time = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
@@ -330,6 +330,14 @@ export function EpisodePicker({
               </Button>
             </div>
           }
+        />
+      )}
+      {!tagSchemeSelected && visible.length > 0 && selectable.length === 0 && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 10 }}
+          title="当前数据尚未绑定采集标签，请先在右侧选择「标注标签方案」后再勾选 Episode。"
         />
       )}
       <Table<Episode>

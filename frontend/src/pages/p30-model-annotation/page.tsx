@@ -165,20 +165,35 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
     }
   }, [latestJob?.job_id]);
   const prevDoneRef = useRef(0);
+  const prevRefreshJobIdRef = useRef<string | undefined>(undefined);
   const prevStatusRef = useRef<BatchJobStatus["status"] | undefined>(undefined);
   useEffect(() => {
-    const doneCount = latestJob?.succeeded ?? 0;
+    if (latestJob?.job_id !== prevRefreshJobIdRef.current) {
+      prevRefreshJobIdRef.current = latestJob?.job_id;
+      prevDoneRef.current = 0;
+      prevStatusRef.current = undefined;
+    }
+    const completedCount =
+      (latestJob?.succeeded ?? 0) +
+      (latestJob?.failed ?? 0) +
+      (latestJob?.cancelled ?? 0);
     const finishedNow =
       prevStatusRef.current === "running" &&
       latestJob?.status !== undefined &&
       latestJob.status !== "running";
-    if (doneCount > prevDoneRef.current || finishedNow) {
+    if (completedCount > prevDoneRef.current || finishedNow) {
       void client.invalidateQueries({ queryKey: episodesKey });
       void client.invalidateQueries({ queryKey: listKey });
     }
-    prevDoneRef.current = doneCount;
+    prevDoneRef.current = completedCount;
     prevStatusRef.current = latestJob?.status;
-  }, [latestJob?.succeeded, latestJob?.status, latestJob?.job_id]);
+  }, [
+    latestJob?.succeeded,
+    latestJob?.failed,
+    latestJob?.cancelled,
+    latestJob?.status,
+    latestJob?.job_id,
+  ]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [method, setMethod] = useState<InferenceMethod>("sampled_frames");
   const [guideNames, setGuideNames] = useState<Partial<Record<InferenceMethod, string>>>({});
@@ -520,10 +535,19 @@ function Workspace({ scope, session }: { scope: ModelScope; session: string }) {
                 : ""}
             </p>
             <Progress
-              percent={Math.round(
-                (100 * (latestJob.succeeded + latestJob.failed + latestJob.cancelled)) /
-                  Math.max(1, latestJob.total),
-              )}
+              percent={
+                !isJobRunning &&
+                latestJob.total > 0 &&
+                latestJob.succeeded === latestJob.total
+                  ? 100
+                  : Math.round(
+                      (100 *
+                        (latestJob.succeeded +
+                          latestJob.failed +
+                          latestJob.cancelled)) /
+                        Math.max(1, latestJob.total),
+                    )
+              }
               status={isJobRunning ? "active" : latestJob.failed ? "exception" : "success"}
               showInfo={false}
               style={{ marginTop: 8 }}

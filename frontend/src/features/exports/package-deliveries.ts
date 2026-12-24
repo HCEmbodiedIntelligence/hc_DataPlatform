@@ -52,6 +52,16 @@ const collectionPlan = z
             selected_depth_profiles: z.record(z.string(), digest),
             excluded_depth_features: z.array(z.string()),
             camera_calibration: z.record(z.string(), z.unknown()).optional(),
+            approved_exclusions: z
+              .array(
+                z
+                  .object({
+                    start_step: count,
+                    end_step: count,
+                  })
+                  .strict(),
+              )
+              .optional(),
           })
           .strict(),
       )

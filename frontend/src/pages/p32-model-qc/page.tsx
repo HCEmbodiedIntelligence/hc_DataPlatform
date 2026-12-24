@@ -383,7 +383,11 @@ function ModelQcWorkspace({
             busy={enqueueMutation.isPending}
             loading={episodesQuery.isLoading}
             renderSubtitle={(item) => (
-              <small>数据集 {item.dataset_id}</small>
+              <small>
+                {item.collection_task_name?.trim()
+                  ? `${item.collection_task_name.trim()}${item.collection_task_code ? ` · ${item.collection_task_code}` : ""}`
+                  : `数据集 ${item.dataset_id}`}
+              </small>
             )}
             renderStatus={(item) => {
               const qcItem = jobItemByVersion.get(item.data_version_id);

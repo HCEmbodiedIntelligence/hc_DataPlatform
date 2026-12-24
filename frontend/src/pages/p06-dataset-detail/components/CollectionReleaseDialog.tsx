@@ -306,14 +306,26 @@ export function CollectionReleaseDialog({
               </ul>
             </details>
           ) : null}
-          {preview.excluded_episodes.map((item) => (
-            <Typography.Paragraph
-              key={item.episode_id}
-              style={{ overflowWrap: "anywhere" }}
+          {preview.excluded_episodes.length ? (
+            <details
+              open={preview.excluded_episodes.length <= 5}
+              style={{ marginTop: 8 }}
             >
-              {item.episode_id}：{reasons[item.reason]}
-            </Typography.Paragraph>
-          ))}
+              <summary>
+                已排除的 Episode（{preview.excluded_episodes.length}）
+              </summary>
+              <div style={{ maxHeight: "24vh", overflowY: "auto", marginTop: 6 }}>
+                {preview.excluded_episodes.map((item) => (
+                  <Typography.Paragraph
+                    key={item.episode_id}
+                    style={{ overflowWrap: "anywhere", marginBottom: 4 }}
+                  >
+                    {item.episode_id}：{reasons[item.reason]}
+                  </Typography.Paragraph>
+                ))}
+              </div>
+            </details>
+          ) : null}
           <details>
             <summary>固定版本与校验信息</summary>
             <p style={{ overflowWrap: "anywhere" }}>
