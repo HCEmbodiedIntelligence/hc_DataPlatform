@@ -24,6 +24,7 @@ import {
 } from "../../shared/ui";
 import { AssetCapacityBoard } from "./components/AssetCapacityBoard";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
+import { ModelQcOverviewCard } from "./components/ModelQcOverviewCard";
 import { TimeRangeFilter } from "../../shared/ui/forms/TimeRangeFilter";
 import { dashboardQueryCodec, type DashboardRange } from "./query-codec";
 import styles from "./styles.module.css";
@@ -268,6 +269,7 @@ export function DashboardPage() {
   const ingestedEpisodes = (analyticsData?.buckets ?? []).reduce((sum, bucket) => sum + bucket.episodes, 0);
   const ingestedSeconds = (analyticsData?.buckets ?? []).reduce((sum, bucket) => sum + bucket.seconds, 0);
   const outcomes = analyticsData?.outcomes;
+  const modelQc = analyticsData?.model_qc;
   const passCount = outcomes !== undefined ? (outcomes.PASS ?? 0) : (activeQc?.passed ?? 0);
   const riskCount = outcomes !== undefined ? (outcomes.RISK ?? 0) : (activeQc?.risk ?? 0);
   const rejectCount = outcomes !== undefined ? (outcomes.REJECT ?? 0) : (activeQc?.rejected ?? 0);
@@ -327,6 +329,12 @@ export function DashboardPage() {
                 ? `${countFormatter.format(passCount)} 通过 · ${countFormatter.format(riskCount + rejectCount)} 风险/拒绝`
                 : "本时段暂无质检判定结果"}
             </span>
+            {modelQc && modelQc.total_checked > 0 ? (
+              <Link className={styles.kpiLink} to="/model-qc?tab=checked&result=Reject">
+                模型质检已检 {countFormatter.format(modelQc.total_checked)} 条 · 不合格{" "}
+                {countFormatter.format(modelQc.rejected)} 条
+              </Link>
+            ) : null}
           </div>
         </article>
         <article className={styles.kpiCard}>
@@ -370,7 +378,10 @@ export function DashboardPage() {
         analyticsState,
         "时段统计",
         analytics.error,
-        <AnalyticsPanel data={analytics.data?.analytics} window={window} />,
+        <>
+          <AnalyticsPanel data={analytics.data?.analytics} window={window} />
+          <ModelQcOverviewCard summary={modelQc} />
+        </>,
         () => void analytics.refetch(),
       )}
       <nav className={styles.quickActionsGrid} aria-label="快捷业务入口">
@@ -381,7 +392,7 @@ export function DashboardPage() {
             </span>
             <span className={styles.quickActionText}>
               <strong>数据裁剪</strong>
-              <span>按 Episode 批量预览与裁剪首尾无效静止段</span>
+              <span>批量检测并裁剪首尾无效静止段，查看裁剪明细</span>
             </span>
           </span>
           <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />
@@ -392,8 +403,15 @@ export function DashboardPage() {
               <ShieldCheck size={18} />
             </span>
             <span className={styles.quickActionText}>
-              <strong>模型质检</strong>
-              <span>运行模型语义质检分层、体检报告与标注同步</span>
+              <strong>
+                模型质检
+                {modelQc && modelQc.rejected > 0 ? (
+                  <small style={{ marginLeft: 6, color: "#dc2626", fontWeight: 600 }}>
+                    {countFormatter.format(modelQc.rejected)} 条不合格
+                  </small>
+                ) : null}
+              </strong>
+              <span>查看模型语义质检结果、不合格原因与质检报告</span>
             </span>
           </span>
           <ArrowRight size={16} className={styles.quickActionArrow} aria-hidden="true" />

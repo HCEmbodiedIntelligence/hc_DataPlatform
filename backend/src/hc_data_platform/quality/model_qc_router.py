@@ -8,7 +8,7 @@ import time
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict
 
@@ -1475,6 +1475,7 @@ def list_model_qc_jobs(
     auth: VerifiedAuth,
     organization_id: OrganizationHeader,
     packages: PackageServices,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[ModelQcJobStatus]:
     response.headers["Cache-Control"] = "no-store"
     ScopeGuard.require(auth, project_id, region_code, organization_id)
@@ -1486,7 +1487,7 @@ def list_model_qc_jobs(
         project_id,
         region_code,
     )
-    return job_store.list_recent(limit=20)
+    return job_store.list_recent(limit=limit)
 
 
 @router.get(

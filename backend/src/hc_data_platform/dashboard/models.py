@@ -428,12 +428,35 @@ class DashboardVolumeBucket(BaseModel):
     seconds: float = Field(ge=0)
 
 
+class DashboardModelQcRejectedItem(BaseModel):
+    episode_id: str
+    data_version_id: str
+    dataset_id: str
+    task_id: str | None = None
+    label: str
+    reasons: list[str] = Field(default_factory=list)
+    reasoning: str | None = None
+    checked_at: float | None = None
+    scheme_name: str | None = None
+
+
+class DashboardModelQcSummary(BaseModel):
+    total_checked: int = Field(default=0, ge=0)
+    passed_standard: int = Field(default=0, ge=0)
+    passed_recovery: int = Field(default=0, ge=0)
+    review: int = Field(default=0, ge=0)
+    rejected: int = Field(default=0, ge=0)
+    reject_reasons: dict[str, int] = Field(default_factory=dict)
+    recent_rejected: list[DashboardModelQcRejectedItem] = Field(default_factory=list)
+
+
 class DashboardAnalytics(BaseModel):
     reports: dict[str, int]
     affected_packages: int = Field(ge=0)
     buckets: list[DashboardVolumeBucket]
     outcomes: dict[str, int]
     issues: dict[str, int]
+    model_qc: DashboardModelQcSummary | None = None
 
 
 class DashboardAnalyticsResponse(DashboardResponseBase):

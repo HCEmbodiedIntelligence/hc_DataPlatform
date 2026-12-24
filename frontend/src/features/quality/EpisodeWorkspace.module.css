@@ -520,3 +520,217 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.primaryTabBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hc-color-border, #e2e8f0);
+  background: var(--hc-color-surface-muted, #f8fafc);
+  width: fit-content;
+  max-width: 100%;
+}
+.primaryTabBar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 14px;
+  background: transparent;
+  color: var(--hc-color-text-muted, #475569);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.primaryTabBar button:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+.primaryTabBar button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--hc-color-primary, #2563eb) 32%, transparent);
+  color: var(--hc-color-primary, #2563eb);
+  font-weight: 660;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 7%);
+}
+.primaryTabBar button:focus-visible {
+  outline: 2px solid var(--hc-color-primary, #2563eb);
+  outline-offset: 2px;
+}
+.tabCount {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgb(15 23 42 / 6%);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.primaryTabBar button[aria-pressed="true"] .tabCount {
+  background: color-mix(in srgb, var(--hc-color-primary, #2563eb) 12%, transparent);
+  color: var(--hc-color-primary, #2563eb);
+}
+.tabDangerBadge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.tabRunningDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #2563eb;
+}
+.subFilterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.subFilterBar button {
+  border: 1px solid var(--hc-color-border, #e2e8f0);
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: var(--hc-color-surface-muted, #f8fafc);
+  color: var(--hc-color-text-muted, #475569);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.subFilterBar button:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+.subFilterBar button[aria-pressed="true"] {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--hc-color-primary, #2563eb) 42%, transparent);
+  color: var(--hc-color-primary, #2563eb);
+  font-weight: 640;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+}
+.subFilterBar button:focus-visible {
+  outline: 2px solid var(--hc-color-primary, #2563eb);
+  outline-offset: 2px;
+}
+.stateStack {
+  display: grid;
+  gap: 3px;
+  align-items: start;
+}
+.runningBox {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--hc-color-primary, #2563eb) 32%, transparent);
+  background: #eff6ff;
+  display: grid;
+  gap: 6px;
+}
+.runningHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1e40af;
+}
+.reportShell {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.reportToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.reportBatchMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+.kpiCardDanger {
+  border-color: #fecaca !important;
+  background: #fef2f2 !important;
+}
+.kpiCardDanger strong {
+  color: #b91c1c;
+}
+.reportCard {
+  padding: 14px 16px;
+  border: 1px solid var(--hc-color-border, #e2e8f0);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+}
+.reportCard h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 660;
+  color: #0f172a;
+}
+.reportCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.reportTwoCol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.reasonBarList {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.reasonBarHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.reasonBarHead strong {
+  font-variant-numeric: tabular-nums;
+}
+.reasonBarTrack {
+  margin-top: 4px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+.reasonBarTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #ef4444;
+}
+@media (max-width: 900px) {
+  .reportTwoCol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

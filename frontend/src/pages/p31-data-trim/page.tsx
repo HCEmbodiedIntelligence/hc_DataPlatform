@@ -4,13 +4,16 @@ import {
   Button,
   Checkbox,
   Collapse,
+  Empty,
   Form,
   InputNumber,
   Progress,
+  Space,
+  Table,
   Tag,
   Tooltip,
 } from "antd";
-import { Eye, RefreshCw, Scissors, SlidersHorizontal, Square } from "lucide-react";
+import { Eye, ListChecks, RefreshCw, Scissors, SlidersHorizontal, Square } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { annotationRoutes } from "../../features/annotation/routing";
@@ -35,6 +38,9 @@ import { useCapabilities } from "../../shared/auth/use-capabilities";
 import { StandardPageScaffold } from "../../shared/ui";
 
 const CHUNK_SIZE = 40;
+
+type PrimaryTab = "all" | "untrimmed" | "trimmed" | "details";
+type ResultFilter = "all" | "affected" | "noop" | "issue";
 
 const pageHeader = {
   title: "数据裁剪",
@@ -62,26 +68,27 @@ interface TrimRunState {
   items: FrameTrimEpisodeItem[];
 }
 
-const TRIM_OUTCOME_LABEL: Record<FrameTrimEpisodeItem["status"], { text: string; color?: string }> = {
-  WILL_TRIM: { text: "需裁剪", color: "blue" },
-  TRIMMED: { text: "已写入草稿", color: "green" },
+const TRIM_OUTCOME_LABEL: Record<
+  FrameTrimEpisodeItem["status"],
+  { text: string; color?: string }
+> = {
+  WILL_TRIM: { text: "待应用裁剪", color: "blue" },
+  TRIMMED: { text: "已应用裁剪", color: "green" },
   NO_TRIM_NEEDED: { text: "无需裁剪" },
   ALREADY_MATCHED: { text: "已是目标区间" },
-  NO_MOTION: { text: "无明显运动", color: "gold" },
-  TOO_SHORT: { text: "帧数过少" },
-  SKIPPED_SUBMITTED: { text: "跳过（待审核）", color: "gold" },
-  SKIPPED_APPROVED: { text: "跳过（已审核）", color: "gold" },
-  FAILED: { text: "失败", color: "error" },
-};
-
-const ANNOTATION_STATUS_TAG: Record<string, { text: string; color?: string }> = {
-  SUBMITTED: { text: "待审核", color: "gold" },
-  APPROVED: { text: "已审核", color: "green" },
-  NEEDS_REVISION: { text: "待修改", color: "orange" },
+  NO_MOTION: { text: "未检测到明显运动", color: "gold" },
+  TOO_SHORT: { text: "帧数过短" },
+  SKIPPED_SUBMITTED: { text: "跳过（处理中）", color: "gold" },
+  SKIPPED_APPROVED: { text: "跳过（已有生效裁剪）", color: "gold" },
+  FAILED: { text: "裁剪失败", color: "error" },
 };
 
 function isAffectedStatus(status: FrameTrimEpisodeItem["status"]): boolean {
   return status === "WILL_TRIM" || status === "TRIMMED";
+}
+
+function isNoopStatus(status: FrameTrimEpisodeItem["status"]): boolean {
+  return status === "NO_TRIM_NEEDED" || status === "ALREADY_MATCHED";
 }
 
 function isIssueStatus(status: FrameTrimEpisodeItem["status"]): boolean {
@@ -89,7 +96,8 @@ function isIssueStatus(status: FrameTrimEpisodeItem["status"]): boolean {
     status === "FAILED" ||
     status === "SKIPPED_SUBMITTED" ||
     status === "SKIPPED_APPROVED" ||
-    status === "NO_MOTION"
+    status === "NO_MOTION" ||
+    status === "TOO_SHORT"
   );
 }
 
@@ -126,9 +134,10 @@ function DataTrimWorkspace({
   });
   const episodes = episodesQuery.data ?? [];
 
+  const [activeTab, setActiveTab] = useState<PrimaryTab>("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [focusFilter, setFocusFilter] = useState<EpisodeFocusFilter | null>(null);
-  const [resultFilter, setResultFilter] = useState<"all" | "affected" | "noop" | "issue">("all");
+  const [resultFilter, setResultFilter] = useState<ResultFilter>("all");
   const [thresholdRad, setThresholdRad] = useState(0.02);
   const [velocityThreshold, setVelocityThreshold] = useState(0.08);
   const [headBuffer, setHeadBuffer] = useState(5);
@@ -163,6 +172,16 @@ function DataTrimWorkspace({
     }
     return map;
   }, [runState]);
+
+  const counts = useMemo(() => {
+    let trimmed = 0;
+    let untrimmed = 0;
+    for (const ep of episodes) {
+      if (ep.has_exclusions) trimmed += 1;
+      else untrimmed += 1;
+    }
+    return { total: episodes.length, trimmed, untrimmed };
+  }, [episodes]);
 
   const runTrim = useCallback(
     async (mode: "preview" | "apply") => {
@@ -269,62 +288,36 @@ function DataTrimWorkspace({
     ],
   );
 
-  const tabs = useMemo<EpisodeStatusTab[]>(() => {
-    const list: EpisodeStatusTab[] = [
+  const dummyTabs = useMemo<EpisodeStatusTab[]>(
+    () => [
       { key: "all", label: "全部" },
-      { key: "untrimmed", label: "未裁剪" },
-      { key: "trimmed", label: "已有裁剪" },
-      { key: "approved", label: "已审核" },
-    ];
-    if (runState) {
-      const affectedCount = runState.items.filter((i) => isAffectedStatus(i.status)).length;
-      const issueCount = runState.items.filter((i) => isIssueStatus(i.status)).length;
-      if (affectedCount > 0) {
-        list.push({ key: "run_affected", label: `本次需裁剪 (${affectedCount})` });
-      }
-      if (issueCount > 0) {
-        list.push({
-          key: "run_issue",
-          label: `跳过/失败 (${issueCount})`,
-          danger: true,
-        });
-      }
-    }
-    return list;
-  }, [runState]);
-
-  const matchTab = useCallback(
-    (item: QcEpisodeCandidate, tabKey: string) => {
-      if (tabKey === "untrimmed") return !item.has_exclusions;
-      if (tabKey === "trimmed") return item.has_exclusions;
-      if (tabKey === "approved") return item.annotation_status === "APPROVED";
-      if (tabKey === "run_affected") {
-        const res = resultByVersion.get(item.data_version_id);
-        return Boolean(res && isAffectedStatus(res.status));
-      }
-      if (tabKey === "run_issue") {
-        const res = resultByVersion.get(item.data_version_id);
-        return Boolean(res && isIssueStatus(res.status));
-      }
-      return true;
-    },
-    [resultByVersion],
+      { key: "untrimmed", label: "待裁剪" },
+      { key: "trimmed", label: "已裁剪" },
+    ],
+    [],
   );
+
+  const matchTab = useCallback((item: QcEpisodeCandidate, tabKey: string) => {
+    if (tabKey === "untrimmed") return !item.has_exclusions;
+    if (tabKey === "trimmed") return item.has_exclusions;
+    return true;
+  }, []);
+
+  const runCounts = useMemo(() => {
+    const items = runState?.items ?? [];
+    return {
+      all: items.length,
+      affected: items.filter((i) => isAffectedStatus(i.status)).length,
+      noop: items.filter((i) => isNoopStatus(i.status)).length,
+      issue: items.filter((i) => isIssueStatus(i.status)).length,
+    };
+  }, [runState]);
 
   const visibleRunItems = useMemo(() => {
     const items = runState?.items ?? [];
-    if (resultFilter === "affected") {
-      return items.filter((item) => isAffectedStatus(item.status));
-    }
-    if (resultFilter === "noop") {
-      return items.filter(
-        (item) =>
-          item.status === "NO_TRIM_NEEDED" || item.status === "ALREADY_MATCHED",
-      );
-    }
-    if (resultFilter === "issue") {
-      return items.filter((item) => isIssueStatus(item.status));
-    }
+    if (resultFilter === "affected") return items.filter((i) => isAffectedStatus(i.status));
+    if (resultFilter === "noop") return items.filter((i) => isNoopStatus(i.status));
+    if (resultFilter === "issue") return items.filter((i) => isIssueStatus(i.status));
     return items;
   }, [runState, resultFilter]);
 
@@ -358,406 +351,589 @@ function DataTrimWorkspace({
           }
         />
       )}
-      <div className={styles.workspace}>
-        <div className={styles.main}>
-          <EpisodeSelectionPanel
-            idPrefix="trim"
-            sectionRef={pickerRef}
-            items={episodes}
-            selectedIds={selectedIds}
-            onSelectedIdsChange={setSelectedIds}
-            tabs={tabs}
-            matchTab={matchTab}
-            focusFilter={focusFilter}
-            onClearFocusFilter={() => setFocusFilter(null)}
-            statusColumnTitle="裁剪状态"
-            busy={isRunning}
-            loading={episodesQuery.isLoading}
-            renderSubtitle={(item) => (
-              <small>
-                {item.collection_task_name?.trim()
-                  ? `${item.collection_task_name.trim()}${item.collection_task_code ? ` · ${item.collection_task_code}` : ""}`
-                  : `数据集 ${item.dataset_id}`}
-              </small>
-            )}
-            renderStatus={(item) => {
-              const annTag = ANNOTATION_STATUS_TAG[item.annotation_status];
-              const runItem = resultByVersion.get(item.data_version_id);
-              const runMeta = runItem ? TRIM_OUTCOME_LABEL[runItem.status] : null;
-              return (
-                <div className={styles.state}>
-                  <Tag color={item.has_exclusions ? "blue" : undefined}>
-                    {item.has_exclusions
-                      ? `已裁剪 · ${item.excluded_frames} 帧`
-                      : "未裁剪"}
-                  </Tag>
-                  {annTag && <Tag color={annTag.color}>{annTag.text}</Tag>}
-                  {runItem && runMeta && (
-                    <Tooltip
-                      title={
-                        runItem.message ??
-                        `保留 [${runItem.keep_start}, ${runItem.keep_end})，裁首 ${runItem.head_trimmed} 帧 / 裁尾 ${runItem.tail_trimmed} 帧`
-                      }
-                    >
-                      <Tag color={runMeta.color} className={styles.errorTag}>
-                        {runItem.status === "WILL_TRIM" || runItem.status === "TRIMMED"
-                          ? `${runMeta.text} · 首${runItem.head_trimmed}/尾${runItem.tail_trimmed}`
-                          : runMeta.text}
-                      </Tag>
-                    </Tooltip>
-                  )}
-                  <Link
-                    to={annotationRoutes.task.build({ taskId: item.task_id })}
-                    style={{ fontSize: 12, whiteSpace: "nowrap" }}
-                  >
-                    查看
-                  </Link>
-                </div>
-              );
-            }}
-          />
-        </div>
 
-        <aside className={styles.sidebar} aria-label="数据裁剪设置">
-          {runState ? (
-            <section
-              className={`${styles.results} ${runState.running ? styles.resultsRunning : ""}`}
-              aria-label="裁剪执行结果"
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 8,
-                }}
-              >
-                <h3 aria-live="polite" style={{ margin: 0 }}>
-                  {runState.running
-                    ? `${runState.mode === "preview" ? "正在预览" : "正在应用裁剪"} ${runState.processed} / ${runState.total}`
-                    : runState.cancelled
-                      ? `已停止 · ${runState.processed} / ${runState.total}`
-                      : runState.mode === "preview"
-                        ? `预览完成 · 需裁剪 ${runState.affected} / ${runState.total}`
-                        : `已应用 · 写入 ${runState.affected} 条${runState.approved ? `（自动审核 ${runState.approved} 条）` : ""}`}
-                </h3>
-                {runState.running && (
-                  <Button
-                    size="small"
-                    danger
-                    icon={<Square size={12} aria-hidden="true" />}
-                    onClick={() => abortRef.current?.abort()}
-                  >
-                    停止
-                  </Button>
-                )}
+      <nav className={styles.primaryTabBar} aria-label="数据裁剪视图切换">
+        <button
+          type="button"
+          aria-pressed={activeTab === "all"}
+          onClick={() => {
+            setFocusFilter(null);
+            setActiveTab("all");
+          }}
+        >
+          全部 <span className={styles.tabCount}>{counts.total}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeTab === "untrimmed"}
+          onClick={() => {
+            setFocusFilter(null);
+            setActiveTab("untrimmed");
+          }}
+        >
+          待裁剪 <span className={styles.tabCount}>{counts.untrimmed}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeTab === "trimmed"}
+          onClick={() => {
+            setFocusFilter(null);
+            setActiveTab("trimmed");
+          }}
+        >
+          已裁剪 <span className={styles.tabCount}>{counts.trimmed}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeTab === "details"}
+          onClick={() => setActiveTab("details")}
+        >
+          <ListChecks size={14} aria-hidden="true" />
+          裁剪明细
+          {runState && <span className={styles.tabCount}>{runState.items.length}</span>}
+          {isRunning && <span className={styles.tabRunningDot} aria-hidden="true" />}
+        </button>
+      </nav>
+
+      {activeTab === "details" ? (
+        <section className={styles.reportShell} aria-label="裁剪明细">
+          {!runState ? (
+            <Empty description="暂无本次裁剪记录，请先在「待裁剪」或「全部」中勾选 Episode 并点击「预览裁剪效果」或「应用数据裁剪」。" />
+          ) : (
+            <>
+              <div className={styles.reportToolbar}>
+                <div className={styles.reportBatchMeta}>
+                  <h2 style={{ margin: 0, fontSize: 16, fontWeight: 680 }}>
+                    {runState.running
+                      ? `${runState.mode === "preview" ? "正在预览裁剪" : "正在应用裁剪"} ${runState.processed} / ${runState.total}`
+                      : runState.cancelled
+                        ? `已停止 · ${runState.processed} / ${runState.total}`
+                        : runState.mode === "preview"
+                          ? "裁剪预览明细"
+                          : "裁剪执行明细"}
+                  </h2>
+                  <span className={styles.muted}>
+                    阈值 {thresholdRad} rad / {velocityThreshold} rad/s · 前后留白{" "}
+                    {headBuffer} / {tailBuffer} 帧
+                  </span>
+                </div>
+                <Space wrap>
+                  {isRunning && (
+                    <Button
+                      size="small"
+                      danger
+                      icon={<Square size={12} aria-hidden="true" />}
+                      onClick={() => abortRef.current?.abort()}
+                    >
+                      停止
+                    </Button>
+                  )}
+                  {!isRunning &&
+                    runState.mode === "preview" &&
+                    runState.affected > 0 &&
+                    canSave && (
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<Scissors size={14} aria-hidden="true" />}
+                        onClick={() => void runTrim("apply")}
+                      >
+                        确认应用以上裁剪（{runState.affected} 条）
+                      </Button>
+                    )}
+                </Space>
               </div>
-              <p className={styles.batchMeta}>
-                总帧数 {runState.framesBefore} → {runState.framesAfter}（裁首{" "}
-                {runState.headTrimmed} 帧 / 裁尾 {runState.tailTrimmed} 帧）
-              </p>
-              <Progress
-                percent={Math.round(
-                  (100 * runState.processed) / Math.max(1, runState.total),
-                )}
-                status={
-                  runState.running
-                    ? "active"
-                    : runState.failed > 0
-                      ? "exception"
-                      : "success"
-                }
-                showInfo={false}
-                style={{ marginTop: 8 }}
-              />
+
+              {isRunning && (
+                <Progress
+                  percent={Math.round(
+                    (100 * runState.processed) / Math.max(1, runState.total),
+                  )}
+                  status="active"
+                  style={{ marginTop: 10 }}
+                />
+              )}
+
               {runState.error && (
                 <Alert
                   type="error"
                   showIcon
-                  style={{ marginTop: 8 }}
+                  style={{ marginTop: 12 }}
                   title={runState.error}
                 />
               )}
-              <div role="group" aria-label="裁剪结果筛选" className={styles.resultFilters}>
+
+              <div className={styles.kpiGrid} style={{ marginTop: 14 }}>
+                <div className={styles.kpiCard}>
+                  <span>处理条数</span>
+                  <strong>
+                    {runState.processed} <small className={styles.muted}>/ {runState.total}</small>
+                  </strong>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>{runState.mode === "preview" ? "需裁剪" : "已裁剪"}</span>
+                  <strong>{runState.affected}</strong>
+                  <small className={styles.muted}>
+                    {runState.approved > 0 ? `已生效导出 ${runState.approved} 条` : "非破坏性裁剪"}
+                  </small>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span>总帧数变化</span>
+                  <strong>
+                    {runState.framesBefore} → {runState.framesAfter}
+                  </strong>
+                  <small className={styles.muted}>
+                    裁首 {runState.headTrimmed} 帧 / 裁尾 {runState.tailTrimmed} 帧
+                  </small>
+                </div>
+                <div
+                  className={`${styles.kpiCard} ${runState.failed > 0 ? styles.kpiCardDanger : ""}`}
+                >
+                  <span>跳过 / 异常</span>
+                  <strong>{runState.skipped + runState.failed}</strong>
+                  <small className={styles.muted}>
+                    跳过 {runState.skipped} · 失败 {runState.failed}
+                  </small>
+                </div>
+              </div>
+
+              <div
+                role="group"
+                aria-label="裁剪明细筛选"
+                className={styles.subFilterBar}
+                style={{ marginBottom: 12 }}
+              >
                 <button
                   type="button"
                   aria-pressed={resultFilter === "all"}
                   onClick={() => setResultFilter("all")}
                 >
-                  全部 ({runState.items.length})
+                  全部 ({runCounts.all})
                 </button>
                 <button
                   type="button"
                   aria-pressed={resultFilter === "affected"}
                   onClick={() => setResultFilter("affected")}
                 >
-                  需裁剪/已写入 (
-                  {runState.items.filter((i) => isAffectedStatus(i.status)).length})
+                  需裁剪 / 已裁剪 ({runCounts.affected})
                 </button>
                 <button
                   type="button"
                   aria-pressed={resultFilter === "noop"}
                   onClick={() => setResultFilter("noop")}
                 >
-                  无需裁剪 (
-                  {
-                    runState.items.filter(
-                      (i) =>
-                        i.status === "NO_TRIM_NEEDED" ||
-                        i.status === "ALREADY_MATCHED",
-                    ).length
-                  }
-                  )
+                  无需裁剪 ({runCounts.noop})
                 </button>
-                {runState.items.some((i) => isIssueStatus(i.status)) && (
-                  <button
-                    type="button"
-                    className={styles.tabDanger}
-                    aria-pressed={resultFilter === "issue"}
-                    onClick={() => setResultFilter("issue")}
-                  >
-                    跳过/失败 (
-                    {runState.items.filter((i) => isIssueStatus(i.status)).length})
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className={runCounts.issue > 0 ? styles.tabDanger : undefined}
+                  aria-pressed={resultFilter === "issue"}
+                  onClick={() => setResultFilter("issue")}
+                >
+                  跳过 / 异常 ({runCounts.issue})
+                </button>
               </div>
-              <ul>
-                {visibleRunItems.slice(0, 100).map((item) => {
-                  const candidate = episodeByVersion.get(item.data_version_id);
-                  const meta = TRIM_OUTCOME_LABEL[item.status];
-                  return (
-                    <li
-                      key={item.data_version_id}
-                      className={
-                        item.status === "FAILED" ? styles.resultItemFailed : undefined
-                      }
-                    >
-                      <button
-                        type="button"
-                        className={styles.resultTitleBtn}
-                        onClick={() => {
-                          setFocusFilter({
-                            kind: "single",
-                            label: `已定位：${candidate?.label ?? item.episode_id}`,
-                            versionIds: [item.data_version_id],
-                          });
-                          pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                        }}
-                      >
-                        {candidate?.label ?? item.source_file_name ?? item.episode_id}
-                      </button>
-                      <span className={styles.muted}>
-                        {meta.text} · 保留 {item.kept_frames}/{item.total_frames} 帧（裁首{" "}
-                        {item.head_trimmed} / 裁尾 {item.tail_trimmed}）
-                        {item.mid_stall ? " · 检测到中段停顿" : ""}
-                        {item.message ? ` · ${item.message}` : ""}
-                      </span>
-                      <div className={styles.resultActions}>
-                        <button
-                          type="button"
-                          className={styles.inlineLinkBtn}
-                          onClick={() =>
-                            setFocusFilter({
-                              kind: "single",
-                              label: `已定位：${candidate?.label ?? item.episode_id}`,
-                              versionIds: [item.data_version_id],
-                            })
-                          }
-                        >
-                          定位
-                        </button>
-                        {(item.task_id ?? candidate?.task_id) && (
-                          <Link
-                            to={annotationRoutes.task.build({
-                              taskId: (item.task_id ?? candidate?.task_id)!,
-                            })}
-                          >
-                            查看
-                          </Link>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {visibleRunItems.length > 100 && (
-                <small>仅展示前 100 条明细，可在左侧列表中筛选查看全部</small>
-              )}
-            </section>
-          ) : (
-            <section className={styles.resultsEmpty} aria-label="裁剪说明">
-              <strong>非破坏性帧级裁剪</strong>：只读预览不会修改任何数据；应用裁剪后将作为排除区间写入标注草稿，不修改原始数据包。
-            </section>
-          )}
 
-          <section className={styles.stepCard} aria-label="配置裁剪参数">
-            <div className={styles.stepHeader}>
-              <span className={styles.stepBadge}>1</span>
-              <h2>
-                <SlidersHorizontal size={16} aria-hidden="true" />
-                配置裁剪参数
-              </h2>
-            </div>
-            <p className={styles.hint} style={{ marginTop: 0, marginBottom: 10 }}>
-              按运动阈值自动检测每条 Episode 首尾静止段，仅在有效动作前后多留少量缓冲帧（填 0 则贴边裁剪）。
-            </p>
-            <Form layout="vertical" disabled={isRunning}>
-              <div className={styles.paramGrid}>
-                <Form.Item label="位移阈值 (rad)" htmlFor="trim-threshold-rad">
-                  <InputNumber
-                    id="trim-threshold-rad"
-                    min={0.001}
-                    max={1}
-                    step={0.005}
-                    value={thresholdRad}
-                    onChange={(v) => setThresholdRad(Number(v ?? 0.02))}
-                  />
-                </Form.Item>
-                <Form.Item label="速度阈值 (rad/s)" htmlFor="trim-velocity">
-                  <InputNumber
-                    id="trim-velocity"
-                    min={0.01}
-                    max={10}
-                    step={0.01}
-                    value={velocityThreshold}
-                    onChange={(v) => setVelocityThreshold(Number(v ?? 0.08))}
-                  />
-                </Form.Item>
-                <Form.Item label="动作前留白缓冲 (帧)" htmlFor="trim-head-buffer">
-                  <InputNumber
-                    id="trim-head-buffer"
-                    min={0}
-                    max={300}
-                    value={headBuffer}
-                    onChange={(v) => setHeadBuffer(Number(v ?? 5))}
-                  />
-                </Form.Item>
-                <Form.Item label="动作后留白缓冲 (帧)" htmlFor="trim-tail-buffer">
-                  <InputNumber
-                    id="trim-tail-buffer"
-                    min={0}
-                    max={300}
-                    value={tailBuffer}
-                    onChange={(v) => setTailBuffer(Number(v ?? 10))}
-                  />
-                </Form.Item>
-              </div>
-              <Collapse
-                ghost
+              <Table<FrameTrimEpisodeItem>
                 size="small"
-                items={[
+                rowKey="data_version_id"
+                dataSource={visibleRunItems}
+                pagination={{ pageSize: 15, hideOnSinglePage: true }}
+                scroll={{ x: "max-content" }}
+                columns={[
                   {
-                    key: "advanced",
-                    label: "高级阈值",
-                    children: (
-                      <div className={styles.paramGrid}>
-                        <Form.Item label="最大跟踪误差 (rad)" htmlFor="trim-track-err">
-                          <InputNumber
-                            id="trim-track-err"
-                            min={0.01}
-                            max={5}
-                            step={0.05}
-                            value={trackingMaxErr}
-                            onChange={(v) => setTrackingMaxErr(Number(v ?? 0.25))}
-                          />
-                        </Form.Item>
-                        <Form.Item label="中段停顿阈值 (s)" htmlFor="trim-mid-stall">
-                          <InputNumber
-                            id="trim-mid-stall"
-                            min={0.5}
-                            max={60}
-                            step={0.5}
-                            value={midStallSec}
-                            onChange={(v) => setMidStallSec(Number(v ?? 3.0))}
-                          />
-                        </Form.Item>
-                      </div>
+                    title: "Episode",
+                    key: "episode",
+                    render: (_, item) => {
+                      const candidate = episodeByVersion.get(item.data_version_id);
+                      return (
+                        <div className={styles.identity}>
+                          <strong>
+                            {candidate?.label ?? item.source_file_name ?? item.episode_id}
+                          </strong>
+                          <small>
+                            {candidate?.collection_task_name?.trim()
+                              ? `${candidate.collection_task_name.trim()}${candidate.collection_task_code ? ` · ${candidate.collection_task_code}` : ""}`
+                              : `数据集 ${item.dataset_id}`}
+                          </small>
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    title: "帧数变化（原始 → 保留）",
+                    key: "frames",
+                    render: (_, item) => (
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {item.total_frames} → <strong>{item.kept_frames}</strong> 帧
+                      </span>
                     ),
+                  },
+                  {
+                    title: "裁首 / 裁尾",
+                    key: "trim",
+                    render: (_, item) => (
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                        首 {item.head_trimmed} / 尾 {item.tail_trimmed}
+                        <small className={styles.muted} style={{ display: "block" }}>
+                          保留 [{item.keep_start}, {item.keep_end})
+                        </small>
+                      </span>
+                    ),
+                  },
+                  {
+                    title: "状态说明",
+                    key: "status",
+                    render: (_, item) => {
+                      const meta = TRIM_OUTCOME_LABEL[item.status];
+                      return (
+                        <div className={styles.stateStack}>
+                          <Tag color={meta.color}>{meta.text}</Tag>
+                          {item.message && (
+                            <small className={item.status === "FAILED" ? styles.error : styles.muted}>
+                              {item.message}
+                            </small>
+                          )}
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    title: "操作",
+                    key: "actions",
+                    width: 150,
+                    render: (_, item) => {
+                      const taskId =
+                        item.task_id ?? episodeByVersion.get(item.data_version_id)?.task_id;
+                      return (
+                        <Space size={10}>
+                          {taskId && (
+                            <Link to={annotationRoutes.task.build({ taskId })}>
+                              查看回放
+                            </Link>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.inlineLinkBtn}
+                            onClick={() => {
+                              const candidate = episodeByVersion.get(item.data_version_id);
+                              setFocusFilter({
+                                kind: "single",
+                                label: `已定位：${candidate?.label ?? item.episode_id}`,
+                                versionIds: [item.data_version_id],
+                              });
+                              setActiveTab("all");
+                            }}
+                          >
+                            定位
+                          </button>
+                        </Space>
+                      );
+                    },
                   },
                 ]}
               />
-              <div className={styles.checkboxStack}>
-                <Checkbox
-                  checked={reopenApproved}
-                  onChange={(e) => setReopenApproved(e.target.checked)}
-                >
-                  重新打开已审核的标注任务
-                </Checkbox>
-                {canAutoApprove && (
-                  <Checkbox
-                    checked={autoApprove}
-                    onChange={(e) => setAutoApprove(e.target.checked)}
-                  >
-                    写入后自动审核通过（立即在导出时生效）
-                  </Checkbox>
-                )}
-              </div>
-            </Form>
-            <Alert
-              type="info"
-              showIcon
-              style={{ marginTop: 12 }}
-              title="裁剪区间写入标注草稿后，需审核通过才会在数据导出时生效；未审核草稿不影响导出。"
-            />
-          </section>
-
-          <section className={styles.stepCard} aria-label="执行数据裁剪">
-            <div className={styles.stepHeader}>
-              <span className={styles.stepBadge}>2</span>
-              <h2>
-                <Scissors size={16} aria-hidden="true" />
-                执行数据裁剪
-              </h2>
-            </div>
-            <div className={styles.quantity}>
-              <span>
-                已选 <strong>{selectedIds.length}</strong> 条 Episode
-              </span>
-              {selectedIds.length > 0 && (
-                <Button
-                  type="link"
-                  size="small"
-                  disabled={isRunning}
-                  onClick={() => setSelectedIds([])}
-                >
-                  清空选择
-                </Button>
-              )}
-            </div>
-            <p className={styles.hint}>
-              {selectedDatasetIds.length > 0
-                ? `覆盖 ${selectedDatasetIds.length} 个数据集 · 将按每批 ${CHUNK_SIZE} 条分段执行`
-                : "请在左侧勾选需要预览或裁剪的 Episode"}
-            </p>
-            <div className={styles.actionStack}>
-              <Button
-                icon={<Eye size={15} aria-hidden="true" />}
-                disabled={!selectedIds.length || isRunning}
-                onClick={() => void runTrim("preview")}
-              >
-                预览裁剪区间
-              </Button>
-              <Button
-                type="primary"
-                className={styles.runCta}
-                icon={<Scissors size={15} aria-hidden="true" />}
-                disabled={!selectedIds.length || !canSave || isRunning}
-                loading={isRunning && runState?.mode === "apply"}
-                onClick={() => void runTrim("apply")}
-              >
-                {autoApprove && canAutoApprove
-                  ? "应用裁剪并自动审核"
-                  : "应用裁剪到草稿"}
-              </Button>
-              {!canSave && (
-                <small className={styles.muted}>
-                  当前账号仅可预览裁剪区间，应用写入需要标注保存权限。
+            </>
+          )}
+        </section>
+      ) : (
+        <div className={styles.workspace}>
+          <div className={styles.main}>
+            <EpisodeSelectionPanel
+              idPrefix="trim"
+              sectionRef={pickerRef}
+              items={episodes}
+              selectedIds={selectedIds}
+              onSelectedIdsChange={setSelectedIds}
+              tabs={dummyTabs}
+              hideTabs
+              controlledTab={activeTab}
+              matchTab={matchTab}
+              focusFilter={focusFilter}
+              onClearFocusFilter={() => setFocusFilter(null)}
+              statusColumnTitle="裁剪状态"
+              busy={isRunning}
+              loading={episodesQuery.isLoading}
+              renderSubtitle={(item) => (
+                <small>
+                  {item.collection_task_name?.trim()
+                    ? `${item.collection_task_name.trim()}${item.collection_task_code ? ` · ${item.collection_task_code}` : ""}`
+                    : `数据集 ${item.dataset_id}`}
                 </small>
               )}
-            </div>
-          </section>
-        </aside>
-      </div>
+              renderStatus={(item) => {
+                const runItem = resultByVersion.get(item.data_version_id);
+                const runMeta = runItem ? TRIM_OUTCOME_LABEL[runItem.status] : null;
+                return (
+                  <div className={styles.stateStack}>
+                    <div className={styles.state}>
+                      <Tag color={item.has_exclusions ? "blue" : undefined}>
+                        {item.has_exclusions
+                          ? `已裁剪 · 删去 ${item.excluded_frames} 帧`
+                          : "待裁剪"}
+                      </Tag>
+                      <Link
+                        to={annotationRoutes.task.build({ taskId: item.task_id })}
+                        style={{ fontSize: 12, whiteSpace: "nowrap" }}
+                      >
+                        查看回放
+                      </Link>
+                    </div>
+                    {runItem && runMeta && (
+                      <Tooltip
+                        title={
+                          runItem.message ??
+                          `保留区间 [${runItem.keep_start}, ${runItem.keep_end})，裁首 ${runItem.head_trimmed} 帧 / 裁尾 ${runItem.tail_trimmed} 帧`
+                        }
+                      >
+                        <Tag color={runMeta.color} className={styles.errorTag}>
+                          {isAffectedStatus(runItem.status)
+                            ? `${runMeta.text} · 首${runItem.head_trimmed}/尾${runItem.tail_trimmed}`
+                            : runMeta.text}
+                        </Tag>
+                      </Tooltip>
+                    )}
+                  </div>
+                );
+              }}
+            />
+          </div>
+
+          <aside className={styles.sidebar} aria-label="数据裁剪设置">
+            <section className={styles.stepCard} aria-label="裁剪参数设置">
+              <div className={styles.stepHeader}>
+                <span className={styles.stepBadge}>1</span>
+                <h2>
+                  <SlidersHorizontal size={16} aria-hidden="true" />
+                  裁剪参数设置
+                </h2>
+              </div>
+              <p className={styles.muted} style={{ margin: "0 0 10px", fontSize: 12 }}>
+                自动识别每条 Episode 首尾静止段并做非破坏性标记，留白填 0 表示紧贴动作起止。
+              </p>
+              <Form layout="vertical">
+                <div className={styles.paramGrid}>
+                  <Form.Item label="位移阈值 (rad)" htmlFor="trim-threshold">
+                    <InputNumber
+                      id="trim-threshold"
+                      min={0.001}
+                      max={1}
+                      step={0.005}
+                      value={thresholdRad}
+                      onChange={(v) => setThresholdRad(Number(v ?? 0.02))}
+                    />
+                  </Form.Item>
+                  <Form.Item label="速度阈值 (rad/s)" htmlFor="trim-velocity">
+                    <InputNumber
+                      id="trim-velocity"
+                      min={0.01}
+                      max={5}
+                      step={0.02}
+                      value={velocityThreshold}
+                      onChange={(v) => setVelocityThreshold(Number(v ?? 0.08))}
+                    />
+                  </Form.Item>
+                  <Form.Item label="动作前留白 (帧)" htmlFor="trim-head-buffer">
+                    <InputNumber
+                      id="trim-head-buffer"
+                      min={0}
+                      max={300}
+                      value={headBuffer}
+                      onChange={(v) => setHeadBuffer(Number(v ?? 5))}
+                    />
+                  </Form.Item>
+                  <Form.Item label="动作后留白 (帧)" htmlFor="trim-tail-buffer">
+                    <InputNumber
+                      id="trim-tail-buffer"
+                      min={0}
+                      max={300}
+                      value={tailBuffer}
+                      onChange={(v) => setTailBuffer(Number(v ?? 10))}
+                    />
+                  </Form.Item>
+                </div>
+                <Collapse
+                  ghost
+                  size="small"
+                  items={[
+                    {
+                      key: "advanced",
+                      label: "高级选项",
+                      children: (
+                        <>
+                          <div className={styles.paramGrid}>
+                            <Form.Item label="最大跟踪误差 (rad)" htmlFor="trim-track-err">
+                              <InputNumber
+                                id="trim-track-err"
+                                min={0.01}
+                                max={5}
+                                step={0.05}
+                                value={trackingMaxErr}
+                                onChange={(v) => setTrackingMaxErr(Number(v ?? 0.25))}
+                              />
+                            </Form.Item>
+                            <Form.Item label="中段停顿阈值 (s)" htmlFor="trim-mid-stall">
+                              <InputNumber
+                                id="trim-mid-stall"
+                                min={0.5}
+                                max={60}
+                                step={0.5}
+                                value={midStallSec}
+                                onChange={(v) => setMidStallSec(Number(v ?? 3.0))}
+                              />
+                            </Form.Item>
+                          </div>
+                          <div className={styles.checkboxStack}>
+                            <Checkbox
+                              checked={reopenApproved}
+                              onChange={(e) => setReopenApproved(e.target.checked)}
+                            >
+                              覆盖已有已生效裁剪区间
+                            </Checkbox>
+                            {canAutoApprove && (
+                              <Checkbox
+                                checked={autoApprove}
+                                onChange={(e) => setAutoApprove(e.target.checked)}
+                              >
+                                应用后立即生效于数据导出
+                              </Checkbox>
+                            )}
+                          </div>
+                        </>
+                      ),
+                    },
+                  ]}
+                />
+              </Form>
+            </section>
+
+            <section className={styles.stepCard} aria-label="预览与执行裁剪">
+              <div className={styles.stepHeader}>
+                <span className={styles.stepBadge}>2</span>
+                <h2>
+                  <Scissors size={16} aria-hidden="true" />
+                  预览与执行裁剪
+                </h2>
+              </div>
+              <div className={styles.quantity}>
+                <span>
+                  已选 <strong>{selectedIds.length}</strong> 条 Episode
+                </span>
+                {selectedIds.length > 0 && (
+                  <Button
+                    type="link"
+                    size="small"
+                    disabled={isRunning}
+                    onClick={() => setSelectedIds([])}
+                  >
+                    清空选择
+                  </Button>
+                )}
+              </div>
+              <p className={styles.hint}>
+                {selectedDatasetIds.length > 0
+                  ? `覆盖 ${selectedDatasetIds.length} 个数据集 · 将按每批 ${CHUNK_SIZE} 条分段处理`
+                  : "请在左侧勾选需要预览或裁剪的 Episode"}
+              </p>
+
+              {isRunning && runState && (
+                <div className={styles.runningBox}>
+                  <div className={styles.runningHead}>
+                    <span aria-live="polite">
+                      {runState.mode === "preview" ? "正在预览" : "正在应用"}{" "}
+                      {runState.processed} / {runState.total}
+                    </span>
+                    <Button
+                      size="small"
+                      danger
+                      icon={<Square size={12} aria-hidden="true" />}
+                      onClick={() => abortRef.current?.abort()}
+                    >
+                      停止
+                    </Button>
+                  </div>
+                  <Progress
+                    percent={Math.round(
+                      (100 * runState.processed) / Math.max(1, runState.total),
+                    )}
+                    status="active"
+                    showInfo={false}
+                  />
+                </div>
+              )}
+
+              <div className={styles.actionStack}>
+                <Button
+                  icon={<Eye size={15} aria-hidden="true" />}
+                  disabled={!selectedIds.length || isRunning}
+                  onClick={() => void runTrim("preview")}
+                >
+                  预览裁剪效果
+                </Button>
+                <Button
+                  type="primary"
+                  className={styles.runCta}
+                  icon={<Scissors size={15} aria-hidden="true" />}
+                  disabled={!selectedIds.length || !canSave || isRunning}
+                  loading={isRunning && runState?.mode === "apply"}
+                  onClick={() => void runTrim("apply")}
+                >
+                  {autoApprove && canAutoApprove
+                    ? "应用裁剪并立即生效"
+                    : "应用数据裁剪"}
+                </Button>
+                {!canSave && (
+                  <small className={styles.muted}>
+                    当前账号仅可预览裁剪效果，应用写入需要保存权限。
+                  </small>
+                )}
+              </div>
+            </section>
+
+            {runState && (
+              <section className={styles.results} aria-label="最近裁剪摘要">
+                <div className={styles.stepHeader}>
+                  <span className={styles.stepBadge}>3</span>
+                  <h2>最近裁剪摘要</h2>
+                </div>
+                <p className={styles.batchMeta} aria-live="polite">
+                  {runState.running
+                    ? `${runState.mode === "preview" ? "预览中" : "执行中"} ${runState.processed} / ${runState.total}`
+                    : runState.cancelled
+                      ? `已停止 · ${runState.processed} / ${runState.total}`
+                      : runState.mode === "preview"
+                        ? `预览完成 · 需裁剪 ${runState.affected} / ${runState.total}`
+                        : `已应用 · 裁剪 ${runState.affected} 条${runState.approved ? `（已生效 ${runState.approved} 条）` : ""}`}
+                </p>
+                <p className={styles.batchMeta}>
+                  总帧数 {runState.framesBefore} → {runState.framesAfter}（裁首{" "}
+                  {runState.headTrimmed} / 裁尾 {runState.tailTrimmed}）
+                </p>
+                {runState.error && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    style={{ marginTop: 8 }}
+                    title={runState.error}
+                  />
+                )}
+                <div className={styles.batchActions}>
+                  <Button
+                    size="small"
+                    icon={<ListChecks size={13} aria-hidden="true" />}
+                    onClick={() => setActiveTab("details")}
+                  >
+                    查看裁剪明细 ({runState.items.length})
+                  </Button>
+                </div>
+                <small className={styles.muted} style={{ display: "block", marginTop: 4 }}>
+                  裁剪不修改原始入库文件；未在导出前确认生效的区间不会影响数据集导出。
+                </small>
+              </section>
+            )}
+          </aside>
+        </div>
+      )}
     </StandardPageScaffold>
   );
 }

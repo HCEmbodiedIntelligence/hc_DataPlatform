@@ -36,6 +36,10 @@ export function EpisodeSelectionPanel({
   onSelectedIdsChange,
   tabs,
   matchTab,
+  controlledTab,
+  onTabChange,
+  hideTabs = false,
+  subFilterBar,
   focusFilter,
   onClearFocusFilter,
   statusColumnTitle,
@@ -52,6 +56,10 @@ export function EpisodeSelectionPanel({
   onSelectedIdsChange: (nextIds: string[]) => void;
   tabs: readonly EpisodeStatusTab[];
   matchTab: (item: QcEpisodeCandidate, tabKey: string) => boolean;
+  controlledTab?: string;
+  onTabChange?: (tabKey: string) => void;
+  hideTabs?: boolean;
+  subFilterBar?: ReactNode;
   focusFilter?: EpisodeFocusFilter | null;
   onClearFocusFilter?: () => void;
   statusColumnTitle: string;
@@ -65,14 +73,22 @@ export function EpisodeSelectionPanel({
   const [collection, setCollection] = useState<string>();
   const [batches, setBatches] = useState<number[]>([]);
   const [range, setRange] = useState<TimeRange>();
-  const [activeTab, setActiveTab] = useState<string>(tabs[0]?.key ?? "all");
+  const [internalTab, setInternalTab] = useState<string>(tabs[0]?.key ?? "all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const effectiveTab = tabs.some((tab) => tab.key === activeTab)
-    ? activeTab
+  const rawActiveTab = controlledTab ?? internalTab;
+  const effectiveTab = tabs.some((tab) => tab.key === rawActiveTab)
+    ? rawActiveTab
     : (tabs[0]?.key ?? "all");
+
+  const setActiveTab = (nextKey: string) => {
+    if (controlledTab === undefined) {
+      setInternalTab(nextKey);
+    }
+    onTabChange?.(nextKey);
+  };
 
   const collectionGroups = useMemo(() => {
     const map = new Map<string, string>();
@@ -171,7 +187,7 @@ export function EpisodeSelectionPanel({
       batches.length ||
       range ||
       term ||
-      effectiveTab !== (tabs[0]?.key ?? "all"),
+      (!hideTabs && effectiveTab !== (tabs[0]?.key ?? "all")),
   );
 
   function reset() {
@@ -179,7 +195,9 @@ export function EpisodeSelectionPanel({
     setCollection(undefined);
     setBatches([]);
     setRange(undefined);
-    setActiveTab(tabs[0]?.key ?? "all");
+    if (!hideTabs) {
+      setActiveTab(tabs[0]?.key ?? "all");
+    }
     setSearch("");
     setPage(1);
   }
@@ -196,24 +214,26 @@ export function EpisodeSelectionPanel({
             <Layers3 aria-hidden="true" size={20} />
             Episode 列表
           </h2>
-          <div role="group" aria-label="状态筛选" className={styles.tabs}>
-            {tabs.map((tab) => (
-              <button
-                type="button"
-                key={tab.key}
-                className={tab.danger ? styles.tabDanger : undefined}
-                aria-pressed={!focusFilter && effectiveTab === tab.key}
-                disabled={busy}
-                onClick={() => {
-                  onClearFocusFilter?.();
-                  setActiveTab(tab.key);
-                  setPage(1);
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {!hideTabs && (
+            <div role="group" aria-label="状态筛选" className={styles.tabs}>
+              {tabs.map((tab) => (
+                <button
+                  type="button"
+                  key={tab.key}
+                  className={tab.danger ? styles.tabDanger : undefined}
+                  aria-pressed={!focusFilter && effectiveTab === tab.key}
+                  disabled={busy}
+                  onClick={() => {
+                    onClearFocusFilter?.();
+                    setActiveTab(tab.key);
+                    setPage(1);
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className={styles.headerMeta}>
           <span className={styles.matchCount}>
@@ -257,19 +277,18 @@ export function EpisodeSelectionPanel({
                   setPage(1);
                 }}
               >
-                退出定位
+                清除定位
               </Button>
             </span>
           }
         />
       )}
 
-      <Form layout="vertical" disabled={busy} className={styles.filters}>
+      <Form layout="vertical" className={styles.filters}>
         <Form.Item label="关键词搜索" htmlFor={`${idPrefix}-search`}>
           <Input
             id={`${idPrefix}-search`}
-            aria-label="搜索 Episode"
-            placeholder="搜索任务名、Episode、数据集或 ID"
+            placeholder="搜索任务名、Episode、数据..."
             prefix={<Search size={15} aria-hidden="true" />}
             value={search}
             allowClear
@@ -332,6 +351,8 @@ export function EpisodeSelectionPanel({
           />
         </Form.Item>
       </Form>
+
+      {subFilterBar}
 
       <Table<QcEpisodeCandidate>
         rowKey="data_version_id"
@@ -421,7 +442,9 @@ export function EpisodeSelectionPanel({
                       </Tooltip>
                     )}
                   </span>
-                  <small>{uploadTimeFmt.format(new Date(first.uploaded_at))}</small>
+                  {first.uploaded_at && (
+                    <small>{uploadTimeFmt.format(new Date(first.uploaded_at))}</small>
+                  )}
                 </div>
               );
             },

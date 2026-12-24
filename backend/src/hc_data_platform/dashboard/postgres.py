@@ -33,6 +33,8 @@ from .internal.queries import (
 from .models import (
     DashboardActivityEventType,
     DashboardAnalytics,
+    DashboardModelQcRejectedItem,
+    DashboardModelQcSummary,
     DashboardPendingItemType,
     DashboardPendingSeverity,
     DashboardResourceType,
@@ -219,13 +221,159 @@ class PostgresDashboardRepository:
         stride = "1 hour" if (window.end - window.start).total_seconds() <= 86400 else "1 day"
         buckets = self._read(VOLUME, (*params, stride))
         quality = self._read(QUALITY, params)
+        model_qc = self._read_model_qc_summary(
+            organization_id=current_request_context().organization_id,
+            project_id=scope.project_id,
+            region_code=scope.region_code,
+            task_id=task_id,
+        )
         return DashboardAnalytics.model_validate({
             "buckets": buckets,
             "reports": {row["key"]: row["n"] for row in quality if row["kind"] == "report"},
             "affected_packages": next(row["n"] for row in quality if row["kind"] == "affected"),
             "outcomes": {row["key"]: row["n"] for row in quality if row["kind"] == "outcome"},
             "issues": {row["key"]: row["n"] for row in quality if row["kind"] == "issue"},
+            "model_qc": model_qc,
         })
+
+    def _read_model_qc_summary(
+        self,
+        *,
+        organization_id: str,
+        project_id: str,
+        region_code: str,
+        task_id: str | None = None,
+    ) -> DashboardModelQcSummary:
+        """Aggregate latest model QC verdict per episode across recent persisted jobs."""
+        allowed_datasets: set[str] | None = None
+        if task_id:
+            try:
+                ds_rows = self._read(
+                    """
+                    SELECT dataset_id
+                    FROM collection_tasks.collection_tasks
+                    WHERE organization_id = %s
+                      AND project_id = %s
+                      AND collection_task_id = %s
+                      AND dataset_id IS NOT NULL
+                    """,
+                    (organization_id, project_id, task_id),
+                )
+                allowed_datasets = {str(row["dataset_id"]) for row in ds_rows if row.get("dataset_id")}
+                if not allowed_datasets:
+                    return DashboardModelQcSummary()
+            except Exception as exc:
+                if exc.__class__.__name__ == "UndefinedTable":
+                    return DashboardModelQcSummary()
+                raise
+        try:
+            job_rows = self._read(
+                """
+                SELECT job_id, updated_at, created_at, config_json, items_json
+                FROM quality.model_qc_jobs
+                WHERE organization_id = %s
+                  AND project_id = %s
+                  AND region_code = %s
+                ORDER BY created_at DESC
+                LIMIT 100
+                """,
+                (organization_id, project_id, region_code),
+            )
+        except Exception as exc:
+            if exc.__class__.__name__ == "UndefinedTable":
+                return DashboardModelQcSummary()
+            raise
+
+        latest_by_version: dict[str, tuple[dict[str, object], float | None, str | None]] = {}
+        for row in job_rows:
+            raw_items = row.get("items_json")
+            if isinstance(raw_items, str):
+                try:
+                    raw_items = json.loads(raw_items)
+                except ValueError:
+                    continue
+            if not isinstance(raw_items, list):
+                continue
+            raw_cfg = row.get("config_json")
+            if isinstance(raw_cfg, str):
+                try:
+                    raw_cfg = json.loads(raw_cfg)
+                except ValueError:
+                    raw_cfg = {}
+            scheme_name = (
+                str(raw_cfg.get("scheme_name"))
+                if isinstance(raw_cfg, Mapping) and raw_cfg.get("scheme_name")
+                else None
+            )
+            checked_at_raw = row.get("updated_at") or row.get("created_at")
+            checked_at = float(checked_at_raw) if isinstance(checked_at_raw, (int, float)) else None
+            for item in raw_items:
+                if not isinstance(item, Mapping):
+                    continue
+                dv_id = item.get("data_version_id")
+                tier = item.get("tier")
+                ds_id = item.get("dataset_id")
+                if not dv_id or not tier:
+                    continue
+                if allowed_datasets is not None and str(ds_id or "") not in allowed_datasets:
+                    continue
+                dv_key = str(dv_id)
+                if dv_key not in latest_by_version:
+                    latest_by_version[dv_key] = (dict(item), checked_at, scheme_name)
+
+        counts = {"A-Standard": 0, "A-Recovery": 0, "Review": 0, "Reject": 0}
+        reject_reasons: dict[str, int] = {}
+        rejected_entries: list[tuple[float, DashboardModelQcRejectedItem]] = []
+        for dv_id, (item, checked_at, scheme_name) in latest_by_version.items():
+            tier = str(item.get("tier") or "")
+            if tier in counts:
+                counts[tier] += 1
+            if tier != "Reject":
+                continue
+            raw_reasons = item.get("tier_reasons")
+            reasons = (
+                [str(r) for r in raw_reasons if r]
+                if isinstance(raw_reasons, list)
+                else []
+            )
+            for reason in reasons:
+                reject_reasons[reason] = reject_reasons.get(reason, 0) + 1
+            l3 = item.get("l3")
+            reasoning = (
+                str(l3.get("reasoning"))
+                if isinstance(l3, Mapping) and l3.get("reasoning")
+                else (str(item["error"]) if item.get("error") else None)
+            )
+            episode_id = str(item.get("episode_id") or dv_id)
+            label = str(item.get("source_file_name") or episode_id)
+            rejected_entries.append((
+                checked_at or 0.0,
+                DashboardModelQcRejectedItem(
+                    episode_id=episode_id,
+                    data_version_id=dv_id,
+                    dataset_id=str(item.get("dataset_id") or ""),
+                    task_id=str(item["task_id"]) if item.get("task_id") else None,
+                    label=label,
+                    reasons=reasons,
+                    reasoning=reasoning,
+                    checked_at=checked_at,
+                    scheme_name=scheme_name,
+                ),
+            ))
+
+        rejected_entries.sort(key=lambda pair: pair[0], reverse=True)
+        sorted_reasons = dict(
+            sorted(reject_reasons.items(), key=lambda kv: kv[1], reverse=True)
+        )
+        return DashboardModelQcSummary(
+            total_checked=sum(counts.values()),
+            passed_standard=counts["A-Standard"],
+            passed_recovery=counts["A-Recovery"],
+            review=counts["Review"],
+            rejected=counts["Reject"],
+            reject_reasons=sorted_reasons,
+            recent_rejected=[entry for _, entry in rejected_entries[:8]],
+        )
 
     def business_events(
         self,

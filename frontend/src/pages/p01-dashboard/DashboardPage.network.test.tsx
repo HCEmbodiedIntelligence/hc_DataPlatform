@@ -479,4 +479,60 @@ describe("Dashboard production client path", () => {
     expect(await screen.findByText("无权访问")).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("renders model QC overview card with Chinese reject reasons and deep links", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "https://frontend.invalid");
+      const response = responseFor(String(input));
+      if (url.pathname.endsWith("/analytics")) {
+        const body = await response.json();
+        return json({
+          ...body,
+          analytics: {
+            ...body.analytics,
+            model_qc: {
+              total_checked: 5,
+              passed_standard: 2,
+              passed_recovery: 1,
+              review: 1,
+              rejected: 1,
+              reject_reasons: { l3_task_failed: 1 },
+              recent_rejected: [
+                {
+                  episode_id: "ep-9",
+                  data_version_id: "dv-9",
+                  dataset_id: "ds-1",
+                  task_id: "task-9",
+                  label: "teleop_20261221_144133",
+                  reasons: ["l3_task_failed"],
+                  reasoning: "机械臂未抓起目标物品",
+                  checked_at: 1798000000,
+                  scheme_name: "通用方案",
+                },
+              ],
+            },
+          },
+        });
+      }
+      return response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/dashboard"]}>
+          <DashboardPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: "模型质检概况" })).toBeVisible();
+    expect(screen.getAllByText("任务未完成").length).toBeGreaterThan(0);
+    expect(screen.getByText("teleop_20261221_144133")).toBeVisible();
+    expect(screen.getByText("机械臂未抓起目标物品")).toBeVisible();
+    expect(screen.getByRole("link", { name: /查看不合格明细/ })).toHaveAttribute(
+      "href",
+      "/model-qc?tab=checked&result=Reject",
+    );
+  });
 });

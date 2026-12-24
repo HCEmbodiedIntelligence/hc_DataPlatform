@@ -255,10 +255,12 @@ export function enqueueModelQcJob(
 export function listModelQcJobs(
   scope: ModelQcScope,
   signal?: AbortSignal,
+  limit = 50,
 ): Promise<readonly ModelQcJobStatus[]> {
   return request<readonly ModelQcJobStatus[]>({
     method: "GET",
     path: `${basePath(scope)}/jobs`,
+    query: { limit },
     scope,
     cache: "no-store",
     ...(signal ? { signal } : {}),

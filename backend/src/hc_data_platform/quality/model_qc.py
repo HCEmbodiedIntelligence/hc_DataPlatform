@@ -970,6 +970,51 @@ def apply_task_qc_defaults(
     return resolved, meta
 
 
+_REASON_ZH_LABELS: dict[str, str] = {
+    "l3_task_failed": "任务未完成",
+    "l3_heavy_occlusion": "画面严重遮挡",
+    "l3_empty_scene": "画面为空场景",
+    "l3_severe_blur_glare": "画面严重模糊或反光",
+    "l3_invalid_start_scene": "起始画面异常",
+    "l3_suspected_invalid_start": "疑似起始画面异常",
+    "l3_uncertain_confidence": "模型判定置信度偏低",
+    "l3_low_confidence": "模型置信度不足",
+    "l3_has_recovery": "含失败重抓纠错过程",
+    "l3_progress_curve_recovery": "进度回落后恢复完成（自动保护）",
+    "l1_l3_passed": "语义质检通过",
+    "l1_passed": "信号质检通过",
+    "l1_nan_inf": "关节或状态数值异常（NaN/Inf）",
+    "l1_non_monotonic_timestamp": "时间戳非单调递增",
+    "l1_timestamp_gap": "时间戳存在断帧间隔",
+    "l1_video_frame_mismatch": "视频帧数与状态步数不一致",
+    "l1_dead_frames": "存在连续死帧/画面卡住",
+    "l1_black_or_overexposed": "画面黑屏或严重过曝",
+    "l1_mid_joint_jump": "中段关节数值突变",
+    "l1_tracking_runaway": "机械臂跟踪偏差过大",
+    "l1_load_error": "数据包读取或解析失败",
+    "start_pose_outlier": "起始姿态偏离常规区间",
+    "startup_obs_spike": "起步静止区观测瞬跳",
+    "startup_action_spike": "起步静止区动作瞬跳",
+    "mid_action_jump": "中段动作指令跳变",
+    "startup_tracking_mismatch": "起步阶段跟踪偏差",
+    "l2_mid_stall": "动作中段长时间停顿",
+    "l2_no_motion": "整段无明显运动",
+    "l2_too_short": "有效帧数过短",
+}
+
+
+def localize_qc_reason(reason: str) -> str:
+    """Return Chinese display text for a model QC reason code."""
+    text = str(reason or "").strip()
+    if not text:
+        return "未说明原因"
+    if text in _REASON_ZH_LABELS:
+        return _REASON_ZH_LABELS[text]
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text):
+        return text
+    return f"未通过项（{text}）"
+
+
 def build_batch_health_report(
     *,
     items: Sequence[ModelQcEpisodeItem],
@@ -1003,7 +1048,7 @@ def build_batch_health_report(
     recovery_warning: str | None = None
     if l3_executed_count > 0 and recovery_ratio < recovery_ratio_warn_threshold:
         recovery_warning = (
-            f"A-Recovery 恢复样本占比仅 {recovery_ratio * 100:.1f}%"
+            f"含纠错恢复样本（A-Recovery）占比仅 {recovery_ratio * 100:.1f}%"
             f"（低于 {recovery_ratio_warn_threshold * 100:.0f}% 阈值），"
             "建议补充 20%~30% 的失败重抓恢复回合，避免策略学不会纠错。"
         )
@@ -1035,16 +1080,16 @@ def build_batch_health_report(
         lines.append(f"- **关联采集任务**：{label}")
         if task_context.get("a_recovery_target_ratio") is not None:
             lines.append(
-                f"- **任务目标 A-Recovery 占比**：{float(task_context['a_recovery_target_ratio']) * 100:.1f}%"
+                f"- **任务目标含纠错恢复占比（A-Recovery）**：{float(task_context['a_recovery_target_ratio']) * 100:.1f}%"
             )
         if task_context.get("scene_fingerprint"):
             lines.append(f"- **场景/标定指纹**：`{task_context['scene_fingerprint']}`")
     lines.extend([
         f"- **总回合数**：{total}",
-        f"- **A-Standard（直接入库）**：{counts['A-Standard']} ({ratios['A-Standard'] * 100:.1f}%)",
-        f"- **A-Recovery（黄金恢复样本）**：{counts['A-Recovery']} ({ratios['A-Recovery'] * 100:.1f}%)",
-        f"- **Review（人工复核灰区）**：{counts['Review']} ({ratios['Review'] * 100:.1f}%)",
-        f"- **Reject（建议剔除）**：{counts['Reject']} ({ratios['Reject'] * 100:.1f}%)",
+        f"- **合格（标准 / A-Standard）**：{counts['A-Standard']} ({ratios['A-Standard'] * 100:.1f}%)",
+        f"- **合格（含纠错 / A-Recovery）**：{counts['A-Recovery']} ({ratios['A-Recovery'] * 100:.1f}%)",
+        f"- **待复核（Review）**：{counts['Review']} ({ratios['Review'] * 100:.1f}%)",
+        f"- **不合格（Reject）**：{counts['Reject']} ({ratios['Reject'] * 100:.1f}%)",
         f"- **L2 裁剪救活数**：{l2_repaired}",
         "",
     ])
@@ -1056,9 +1101,11 @@ def build_batch_health_report(
         lines.append(f"> ⚠️ **零方差死轴（std < 1e-3 rad，建议导出/训练侧剥离）**：{joint_names}")
         lines.append("")
     if top_reject:
-        lines.append("## 拒收原因 Top-N")
+        lines.append("## 不合格原因分布")
         for row in top_reject:
-            lines.append(f"- `{row['reason']}`：{row['count']} 条")
+            zh_reason = localize_qc_reason(row["reason"])
+            suffix = f"（`{row['reason']}`）" if zh_reason != row["reason"] else ""
+            lines.append(f"- {zh_reason}{suffix}：{row['count']} 条")
         lines.append("")
     if cluster_dist:
         lines.append("## 目标物外观 / SKU 分布")

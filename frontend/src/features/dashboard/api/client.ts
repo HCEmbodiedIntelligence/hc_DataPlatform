@@ -60,6 +60,32 @@ const analyticsSchema = z.object({
     reports: z.record(z.string(), count),
     outcomes: z.record(z.string(), count),
     issues: z.record(z.string(), count),
+    model_qc: z
+      .object({
+        total_checked: count.default(0),
+        passed_standard: count.default(0),
+        passed_recovery: count.default(0),
+        review: count.default(0),
+        rejected: count.default(0),
+        reject_reasons: z.record(z.string(), count).default({}),
+        recent_rejected: z
+          .array(
+            z.object({
+              episode_id: z.string(),
+              data_version_id: z.string(),
+              dataset_id: z.string(),
+              task_id: z.string().nullable().optional(),
+              label: z.string(),
+              reasons: z.array(z.string()).default([]),
+              reasoning: z.string().nullable().optional(),
+              checked_at: z.number().nullable().optional(),
+              scheme_name: z.string().nullable().optional(),
+            }),
+          )
+          .default([]),
+      })
+      .nullable()
+      .optional(),
   }),
 });
 export type DashboardAnalytics = z.infer<typeof analyticsSchema>["analytics"];

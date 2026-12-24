@@ -111,6 +111,79 @@ components:
             $ref: '#/components/schemas/ProblemDetails'
       description: A verified Bearer identity is required.
   schemas:
+    DashboardModelQcRejectedItem:
+      properties:
+        episode_id:
+          type: string
+        data_version_id:
+          type: string
+        dataset_id:
+          type: string
+        task_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+        label:
+          type: string
+        reasons:
+          items:
+            type: string
+          type: array
+        reasoning:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+        checked_at:
+          anyOf:
+          - type: number
+          - type: 'null'
+          default: null
+        scheme_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+      required:
+      - episode_id
+      - data_version_id
+      - dataset_id
+      - label
+      title: DashboardModelQcRejectedItem
+      type: object
+    DashboardModelQcSummary:
+      properties:
+        total_checked:
+          minimum: 0
+          type: integer
+          default: 0
+        passed_standard:
+          minimum: 0
+          type: integer
+          default: 0
+        passed_recovery:
+          minimum: 0
+          type: integer
+          default: 0
+        review:
+          minimum: 0
+          type: integer
+          default: 0
+        rejected:
+          minimum: 0
+          type: integer
+          default: 0
+        reject_reasons:
+          additionalProperties:
+            type: integer
+          type: object
+        recent_rejected:
+          items:
+            $ref: '#/components/schemas/DashboardModelQcRejectedItem'
+          type: array
+      title: DashboardModelQcSummary
+      type: object
     DashboardAnalytics:
       properties:
         reports:
@@ -137,6 +210,11 @@ components:
             type: integer
           title: Issues
           type: object
+        model_qc:
+          anyOf:
+          - $ref: '#/components/schemas/DashboardModelQcSummary'
+          - type: 'null'
+          default: null
       required:
       - reports
       - affected_packages

@@ -156,19 +156,20 @@ describe("P31 Data Trim page", () => {
 
   afterEach(() => cleanup());
 
-  it("filters episodes, previews selected version IDs, and gates auto-approve by capability", async () => {
+  it("uses 4 clean tabs without annotation status, previews selected items, and opens detail view", async () => {
     const user = userEvent.setup();
     renderPage(["dataset.read", "annotation_task.read", "annotation.save"]);
 
     expect(await screen.findByText(/teleop_001/)).toBeTruthy();
-    expect(screen.queryByText(/写入后自动审核通过/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^已审核/ })).toBeNull();
+    expect(screen.queryByText("已审核")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "未裁剪" }));
+    await user.click(screen.getByRole("button", { name: /^待裁剪/ }));
     expect(screen.getByText(/teleop_001/)).toBeTruthy();
     expect(screen.queryByText(/teleop_002/)).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "选择全部匹配项" }));
-    await user.click(screen.getByRole("button", { name: /预览裁剪区间/ }));
+    await user.click(screen.getByRole("button", { name: /预览裁剪效果/ }));
 
     await waitFor(() =>
       expect(previewFrameTrimMock).toHaveBeenCalledWith(
@@ -182,9 +183,13 @@ describe("P31 Data Trim page", () => {
       ),
     );
     expect(await screen.findByText(/预览完成 · 需裁剪 1 \/ 1/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /查看裁剪明细/ }));
+    expect(await screen.findByText("裁剪预览明细")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /确认应用以上裁剪/ })).toBeTruthy();
   });
 
-  it("shows auto-approve checkbox when user has submit and review capabilities", async () => {
+  it("shows auto-approve option under collapsed advanced settings when authorized", async () => {
     const user = userEvent.setup();
     renderPage([
       "dataset.read",
@@ -195,10 +200,12 @@ describe("P31 Data Trim page", () => {
     ]);
 
     expect(await screen.findByText(/teleop_001/)).toBeTruthy();
-    expect(screen.getByText(/写入后自动审核通过/)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "未裁剪" }));
+    await user.click(screen.getByText("高级选项"));
+    expect(await screen.findByText(/应用后立即生效于数据导出/)).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /^待裁剪/ }));
     await user.click(screen.getByRole("button", { name: "选择全部匹配项" }));
-    await user.click(screen.getByRole("button", { name: /应用裁剪到草稿/ }));
+    await user.click(screen.getByRole("button", { name: /应用数据裁剪/ }));
 
     await waitFor(() =>
       expect(applyFrameTrimMock).toHaveBeenCalledWith(

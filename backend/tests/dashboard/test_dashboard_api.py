@@ -106,7 +106,7 @@ def test_current_paths_return_factual_or_explicitly_blocked_contracts(api: tuple
             assert len(body["pipeline"]["stages"]) == 8
             assert body["selected"] is None
         elif endpoint == "analytics":
-            assert body[section] == {"buckets": [], "outcomes": {}, "issues": {}, "reports": {}, "affected_packages": 0}
+            assert body[section] == {"buckets": [], "outcomes": {}, "issues": {}, "reports": {}, "affected_packages": 0, "model_qc": None}
         elif endpoint == "coverage":
             assert body[section]["status"] == "BLOCKED"
             assert body[section]["error"]["needs_product_confirmation"] is True
