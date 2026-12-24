@@ -244,3 +244,127 @@ def test_collection_delivery_authorize_batches_query_and_detects_mismatch() -> N
             service.authorize(plan, _auth(), metadata_only=True)
     finally:
         reset_request_context(token)
+
+
+def test_verified_file_cache_downloads_concurrently_and_protects_pinned(tmp_path) -> None:
+    import hashlib
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hc_data_platform.episode_store.files import VerifiedFileCache
+    from hc_data_platform.episode_store.models import FileEntry
+
+    payloads = {
+        f"k{i}": f"payload-{i:04d}".encode()
+        for i in range(6)
+    }
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+
+    class SlowStorage:
+        def head(self, key: str):
+            raise AssertionError("head() must not be called")
+
+        def read_chunks(self, key: str):
+            nonlocal active, max_active
+            with lock:
+                active += 1
+                max_active = max(max_active, active)
+            try:
+                time.sleep(0.05)
+                yield payloads[key]
+            finally:
+                with lock:
+                    active -= 1
+
+    cache = VerifiedFileCache(tmp_path / "cache", capacity_bytes=200, max_object_bytes=200)
+    try:
+        entries = {
+            key: FileEntry(
+                path=key,
+                size=len(body),
+                sha256=hashlib.sha256(body).hexdigest(),
+                media_type="application/octet-stream",
+            )
+            for key, body in payloads.items()
+        }
+
+        def fetch(item):
+            key, entry = item
+            with cache.file(SlowStorage(), key, entry) as path:
+                assert path.read_bytes() == payloads[key]
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(fetch, entries.items()))
+
+        assert max_active > 1
+
+        # Verify read_verified_bytes skips head() and serves warm hits without OSS reads.
+        calls = 0
+
+        class CountingStorage:
+            def head(self, key: str):
+                raise AssertionError("head() must not be called")
+
+            def read_chunks(self, key: str):
+                nonlocal calls
+                calls += 1
+                yield payloads[key]
+
+        k0 = "k0"
+        body0 = payloads[k0]
+        sha0 = hashlib.sha256(body0).hexdigest()
+        cache2 = VerifiedFileCache(tmp_path / "cache2", capacity_bytes=1024, max_object_bytes=1024)
+        try:
+            assert cache2.read_verified_bytes(
+                CountingStorage(), k0, expected_sha256=sha0, expected_size=len(body0)
+            ) == body0
+            assert calls == 1
+            # Warm hit: zero additional OSS calls.
+            assert cache2.read_verified_bytes(
+                CountingStorage(), k0, expected_sha256=sha0, expected_size=len(body0)
+            ) == body0
+            assert calls == 1
+
+            with pytest.raises(PackageConflict):
+                cache2.read_verified_bytes(
+                    CountingStorage(), k0, expected_sha256="0" * 64, expected_size=len(body0)
+                )
+        finally:
+            cache2.close()
+    finally:
+        cache.close()
+
+
+def test_build_oss_bucket_configures_large_session_pool(monkeypatch) -> None:
+    import sys
+    import types
+
+    captured = {}
+
+    class FakeSession:
+        def __init__(self, *, pool_size=None):
+            captured["pool_size"] = pool_size
+
+    class FakeAuth:
+        def __init__(self, ak, sk):
+            pass
+
+    class FakeBucket:
+        def __init__(self, auth, endpoint, bucket, **options):
+            self.bucket_name = bucket
+            captured["options"] = options
+
+    fake_oss2 = types.SimpleNamespace(Auth=FakeAuth, Bucket=FakeBucket, Session=FakeSession)
+    monkeypatch.setitem(sys.modules, "oss2", fake_oss2)
+
+    from hc_data_platform.storage.oss_client import build_oss_bucket
+
+    build_oss_bucket(
+        endpoint="https://oss-cn-beijing.aliyuncs.com",
+        bucket="test-bucket",
+        access_key="ak",
+        secret_key="sk",
+    )
+    assert captured["pool_size"] == 64
+    assert "session" in captured["options"]

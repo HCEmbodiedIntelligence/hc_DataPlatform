@@ -43,6 +43,8 @@ def build_oss_bucket(
     oss2 = importlib.import_module("oss2")
     auth = oss2.Auth(access_key, secret_key)
     options: dict[str, object] = {"enable_crc": False}
+    if hasattr(oss2, "Session"):
+        options["session"] = oss2.Session(pool_size=64)
     if connect_timeout is not None:
         options["connect_timeout"] = connect_timeout
     hostname = (urlparse(endpoint).hostname or "").rstrip(".").lower()

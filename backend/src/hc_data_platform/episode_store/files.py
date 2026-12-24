@@ -61,14 +61,38 @@ class VerifiedFileCache:
         self._staging_lease.__enter__()
         self.capacity, self.max_object = capacity_bytes, max_object_bytes
         self.entries = OrderedDict()
+        self._pinned: dict[str, int] = {}
         self.total = 0
         # Hold the lease during a read: cached files cannot be evicted underneath
         # Arrow/FFmpeg. Each service instance has a bounded independent cache.
         self.lock = threading.RLock()
 
+    def _evict_for(self, needed_bytes: int) -> None:
+        if not self.capacity or self.total + needed_bytes <= self.capacity:
+            return
+        for sha in list(self.entries):
+            if self.total + needed_bytes <= self.capacity:
+                break
+            if self._pinned.get(sha, 0) > 0:
+                continue
+            old, size = self.entries.pop(sha)
+            old.unlink(missing_ok=True)
+            self.total -= size
+
+    def _pin(self, sha: str) -> None:
+        self._pinned[sha] = self._pinned.get(sha, 0) + 1
+
+    def _unpin(self, sha: str) -> None:
+        count = self._pinned.get(sha, 0)
+        if count <= 1:
+            self._pinned.pop(sha, None)
+        else:
+            self._pinned[sha] = count - 1
+
     def close(self):
         with self.lock:
             self.entries.clear()
+            self._pinned.clear()
             self.total = 0
             self._temporary.cleanup()
             self._staging_lease.__exit__(None, None, None)
@@ -88,10 +112,10 @@ class VerifiedFileCache:
             if target.stat().st_size != entry.size:
                 target.unlink()
                 return
-            while self.total + entry.size > self.capacity:
-                _, (old, size) = self.entries.popitem(last=False)
-                old.unlink()
-                self.total -= size
+            self._evict_for(entry.size)
+            if self.total + entry.size > self.capacity:
+                target.unlink(missing_ok=True)
+                return
             self.entries[entry.sha256] = (target, entry.size)
             self.total += entry.size
 
@@ -99,7 +123,9 @@ class VerifiedFileCache:
     def file(self, storage, key: str, entry: FileEntry):
         if entry.size > self.max_object:
             raise ValueError("package object exceeds configured local reader disk limit")
-        with self.lock, ExitStack() as stack:
+        pinned_sha: str | None = None
+        cached_path: Path | None = None
+        with self.lock:
             active = _export_reads.get()
             if active is not None and active[1] is not self and key.startswith(active[0]) and entry.sha256 not in self.entries:
                 shared = active[1]
@@ -118,13 +144,31 @@ class VerifiedFileCache:
                 if size != entry.size or path.stat().st_size != size:
                     raise PackageConflict("cached package file size mismatch")
                 self.entries.move_to_end(entry.sha256)
-                yield path
-                return
-            directory = self.root if self.capacity else Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.root)))
-            path = directory / entry.sha256
-            digest, total = hashlib.sha256(), 0
+                self._pin(entry.sha256)
+                pinned_sha = entry.sha256
+                cached_path = path
+        if cached_path is not None:
             try:
-                with span("CACHE_READBACK"), path.open("xb") as output:
+                yield cached_path
+            finally:
+                with self.lock:
+                    if pinned_sha is not None:
+                        self._unpin(pinned_sha)
+            return
+
+        with ExitStack() as stack:
+            directory = (
+                self.root
+                if self.capacity
+                else Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.root)))
+            )
+            fd, tmp_name = tempfile.mkstemp(prefix=f".dl-{entry.sha256[:12]}-", dir=directory)
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            digest, total = hashlib.sha256(), 0
+            yield_path: Path | None = None
+            try:
+                with span("CACHE_READBACK"), tmp_path.open("wb") as output:
                     for chunk in storage.read_chunks(key):
                         total += len(chunk)
                         if total > entry.size:
@@ -134,17 +178,110 @@ class VerifiedFileCache:
                 if total != entry.size or digest.hexdigest() != entry.sha256:
                     raise PackageConflict("package file hash differs from committed manifest")
                 if self.capacity and entry.size <= self.capacity:
-                    while self.total + entry.size > self.capacity:
-                        _, (old, size) = self.entries.popitem(last=False)
-                        old.unlink()
-                        self.total -= size
-                    self.entries[entry.sha256] = (path, total)
-                    self.total += total
-                yield path
+                    with self.lock:
+                        existing = self.entries.get(entry.sha256)
+                        if existing is not None:
+                            path, size = existing
+                            if size != entry.size or path.stat().st_size != size:
+                                raise PackageConflict("cached package file size mismatch")
+                            self.entries.move_to_end(entry.sha256)
+                            self._pin(entry.sha256)
+                            pinned_sha = entry.sha256
+                            yield_path = path
+                        else:
+                            self._evict_for(entry.size)
+                            if self.total + entry.size <= self.capacity:
+                                target = self.root / entry.sha256
+                                os.replace(tmp_path, target)
+                                self.entries[entry.sha256] = (target, total)
+                                self.total += total
+                                self._pin(entry.sha256)
+                                pinned_sha = entry.sha256
+                                yield_path = target
+                            else:
+                                yield_path = tmp_path
+                else:
+                    yield_path = tmp_path
+                yield yield_path
             finally:
-                # Only private cache/temp copies are removed; no storage deletes.
-                if entry.sha256 not in self.entries:
-                    path.unlink(missing_ok=True)
+                if pinned_sha is not None:
+                    with self.lock:
+                        self._unpin(pinned_sha)
+                # Only private temp copies are removed; never delete cached/storage files.
+                if tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+
+    def read_verified_bytes(
+        self,
+        storage,
+        key: str,
+        *,
+        expected_sha256: str,
+        expected_size: int | None = None,
+        max_bytes: int = 16 * 1024**2,
+    ) -> bytes:
+        limit = expected_size if expected_size is not None else max_bytes
+        if limit <= 0 or limit > max_bytes:
+            raise ValueError("package object exceeds reader limit")
+        pinned_path: Path | None = None
+        with self.lock:
+            cached = self.entries.get(expected_sha256)
+            if cached is not None:
+                path, size = cached
+                if (expected_size is not None and size != expected_size) or size > max_bytes:
+                    raise PackageConflict("cached package file size mismatch")
+                self.entries.move_to_end(expected_sha256)
+                self._pin(expected_sha256)
+                pinned_path = path
+        if pinned_path is not None:
+            try:
+                data = pinned_path.read_bytes()
+            finally:
+                with self.lock:
+                    self._unpin(expected_sha256)
+            if expected_size is not None and len(data) != expected_size:
+                raise PackageConflict("cached package file size mismatch")
+            return data
+
+        from hc_data_platform.object_storage.providers import _not_found
+
+        raw = bytearray()
+        try:
+            with span("CACHE_READBACK"):
+                for chunk in storage.read_chunks(key):
+                    raw.extend(chunk)
+                    if len(raw) > limit:
+                        raise PackageConflict("package object exceeds manifest size")
+        except Exception as exc:
+            if _not_found(exc):
+                raise PackageConflict(
+                    "committed package file is missing or has a different size"
+                ) from exc
+            raise
+        data = bytes(raw)
+        if expected_size is not None and len(data) != expected_size:
+            raise PackageConflict("committed package file is missing or has a different size")
+        if hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise PackageConflict("package file hash differs from committed manifest")
+        if self.capacity and len(data) <= self.capacity:
+            fd, tmp_name = tempfile.mkstemp(prefix=f".dl-{expected_sha256[:12]}-", dir=self.root)
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    output.write(data)
+                with self.lock:
+                    if expected_sha256 in self.entries:
+                        self.entries.move_to_end(expected_sha256)
+                    else:
+                        self._evict_for(len(data))
+                        if self.total + len(data) <= self.capacity:
+                            target = self.root / expected_sha256
+                            os.replace(tmp_path, target)
+                            self.entries[expected_sha256] = (target, len(data))
+                            self.total += len(data)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        return data
 
 
 class AuthorizedPackage:
