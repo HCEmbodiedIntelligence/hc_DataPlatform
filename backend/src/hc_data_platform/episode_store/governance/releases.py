@@ -4,6 +4,8 @@ Collection ingestion remains independent. Publication copies small metadata,
 never primary video/numeric objects, and never creates a Lance version.
 """
 
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import quote
@@ -20,7 +22,11 @@ from hc_data_platform.annotation.models import (
 from hc_data_platform.annotation.postgres import PostgresAnnotationRepository
 from hc_data_platform.annotation.repository import validate_aggregate
 from hc_data_platform.annotation.revision_files import revision_document
-from hc_data_platform.core.context import current_request_context
+from hc_data_platform.core.context import (
+    bind_request_context,
+    current_request_context,
+    reset_request_context,
+)
 from hc_data_platform.dataset_registry.migration_projection import (
     _models,
     _single,
@@ -52,9 +58,11 @@ from ..errors import PackageConflict
 from ..migration_annotations import source_snapshot
 from ..models import (
     CollectionSnapshot,
+    CommitReceipt,
     DataVersionRef,
     Digest,
     FrozenModel,
+    PackageManifest,
     canonical,
     digest,
 )
@@ -323,6 +331,80 @@ class CollectionReleases:
                 raise KeyError("collection release is unavailable in exact scope")
             return result[2]
 
+    def _verify_release_packages(self, refs: list[DataVersionRef]) -> None:
+        if not refs:
+            return
+        storage = self.packages.files.storage
+        bucket = getattr(storage, "_bucket", None)
+        remote_fast = (
+            getattr(bucket, "remote_only", False)
+            and "read_chunks" not in vars(storage)
+            and "open" not in vars(self.packages.files)
+        )
+        if not remote_fast:
+            for data in refs:
+                package = self.packages.files.open(data.identity, data.data_version_id)
+                if package.receipt.data != data:
+                    raise PackageConflict("release package differs from committed reference")
+                for entry in package.manifest.files:
+                    with package.file(entry.path):
+                        pass
+            return
+
+        # Resolve and verify all receipts on the main thread to avoid extra PG connections.
+        receipts: list[tuple[DataVersionRef, CommitReceipt]] = []
+        for data in refs:
+            receipt = self.packages.files.repository.get(data.identity, data.data_version_id)
+            if receipt.data != data:
+                raise PackageConflict("release package differs from committed reference")
+            receipts.append((data, receipt))
+
+        ctx = current_request_context()
+
+        def _verify_remote_one(item: tuple[DataVersionRef, CommitReceipt]) -> None:
+            data, receipt = item
+            token = bind_request_context(ctx)
+            try:
+                manifest_key = f"{receipt.data.package_prefix}/hc/manifest.json"
+                head = storage.head(manifest_key)
+                if head is None or not 0 < head.size <= 16 * 1024**2:
+                    raise PackageConflict("committed package manifest missing or too large")
+                raw = bytearray()
+                for chunk in storage.read_chunks(manifest_key):
+                    raw.extend(chunk)
+                    if len(raw) > head.size:
+                        raise PackageConflict("committed package manifest missing or too large")
+                if (
+                    len(raw) != head.size
+                    or hashlib.sha256(raw).hexdigest() != receipt.manifest_sha256
+                ):
+                    raise PackageConflict("package file hash differs from committed manifest")
+                manifest = PackageManifest.model_validate_json(bytes(raw))
+                source = manifest.input
+                if (
+                    manifest.content_hash != data.content_hash
+                    or source.identity != data.identity
+                    or source.data_version_id != data.data_version_id
+                    or source.package_prefix != data.package_prefix
+                    or source.schema_snapshot_id != data.schema_snapshot_id
+                    or manifest.frame_count != data.frame_count
+                ):
+                    raise PackageConflict("manifest differs from authorized data version")
+                for entry in manifest.files:
+                    entry_key = f"{receipt.data.package_prefix}/{entry.path}"
+                    meta = storage.head(entry_key)
+                    if meta is None or meta.size != entry.size:
+                        raise PackageConflict(
+                            "committed package file is missing or has a different size"
+                        )
+            finally:
+                reset_request_context(token)
+
+        with ThreadPoolExecutor(max_workers=min(8, len(receipts))) as pool:
+            futures = [pool.submit(_verify_remote_one, item) for item in receipts]
+            for future in futures:
+                future.result()
+
     def _freeze(self, cursor, scope, command):
         cursor.execute(
             """SELECT collection_version_id FROM episode_store.collection_heads
@@ -346,6 +428,7 @@ class CollectionReleases:
             )
         rows = read_projection(cursor, scope, collection.version_id, lock=True)
         members, excluded = [], []
+        package_refs: list[DataVersionRef] = []
         task_options = {}
         for data in sorted(source.episodes, key=lambda d: d.identity.episode_id):
             cursor.execute(
@@ -443,12 +526,7 @@ class CollectionReleases:
             ):
                 raise PackageConflict("release schema/frame count differs from approved binding")
             if isinstance(data, DataVersionRef):
-                package = self.packages.files.open(data.identity, data.data_version_id)
-                if package.receipt.data != data:
-                    raise PackageConflict("release package differs from committed reference")
-                for entry in package.manifest.files:
-                    with package.file(entry.path):
-                        pass
+                package_refs.append(data)
             else:
                 if self.packages.catalog is None:
                     raise PackageConflict("legacy release requires a configured pinned reader")
@@ -462,6 +540,7 @@ class CollectionReleases:
                     "review": review.model_dump(mode="json"),
                 }
             )
+        self._verify_release_packages(package_refs)
         content = {
             "format": "hc-collection-release-content/1",
             "dataset_version": command.dataset_version,
