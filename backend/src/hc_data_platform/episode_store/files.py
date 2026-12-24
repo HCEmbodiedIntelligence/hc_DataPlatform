@@ -63,6 +63,10 @@ class VerifiedFileCache:
         self.entries = OrderedDict()
         self._pinned: dict[str, int] = {}
         self.total = 0
+        self._mem_entries: OrderedDict[str, bytes] = OrderedDict()
+        self._mem_total = 0
+        self._mem_capacity = 64 * 1024**2
+        self._mem_max_item = 256 * 1024
         # Hold the lease during a read: cached files cannot be evicted underneath
         # Arrow/FFmpeg. Each service instance has a bounded independent cache.
         self.lock = threading.RLock()
@@ -94,6 +98,8 @@ class VerifiedFileCache:
             self.entries.clear()
             self._pinned.clear()
             self.total = 0
+            self._mem_entries.clear()
+            self._mem_total = 0
             self._temporary.cleanup()
             self._staging_lease.__exit__(None, None, None)
 
@@ -225,6 +231,12 @@ class VerifiedFileCache:
             raise ValueError("package object exceeds reader limit")
         pinned_path: Path | None = None
         with self.lock:
+            mem = self._mem_entries.get(expected_sha256)
+            if mem is not None:
+                if (expected_size is not None and len(mem) != expected_size) or len(mem) > max_bytes:
+                    raise PackageConflict("cached package file size mismatch")
+                self._mem_entries.move_to_end(expected_sha256)
+                return mem
             cached = self.entries.get(expected_sha256)
             if cached is not None:
                 path, size = cached
@@ -263,6 +275,16 @@ class VerifiedFileCache:
             raise PackageConflict("committed package file is missing or has a different size")
         if hashlib.sha256(data).hexdigest() != expected_sha256:
             raise PackageConflict("package file hash differs from committed manifest")
+        if len(data) <= self._mem_max_item:
+            with self.lock:
+                if expected_sha256 in self._mem_entries:
+                    self._mem_entries.move_to_end(expected_sha256)
+                else:
+                    while self._mem_entries and self._mem_total + len(data) > self._mem_capacity:
+                        _, old_data = self._mem_entries.popitem(last=False)
+                        self._mem_total -= len(old_data)
+                    self._mem_entries[expected_sha256] = data
+                    self._mem_total += len(data)
         if self.capacity and len(data) <= self.capacity:
             fd, tmp_name = tempfile.mkstemp(prefix=f".dl-{expected_sha256[:12]}-", dir=self.root)
             tmp_path = Path(tmp_name)

@@ -454,14 +454,16 @@ def _batch_load_frozen_annotations(repository, scope: tuple[str, str, str], anno
             (organization, project, region, task_ids),
         )
         task_rows = cursor.fetchall()
+        from hc_data_platform.annotation.revision_files import FORMAT as ANNOTATION_FILE_FORMAT
+
         cursor.execute(
             """SELECT task_id, revision, revision_content_hash, object_key,
                       content_sha256, size_bytes, status
             FROM annotation.revision_files
             WHERE organization_id=%s AND project_id=%s AND region_code=%s
-              AND format_version='hc-annotation-snapshot/1' AND status='READY'
+              AND format_version=%s AND status='READY'
               AND task_id = ANY(%s)""",
-            (organization, project, region, task_ids),
+            (organization, project, region, ANNOTATION_FILE_FORMAT, task_ids),
         )
         file_rows = cursor.fetchall()
         cursor.execute(
@@ -864,7 +866,7 @@ class CollectionDelivery:
             return member, CollectionSource(package), id(package), sel_tuple
 
         if len(ordered) > 1:
-            workers = min(24 if fast_batch else 6, len(ordered))
+            workers = min(48 if fast_batch else 6, len(ordered))
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures = [
                     pool.submit(copy_context().run, _freeze_member, item)

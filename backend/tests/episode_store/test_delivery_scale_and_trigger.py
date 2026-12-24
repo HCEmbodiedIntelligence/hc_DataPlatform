@@ -368,3 +368,71 @@ def test_build_oss_bucket_configures_large_session_pool(monkeypatch) -> None:
     )
     assert captured["pool_size"] == 64
     assert "session" in captured["options"]
+
+
+def test_read_verified_bytes_uses_in_memory_cache_when_disk_capacity_is_zero(tmp_path) -> None:
+    import hashlib
+
+    from hc_data_platform.episode_store.files import VerifiedFileCache
+
+    body = b'{"ok": true}'
+    sha = hashlib.sha256(body).hexdigest()
+    calls = 0
+
+    class CountingStorage:
+        def read_chunks(self, key: str):
+            nonlocal calls
+            calls += 1
+            yield body
+
+    cache = VerifiedFileCache(tmp_path, capacity_bytes=0, max_object_bytes=1024)
+    try:
+        assert cache.read_verified_bytes(
+            CountingStorage(), "k", expected_sha256=sha, expected_size=len(body)
+        ) == body
+        assert calls == 1
+        assert cache.read_verified_bytes(
+            CountingStorage(), "k", expected_sha256=sha, expected_size=len(body)
+        ) == body
+        assert calls == 1
+    finally:
+        cache.close()
+
+
+def test_batch_load_frozen_annotations_uses_canonical_format_constant() -> None:
+    from hc_data_platform.annotation.revision_files import FORMAT as ANN_FORMAT
+    from hc_data_platform.episode_store.collection_delivery import (
+        _batch_load_frozen_annotations,
+    )
+
+    ref = _make_ref(1)
+    member = CollectionEpisodeSelection(
+        data=ref,
+        annotation={
+            "task_id": "task_1",
+            "revision": 0,
+            "track": {"track_id": "subtask", "label": "subtask", "annotation_ids": ()},
+        },
+    )
+    executed: list[tuple[str, tuple]] = []
+
+    class FakeCursor:
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+
+        def fetchall(self):
+            return []
+
+    class FakeTx:
+        def __enter__(self):
+            return FakeCursor()
+
+        def __exit__(self, *args):
+            return False
+
+    repo = SimpleNamespace(transaction=lambda: FakeTx())
+    result = _batch_load_frozen_annotations(repo, ("01", "01", "global"), [member], _auth())
+    assert result == {}
+    rf_queries = [q for q in executed if "FROM annotation.revision_files" in q[0]]
+    assert len(rf_queries) == 1
+    assert ANN_FORMAT in rf_queries[0][1]
