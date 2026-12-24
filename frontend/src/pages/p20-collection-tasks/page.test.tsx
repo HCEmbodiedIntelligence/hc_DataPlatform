@@ -929,6 +929,86 @@ describe("P20 collection tasks", () => {
     );
   });
 
+  it("allows submitting with blank or incomplete upload day notes even when collapsed", async () => {
+    const user = userEvent.setup();
+    const gateway = makeGateway();
+    renderPage(gateway);
+
+    await screen.findByText(task.name);
+    await user.click(screen.getByRole("button", { name: "新建采集任务" }));
+    const drawer = screen.getByRole("dialog", { name: "新建采集任务" });
+    await user.type(within(drawer).getByLabelText("任务名称"), "空日志可创建任务");
+    await user.type(within(drawer).getByLabelText("采集场景"), "桌面抓取");
+    const adv = within(drawer).getByTestId("advanced-config-section") as HTMLDetailsElement;
+    await user.click(adv.querySelector("summary")!);
+    await user.click(within(drawer).getByRole("button", { name: "添加按日采集记录" }));
+    await user.click(adv.querySelector("summary")!);
+    expect(adv).not.toHaveAttribute("open");
+
+    await user.click(screen.getByRole("button", { name: "创建任务" }));
+    await waitFor(() => expect(gateway.create).toHaveBeenCalledTimes(1));
+    expect(gateway.create).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({
+        name: "空日志可创建任务",
+        upload_day_notes: {},
+      }),
+      expect.any(String),
+    );
+    expect(within(drawer).queryByText("请选择上传日期。")).not.toBeInTheDocument();
+    expect(within(drawer).queryByText("请填写当日采集记录。")).not.toBeInTheDocument();
+  });
+
+  it("omits half-filled upload day notes and auto-expands advanced config on duplicate dates", async () => {
+    const user = userEvent.setup();
+    const gateway = makeGateway();
+    renderPage(gateway);
+
+    await screen.findByText(task.name);
+    await user.click(screen.getByRole("button", { name: "新建采集任务" }));
+    const drawer = screen.getByRole("dialog", { name: "新建采集任务" });
+    await user.type(within(drawer).getByLabelText("任务名称"), "半填日志任务");
+    await user.type(within(drawer).getByLabelText("采集场景"), "桌面抓取");
+    const adv = within(drawer).getByTestId("advanced-config-section") as HTMLDetailsElement;
+    await user.click(adv.querySelector("summary")!);
+    await user.click(within(drawer).getByRole("button", { name: "添加按日采集记录" }));
+    const firstDate = within(drawer).getByLabelText("上传日期");
+    fireEvent.change(firstDate, { target: { value: "2026-11-12" } });
+    await user.click(screen.getByRole("button", { name: "创建任务" }));
+    await waitFor(() => expect(gateway.create).toHaveBeenCalledTimes(1));
+    expect(gateway.create).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({
+        name: "半填日志任务",
+        upload_day_notes: {},
+      }),
+      expect.any(String),
+    );
+
+    // Reopen and verify duplicate complete rows auto-expand collapsed advanced config
+    await user.click(screen.getByRole("button", { name: "新建采集任务" }));
+    const drawer2 = screen.getByRole("dialog", { name: "新建采集任务" });
+    await user.type(within(drawer2).getByLabelText("任务名称"), "重复日期校验");
+    await user.type(within(drawer2).getByLabelText("采集场景"), "桌面抓取");
+    const adv2 = within(drawer2).getByTestId("advanced-config-section") as HTMLDetailsElement;
+    await user.click(adv2.querySelector("summary")!);
+    await user.click(within(drawer2).getByRole("button", { name: "添加按日采集记录" }));
+    await user.click(within(drawer2).getByRole("button", { name: "添加按日采集记录" }));
+    const dates = within(drawer2).getAllByLabelText("上传日期");
+    const notes = within(drawer2).getAllByLabelText("当日采集记录");
+    fireEvent.change(dates[0]!, { target: { value: "2026-11-12" } });
+    fireEvent.change(dates[1]!, { target: { value: "2026-11-12" } });
+    await user.type(notes[0]!, "记录一");
+    await user.type(notes[1]!, "记录二");
+    await user.click(adv2.querySelector("summary")!);
+    expect(adv2).not.toHaveAttribute("open");
+
+    await user.click(screen.getByRole("button", { name: "创建任务" }));
+    await waitFor(() => expect(adv2.open).toBe(true));
+    expect(await within(drawer2).findByText("同一天的说明请写在一条记录里。")).toBeVisible();
+    expect(gateway.create).toHaveBeenCalledTimes(1);
+  });
+
   it("edits with the current ETag and closes with a fresh detail precondition", async () => {
     const user = userEvent.setup();
     const gateway = makeGateway();

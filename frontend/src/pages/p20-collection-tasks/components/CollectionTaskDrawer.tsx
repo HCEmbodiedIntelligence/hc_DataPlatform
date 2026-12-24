@@ -63,6 +63,26 @@ import {
   CollectionTaskGovernanceSection,
 } from "./CollectionTaskDrawerExtras";
 
+const ADVANCED_SECTION_FIELDS = new Set<string>([
+  "parentTaskSpecId",
+  "skuQuotas",
+  "collectionDescription",
+  "dayNotes",
+  "description",
+  "enableGovernance",
+  "acceptanceStage",
+  "samplingRatioPercent",
+  "minSampleCount",
+  "rollbackThresholdPercent",
+  "pilotSlaDays",
+  "productionSlaDays",
+  "maxVenuesPerSupplierType",
+  "variationBatchSize",
+  "minBackgroundObjects",
+  "disallowPseudoVariation",
+  "disallowConnectedPhone",
+]);
+
 export interface CollectionTaskDrawerProps {
   readonly mode: "create" | "edit";
   readonly projectId: string;
@@ -120,6 +140,7 @@ export function CollectionTaskDrawer({
   const firstInputRef = useRef<InputRef>(null);
   const submitLock = useRef(false);
   const planForm = useRef<TaskPlanForm>(null);
+  const advancedDetailsRef = useRef<HTMLDetailsElement>(null);
   const [savingForm, setSavingForm] = useState(false);
   const pending = parentPending || savingForm;
   const datasetOptions = useMemo(
@@ -327,6 +348,14 @@ export function CollectionTaskDrawer({
             requiredMark
             onFinish={(values) => void submit(values)}
             onFinishFailed={({ errorFields }) => {
+              if (
+                errorFields.some((field) =>
+                  ADVANCED_SECTION_FIELDS.has(String(field.name[0])),
+                ) &&
+                advancedDetailsRef.current
+              ) {
+                advancedDetailsRef.current.open = true;
+              }
               const first = errorFields[0]?.name[0];
               if (first !== undefined)
                 form.scrollToField(first, { focus: true });
@@ -696,7 +725,7 @@ export function CollectionTaskDrawer({
               />
             </Form.Item>
 
-            <details data-testid="advanced-config-section" style={{ marginBottom: 16 }}>
+            <details ref={advancedDetailsRef} data-testid="advanced-config-section" style={{ marginBottom: 16 }}>
               <summary style={{ cursor: "pointer", fontWeight: 500, marginBottom: 12 }}>
                 高级配置（父任务、SKU 配额、排期/运营备注、分级抽检等）
               </summary>
@@ -801,7 +830,9 @@ export function CollectionTaskDrawer({
                 </Form.Item>
                 <Form.List name="dayNotes" rules={[{
                   validator: async (_, rows: TaskFormValues["dayNotes"] = []) => {
-                    const days = rows.map(row => row?.day).filter(Boolean);
+                    const days = (rows ?? [])
+                      .filter((row) => Boolean(row?.day?.trim()) && Boolean(row?.note?.trim()))
+                      .map((row) => row.day.trim());
                     if (new Set(days).size !== days.length) throw new Error("同一天的说明请写在一条记录里。");
                   },
                 }]}>
@@ -809,12 +840,11 @@ export function CollectionTaskDrawer({
                     <>
                       {fields.map(field => (
                         <div key={field.key}>
-                          <Form.Item name={[field.name, "day"]} label="上传日期"
-                            rules={[{ required: true, message: "请选择上传日期。" }]}>
+                          <Form.Item name={[field.name, "day"]} label="上传日期">
                             <Input type="date" />
                           </Form.Item>
                           <Form.Item name={[field.name, "note"]} label="当日采集记录"
-                            rules={[{ required: true, whitespace: true, message: "请填写当日采集记录。" }]}>
+                            rules={[{ max: 2000, message: "当日采集记录不能超过 2,000 个字符。" }]}>
                             <Input.TextArea rows={2} maxLength={2000} placeholder="记录采集内容、测试发现或补采原因" />
                           </Form.Item>
                           <Button onClick={() => remove(field.name)}>移除这条记录</Button>

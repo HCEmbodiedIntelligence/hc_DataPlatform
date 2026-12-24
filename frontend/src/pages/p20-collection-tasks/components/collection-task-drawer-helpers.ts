@@ -220,7 +220,11 @@ export function commandFromValues(
       : { dataset_id: values.datasetId }),
     type: legacyType,
     collection_description: (values.collectionDescription ?? "").trim(),
-    upload_day_notes: Object.fromEntries((values.dayNotes ?? []).map(({ day, note }) => [day, note.trim()])),
+    upload_day_notes: Object.fromEntries(
+      (values.dayNotes ?? [])
+        .filter((row) => Boolean(row?.day?.trim()) && Boolean(row?.note?.trim()))
+        .map(({ day, note }) => [day.trim(), note.trim()]),
+    ),
     scenario: values.scenario.trim(),
     description: (values.description ?? "").trim(),
     model_instruction_zh: (values.modelInstructionZh ?? "").trim(),
