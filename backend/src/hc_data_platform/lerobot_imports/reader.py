@@ -361,6 +361,7 @@ def _validate_video(video: Any, feature: dict[str, Any], count: int, fps: float,
         capture_output=True,
         check=True,
         timeout=120,
+        start_new_session=True,
     )
     probe = json.loads(result.stdout)
     if result.stderr.strip():

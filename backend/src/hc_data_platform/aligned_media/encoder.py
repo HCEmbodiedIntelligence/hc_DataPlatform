@@ -271,6 +271,11 @@ class FFmpegMp4Encoder:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
+                **(
+                    {"start_new_session": True}
+                    if self._process_factory is subprocess.Popen
+                    else {}
+                ),
             )
         except FileNotFoundError as exc:
             raise AlignedMediaEncodingError(
@@ -324,6 +329,7 @@ class FFmpegMp4Encoder:
                 capture_output=True,
                 text=True,
                 timeout=60,
+                **({"start_new_session": True} if self._probe_runner is subprocess.run else {}),
             )
         except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise AlignedMediaEncodingError("ffprobe could not inspect the source MP4") from exc
@@ -351,6 +357,7 @@ class FFmpegMp4Encoder:
                 capture_output=True,
                 text=True,
                 timeout=60,
+                **({"start_new_session": True} if self._probe_runner is subprocess.run else {}),
             )
         except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             raise AlignedMediaEncodingError(
@@ -495,6 +502,11 @@ class FFmpegMp4Encoder:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
+                **(
+                    {"start_new_session": True}
+                    if self._process_factory is subprocess.Popen
+                    else {}
+                ),
             )
         except FileNotFoundError as exc:
             raise AlignedMediaEncodingError(
@@ -602,6 +614,7 @@ class FFmpegMp4Encoder:
             capture_output=True,
             text=True,
             timeout=60,
+            **({"start_new_session": True} if self._probe_runner is subprocess.run else {}),
         )
         payload = json.loads(result.stdout)
         streams = payload.get("streams")
@@ -652,6 +665,7 @@ class FFmpegMp4Encoder:
             capture_output=True,
             text=True,
             timeout=60,
+            **({"start_new_session": True} if self._probe_runner is subprocess.run else {}),
         )
         first_payload = json.loads(first_frame.stdout)
         frames = first_payload.get("frames")

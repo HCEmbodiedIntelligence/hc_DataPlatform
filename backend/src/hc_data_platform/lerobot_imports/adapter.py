@@ -173,7 +173,12 @@ class EpisodeStream:
                 "pipe:1",
             ]
             with tempfile.TemporaryFile() as errors:
-                process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors)
+                process = subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                    start_new_session=True,
+                )
                 try:
                     assert process.stdout is not None
                     size = original.width * original.height * (2 if depth else 1)
@@ -415,6 +420,7 @@ class LeRobotAdapter:
                 capture_output=True,
                 check=True,
                 timeout=30,
+                start_new_session=True,
             )
             info = json.loads(probe.stdout)["streams"][0]
             key, size, sha = original_files[video.source_relative_path]

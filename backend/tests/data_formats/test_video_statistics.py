@@ -1,3 +1,9 @@
+import io
+import json
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -7,6 +13,7 @@ from hc_data_platform.data_formats.video import (
     RGB_STATISTICS_HISTOGRAM,
     RgbHistogram,
     inspect_video,
+    video_process,
 )
 
 
@@ -55,3 +62,95 @@ def test_empty_statistics_and_unknown_algorithm_are_rejected(tmp_path):
         RgbHistogram().statistics()
     with pytest.raises(ValueError, match="unsupported"):
         inspect_video(tmp_path / "missing.mp4", frame_count=1, fps=30, statistics_method="bad")
+
+
+
+def _fake_probe_result(width: int = 2, height: int = 2, frames: int = 2, fps: int = 30):
+    payload = {
+        "streams": [
+            {
+                "width": width,
+                "height": height,
+                "avg_frame_rate": f"{fps}/1",
+                "nb_frames": str(frames),
+                "codec_name": "h264",
+                "pix_fmt": "yuv420p",
+            }
+        ]
+    }
+    return subprocess.CompletedProcess(
+        args=["ffprobe"],
+        returncode=0,
+        stdout=json.dumps(payload).encode("utf-8"),
+        stderr=b"",
+    )
+
+
+class _FakeDecoder:
+    def __init__(self, payload: bytes, returncode: int) -> None:
+        self.pid = 999999
+        self.stdout = io.BytesIO(payload)
+        self.stdin = None
+        self._returncode = returncode
+
+    def poll(self) -> int:
+        return self._returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self._returncode
+
+    def kill(self) -> None:
+        return None
+
+
+def test_video_process_isolates_child_in_new_session():
+    with video_process([sys.executable, "-c", "import os; print(os.getsid(0))"]) as proc:
+        assert proc.stdout is not None
+        child_sid = int(proc.stdout.read().decode("utf-8").strip())
+    assert child_sid != os.getsid(0)
+
+
+@pytest.mark.parametrize("returncode", [-15, 255, 137])
+def test_inspect_video_signal_killed_ffmpeg_is_retryable(tmp_path, monkeypatch, returncode):
+    video_path = tmp_path / "killed.mp4"
+    video_path.write_bytes(b"placeholder")
+    one_frame = bytes(2 * 2 * 3)
+    seen_probe_kwargs: dict[str, object] = {}
+
+    def fake_run(*args, **kwargs):
+        seen_probe_kwargs.update(kwargs)
+        return _fake_probe_result()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda *args, **kwargs: _FakeDecoder(one_frame, returncode),
+    )
+
+    with pytest.raises(ProblemException) as exc_info:
+        inspect_video(video_path, frame_count=2, fps=30)
+
+    assert seen_probe_kwargs.get("start_new_session") is True
+    assert exc_info.value.problem.code == "EXPORT_VIDEO_DECODE_INTERRUPTED"
+    assert exc_info.value.problem.status == 503
+    assert exc_info.value.problem.retryable is True
+
+
+def test_inspect_video_genuine_short_eof_stays_non_retryable(tmp_path, monkeypatch):
+    video_path = tmp_path / "truncated.mp4"
+    video_path.write_bytes(b"placeholder")
+    one_frame = bytes(2 * 2 * 3)
+
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: _fake_probe_result())
+    monkeypatch.setattr(
+        subprocess,
+        "Popen",
+        lambda *args, **kwargs: _FakeDecoder(one_frame, 0),
+    )
+
+    with pytest.raises(ProblemException) as exc_info:
+        inspect_video(video_path, frame_count=2, fps=30)
+
+    assert exc_info.value.problem.code == "EXPORT_MEDIA_FRAMES_MISSING"
+    assert exc_info.value.problem.retryable is False

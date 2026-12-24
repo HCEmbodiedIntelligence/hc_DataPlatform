@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from contextvars import ContextVar
 from fractions import Fraction
 from functools import wraps
@@ -112,6 +114,7 @@ def video_process(command: list[str], *, encode: bool = False) -> Iterator[subpr
             stdin=subprocess.PIPE if encode else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL if encode else subprocess.PIPE,
             stderr=errors,
+            start_new_session=True,
         )
         try:
             yield process
@@ -124,7 +127,10 @@ def video_process(command: list[str], *, encode: bool = False) -> Iterator[subpr
                 )
         finally:
             if process.poll() is None:
-                process.kill()
+                with suppress(ProcessLookupError, PermissionError, OSError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                with suppress(ProcessLookupError, OSError):
+                    process.kill()
             process.wait()
             if process.stdout:
                 process.stdout.close()
@@ -158,6 +164,7 @@ def inspect_video(
         capture_output=True,
         check=True,
         timeout=60,
+        start_new_session=True,
     )
     stream = json.loads(probe.stdout)["streams"][0]
     width, height = int(stream["width"]), int(stream["height"])
@@ -194,9 +201,24 @@ def inspect_video(
     ]
     with video_process(command) as decoder:
         assert decoder.stdout is not None
-        for _ in range(frame_count):
+        for frame_idx in range(frame_count):
             frame = decoder.stdout.read(width * height * 3)
             if len(frame) != width * height * 3:
+                rc = decoder.poll()
+                if rc is None:
+                    with suppress(subprocess.TimeoutExpired):
+                        rc = decoder.wait(timeout=5)
+                if rc is not None and (rc < 0 or rc == 255 or rc >= 128):
+                    raise problem(
+                        status=503,
+                        code="EXPORT_VIDEO_DECODE_INTERRUPTED",
+                        title="Video decode interrupted",
+                        detail=(
+                            f"ffmpeg decode process exited abnormally (rc={rc}) "
+                            f"at frame {frame_idx}/{frame_count}."
+                        ),
+                        retryable=True,
+                    )
                 raise format_error(
                     "EXPORT_MEDIA_FRAMES_MISSING",
                     "Exported MP4 contains a damaged or missing frame.",

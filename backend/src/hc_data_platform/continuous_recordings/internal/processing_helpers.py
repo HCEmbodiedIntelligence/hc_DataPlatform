@@ -285,6 +285,7 @@ class _ContinuousProcessingHelpersMixin:
             check=True,
             capture_output=True,
             timeout=self._timeout,
+            start_new_session=True,
         )
 
 

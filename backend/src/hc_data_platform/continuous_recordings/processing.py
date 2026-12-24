@@ -540,6 +540,7 @@ class ContinuousEpisodeProcessingService(
                     capture_output=True,
                     text=True,
                     timeout=min(self._timeout, 600),
+                    start_new_session=True,
                 )
             payload = json.loads(probe.stdout)
             streams = payload.get("streams")
@@ -595,6 +596,7 @@ class ContinuousEpisodeProcessingService(
                     stderr=subprocess.PIPE,
                     text=True,
                     timeout=min(self._timeout, 600),
+                    start_new_session=True,
                 )
             capture_start_ns = _datetime_ns(request.projection.started_at) - request.start_offset_ns
             previous = -1
