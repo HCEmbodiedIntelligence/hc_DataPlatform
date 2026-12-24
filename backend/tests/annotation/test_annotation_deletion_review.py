@@ -357,7 +357,7 @@ class _FakeCursor:
     def fetchone(self) -> object | None:
         if "FROM episode_store.versions" in self._last_sql:
             return (1,) if self.version_exists else None
-        if "UPDATE ingest.recording_episode_processing" in self._last_sql:
+        if "FROM ingest.recording_episode_processing" in self._last_sql:
             return self.processed_row
         return None
 
@@ -402,7 +402,7 @@ def test_postgres_retire_deleted_episode_executes_retirement_sql() -> None:
     assert len(sqls) == 4
     assert "SELECT 1 FROM episode_store.versions" in sqls[0]
     assert "FOR UPDATE" in sqls[0]
-    assert "UPDATE ingest.recording_episode_processing SET status = 'DISCARDED'" in sqls[1]
+    assert "SELECT recording_id, annotation_task_id FROM ingest.recording_episode_processing" in sqls[1]
     assert "UPDATE ingest.raw_source_episodes SET status = 'DISCARDED'" in sqls[2]
     assert "INSERT INTO episode_store.qc_retired_versions" in sqls[3]
     insert_params = cursor.calls[3][1]

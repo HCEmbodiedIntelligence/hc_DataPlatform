@@ -3,11 +3,11 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from hc_data_platform.episode_store.models import Digest, FrozenModel, digest
 
-from .models import AnnotationReview, AnnotationSubmission
+from .models import AnnotationReview, AnnotationSubmission, SubmissionKind
 from .revision_models import ReviewReference
 from .subtasks import SubtaskBinding, SubtaskTrack
 
@@ -37,6 +37,19 @@ class AnnotationDeliveryPlan(FrozenModel):
     reader_version: Literal["lerobot/0.6.1"] = "lerobot/0.6.1"
     archive_format: Literal["independent_episode_zip/1"] = "independent_episode_zip/1"
     includes_collected_depth: Literal[True] = True
+
+    @model_serializer(mode="wrap")
+    def preserve_historical_plan(self, handler):
+        document = handler(self)
+        submission = document.get("submission")
+        if isinstance(submission, dict):
+            submission = dict(submission)
+            if submission.get("submission_kind") == SubmissionKind.ANNOTATION:
+                submission.pop("submission_kind", None)
+            if submission.get("submission_reason") == "":
+                submission.pop("submission_reason", None)
+            document["submission"] = submission
+        return document
 
     @model_validator(mode="after")
     def review_binding(self):

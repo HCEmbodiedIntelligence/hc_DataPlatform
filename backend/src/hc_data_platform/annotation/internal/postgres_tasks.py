@@ -685,12 +685,12 @@ class _PostgresAnnotationTasksMixin(_PostgresAnnotationTasksIOMixin):
             raise AnnotationConflictError("无法归档删除：未找到对应的已入库 Episode 版本。")
         cursor.execute(
             """
-            UPDATE ingest.recording_episode_processing
-            SET status = 'DISCARDED', updated_at = now()
+            SELECT recording_id, annotation_task_id
+            FROM ingest.recording_episode_processing
             WHERE (organization_id, project_id, region_code, dataset_id) = (%s, %s, %s, %s)
               AND data_ref->>'data_version_id' = %s
-              AND status = 'READY'
-            RETURNING recording_id, annotation_task_id
+            ORDER BY updated_at DESC
+            LIMIT 1
             """,
             (*scope, identity.dataset_id, data_version_id),
         )
