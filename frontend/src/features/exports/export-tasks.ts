@@ -5,7 +5,7 @@ import { useShellStore } from "../../shared/scope/shell-store";
 import type { ExportDestination } from "./oss-export";
 
 type TaskStatus = "running" | "pausing" | "paused" | "saving" | "finished" | "failed" | "cancelled";
-type Outcome = { kind: "saved"; message: string } | { kind: "oss"; uri: string } | { kind: "cancelled" };
+type Outcome = { kind: "saved"; message: string; filename?: string } | { kind: "oss"; uri: string } | { kind: "cancelled" };
 
 export interface ExportControl {
   signal: AbortSignal;
@@ -24,6 +24,7 @@ interface ExportTask {
   message: string;
   progress?: number;
   uri?: string;
+  filename?: string;
   hiddenReceipt?: boolean;
   jobId?: string;
 }
@@ -143,7 +144,7 @@ export async function runExportTask(scope: Scope, label: string, destination: Ex
     });
     if (signal.aborted) return;
     if (result.kind === "oss") update(id, { status: "finished", uri: result.uri, message: "已导出到 OSS" });
-    else if (result.kind === "saved") update(id, { status: "finished", message: result.message });
+    else if (result.kind === "saved") update(id, { status: "finished", message: result.message, filename: result.filename });
     else update(id, { status: "cancelled", message: "尚未选择保存位置。可再次点击“导出”选择保存位置。" });
   } catch (error) {
     if (!signal.aborted) update(id, { status: "failed", message: error instanceof Error ? error.message : "导出失败" });

@@ -115,9 +115,13 @@ export function OssExportResult({ uri, onClose }: { uri: string; onClose: () => 
       title="已导出到 OSS"
       closable={{ onClose, "aria-label": "关闭导出提示" }}
       description={
-        <div title={uri} style={{ overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+        <Typography.Text
+          code
+          copyable={{ text: uri, tooltips: ["复制 OSS 地址", "已复制"] }}
+          style={{ wordBreak: "break-all" }}
+        >
           {uri}
-        </div>
+        </Typography.Text>
       }
     />
   );

@@ -286,6 +286,7 @@ EXPECTED_MANIFEST = (
     "quality/0003_model_qc_schemes.sql",
     "quality/0004_model_qc_jobs.sql",
     "collection_tasks/0012_task_truth_source_and_lineage.sql",
+    "episode_store/0024_delivery_oss_exports.sql",
 )
 
 

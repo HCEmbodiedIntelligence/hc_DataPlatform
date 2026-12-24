@@ -1026,9 +1026,43 @@ components:
       - expected_generation
       title: EpisodeDeliveryGeneration
       type: object
+    DeliveryOssExport:
+      additionalProperties: false
+      properties:
+        exported_at:
+          format: date-time
+          title: Exported At
+          type: string
+        filename:
+          minLength: 1
+          title: Filename
+          type: string
+        oss_uri:
+          minLength: 1
+          title: Oss Uri
+          type: string
+        size_bytes:
+          anyOf:
+          - minimum: 0.0
+            type: integer
+          - type: 'null'
+          default: null
+          title: Size Bytes
+      required:
+      - oss_uri
+      - filename
+      - exported_at
+      title: DeliveryOssExport
+      type: object
     EpisodeDeliveryJob:
       additionalProperties: false
       properties:
+        artifact_oss_uri:
+          anyOf:
+          - type: string
+          - type: 'null'
+          default: null
+          title: Artifact Oss Uri
         artifact_sha256:
           anyOf:
           - pattern: ^[0-9a-f]{64}$
@@ -1056,6 +1090,12 @@ components:
           pattern: ^ed_[0-9a-f]{64}$
           title: Job Id
           type: string
+        oss_exports:
+          default: []
+          items:
+            $ref: '#/components/schemas/DeliveryOssExport'
+          title: Oss Exports
+          type: array
         phase:
           enum:
           - queued

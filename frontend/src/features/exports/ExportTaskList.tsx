@@ -1,4 +1,6 @@
-import { Button, Card, Progress, Space, Tag } from "antd";
+import { Button, Card, Progress, Space, Tag, message } from "antd";
+import { FolderOpen } from "lucide-react";
+import { openDownloadFolder } from "../../shared/lib/open-download-folder";
 import type { Scope } from "../../shared/scope/model";
 import { OssExportResult } from "./ExportControls";
 import { cancelExport, clearExportTask, pauseExport, resumeExport, useExportTasks } from "./export-tasks";
@@ -59,6 +61,19 @@ export function ExportTaskList({
               {cancellable && <Button size="small" onClick={() => cancelExport(task.id)}>
                 {local ? "取消下载" : "取消导出请求"}
               </Button>}
+              {local && task.status === "finished" && (
+                <Button
+                  size="small"
+                  icon={<FolderOpen size={13} aria-hidden="true" />}
+                  onClick={() => {
+                    void openDownloadFolder(task.filename).then((result) => {
+                      if (!result.opened) message.info(result.hint);
+                    });
+                  }}
+                >
+                  打开文件夹
+                </Button>
+              )}
               {!cancellable && task.status !== "saving" && !task.uri &&
                 <Button type="text" size="small" onClick={() => clearExportTask(task.id)}>移除记录</Button>}
             </Space>

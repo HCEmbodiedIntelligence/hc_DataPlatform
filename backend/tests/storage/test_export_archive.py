@@ -343,3 +343,48 @@ def test_copy_archive_falls_back_when_read_chunks_monkeypatched_or_local_cache_o
     assert events2[-1]["uploaded_bytes"] == len(payload)
     assert bucket2.copy_calls == 0
     assert b"".join(storage2.read_chunks(events2[-1]["oss_uri"])) == payload
+
+
+def test_copy_and_publish_archive_invoke_on_published():
+    from types import SimpleNamespace
+
+    class CopyBucket(ExportBucket):
+        def copy_object(self, source_bucket, source_key, target_key, headers=None):
+            self.objects[target_key] = self.objects[source_key]
+            return SimpleNamespace(
+                etag=hashlib.md5(self.objects[target_key], usedforsecurity=False).hexdigest()
+            )
+
+    payload = b"published-callback-bytes"
+    sha = hashlib.sha256(payload).hexdigest()
+    bucket = CopyBucket()
+    storage = OssObjectStorage(
+        PrefixedOssBucket(bucket, "managed"),
+        part_info_factory=lambda number, etag, size: (number, etag, size),
+    )
+    src_key = "episode-deliveries/scope/job.zip"
+    bucket.objects["managed/" + src_key] = payload
+
+    copied = []
+    resp_copy = export_archive.copy_archive(
+        storage,
+        ("org", "project", "cn"),
+        "copied.zip",
+        src_key,
+        size=len(payload),
+        on_published=lambda uri, size: copied.append((uri, size)),
+    )
+    events_copy = asyncio.run(consume(resp_copy))
+    assert copied == [(events_copy[-1]["oss_uri"], len(payload))]
+
+    uploaded = []
+    resp_pub = export_archive.publish_archive(
+        storage,
+        ("org", "project", "cn"),
+        "uploaded.zip",
+        (b for b in (payload,)),
+        expected_sha256=sha,
+        on_published=lambda uri, size: uploaded.append((uri, size)),
+    )
+    events_pub = asyncio.run(consume(resp_pub))
+    assert uploaded == [(events_pub[-1]["oss_uri"], len(payload))]

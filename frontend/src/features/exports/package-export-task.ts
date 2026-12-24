@@ -139,7 +139,12 @@ export function startPackageExport(options: Options) {
     signal.throwIfAborted();
     if (!file) {
       const savedName = triggerBrowserDownload(grant.url, name);
-      return { kind: "saved", message: `已开始浏览器直连下载：${savedName}（${formatBytes(grant.size_bytes)}）` };
+      saveExportRecord(scope, { source: "job", jobId: job.job_id, filename: savedName });
+      return {
+        kind: "saved",
+        filename: savedName,
+        message: `已开始浏览器直连下载：${savedName}（${formatBytes(grant.size_bytes)}）`,
+      };
     }
     let lastReport = 0;
     await writeExportFile(file, signal, writer => streamPackageArchive(writer, grant, job.plan.members.length, authorize, signal, bytes => {
@@ -148,6 +153,7 @@ export function startPackageExport(options: Options) {
         lastReport = performance.now();
       }
     }, checkpoint), async () => { await checkpoint(); control.saving(); });
-    return { kind: "saved", message: `已保存到所选位置：${file.name}` };
+    saveExportRecord(scope, { source: "job", jobId: job.job_id, filename: file.name });
+    return { kind: "saved", filename: file.name, message: `已保存到所选位置：${file.name}` };
   });
 }

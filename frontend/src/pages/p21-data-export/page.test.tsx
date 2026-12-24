@@ -276,7 +276,7 @@ describe("P21 data export page", () => {
     }));
     await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
     await user.click(button);
-    expect(await screen.findByText(ossUri)).toBeVisible();
+    expect((await screen.findAllByText(ossUri))[0]).toBeVisible();
     await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
     expect(screen.queryByText("已导出到 OSS")).toBeNull();
     await user.click(screen.getByRole("button", { name: "复制 OSS 地址" }));
@@ -557,7 +557,7 @@ describe("P21 data export page", () => {
     expect(picker).not.toHaveBeenCalled();
     await user.click(screen.getByRole("link", { name: "返回数据导出" }));
     if (destination === "oss") {
-      expect(await screen.findByText(ossUri)).toBeVisible();
+      expect((await screen.findAllByText(ossUri))[0]).toBeVisible();
       await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
       await user.click(screen.getByRole("link", { name: "数据集列表" }));
       await user.click(screen.getByRole("link", { name: "返回数据导出" }));

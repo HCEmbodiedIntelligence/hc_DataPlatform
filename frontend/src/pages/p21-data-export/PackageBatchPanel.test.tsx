@@ -138,7 +138,7 @@ it("publishes the ready collection to the chosen destination and displays the OS
   await user.click(await screen.findByRole("checkbox", { name: new RegExp(f.data.identity.episode_id) }));
   await user.click(screen.getByRole("radio", { name: "保存到云端 OSS" }).closest("label")!);
   await user.click(screen.getByRole("button", { name: "导出" }));
-  expect(await screen.findByText(uri)).toBeVisible();
+  expect((await screen.findAllByText(uri))[0]).toBeVisible();
   await user.click(screen.getByRole("button", { name: "关闭导出提示" }));
   expect(screen.queryByText("已导出到 OSS")).toBeNull();
   await user.click(await screen.findByRole("button", { name: "复制 OSS 地址" }));

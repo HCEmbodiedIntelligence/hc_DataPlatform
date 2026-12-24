@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Button, Space, Typography } from "antd";
+import { Button, Space, Tag, Typography, message } from "antd";
+import { FolderOpen } from "lucide-react";
+import { openDownloadFolder } from "../../shared/lib/open-download-folder";
 import { formatMediaDuration } from "../../shared/lib/metric-presentation";
 import {
   decodedFileName,
@@ -114,6 +116,72 @@ export function ExportContents({
   );
 }
 
+export interface JobOssExportEntry {
+  oss_uri: string;
+  filename: string;
+  exported_at: string;
+}
+
+export function JobOssPaths({
+  ossExports = [],
+  artifactOssUri,
+}: {
+  ossExports?: readonly JobOssExportEntry[];
+  artifactOssUri?: string | null;
+}) {
+  const exportedUris = new Set(ossExports.map((item) => item.oss_uri));
+  const showArtifact = Boolean(artifactOssUri && !exportedUris.has(artifactOssUri));
+  if (!ossExports.length && !showArtifact) return null;
+  return (
+    <div
+      style={{
+        display: "grid",
+        gap: 4,
+        margin: "4px 0",
+        padding: "6px 8px",
+        borderRadius: 6,
+        background: "var(--hc-color-surface-subtle, #f8fafc)",
+        border: "1px solid var(--hc-color-border-subtle, #e2e8f0)",
+        fontSize: 12,
+        minWidth: 0,
+      }}
+    >
+      {ossExports.map((item) => (
+        <div
+          key={item.oss_uri}
+          style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}
+        >
+          <Tag color="blue" style={{ marginInlineEnd: 0 }}>持久化 OSS</Tag>
+          <time dateTime={item.exported_at} style={{ color: "var(--hc-color-text-secondary, #64748b)" }}>
+            {new Date(item.exported_at).toLocaleString("zh-CN")}
+          </time>
+          <code style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11, overflowWrap: "anywhere", wordBreak: "break-all" }}>
+            {item.oss_uri}
+          </code>
+          <Typography.Text
+            copyable={{ text: item.oss_uri, tooltips: ["复制 OSS 地址", "已复制"] }}
+          >
+            OSS 地址
+          </Typography.Text>
+        </div>
+      ))}
+      {showArtifact && artifactOssUri ? (
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <Tag style={{ marginInlineEnd: 0 }}>归档 OSS</Tag>
+          <code style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11, overflowWrap: "anywhere", wordBreak: "break-all" }}>
+            {artifactOssUri}
+          </code>
+          <Typography.Text
+            copyable={{ text: artifactOssUri, tooltips: ["复制归档 OSS 路径", "已复制"] }}
+          >
+            归档路径
+          </Typography.Text>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function ExportReceipt({
   record,
   scope,
@@ -125,6 +193,7 @@ export function ExportReceipt({
 }) {
   const { uri, created, items, filename, format, selectedBatches } = record;
   const raw = record.source === "raw";
+  const resolvedFilename = filename ?? (uri && decodedFileName(uri));
   return (
     <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
       {showContents && items && (
@@ -137,15 +206,42 @@ export function ExportReceipt({
           <time dateTime={new Date(created).toISOString()}>
             {new Date(created).toLocaleString("zh-CN")}
           </time>
-          <span title={uri}>{filename ?? (uri && decodedFileName(uri))}</span>
+          <span title={uri}>{resolvedFilename}</span>
           {uri ? (
-            <Typography.Text
-              copyable={{ text: uri, tooltips: ["复制 OSS 地址", "已复制"] }}
-            >
-              OSS 地址
-            </Typography.Text>
+            <>
+              <code
+                style={{
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                  fontSize: 11,
+                  overflowWrap: "anywhere",
+                  wordBreak: "break-all",
+                }}
+              >
+                {uri}
+              </code>
+              <Typography.Text
+                copyable={{ text: uri, tooltips: ["复制 OSS 地址", "已复制"] }}
+              >
+                OSS 地址
+              </Typography.Text>
+            </>
           ) : (
-            <span>下载 ZIP</span>
+            <>
+              <span>下载 ZIP</span>
+              <Button
+                type="link"
+                size="small"
+                style={{ paddingInline: 0 }}
+                icon={<FolderOpen size={13} aria-hidden="true" />}
+                onClick={() => {
+                  void openDownloadFolder(resolvedFilename || undefined).then((result) => {
+                    if (!result.opened) message.info(result.hint);
+                  });
+                }}
+              >
+                打开文件夹
+              </Button>
+            </>
           )}
         </Space>
       </div>

@@ -47,13 +47,13 @@ def _stream_ndjson(events):
     )
 
 
-def publish_archive(storage, scope, name, chunks, *, item_count=1, expected_sha256=None, on_complete=None):
+def publish_archive(storage, scope, name, chunks, *, item_count=1, expected_sha256=None, on_complete=None, on_published=None):
     key, uri = _prepare_export_target(storage, scope, name)
-    events = upload_events(storage, key, uri, chunks, expected_sha256, on_complete, item_count=item_count)
+    events = upload_events(storage, key, uri, chunks, expected_sha256, on_complete, item_count=item_count, on_published=on_published)
     return _stream_ndjson(events)
 
 
-def copy_events(storage, key, uri, source_key, *, expected_size=None, on_complete=None):
+def copy_events(storage, key, uri, source_key, *, expected_size=None, on_complete=None, on_published=None):
     try:
         src_meta = storage.head(source_key)
         if src_meta is None or (expected_size is not None and src_meta.size != expected_size):
@@ -69,6 +69,8 @@ def copy_events(storage, key, uri, source_key, *, expected_size=None, on_complet
             raise ValueError("Copied archive integrity mismatch")
         if on_complete:
             on_complete()
+        if on_published:
+            on_published(uri, dst_meta.size)
         yield event(uploaded_bytes=dst_meta.size, oss_uri=uri)
     except Exception:
         logger.exception("OSS archive server copy failed for %s -> %s", source_key, key)
@@ -86,11 +88,12 @@ def copy_archive(
     sha256=None,
     expected_sha256=None,
     on_complete=None,
+    on_published=None,
 ):
     sha256_val = expected_sha256 if expected_sha256 is not None else sha256
     key, uri = _prepare_export_target(storage, scope, name)
     if callable(getattr(storage, "can_server_copy", None)) and storage.can_server_copy(source_key):
-        events = copy_events(storage, key, uri, source_key, expected_size=size, on_complete=on_complete)
+        events = copy_events(storage, key, uri, source_key, expected_size=size, on_complete=on_complete, on_published=on_published)
         return _stream_ndjson(events)
     return publish_archive(
         storage,
@@ -100,6 +103,7 @@ def copy_archive(
         item_count=item_count,
         expected_sha256=sha256_val,
         on_complete=on_complete,
+        on_published=on_published,
     )
 
 
@@ -107,7 +111,7 @@ def event(**fields):
     return json.dumps(fields, ensure_ascii=False) + "\n"
 
 
-def upload_events(storage, key, uri, chunks, expected_sha256=None, on_complete=None, *, item_count=1):
+def upload_events(storage, key, uri, chunks, expected_sha256=None, on_complete=None, *, item_count=1, on_published=None):
     upload = None
     try:
         workers = 4 if item_count > 50 else 1
@@ -175,6 +179,8 @@ def upload_events(storage, key, uri, chunks, expected_sha256=None, on_complete=N
                 raise ValueError("Uploaded archive integrity mismatch")
             if on_complete:
                 on_complete()
+            if on_published:
+                on_published(uri, total)
             yield event(uploaded_bytes=total, oss_uri=uri)
     except Exception:
         logger.exception("OSS archive export failed for %s", key)

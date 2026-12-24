@@ -19,6 +19,14 @@ export const collectionRecordWire = z.object({
   })),
 });
 
+export const deliveryOssExportWire = z.object({
+  oss_uri: z.string().min(1),
+  filename: z.string().min(1),
+  size_bytes: count.nullable().optional(),
+  exported_at: z.iso.datetime({ offset: true }),
+});
+export type DeliveryOssExport = z.infer<typeof deliveryOssExportWire>;
+
 const jobWire = z
   .object({
     job_id: z.string().regex(/^ed_[0-9a-f]{64}$/u),
@@ -66,6 +74,8 @@ const jobWire = z
     total_bytes: count.positive(),
     uploaded_bytes: count,
     artifact_sha256: digest.nullable(),
+    artifact_oss_uri: z.string().nullable().optional(),
+    oss_exports: z.array(deliveryOssExportWire).optional(),
     size_bytes: count.positive().nullable(),
     error_code: z.string().nullable(),
     created_at: z.iso.datetime({ offset: true }),

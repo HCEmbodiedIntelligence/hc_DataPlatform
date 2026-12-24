@@ -192,7 +192,7 @@ class EpisodeDeliveryService:
             from .delivery_cache import cache_for
             if cache_for(self) is None or self.storage.head(row["artifact_key"]) is not None:
                 self._verify_artifact(row)
-        return public_job(row)
+        return public_job(row, storage=self.storage)
 
     def request_collection(self, body, key, auth):
         self.authorize(auth, command=True)
@@ -207,7 +207,7 @@ class EpisodeDeliveryService:
             from .delivery_cache import cache_for
             if cache_for(self) is None or self.storage.head(row["artifact_key"]) is not None:
                 self._verify_artifact(row)
-        return public_job(row)
+        return public_job(row, storage=self.storage)
 
     def candidates(
         self,
@@ -276,7 +276,7 @@ class EpisodeDeliveryService:
         organization, project, region = scope_key()
         ScopeGuard.require(auth, project, region, organization)
         auth.require_capability("export.read", project, organization)
-        job = public_job(self.repository.get_job(job_id))
+        job = public_job(self.repository.get_job(job_id), storage=self.storage)
         self._authorize_plan(job.plan, auth, metadata_only=True)
         return job
 
@@ -287,6 +287,7 @@ class EpisodeDeliveryService:
         jobs = self.repository.list_jobs(
             **page,
             include_annotated=auth.has_capability("annotation_task.read", project, organization),
+            storage=self.storage,
         )
         for job in jobs:
             self._authorize_plan(job.plan, auth, metadata_only=True)
@@ -295,7 +296,10 @@ class EpisodeDeliveryService:
     def command(self, job_id, generation, auth, *, retry):
         self.authorize(auth, command=True)
         self._authorize_plan(public_job(self.repository.get_job(job_id)).plan, auth)
-        return public_job(self.repository.command(job_id, generation, auth.subject_id, retry=retry))
+        return public_job(
+            self.repository.command(job_id, generation, auth.subject_id, retry=retry),
+            storage=self.storage,
+        )
 
     def _verify_artifact(self, row, checkpoint=lambda: None):
         from .delivery_cache import cache_for
@@ -375,6 +379,11 @@ class EpisodeDeliveryService:
         plan = public_job(row).plan
         record_files(self.repository, [(name, m.data.data_version_id) for m in plan.members])
         self.repository.audit_download(row, auth.subject_id)
+
+    def record_oss_export(self, row, *, oss_uri: str, filename: str, size_bytes: int | None, auth):
+        self.repository.record_oss_export(
+            row, oss_uri=oss_uri, filename=filename, size_bytes=size_bytes, actor_id=auth.subject_id
+        )
 
     def download(self, job_id, auth, export_filter=None):
         row, name = self.ready_archive(job_id, auth, export_filter)

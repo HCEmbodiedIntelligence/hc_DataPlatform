@@ -339,6 +339,14 @@ def export_archive_to_oss(
             size=row.get("size_bytes"),
             sha256=row["artifact_sha256"],
             on_complete=lambda: context.run(service.record_archive_access, row, name, auth),
+            on_published=lambda oss_uri, size_bytes: context.run(
+                service.record_oss_export,
+                row,
+                oss_uri=oss_uri,
+                filename=name,
+                size_bytes=size_bytes,
+                auth=auth,
+            ),
         )
 
 

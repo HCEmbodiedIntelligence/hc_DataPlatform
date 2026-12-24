@@ -1,5 +1,6 @@
 """Scoped commands, durable outbox dispatch and fenced complete-package producers."""
 
+from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
 
@@ -31,10 +32,21 @@ def record(cursor, row):
     return dict(zip((column.name for column in cursor.description), row, strict=True))
 
 
-def public_job(row):
-    job = EpisodeDeliveryJob.model_validate(
-        {key: row[key] for key in EpisodeDeliveryJob.model_fields}
-    )
+def public_job(row, *, storage=None):
+    payload = {}
+    for key in EpisodeDeliveryJob.model_fields:
+        if key == "oss_exports":
+            payload[key] = row.get("oss_exports") or ()
+        elif key == "artifact_oss_uri":
+            value = row.get("artifact_oss_uri")
+            if value is None and storage is not None and row.get("status") == "READY" and row.get("artifact_key"):
+                uri_for = getattr(storage, "persistent_oss_uri", None)
+                if callable(uri_for):
+                    value = uri_for(row["artifact_key"])
+            payload[key] = value
+        else:
+            payload[key] = row[key]
+    job = EpisodeDeliveryJob.model_validate(payload)
     if job.plan.job_id != job.job_id:
         raise failure("INTEGRITY_FAILED", "Delivery plan differs from its content identity.")
     return job
@@ -84,7 +96,7 @@ class PostgresEpisodeDeliveries(PostgresEpisodeStore):
             return self._get(cursor, job_id)
 
     def list_jobs(
-        self, *, data_version_id=None, limit=25, before=None, kind=None, include_annotated=True
+        self, *, data_version_id=None, limit=25, before=None, kind=None, include_annotated=True, storage=None
     ):
         if not 1 <= limit <= 100:
             raise ValueError("page limit must be 1..100")
@@ -118,7 +130,7 @@ class PostgresEpisodeDeliveries(PostgresEpisodeStore):
                 + " ORDER BY created_at DESC,job_id DESC LIMIT %s",
                 (*args, limit),
             )
-            return tuple(public_job(record(cursor, row)) for row in cursor.fetchall())
+            return tuple(public_job(record(cursor, row), storage=storage) for row in cursor.fetchall())
 
     def request_delivery(self, plan, key, actor_id, total_files, total_bytes):
         return self.request_frozen(
@@ -295,4 +307,33 @@ class PostgresEpisodeDeliveries(PostgresEpisodeStore):
                 actor_id,
                 "episode.delivery.downloaded",
                 {"artifact_sha256": row["artifact_sha256"], "generation": row["generation"]},
+            )
+
+    def record_oss_export(self, row, *, oss_uri: str, filename: str, size_bytes: int | None, actor_id: str):
+        with self.transaction() as cursor:
+            locked = self._get(cursor, row["job_id"], lock=True)
+            entry = {
+                "oss_uri": oss_uri,
+                "filename": filename,
+                "size_bytes": size_bytes,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+            }
+            existing = locked.get("oss_exports") or []
+            merged = [entry]
+            for item in existing:
+                if isinstance(item, dict) and item.get("oss_uri") != oss_uri:
+                    merged.append(item)
+                if len(merged) >= 20:
+                    break
+            cursor.execute(
+                f"UPDATE episode_store.delivery_jobs SET oss_exports=%s::jsonb,"
+                f"updated_at=clock_timestamp() WHERE {SCOPE} AND job_id=%s",
+                (canonical(merged).decode(), *scope_key(), row["job_id"]),
+            )
+            self.audit(
+                cursor,
+                locked,
+                actor_id,
+                "episode.delivery.exported_to_oss",
+                {"oss_uri": oss_uri, "filename": filename, "size_bytes": size_bytes},
             )

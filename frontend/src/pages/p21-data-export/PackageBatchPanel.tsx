@@ -16,7 +16,7 @@ import {
   Space,
 } from "antd";
 import { episodeItem, useExportHistory, type ExportRecord } from "../../features/exports/export-history";
-import { ExportContents, ExportReceipt } from "./ExportHistoryDetails";
+import { ExportContents, ExportReceipt, JobOssPaths } from "./ExportHistoryDetails";
 import { ExportControls, useExportDestination } from "../../features/exports/ExportControls";
 import type { ExportDestination } from "../../features/exports/oss-export";
 import { RefreshCw, X } from "lucide-react";
@@ -248,6 +248,7 @@ export function PackageBatchPanel({
   const [selectingAll, setSelectingAll] = useState(false);
   const [creatingCount, setCreatingCount] = useState(0);
   const [downloadingJobId, setDownloadingJobId] = useState<string | null>(null);
+  const [persistingJobId, setPersistingJobId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const exportDestination = useExportDestination();
   const receipts = useExportHistory(scope);
@@ -357,9 +358,20 @@ export function PackageBatchPanel({
     }
   }
   if (!jobs.error) {
-    for (const job of visibleJobs) historyRows.push({
-      time: Math.max(Date.parse(job.created_at), jobReceipts.get(job.job_id)?.[0]?.created ?? 0), job,
-    });
+    for (const job of visibleJobs) {
+      const latestOssExport = Math.max(
+        0,
+        ...(job.oss_exports ?? []).map((item) => Date.parse(item.exported_at)),
+      );
+      historyRows.push({
+        time: Math.max(
+          Date.parse(job.created_at),
+          jobReceipts.get(job.job_id)?.[0]?.created ?? 0,
+          latestOssExport,
+        ),
+        job,
+      });
+    }
   }
   historyRows.sort((a, b) => b.time - a.time);
   const items = filter ? uploaded.map(row => row.data) : candidates.data?.pages.flatMap((p) => p.items) ?? [];
@@ -426,7 +438,10 @@ export function PackageBatchPanel({
     const key = pending.current.key;
     const title = job ? formatName(job) : deliveryFormats.find(format => format.value === mode)?.title ?? mode;
     if (action === "create") setCreatingCount(c => c + 1);
-    if (action === "download" && job) setDownloadingJobId(job.job_id);
+    if (action === "download" && job) {
+      if (destination === "oss") setPersistingJobId(job.job_id);
+      else setDownloadingJobId(job.job_id);
+    }
     let settledRequest = false;
     const settleRequest = () => {
       if (settledRequest) return;
@@ -448,7 +463,10 @@ export function PackageBatchPanel({
       },
     }).finally(() => {
       settleRequest();
-      if (action === "download" && job) setDownloadingJobId(curr => (curr === job.job_id ? null : curr));
+      if (action === "download" && job) {
+        if (destination === "oss") setPersistingJobId(curr => (curr === job.job_id ? null : curr));
+        else setDownloadingJobId(curr => (curr === job.job_id ? null : curr));
+      }
     }).then(() => queryClient.invalidateQueries({ queryKey: ["package-batch-jobs", scope] }));
   }
 
@@ -973,7 +991,7 @@ export function PackageBatchPanel({
           </Button>
         }
       >
-        <div className={styles.jobsList}>
+        <div className={activeView === "history" ? `${styles.jobsList} ${styles.jobsListHistory}` : styles.jobsList}>
           {jobs.error && (
             <Alert
               type="error"
@@ -1007,6 +1025,10 @@ export function PackageBatchPanel({
                     )}
                   </span>
                   <time dateTime={job.created_at}>创建于 {new Date(job.created_at).toLocaleString("zh-CN")}</time>
+                  <JobOssPaths
+                    ossExports={job.oss_exports}
+                    artifactOssUri={job.artifact_oss_uri}
+                  />
                   {job.plan.format === "hc-collection-delivery-plan/1" &&
                   typeof job.plan.val_split_ratio === "number" &&
                   job.plan.val_split_ratio > 0 ? (
@@ -1028,9 +1050,14 @@ export function PackageBatchPanel({
                     batches: [...new Set(member.collection_record?.uploads.flatMap(upload => upload.batch_numbers))],
                     annotationRevision: "annotation" in member ? member.annotation?.binding.revision : undefined,
                   }))} />
-                  {(jobReceipts.get(job.job_id) ?? []).map(record => (
-                    <ExportReceipt key={record.id} record={record} scope={scope} showContents={false} />
-                  ))}
+                  {(() => {
+                    const serverOssUris = new Set((job.oss_exports ?? []).map((item) => item.oss_uri));
+                    return (jobReceipts.get(job.job_id) ?? [])
+                      .filter((record) => !record.uri || !serverOssUris.has(record.uri))
+                      .map((record) => (
+                        <ExportReceipt key={record.id} record={record} scope={scope} showContents={false} />
+                      ));
+                  })()}
                 </div>
                 <div
                   className={styles.jobStatus}
@@ -1052,14 +1079,26 @@ export function PackageBatchPanel({
                 </div>
                 <Space className={styles.jobActions} size={0}>
                   {job.status === "READY" && job.plan.members.every(member => canDownloadData(member.data)) && (
-                    <Button
-                      type="link"
-                      size="small"
-                      loading={downloadingJobId === job.job_id}
-                      onClick={() => void startJob("download", "zip", job)}
-                    >
-                      重新下载
-                    </Button>
+                    <>
+                      <Button
+                        type="link"
+                        size="small"
+                        loading={downloadingJobId === job.job_id}
+                        onClick={() => void startJob("download", "zip", job)}
+                      >
+                        重新下载
+                      </Button>
+                      {canCreate && (
+                        <Button
+                          type="link"
+                          size="small"
+                          loading={persistingJobId === job.job_id}
+                          onClick={() => void startJob("download", "oss", job)}
+                        >
+                          转存到 OSS
+                        </Button>
+                      )}
+                    </>
                   )}
                   {["PENDING", "RUNNING"].includes(job.status) && (
                     <Button

@@ -98,6 +98,13 @@ class EpisodeDeliveryPlan(FrozenModel):
         return "ed_" + digest(self.model_dump(mode="json"))
 
 
+class DeliveryOssExport(FrozenModel):
+    oss_uri: str = Field(min_length=1)
+    filename: str = Field(min_length=1)
+    size_bytes: int | None = Field(default=None, ge=0)
+    exported_at: datetime
+
+
 class EpisodeDeliveryJob(FrozenModel):
     job_id: str = Field(pattern=r"^ed_[0-9a-f]{64}$")
     plan: EpisodeDeliveryPlan | CollectionDeliveryPlan = Field(discriminator="format")
@@ -120,6 +127,8 @@ class EpisodeDeliveryJob(FrozenModel):
     total_bytes: int | None = Field(gt=0)
     uploaded_bytes: int = Field(ge=0)
     artifact_sha256: Digest | None = None
+    artifact_oss_uri: str | None = None
+    oss_exports: tuple[DeliveryOssExport, ...] = ()
     size_bytes: int | None = Field(default=None, gt=0)
     error_code: str | None = None
     created_at: datetime

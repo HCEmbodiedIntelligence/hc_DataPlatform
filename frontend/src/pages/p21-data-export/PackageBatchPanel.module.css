@@ -286,6 +286,10 @@
   overflow: auto;
 }
 
+.jobsListHistory {
+  max-height: min(68vh, 760px);
+}
+
 .jobRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto;
@@ -328,7 +332,7 @@
 }
 
 .jobActions :global(.ant-btn) {
-  padding-inline: 0;
+  padding-inline: 0 8px;
   font-size: 12px;
 }
 
