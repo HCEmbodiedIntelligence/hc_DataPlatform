@@ -224,3 +224,70 @@ def test_falls_back_to_full_open_and_file_readback(mode: str):
         reset_request_context(token)
 
     assert events == [f"open:{data.data_version_id}", "file:videos/head.mp4"]
+
+
+class _ListV2Bucket:
+    def __init__(
+        self, objects: dict[str, bytes], *, remote_only: bool = True, page_size: int = 100
+    ):
+        self._objects = objects
+        self.remote_only = remote_only
+        self.page_size = page_size
+        self.list_calls: list[tuple[str, str]] = []
+
+    def list_objects_v2(self, prefix: str = "", continuation_token: str = "", max_keys: int = 200):
+        self.list_calls.append((prefix, continuation_token))
+        keys = sorted(k for k in self._objects if k.startswith(prefix))
+        start = int(continuation_token) if continuation_token else 0
+        chunk = keys[start : start + self.page_size]
+        truncated = (start + self.page_size) < len(keys)
+        return SimpleNamespace(
+            object_list=[SimpleNamespace(key=k, size=len(self._objects[k])) for k in chunk],
+            is_truncated=truncated,
+            next_continuation_token=str(start + self.page_size) if truncated else "",
+        )
+
+
+def test_remote_only_list_objects_v2_paginates_without_per_file_head():
+    data, receipt, manifest_bytes, media_bytes = _fixture_package()
+    manifest_key = f"{data.package_prefix}/hc/manifest.json"
+    media_key = f"{data.package_prefix}/videos/head.mp4"
+    objects = {manifest_key: manifest_bytes, media_key: media_bytes}
+    storage = _FakeStorage(objects, remote_only=True)
+    bucket = _ListV2Bucket(objects, remote_only=True, page_size=1)
+    storage._bucket = bucket
+    packages = SimpleNamespace(
+        repository=_FakeRepo(receipt),
+        files=_FakeFiles(storage, _FakeRepo(receipt)),
+    )
+    token = _bind_ctx()
+    try:
+        CollectionReleases(packages)._verify_release_packages([data])
+    finally:
+        reset_request_context(token)
+
+    assert len(bucket.list_calls) == 2
+    assert storage.head_calls == []
+    assert storage.read_calls == [manifest_key]
+
+
+@pytest.mark.parametrize("tamper", ["missing", "wrong_size"])
+def test_remote_only_list_objects_v2_rejects_missing_or_wrong_size(tamper: str):
+    data, receipt, manifest_bytes, media_bytes = _fixture_package()
+    manifest_key = f"{data.package_prefix}/hc/manifest.json"
+    media_key = f"{data.package_prefix}/videos/head.mp4"
+    objects = {manifest_key: manifest_bytes}
+    if tamper == "wrong_size":
+        objects[media_key] = media_bytes + b"!"
+    storage = _FakeStorage(objects, remote_only=True)
+    storage._bucket = _ListV2Bucket(objects, remote_only=True)
+    packages = SimpleNamespace(
+        repository=_FakeRepo(receipt),
+        files=_FakeFiles(storage, _FakeRepo(receipt)),
+    )
+    token = _bind_ctx()
+    try:
+        with pytest.raises(PackageConflict, match="missing or has a different size"):
+            CollectionReleases(packages)._verify_release_packages([data])
+    finally:
+        reset_request_context(token)

@@ -359,23 +359,54 @@ class CollectionReleases:
                 raise PackageConflict("release package differs from committed reference")
             receipts.append((data, receipt))
 
+        resolved_storage = (
+            storage.directory.resolve(storage.kind)[0] if hasattr(storage, "directory") else storage
+        )
+        resolved_bucket = getattr(resolved_storage, "_bucket", None)
+        remote_bucket = getattr(resolved_bucket, "remote", None)
+        key_layout = getattr(remote_bucket, "key_layout", None) or getattr(
+            resolved_bucket, "key_layout", None
+        )
+        if key_layout is not None and hasattr(key_layout, "all"):
+            key_layout.all()
+        use_list_v2 = resolved_bucket is not None and hasattr(resolved_bucket, "list_objects_v2")
+
         ctx = current_request_context()
 
         def _verify_remote_one(item: tuple[DataVersionRef, CommitReceipt]) -> None:
             data, receipt = item
             token = bind_request_context(ctx)
             try:
-                manifest_key = f"{receipt.data.package_prefix}/hc/manifest.json"
-                head = storage.head(manifest_key)
-                if head is None or not 0 < head.size <= 16 * 1024**2:
+                prefix = f"{receipt.data.package_prefix}/"
+                manifest_key = f"{prefix}hc/manifest.json"
+                listed_sizes: dict[str, int] | None = None
+                if use_list_v2:
+                    listed_sizes = {}
+                    continuation_token = ""
+                    while True:
+                        page = resolved_bucket.list_objects_v2(
+                            prefix=prefix,
+                            continuation_token=continuation_token,
+                            max_keys=200,
+                        )
+                        for obj in page.object_list:
+                            listed_sizes[obj.key] = obj.size
+                        if not page.is_truncated:
+                            break
+                        continuation_token = page.next_continuation_token
+                    manifest_size = listed_sizes.get(manifest_key)
+                else:
+                    head = resolved_storage.head(manifest_key)
+                    manifest_size = None if head is None else head.size
+                if manifest_size is None or not 0 < manifest_size <= 16 * 1024**2:
                     raise PackageConflict("committed package manifest missing or too large")
                 raw = bytearray()
-                for chunk in storage.read_chunks(manifest_key):
+                for chunk in resolved_storage.read_chunks(manifest_key):
                     raw.extend(chunk)
-                    if len(raw) > head.size:
+                    if len(raw) > manifest_size:
                         raise PackageConflict("committed package manifest missing or too large")
                 if (
-                    len(raw) != head.size
+                    len(raw) != manifest_size
                     or hashlib.sha256(raw).hexdigest() != receipt.manifest_sha256
                 ):
                     raise PackageConflict("package file hash differs from committed manifest")
@@ -390,22 +421,28 @@ class CollectionReleases:
                     or manifest.frame_count != data.frame_count
                 ):
                     raise PackageConflict("manifest differs from authorized data version")
-                for entry in manifest.files:
-                    entry_key = f"{receipt.data.package_prefix}/{entry.path}"
-                    meta = storage.head(entry_key)
-                    if meta is None or meta.size != entry.size:
-                        raise PackageConflict(
-                            "committed package file is missing or has a different size"
-                        )
+                if listed_sizes is not None:
+                    for entry in manifest.files:
+                        if listed_sizes.get(f"{prefix}{entry.path}") != entry.size:
+                            raise PackageConflict(
+                                "committed package file is missing or has a different size"
+                            )
+                else:
+                    for entry in manifest.files:
+                        meta = resolved_storage.head(f"{prefix}{entry.path}")
+                        if meta is None or meta.size != entry.size:
+                            raise PackageConflict(
+                                "committed package file is missing or has a different size"
+                            )
             finally:
                 reset_request_context(token)
 
-        with ThreadPoolExecutor(max_workers=min(8, len(receipts))) as pool:
+        with ThreadPoolExecutor(max_workers=min(16, len(receipts))) as pool:
             futures = [pool.submit(_verify_remote_one, item) for item in receipts]
             for future in futures:
                 future.result()
 
-    def _freeze(self, cursor, scope, command):
+    def _freeze(self, cursor, scope, command, *, defer_package_verify: bool = False):
         cursor.execute(
             """SELECT collection_version_id FROM episode_store.collection_heads
             WHERE organization_id=%s AND project_id=%s AND region_code=%s AND dataset_id=%s
@@ -540,7 +577,8 @@ class CollectionReleases:
                     "review": review.model_dump(mode="json"),
                 }
             )
-        self._verify_release_packages(package_refs)
+        if not defer_package_verify:
+            self._verify_release_packages(package_refs)
         content = {
             "format": "hc-collection-release-content/1",
             "dataset_version": command.dataset_version,
@@ -551,13 +589,19 @@ class CollectionReleases:
         }
         if len(canonical(content)) > MAX_BYTES:
             raise ValueError("release frozen content exceeds explicit byte limit")
+        if defer_package_verify:
+            return content, rows, task_options, package_refs
         return content, rows, task_options
 
     def preflight(self, dataset_id, command):
         command = PublishCollectionRelease.model_validate(command.model_dump(mode="json"))
         scope = collection_scope(dataset_id)
         with self.repository.transaction() as cursor:
-            content, _, task_options = self._freeze(cursor, scope, command)
+            content, _, task_options, package_refs = self._freeze(
+                cursor, scope, command, defer_package_verify=True
+            )
+        # Run OSS verification after releasing DB locks so slow I/O never blocks migrations.
+        self._verify_release_packages(package_refs)
         return CollectionReleasePreflight(
             dataset_id=dataset_id,
             dataset_version=command.dataset_version,

@@ -17,6 +17,7 @@ class _SharedAliasEntry:
     all_loaded_at: float | None = None
     ordered_forward: tuple[tuple[str, str], ...] | None = None
     ordered_reverse: tuple[tuple[str, str], ...] | None = None
+    reverse_map: dict[str, str] | None = None
 
 
 _SHARED_ALIAS_LOCK = RLock()
@@ -72,16 +73,42 @@ def compact_alias(key: str) -> tuple[str, str] | None:
     return None
 
 
-def replace_prefix(key, aliases, *, reverse=False, ordered=None):
-    items = (
-        ordered
-        if ordered is not None
-        else sorted(aliases.items(), key=lambda p: -len(p[1 if reverse else 0]))
+def _slash_prefixes(key: str) -> list[str]:
+    if not key:
+        return [""]
+    prefixes = [key]
+    idx = key.rfind("/")
+    while idx != -1:
+        prefixes.append(key[:idx])
+        idx = key.rfind("/", 0, idx)
+    return prefixes
+
+
+def _build_reverse_map(aliases: dict[str, str]) -> dict[str, str]:
+    rev: dict[str, str] = {}
+    for logical, physical in aliases.items():
+        rev.setdefault(physical, logical)
+    return rev
+
+
+def replace_prefix(key, aliases, *, reverse=False, ordered=None, reverse_index=None):
+    if ordered is not None:
+        for logical, physical in ordered:
+            source, target = (physical, logical) if reverse else (logical, physical)
+            if key == source or key.startswith(source + "/"):
+                return target + key[len(source) :]
+        return key
+    if not aliases:
+        return key
+    lookup = (
+        (reverse_index if reverse_index is not None else _build_reverse_map(aliases))
+        if reverse
+        else aliases
     )
-    for logical, physical in items:
-        source, target = (physical, logical) if reverse else (logical, physical)
-        if key == source or key.startswith(source + "/"):
-            return target + key[len(source) :]
+    for prefix in _slash_prefixes(key):
+        target = lookup.get(prefix)
+        if target is not None:
+            return target + key[len(prefix) :]
     return key
 
 
@@ -103,6 +130,7 @@ class PostgresOssPrefixAliases:
             self._all_loaded_at = entry.all_loaded_at
         self._ordered_forward = None
         self._ordered_reverse = None
+        self._reverse_map = None
 
     def _entry(self) -> _SharedAliasEntry | None:
         if (
@@ -128,34 +156,34 @@ class PostgresOssPrefixAliases:
     def _invalidate_order_cache(self) -> None:
         self._ordered_forward = None
         self._ordered_reverse = None
+        self._reverse_map = None
         entry = self._entry()
         if entry is not None:
             with _SHARED_ALIAS_LOCK:
                 entry.ordered_forward = None
                 entry.ordered_reverse = None
+                entry.reverse_map = None
 
     def _replace_with_cache(self, key: str, aliases, *, reverse: bool = False) -> str:
+        if not reverse:
+            return replace_prefix(key, aliases)
         entry = self._entry()
         if entry is not None:
             with _SHARED_ALIAS_LOCK:
                 if aliases is entry.known:
-                    attr = "ordered_reverse" if reverse else "ordered_forward"
-                    ordered = getattr(entry, attr)
-                    if ordered is None:
-                        ordered = tuple(
-                            sorted(aliases.items(), key=lambda p: -len(p[1 if reverse else 0]))
-                        )
-                        setattr(entry, attr, ordered)
-                    return replace_prefix(key, aliases, reverse=reverse, ordered=ordered)
+                    rev_map = entry.reverse_map
+                    if rev_map is None:
+                        rev_map = _build_reverse_map(aliases)
+                        entry.reverse_map = rev_map
+                    return replace_prefix(key, aliases, reverse=True, reverse_index=rev_map)
         known = getattr(self, "_known", None)
         if aliases is not known:
-            return replace_prefix(key, aliases, reverse=reverse)
-        attr = "_ordered_reverse" if reverse else "_ordered_forward"
-        ordered = getattr(self, attr, None)
-        if ordered is None:
-            ordered = tuple(sorted(aliases.items(), key=lambda p: -len(p[1 if reverse else 0])))
-            setattr(self, attr, ordered)
-        return replace_prefix(key, aliases, reverse=reverse, ordered=ordered)
+            return replace_prefix(key, aliases, reverse=True)
+        rev_map = getattr(self, "_reverse_map", None)
+        if rev_map is None:
+            rev_map = _build_reverse_map(aliases)
+            self._reverse_map = rev_map
+        return replace_prefix(key, aliases, reverse=True, reverse_index=rev_map)
 
     def _lookup_logical(self, logical_prefixes) -> dict[str, str]:
         candidates = tuple(dict.fromkeys(p for p in logical_prefixes if p))
@@ -173,13 +201,16 @@ class PostgresOssPrefixAliases:
             entry = self._entry()
             if entry is not None:
                 with _SHARED_ALIAS_LOCK:
-                    entry.known = {**entry.known, **found}
-                    entry.ordered_forward = None
-                    entry.ordered_reverse = None
+                    if any(entry.known.get(k) != v for k, v in found.items()):
+                        entry.known = {**entry.known, **found}
+                        entry.ordered_forward = None
+                        entry.ordered_reverse = None
+                        entry.reverse_map = None
                     self._known = entry.known
             else:
-                self._known.update(found)
-                self._invalidate_order_cache()
+                if any(self._known.get(k) != v for k, v in found.items()):
+                    self._known.update(found)
+                    self._invalidate_order_cache()
         return found
 
     def all(self):
@@ -213,6 +244,7 @@ class PostgresOssPrefixAliases:
                 entry.all_loaded_at = now_mono
                 entry.ordered_forward = None
                 entry.ordered_reverse = None
+                entry.reverse_map = None
                 self._known = entry.known
                 self._all_loaded_at = now_mono
                 return entry.known
@@ -243,6 +275,7 @@ class PostgresOssPrefixAliases:
                 entry.known = {**entry.known, logical: physical}
                 entry.ordered_forward = None
                 entry.ordered_reverse = None
+                entry.reverse_map = None
                 self._known = entry.known
         else:
             self._known[logical] = physical
@@ -324,6 +357,7 @@ class PostgresOssPrefixAliases:
                 entry.known = {**entry.known, logical: resolved}
                 entry.ordered_forward = None
                 entry.ordered_reverse = None
+                entry.reverse_map = None
                 self._known = entry.known
         else:
             self._known[logical] = resolved
