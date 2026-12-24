@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import io
 import logging
+import os
+import shutil
 import time
 import zipfile
 from contextlib import nullcontext, suppress
@@ -29,6 +31,31 @@ from .errors import PackageConflict
 from .models import canonical, digest
 
 logger = logging.getLogger(__name__)
+
+
+
+
+def delivery_work_directory(packages_directory: Path, *, member_count: int = 1) -> Path:
+    """Keep large export scratch directories off the PostgreSQL disk when configured."""
+    explicit = (os.environ.get("HC_DELIVERY_WORK_ROOT") or "").strip()
+    if explicit:
+        return Path(explicit)
+    tmpdir = (os.environ.get("TMPDIR") or "").strip()
+    if tmpdir and Path(tmpdir).is_dir():
+        overflow = (os.environ.get("HC_CACHE_OSS_OVERFLOW_ROOT") or "").strip()
+        try:
+            free = shutil.disk_usage(tmpdir).free
+        except OSError:
+            free = 0
+        if (
+            overflow
+            and (member_count > 1200 or free < 20 * 1024**3)
+            and Path(overflow).is_dir()
+            and os.access(overflow, os.W_OK)
+        ):
+            return Path(overflow) / "complete-deliveries"
+        return Path(tmpdir) / "hc-complete-deliveries"
+    return packages_directory / "complete-deliveries"
 
 
 def delivery_archive_name(repository, plan):
@@ -421,7 +448,7 @@ class EpisodeDeliveryService:
                     self._verify_artifact(row, checkpoint)
                     self.repository.finish(row)
                     return
-                directory = self.packages.directory / "complete-deliveries"
+                directory = delivery_work_directory(self.packages.directory, member_count=len(plan.members))
                 directory.mkdir(parents=True, exist_ok=True)
                 with TemporaryDirectory(prefix="attempt-", dir=directory) as temporary:
                     archive = Path(temporary) / "delivery.zip"

@@ -78,7 +78,9 @@ def rebuild_archive(service, row):
         for member in plan.members:
             if member.data.identity.scope != scope_key():
                 raise PermissionError("cache rebuild is outside the authorized scope")
-        directory = service.packages.directory / "complete-deliveries"
+        from .delivery import delivery_work_directory
+
+        directory = delivery_work_directory(service.packages.directory, member_count=len(plan.members))
         directory.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix="cache-", dir=directory) as temp:
             archive = Path(temp) / "delivery.zip"

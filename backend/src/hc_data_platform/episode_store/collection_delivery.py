@@ -595,6 +595,129 @@ def _batch_load_frozen_annotations(repository, scope: tuple[str, str, str], anno
     return descriptors
 
 
+
+
+def _batch_load_worker_annotations(repository, scope: tuple[str, str, str], annotated_members):
+    if not annotated_members or repository is None:
+        return {}
+    tx = getattr(repository, "transaction", None)
+    if not callable(tx):
+        return {}
+    cm = tx()
+    if not hasattr(cm, "__enter__") or not hasattr(cm, "__exit__"):
+        return {}
+
+    from hc_data_platform.annotation.revision_files import FORMAT as ANNOTATION_FILE_FORMAT
+    from hc_data_platform.annotation.revision_models import AnnotationRevisionFile
+
+    organization, project, region = scope
+    task_ids = sorted({m.annotation.binding.task_id for m in annotated_members})
+    approval_ids = sorted(
+        {m.annotation.approval.review_id for m in annotated_members if m.annotation.approval is not None}
+    )
+    submission_ids = sorted(
+        {
+            m.annotation.submission.submission_id
+            for m in annotated_members
+            if m.annotation.submission is not None
+        }
+    )
+    with cm as cursor:
+        cursor.execute(
+            """SELECT task_id, data_ref
+            FROM annotation.annotation_tasks
+            WHERE organization_id=%s AND project_id=%s AND region_code=%s
+              AND task_id = ANY(%s)""",
+            (organization, project, region, task_ids),
+        )
+        tasks_by_id = {str(r[0]): r[1] for r in cursor.fetchall()}
+        cursor.execute(
+            """SELECT task_id, revision, revision_content_hash, format_version, status,
+                      generation, attempts, content_sha256, size_bytes, error_code,
+                      updated_at, object_key
+            FROM annotation.revision_files
+            WHERE organization_id=%s AND project_id=%s AND region_code=%s
+              AND format_version=%s AND status='READY'
+              AND task_id = ANY(%s)""",
+            (organization, project, region, ANNOTATION_FILE_FORMAT, task_ids),
+        )
+        files_by_key = {(str(r[0]), int(r[1])): r for r in cursor.fetchall()}
+        review_ids_found = set()
+        if approval_ids:
+            cursor.execute(
+                "SELECT review_id FROM annotation.annotation_reviews WHERE review_id = ANY(%s)",
+                (approval_ids,),
+            )
+            review_ids_found = {str(r[0]) for r in cursor.fetchall()}
+        submission_ids_found = set()
+        if submission_ids:
+            cursor.execute(
+                "SELECT submission_id FROM annotation.annotation_submissions WHERE submission_id = ANY(%s)",
+                (submission_ids,),
+            )
+            submission_ids_found = {str(r[0]) for r in cursor.fetchall()}
+
+    descriptors = {}
+    for member in annotated_members:
+        sel = member.annotation
+        binding = sel.binding
+        task_data_ref = tasks_by_id.get(binding.task_id)
+        if task_data_ref is None:
+            continue
+        if _parse_json_value(task_data_ref) != binding.data.model_dump(mode="json"):
+            continue
+        if sel.approval is not None:
+            if (
+                sel.approval.review_id not in review_ids_found
+                or sel.submission is None
+                or sel.submission.submission_id not in submission_ids_found
+            ):
+                continue
+        file_row = files_by_key.get((binding.task_id, binding.revision))
+        if file_row is None:
+            continue
+        (
+            f_task_id,
+            f_revision,
+            f_rev_hash,
+            f_fmt,
+            f_status,
+            f_gen,
+            f_attempts,
+            f_sha,
+            f_size,
+            f_err,
+            f_updated,
+            f_key,
+        ) = file_row
+        if (
+            not f_key
+            or f_status != "READY"
+            or str(f_rev_hash) != binding.revision_content_hash
+            or str(f_sha) != binding.annotation_file_sha256
+            or int(f_size) != sel.annotation_size
+        ):
+            continue
+        public_file = AnnotationRevisionFile(
+            task_id=str(f_task_id),
+            revision=int(f_revision),
+            revision_content_hash=str(f_rev_hash),
+            format_version=str(f_fmt),
+            status=str(f_status),
+            generation=int(f_gen),
+            attempts=int(f_attempts),
+            content_sha256=str(f_sha),
+            size_bytes=int(f_size),
+            error_code=f_err,
+            updated_at=f_updated,
+        )
+        descriptors[(binding.task_id, binding.revision, binding.annotation_file_sha256)] = {
+            "object_key": str(f_key),
+            "file": public_file,
+        }
+    return descriptors
+
+
 def _open_fast_package(receipt: CommitReceipt, ref, storage, cache) -> _FastFrozenPackage:
     assert_scope(ref.identity)
     key = f"{receipt.data.package_prefix}/hc/manifest.json"
@@ -956,11 +1079,41 @@ class CollectionDelivery:
             scope_pairs=frozenset({(project, region)}),
             organization_scope_triples=frozenset({(organization, project, region)}),
         )
-        result, preselected = [], {}
-        for member in plan.members:
-            package = self.owner.packages.files.open(
-                member.data.identity, member.data.data_version_id
+        files_svc = getattr(getattr(self.owner, "packages", None), "files", None)
+        storage = getattr(self.owner, "storage", None)
+        scope = (organization, project, region)
+        fast_batch = (
+            len(plan.members) > 1
+            and callable(getattr(getattr(self.owner, "repository", None), "transaction", None))
+            and files_svc is not None
+            and hasattr(files_svc, "cache")
+            and hasattr(files_svc.cache, "read_verified_bytes")
+            and "open" not in vars(files_svc)
+            and storage is not None
+            and "read_chunks" not in vars(storage)
+        )
+        prefetched_receipts = {}
+        prefetched_worker_anns = {}
+        if fast_batch:
+            receipt_repo = getattr(files_svc, "repository", None) or self.owner.repository
+            prefetched_receipts = _batch_load_receipts(
+                receipt_repo, scope, [m.data for m in plan.members]
             )
+            annotated_members = [m for m in plan.members if m.annotation is not None]
+            if annotated_members and self.owner.annotations is not None and hasattr(self.owner.annotations, "files"):
+                prefetched_worker_anns = _batch_load_worker_annotations(
+                    self.owner.repository, scope, annotated_members
+                )
+        pkg_storage = getattr(files_svc, "storage", None) or storage
+
+        def _load_source(member):
+            receipt = prefetched_receipts.get(member.data.data_version_id) if fast_batch else None
+            if receipt is not None:
+                package = _open_fast_package(receipt, member.data, pkg_storage, files_svc.cache)
+            else:
+                package = self.owner.packages.files.open(
+                    member.data.identity, member.data.data_version_id
+                )
             if (
                 package.receipt.data != member.data
                 or package.receipt.manifest_sha256 != member.manifest_sha256
@@ -969,7 +1122,37 @@ class CollectionDelivery:
             annotation, track, review = None, None, None
             if member.annotation is not None:
                 selected = member.annotation
-                annotation = self.owner.annotations.snapshot_for_plan(selected, auth)
+                fast_ann = (
+                    prefetched_worker_anns.get(
+                        (
+                            selected.binding.task_id,
+                            selected.binding.revision,
+                            selected.binding.annotation_file_sha256,
+                        )
+                    )
+                    if fast_batch
+                    else None
+                )
+                if fast_ann is not None:
+                    from hc_data_platform.annotation.revision_models import RevisionFileDownload
+
+                    ann_bytes = files_svc.cache.read_verified_bytes(
+                        self.owner.annotations.files.storage,
+                        fast_ann["object_key"],
+                        expected_sha256=selected.binding.annotation_file_sha256,
+                        expected_size=selected.annotation_size,
+                        max_bytes=64 * 1024**2,
+                    )
+                    annotation = RevisionFileDownload(
+                        ann_bytes,
+                        fast_ann["file"],
+                        selected.review.status == "APPROVED",
+                        selected.review.review_id,
+                        selected.review.submission_id,
+                        object_key=fast_ann["object_key"],
+                    )
+                else:
+                    annotation = self.owner.annotations.snapshot_for_plan(selected, auth)
                 track = selected.binding.track
                 review = {
                     "format": "hc-annotation-review/1",
@@ -982,7 +1165,6 @@ class CollectionDelivery:
                     else None,
                 }
             sel_tuple = selected_info(package, plan.modalities)
-            preselected[id(package)] = sel_tuple
             _, depth, _ = sel_tuple
             evidence = package.document("hc/modalities.json")["depth"]
             profiles = {
@@ -998,18 +1180,31 @@ class CollectionDelivery:
                 != member.excluded_depth_features
             ):
                 raise PackageConflict("collection depth selection differs from frozen plan")
-            result.append(
-                CollectionSource(
-                    package,
-                    annotation,
-                    track,
-                    review,
-                    member.camera_calibration,
-                    approved_exclusions=tuple(
-                        (span.start_step, span.end_step) for span in member.approved_exclusions
-                    ),
-                )
+            source = CollectionSource(
+                package,
+                annotation,
+                track,
+                review,
+                member.camera_calibration,
+                approved_exclusions=tuple(
+                    (span.start_step, span.end_step) for span in member.approved_exclusions
+                ),
             )
+            return source, id(package), sel_tuple
+
+        if fast_batch:
+            with ThreadPoolExecutor(max_workers=min(32, len(plan.members))) as pool:
+                futures = [
+                    pool.submit(copy_context().run, _load_source, member)
+                    for member in plan.members
+                ]
+                loaded = [future.result() for future in futures]
+        else:
+            loaded = [_load_source(member) for member in plan.members]
+        result, preselected = [], {}
+        for source, pkg_id, sel_tuple in loaded:
+            result.append(source)
+            preselected[pkg_id] = sel_tuple
         from .export_formats import TRAINING_LEROBOT_ARCHIVES
 
         repo = getattr(self.owner, "repository", None)
@@ -1158,6 +1353,9 @@ class CollectionDelivery:
                             last_report = time.monotonic()
                 if read_size != expected_size or (checksum is not None and checksum.hexdigest() != expected_hash):
                     raise PackageConflict("collection member differs from frozen inventory")
+                if not isinstance(origin, bytes):
+                    # Halve peak scratch disk usage once bytes are safely verified in delivery.zip.
+                    origin.unlink(missing_ok=True)
                 count += 1
                 self.owner.repository.progress(row, count, size)
         if cache_receipt and file_names is None:

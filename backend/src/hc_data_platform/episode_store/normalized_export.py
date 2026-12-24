@@ -45,48 +45,129 @@ def write_mcap_collection(root, selections, *, storage, checkpoint=lambda: None,
     stems, digests = {}, {}
     with TemporaryDirectory(dir=root.parent) as temporary:
         if aligned_x1:
+            import shutil
+            from concurrent.futures import ThreadPoolExecutor
+            from contextvars import copy_context
+
             from .committed_mcap import write_x1_aligned_episodes
             from .mcap.upload_names import name_members, upload_stem
 
-            for selected in selections:
-                outcome = selection_outcome(selected)
-                resolved = resolve_mcap_source_and_frames(
-                    selected,
-                    storage,
-                    temporary,
-                    checkpoint,
-                    compact_invalid=compact_invalid,
-                    split_annotations=split_annotations,
-                    require_holobrain=False,
-                )
-                if upload_names:
-                    stems[selected.package.receipt.data.data_version_id] = upload_stem(
-                        resolved.provenance,
+            if len(selections) > 1:
+                def _convert_one(idx, selected):
+                    part_dir = Path(temporary) / f"part-{idx:06d}"
+                    part_dir.mkdir(parents=True, exist_ok=True)
+                    part_members = []
+                    part_digests = {}
+                    stem_val = None
+                    try:
+                        with TemporaryDirectory(dir=part_dir) as scratch_dir:
+                            outcome = selection_outcome(selected)
+                            resolved = resolve_mcap_source_and_frames(
+                                selected,
+                                storage,
+                                scratch_dir,
+                                checkpoint,
+                                compact_invalid=compact_invalid,
+                                split_annotations=split_annotations,
+                                require_holobrain=False,
+                            )
+                            if upload_names:
+                                stem_val = upload_stem(
+                                    resolved.provenance,
+                                    storage,
+                                    checkpoint,
+                                    part_digests,
+                                    local_path=resolved.path if resolved.is_unaligned else None,
+                                )
+                            action_labels = (
+                                committed_action_labels(selected.package, resolved.frames)
+                                if committed_rows
+                                else {}
+                            )
+                            write_x1_aligned_episodes(
+                                part_dir,
+                                part_members,
+                                selected,
+                                resolved.provenance,
+                                resolved.file,
+                                resolved.path,
+                                resolved.frames,
+                                outcome,
+                                checkpoint,
+                                action_labels=action_labels,
+                                legacy_sync=legacy_sync,
+                                split_annotations=split_annotations,
+                                normalize_legacy_x1=normalize_legacy_x1,
+                            )
+                        return idx, selected.package.receipt.data.data_version_id, stem_val, part_dir, part_members
+                    except Exception:
+                        shutil.rmtree(part_dir, ignore_errors=True)
+                        raise
+
+                workers = min(4, len(selections))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futures = [
+                        pool.submit(copy_context().run, _convert_one, idx, sel)
+                        for idx, sel in enumerate(selections)
+                    ]
+                    results = [f.result() for f in futures]
+                for _, vid, stem_val, part_dir, part_members in results:
+                    try:
+                        if upload_names and stem_val is not None:
+                            stems[vid] = stem_val
+                        for m in part_members:
+                            old_path = part_dir / m["path"]
+                            target_name = f"episode-{len(members):06d}.mcap"
+                            target_path = root / target_name
+                            old_path.rename(target_path)
+                            for suffix in ("-frames.json", "-normalization.json"):
+                                sidecar = old_path.with_name(old_path.stem + suffix)
+                                if sidecar.exists():
+                                    sidecar.rename(target_path.with_name(target_path.stem + suffix))
+                            m["path"] = target_name
+                            members.append(m)
+                    finally:
+                        shutil.rmtree(part_dir, ignore_errors=True)
+            else:
+                for selected in selections:
+                    outcome = selection_outcome(selected)
+                    resolved = resolve_mcap_source_and_frames(
+                        selected,
                         storage,
+                        temporary,
                         checkpoint,
-                        digests,
-                        local_path=resolved.path if resolved.is_unaligned else None,
+                        compact_invalid=compact_invalid,
+                        split_annotations=split_annotations,
+                        require_holobrain=False,
                     )
-                action_labels = (
-                    committed_action_labels(selected.package, resolved.frames)
-                    if committed_rows
-                    else {}
-                )
-                write_x1_aligned_episodes(
-                    root,
-                    members,
-                    selected,
-                    resolved.provenance,
-                    resolved.file,
-                    resolved.path,
-                    resolved.frames,
-                    outcome,
-                    checkpoint,
-                    action_labels=action_labels,
-                    legacy_sync=legacy_sync,
-                    split_annotations=split_annotations,
-                    normalize_legacy_x1=normalize_legacy_x1,
-                )
+                    if upload_names:
+                        stems[selected.package.receipt.data.data_version_id] = upload_stem(
+                            resolved.provenance,
+                            storage,
+                            checkpoint,
+                            digests,
+                            local_path=resolved.path if resolved.is_unaligned else None,
+                        )
+                    action_labels = (
+                        committed_action_labels(selected.package, resolved.frames)
+                        if committed_rows
+                        else {}
+                    )
+                    write_x1_aligned_episodes(
+                        root,
+                        members,
+                        selected,
+                        resolved.provenance,
+                        resolved.file,
+                        resolved.path,
+                        resolved.frames,
+                        outcome,
+                        checkpoint,
+                        action_labels=action_labels,
+                        legacy_sync=legacy_sync,
+                        split_annotations=split_annotations,
+                        normalize_legacy_x1=normalize_legacy_x1,
+                    )
             if not members:
                 raise ValueError("MCAP_NO_SELECTED_FRAMES")
             if upload_names:

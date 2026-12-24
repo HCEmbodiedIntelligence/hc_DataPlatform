@@ -436,3 +436,99 @@ def test_batch_load_frozen_annotations_uses_canonical_format_constant() -> None:
     rf_queries = [q for q in executed if "FROM annotation.revision_files" in q[0]]
     assert len(rf_queries) == 1
     assert ANN_FORMAT in rf_queries[0][1]
+
+
+def test_delivery_work_directory_routing(tmp_path, monkeypatch) -> None:
+    from hc_data_platform.episode_store.delivery import delivery_work_directory
+
+    pkg_dir = tmp_path / "packages"
+    tmp_dir = tmp_path / "var_tmp"
+    overflow_dir = tmp_path / "overflow"
+    explicit_dir = tmp_path / "explicit"
+    tmp_dir.mkdir()
+    overflow_dir.mkdir()
+
+    monkeypatch.delenv("HC_DELIVERY_WORK_ROOT", raising=False)
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.delenv("HC_CACHE_OSS_OVERFLOW_ROOT", raising=False)
+    assert delivery_work_directory(pkg_dir, member_count=10) == pkg_dir / "complete-deliveries"
+
+    monkeypatch.setenv("TMPDIR", str(tmp_dir))
+    assert delivery_work_directory(pkg_dir, member_count=10) == tmp_dir / "hc-complete-deliveries"
+
+    monkeypatch.setenv("HC_CACHE_OSS_OVERFLOW_ROOT", str(overflow_dir))
+    assert (
+        delivery_work_directory(pkg_dir, member_count=1201)
+        == overflow_dir / "complete-deliveries"
+    )
+
+    monkeypatch.setenv("HC_DELIVERY_WORK_ROOT", str(explicit_dir))
+    assert delivery_work_directory(pkg_dir, member_count=1201) == explicit_dir
+
+
+def test_collection_delivery_build_unlinks_staged_files_after_archiving(
+    tmp_path, monkeypatch
+) -> None:
+    import hashlib
+    import zipfile
+
+    from hc_data_platform.episode_store.collection_delivery import CollectionDelivery
+
+    root = tmp_path / "collection"
+    root.mkdir()
+    payload_a = b"mcap-bytes-alpha" * 10
+    payload_b = b"mcap-bytes-beta" * 10
+    (root / "a.mcap").write_bytes(payload_a)
+    (root / "b.mcap").write_bytes(payload_b)
+    archive_path = tmp_path / "delivery.zip"
+
+    manifest = {
+        "files": [
+            {
+                "path": "a.mcap",
+                "size": len(payload_a),
+                "sha256": hashlib.sha256(payload_a).hexdigest(),
+            },
+            {
+                "path": "b.mcap",
+                "size": len(payload_b),
+                "sha256": hashlib.sha256(payload_b).hexdigest(),
+            },
+        ],
+        "members": [],
+    }
+
+    fake_adapter = SimpleNamespace(
+        standalone_dataset=False,
+        homogeneous=False,
+        writer=lambda *args, **kwargs: (manifest, None),
+    )
+    monkeypatch.setattr(
+        "hc_data_platform.episode_store.export_formats.from_archive",
+        lambda archive_format: fake_adapter,
+    )
+
+    repo = SimpleNamespace(
+        phase=lambda *args: None,
+        pin_totals=lambda *args: None,
+        progress=lambda *args: None,
+    )
+    owner = SimpleNamespace(repository=repo, storage=None)
+    service = CollectionDelivery(owner)
+    service.sources = lambda plan: []
+    plan = SimpleNamespace(
+        archive_format="mcap_collection_zip/16",
+        modalities="rgbd",
+        members=(),
+        processor_version="hc-export/1",
+    )
+
+    checksum, size = service.build(plan, tmp_path, archive_path, {}, lambda: None)
+    assert size == archive_path.stat().st_size
+    assert checksum == hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    # Both staged source files must be unlinked once safely verified inside delivery.zip.
+    assert not (root / "a.mcap").exists()
+    assert not (root / "b.mcap").exists()
+    with zipfile.ZipFile(archive_path) as zf:
+        assert zf.read("collection/a.mcap") == payload_a
+        assert zf.read("collection/b.mcap") == payload_b
