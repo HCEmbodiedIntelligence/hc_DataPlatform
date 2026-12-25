@@ -47,6 +47,7 @@ def _merge(
     pack_data_files=False,
     normalize_timestamps=False,
     val_split_ratio=None,
+    work_dir=None,
 ):
     manifest, _ = write_collection(
         root,
@@ -64,6 +65,7 @@ def _merge(
         pack_data_files=pack_data_files,
         normalize_timestamps=normalize_timestamps,
         val_split_ratio=val_split_ratio,
+        work_dir=work_dir,
     )
     # The manifest cannot include its own hash, but the archive must include the manifest.
     files = (
@@ -89,6 +91,7 @@ def write_committed_collection(
     pack_data_files=False,
     normalize_timestamps=False,
     val_split_ratio=None,
+    work_dir=None,
 ):
     root = Path(root)
     if (
@@ -113,6 +116,7 @@ def write_committed_collection(
                     pack_data_files=pack_data_files,
                     normalize_timestamps=normalize_timestamps,
                     val_split_ratio=val_split_ratio,
+                    work_dir=work_dir,
                 ),
                 None,
             )
@@ -128,7 +132,7 @@ def write_committed_collection(
         selections[0].annotation_file is not None
         or bool(getattr(selections[0], "approved_exclusions", ()))
     ):
-        return _merge(root, selections, checkpoint, modalities=modalities), None
+        return _merge(root, selections, checkpoint, modalities=modalities, work_dir=work_dir), None
 
     root.mkdir(parents=True, exist_ok=False)
     members, files = [], []
@@ -151,6 +155,7 @@ def write_committed_collection(
                 include_waist=include_waist,
                 pack_data_files=pack_data_files,
                 normalize_timestamps=normalize_timestamps,
+                work_dir=work_dir,
             )["files"]
         episode_files = [
             {**entry, "path": (target / entry["path"]).relative_to(root).as_posix()}

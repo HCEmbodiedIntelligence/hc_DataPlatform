@@ -38,8 +38,10 @@ from .holobrain.schema import (
     tensor,
 )
 from .mcap.export_sources import (
-    committed_action_labels,
-    selected_source,
+    committed_action_labels as committed_action_labels,
+)
+from .mcap.export_sources import (
+    selected_source as selected_source,
 )
 from .mcap.export_sources import (
     frame_selection as frame_selection,
@@ -48,7 +50,7 @@ from .mcap.export_sources import (
     replay_anchors as replay_anchors,
 )
 from .models import canonical, digest
-from .native_sources import resolve_mcap_source_and_frames
+from .native_sources import resolve_mcap_source_and_frames as resolve_mcap_source_and_frames
 from .original_export import copy_original as copy_original
 from .original_export import inventory
 from .x1_aligned import (
@@ -512,7 +514,7 @@ def _write_arrow_batch(writer, rows, arrow_schema):
 
 
 def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=True,
-                  reference_report=False, config_name=None, legacy_sync=False, single_arrow=True):
+                  reference_report=False, config_name=None, legacy_sync=False, single_arrow=True, work_dir=None):
     """Write validated IPC streams/official DuckDB metadata before publication."""
     from .exports.outcome import outcome_fields
 
@@ -762,48 +764,39 @@ def write_dataset(root, sources, *, checkpoint=lambda: None, compact_invalid=Tru
 
 def write_collection(root, selections, *, storage, modalities, checkpoint=lambda: None,
                      compact_invalid=True, reference_report=False, split_annotations=True, config_name=None,
-                     use_committed_actions=False, legacy_sync=False, single_arrow=True):
+                     use_committed_actions=False, legacy_sync=False, single_arrow=True, work_dir=None):
     if modalities != "rgbd":
         raise ValueError("HOLOBRAIN_REQUIRES_RGBD")
-    from .exports.outcome import selection_outcome
+    import pickle
+    import shutil
 
-    def sources():
-        for selected in selections:
-            with TemporaryDirectory(dir=Path(root).parent) as temporary:
-                outcome = selection_outcome(selected)
-                resolved = resolve_mcap_source_and_frames(
-                    selected,
-                    storage,
-                    temporary,
-                    checkpoint,
-                    compact_invalid=compact_invalid,
-                    split_annotations=split_annotations,
-                    require_holobrain=True,
-                    validate_holobrain_source=selected_source,
-                )
-                identity = {**selected.package.receipt.data.model_dump(mode="json"), **outcome}
-                if selected.annotation_file is not None:
-                    identity.update(
-                        annotation_revision=selected.annotation_file.file.revision,
-                        annotation_file_sha256=selected.annotation_file.file.content_sha256,
-                        subtask_track=selected.track.model_dump(mode="json"),
-                    )
-                yield {
-                    **outcome,
-                    "path": resolved.path,
-                    "audit_path": resolved.audit_path,
-                    "provenance": resolved.provenance,
-                    "frames": resolved.frames,
-                    "replay_anchors": resolved.replay_anchors,
-                    "action_labels": committed_action_labels(
-                        selected.package,
-                        resolved.frames,
-                        state_topic=(resolved.provenance.get("config") or {}).get("state_topic") or STATE,
-                    ) if use_committed_actions else {},
-                    "identity": identity,
-                }
+    from .export_holobrain_cache import prepare_holobrain_shard
 
-    with closing(sources()) as prepared:
-        return write_dataset(root, prepared, checkpoint=checkpoint, compact_invalid=compact_invalid,
-                             reference_report=reference_report, config_name=config_name, legacy_sync=legacy_sync,
-                             single_arrow=single_arrow)
+    with TemporaryDirectory(dir=Path(root).parent) as temporary:
+        shard_dir = (
+            Path(work_dir) / "shards" / "holobrain"
+            if work_dir is not None
+            else Path(temporary) / "shards"
+        )
+        ep_dirs = prepare_holobrain_shard(
+            selections,
+            range(len(selections)),
+            storage=storage,
+            shard_dir=shard_dir,
+            checkpoint=checkpoint,
+            compact_invalid=compact_invalid,
+            split_annotations=split_annotations,
+            use_committed_actions=use_committed_actions,
+            state_topic=STATE,
+        )
+
+        def sources():
+            for idx, ep_dir in enumerate(ep_dirs):
+                yield pickle.loads((Path(ep_dir) / "meta.pkl").read_bytes())
+                (shard_dir / f"ep-{idx:06d}.done.json").unlink(missing_ok=True)
+                shutil.rmtree(ep_dir, ignore_errors=True)
+
+        with closing(sources()) as prepared:
+            return write_dataset(root, prepared, checkpoint=checkpoint, compact_invalid=compact_invalid,
+                                 reference_report=reference_report, config_name=config_name, legacy_sync=legacy_sync,
+                                 single_arrow=single_arrow)

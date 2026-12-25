@@ -112,28 +112,30 @@ def formats():
     ]
 
 
-def lerobot(root, selections, *, storage, modalities, checkpoint, processor_version=None):
+def lerobot(root, selections, *, storage, modalities, checkpoint, processor_version=None, work_dir=None):
     from .collection_export import write_collection
     return write_collection(root, selections, modalities=modalities,
-                            checkpoint=checkpoint, processor_version=processor_version)
+                            checkpoint=checkpoint, processor_version=processor_version,
+                            work_dir=work_dir)
 
 
-def committed_lerobot(root, selections, *, storage, modalities, checkpoint):
+def committed_lerobot(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .exports.committed_lerobot import write_committed_collection
-    return write_committed_collection(root, selections, checkpoint=checkpoint)
+    return write_committed_collection(root, selections, checkpoint=checkpoint, work_dir=work_dir)
 
 
-def clean_lerobot(root, selections, *, storage, modalities, checkpoint):
+def clean_lerobot(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .exports.committed_lerobot import write_committed_collection
     return write_committed_collection(
         root, selections, modalities=modalities, checkpoint=checkpoint,
         strip_hc_columns=True, clean_dataset=True, cast_float64_to_float32=True,
+        work_dir=work_dir,
     )
 
 
 def training_lerobot(root, selections, *, storage, modalities, checkpoint,
                      merge_gripper_into_action=True, include_waist=False,
-                     val_split_ratio=None):
+                     val_split_ratio=None, work_dir=None):
     from .exports.committed_lerobot import write_committed_collection
     return write_committed_collection(
         root, selections, modalities=modalities, checkpoint=checkpoint,
@@ -144,45 +146,47 @@ def training_lerobot(root, selections, *, storage, modalities, checkpoint,
         pack_data_files=True,
         normalize_timestamps=True,
         val_split_ratio=val_split_ratio,
+        work_dir=work_dir,
     )
 
 
 def mcap(root, selections, *, storage, modalities, checkpoint, split_annotations=True,
          committed_rows=False, upload_names=False, legacy_sync=True,
          fast_png=False, hash_files=True, aligned_x1=False,
-         normalize_legacy_x1=False):
+         normalize_legacy_x1=False, work_dir=None):
     from .normalized_export import write_mcap_collection
     return write_mcap_collection(
         root, selections, storage=storage, checkpoint=checkpoint,
         split_annotations=split_annotations, committed_rows=committed_rows,
         upload_names=upload_names, legacy_sync=legacy_sync,
         fast_png=fast_png, hash_files=hash_files, aligned_x1=aligned_x1,
-        normalize_legacy_x1=normalize_legacy_x1,
+        normalize_legacy_x1=normalize_legacy_x1, work_dir=work_dir,
     )
 
 
-def legacy_mcap(root, selections, *, storage, modalities, checkpoint):
+def legacy_mcap(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .original_export import write_mcap_collection
-    return write_mcap_collection(root, selections, storage=storage, checkpoint=checkpoint)
+    return write_mcap_collection(root, selections, storage=storage, checkpoint=checkpoint, work_dir=work_dir)
 
 
-def legacy_selected_mcap(root, selections, *, storage, modalities, checkpoint):
+def legacy_selected_mcap(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .normalized_export import write_mcap_collection
     return write_mcap_collection(
         root, selections, storage=storage, checkpoint=checkpoint,
         compact_invalid=False, split_annotations=False, legacy_sync=True,
+        work_dir=work_dir,
     )
 
 
 def holobrain(root, selections, *, storage, modalities, checkpoint, reference_layout=True,
               split_annotations=True, config_name=None, use_committed_actions=False,
-              legacy_sync=True, single_arrow=False, include_conversion_report=True):
+              legacy_sync=True, single_arrow=False, include_conversion_report=True, work_dir=None):
     from .holobrain_export import write_collection
     manifest, _ = write_collection(
         root, selections, storage=storage, modalities=modalities, checkpoint=checkpoint,
         reference_report=reference_layout, split_annotations=split_annotations,
         config_name=config_name, use_committed_actions=use_committed_actions,
-        legacy_sync=legacy_sync, single_arrow=single_arrow,
+        legacy_sync=legacy_sync, single_arrow=single_arrow, work_dir=work_dir,
     )
     if reference_layout:
         state = json.loads((root / "state.json").read_bytes())
@@ -200,18 +204,18 @@ def holobrain(root, selections, *, storage, modalities, checkpoint, reference_la
     return manifest, None
 
 
-def legacy_holobrain(root, selections, *, storage, modalities, checkpoint):
+def legacy_holobrain(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .holobrain_export import write_collection
     return write_collection(
         root, selections, storage=storage, modalities=modalities, checkpoint=checkpoint,
         compact_invalid=False, split_annotations=False, config_name="19dof",
-        legacy_sync=True, single_arrow=False,
+        legacy_sync=True, single_arrow=False, work_dir=work_dir,
     )
 
 
-def original(root, selections, *, storage, modalities, checkpoint):
+def original(root, selections, *, storage, modalities, checkpoint, work_dir=None):
     from .original_export import write_original_collection
-    return write_original_collection(root, selections, storage=storage, checkpoint=checkpoint)
+    return write_original_collection(root, selections, storage=storage, checkpoint=checkpoint, work_dir=work_dir)
 
 
 def hc_lerobot(root, selections, **kwargs):

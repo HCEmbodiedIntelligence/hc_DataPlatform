@@ -132,12 +132,9 @@ def archive_packages(packages, plan, destination, checkpoint, progress, *, pin_t
             archive, "delivery.json", io.BytesIO(body), len(body), hashlib.sha256(body).hexdigest()
         )
     pin_totals(count, size)
-    checksum = hashlib.sha256()
-    with destination.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024**2), b""):
-            checkpoint()
-            checksum.update(block)
-    return checksum.hexdigest(), destination.stat().st_size
+    from .export_workspace import hash_file_with_checkpoint
+
+    return hash_file_with_checkpoint(destination, checkpoint), destination.stat().st_size
 
 
 class EpisodeDeliveryService:
@@ -323,10 +320,22 @@ class EpisodeDeliveryService:
     def command(self, job_id, generation, auth, *, retry):
         self.authorize(auth, command=True)
         self._authorize_plan(public_job(self.repository.get_job(job_id)).plan, auth)
-        return public_job(
+        updated = public_job(
             self.repository.command(job_id, generation, auth.subject_id, retry=retry),
             storage=self.storage,
         )
+        if not retry and updated.status == "CANCELLED":
+            from .export_workspace import cleanup_job_workspace, job_workspace_directory
+
+            cleanup_job_workspace(
+                job_workspace_directory(
+                    self.packages.directory,
+                    job_id,
+                    generation,
+                    member_count=len(updated.plan.members),
+                )
+            )
+        return updated
 
     def _verify_artifact(self, row, checkpoint=lambda: None):
         from .delivery_cache import cache_for
@@ -426,73 +435,246 @@ class EpisodeDeliveryService:
             url=url,
         )
 
+    def _verify_plan_receipts(self, plan):
+        scope = scope_key()
+        for selection in plan.members:
+            if selection.data.identity.scope != scope:
+                raise PackageConflict("delivery plan is outside worker scope")
+        prefetched = {}
+        if len(plan.members) > 1 and callable(getattr(self.packages.repository, "transaction", None)):
+            from .collection_prefetch import _batch_load_receipts
+
+            prefetched = _batch_load_receipts(
+                self.packages.repository, scope, [m.data for m in plan.members]
+            )
+        for selection in plan.members:
+            receipt = prefetched.get(selection.data.data_version_id)
+            if receipt is None:
+                receipt = self.packages.repository.get(
+                    selection.data.identity, selection.data.data_version_id
+                )
+            if (
+                receipt.data != selection.data
+                or receipt.manifest_sha256 != selection.manifest_sha256
+            ):
+                raise PackageConflict("delivery package receipt changed")
+
+    def _run_finalize(self, row, plan, job_id, generation, work_dir, checkpoint):
+        if row["artifact_key"] and self.storage.head(row["artifact_key"]) is not None:
+            self._verify_artifact(row, checkpoint)
+            self.repository.finish(row)
+            return
+        work_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="assemble-", dir=work_dir) as temporary:
+            archive = Path(temporary) / "delivery.zip"
+            file_names = []
+            if isinstance(plan, CollectionDeliveryPlan):
+                checksum, size = self.collection.build(
+                    plan,
+                    Path(temporary),
+                    archive,
+                    row,
+                    checkpoint,
+                    file_names=file_names,
+                    work_dir=work_dir,
+                )
+            else:
+                self.repository.phase(row, "archiving")
+                checksum, size = archive_packages(
+                    self.packages,
+                    plan,
+                    archive,
+                    checkpoint,
+                    lambda files, size: self.repository.progress(row, files, size),
+                    pin_totals=lambda files, size: self.repository.pin_totals(row, files, size),
+                )
+            key = f"episode-deliveries/{digest(scope_key())}/{job_id}/{checksum}.zip"
+            if not isinstance(plan, CollectionDeliveryPlan):
+                with zipfile.ZipFile(archive) as built:
+                    entries = built.namelist()
+                    for member in plan.members:
+                        file_names.extend(
+                            (p, member.data.data_version_id)
+                            for p in entries
+                            if p.startswith(member.root + "/")
+                        )
+            record_files(self.repository, file_names)
+            self.repository.pin_artifact(row, key, checksum, size)
+            row.update(artifact_key=key, artifact_sha256=checksum, size_bytes=size)
+            self.repository.phase(row, "uploading")
+            self._upload(archive, row, checkpoint)
+            self.repository.finish(row)
+
+    def _handle_terminal_error(self, row, exc, work_dir):
+        from .export_workspace import cleanup_job_workspace
+
+        code = (
+            "EPISODE_DELIVERY_INTEGRITY_FAILED"
+            if isinstance(exc, PackageConflict)
+            else "EPISODE_DELIVERY_PACKAGING_FAILED"
+        )
+        logger.warning("Complete Episode delivery failed (%s)", type(exc).__name__)
+        with suppress(DeliveryLeaseLost):
+            self.repository.finish(row, error_code=code)
+        cleanup_job_workspace(work_dir)
+
     def generate(self, job_id, generation):
+        from .export_workspace import cleanup_job_workspace, job_workspace_directory, sweep_stale_workspaces
+
         row = self.repository.claim(job_id, generation)
         if row is None:
             return
+        work_dir = None
         try:
             with renewing_lease(self.repository, row) as checkpoint:
                 plan = public_job(row).plan
-                for selection in plan.members:
-                    if selection.data.identity.scope != scope_key():
-                        raise PackageConflict("delivery plan is outside worker scope")
-                    receipt = self.packages.repository.get(
-                        selection.data.identity, selection.data.data_version_id
-                    )
-                    if (
-                        receipt.data != selection.data
-                        or receipt.manifest_sha256 != selection.manifest_sha256
-                    ):
-                        raise PackageConflict("delivery package receipt changed")
-                if row["artifact_key"] and self.storage.head(row["artifact_key"]) is not None:
-                    self._verify_artifact(row, checkpoint)
-                    self.repository.finish(row)
-                    return
-                directory = delivery_work_directory(self.packages.directory, member_count=len(plan.members))
-                directory.mkdir(parents=True, exist_ok=True)
-                with TemporaryDirectory(prefix="attempt-", dir=directory) as temporary:
-                    archive = Path(temporary) / "delivery.zip"
-                    file_names = []
-                    if isinstance(plan, CollectionDeliveryPlan):
-                        checksum, size = self.collection.build(
-                            plan, Path(temporary), archive, row, checkpoint, file_names=file_names
-                        )
-                    else:
-                        self.repository.phase(row, "archiving")
-                        checksum, size = archive_packages(
-                            self.packages,
-                            plan,
-                            archive,
-                            checkpoint,
-                            lambda files, size: self.repository.progress(row, files, size),
-                            pin_totals=lambda files, size: self.repository.pin_totals(row, files, size),
-                        )
-                    key = f"episode-deliveries/{digest(scope_key())}/{job_id}/{checksum}.zip"
-                    if not isinstance(plan, CollectionDeliveryPlan):
-                        with zipfile.ZipFile(archive) as built:
-                            entries = built.namelist()
-                            for member in plan.members:
-                                file_names.extend((p, member.data.data_version_id) for p in entries
-                                                  if p.startswith(member.root + "/"))
-                    record_files(self.repository, file_names)
-                    self.repository.pin_artifact(row, key, checksum, size)
-                    row.update(artifact_key=key, artifact_sha256=checksum, size_bytes=size)
-                    self.repository.phase(row, "uploading")
-                    self._upload(archive, row, checkpoint)
-                    self.repository.finish(row)
+                self._verify_plan_receipts(plan)
+                work_dir = job_workspace_directory(
+                    self.packages.directory, job_id, generation, member_count=len(plan.members)
+                )
+                sweep_stale_workspaces(work_dir.parent)
+                self._run_finalize(row, plan, job_id, generation, work_dir, checkpoint)
+            cleanup_job_workspace(work_dir)
         except DeliveryLeaseLost:
             current = self.repository.get_job(job_id)
             if current["generation"] == generation and current["status"] in {"PENDING", "RUNNING"}:
                 raise EpisodeDeliveryBusy("delivery awaits lease recovery") from None
         except Exception as exc:
-            code = (
-                "EPISODE_DELIVERY_INTEGRITY_FAILED"
-                if isinstance(exc, PackageConflict)
-                else "EPISODE_DELIVERY_PACKAGING_FAILED"
-            )
-            logger.warning("Complete Episode delivery failed (%s)", type(exc).__name__)
-            with suppress(DeliveryLeaseLost):
-                self.repository.finish(row, error_code=code)
+            self._handle_terminal_error(row, exc, work_dir)
+
+    def prepare_workflow_shards(self, job_id, generation, lease_token: str):
+        import math
+        from uuid import UUID
+
+        from .export_workspace import (
+            cleanup_job_workspace,
+            job_workspace_directory,
+            sweep_stale_workspaces,
+            touch_workspace_heartbeat,
+        )
+
+        row = self.repository.claim_or_rejoin(job_id, generation, lease_token=UUID(lease_token))
+        if row is None:
+            return {"status": "not_claimable", "shards": []}
+        work_dir = None
+        try:
+            with renewing_lease(self.repository, row) as checkpoint:
+                plan = public_job(row).plan
+                self._verify_plan_receipts(plan)
+                work_dir = job_workspace_directory(
+                    self.packages.directory, job_id, generation, member_count=len(plan.members)
+                )
+                if row["artifact_key"] and self.storage.head(row["artifact_key"]) is not None:
+                    self._verify_artifact(row, checkpoint)
+                    self.repository.finish(row)
+                    cleanup_job_workspace(work_dir)
+                    return {"status": "ready", "shards": []}
+                sweep_stale_workspaces(work_dir.parent)
+                work_dir.mkdir(parents=True, exist_ok=True)
+                touch_workspace_heartbeat(work_dir, force=True)
+                self.repository.phase(row, "projecting")
+                total = len(plan.members)
+                if not isinstance(plan, CollectionDeliveryPlan) or total < 8:
+                    return {"status": "prepared", "shards": []}
+                shard_size = max(4, min(24, math.ceil(total / 8)))
+                shards = [
+                    [start, min(total, start + shard_size)]
+                    for start in range(0, total, shard_size)
+                ]
+                return {"status": "prepared", "shards": shards}
+        except DeliveryLeaseLost:
+            current = self.repository.get_job(job_id)
+            if current["generation"] == generation and current["status"] in {"PENDING", "RUNNING"}:
+                raise EpisodeDeliveryBusy("delivery awaits lease recovery") from None
+            return {"status": "cancelled", "shards": []}
+
+    def build_workflow_shard(
+        self,
+        job_id,
+        generation,
+        lease_token: str,
+        start_index: int,
+        end_index: int,
+        *,
+        on_heartbeat=None,
+    ) -> int:
+        from uuid import UUID
+
+        from .export_workspace import job_workspace_directory, touch_workspace_heartbeat
+
+        row = self.repository.claim_or_rejoin(job_id, generation, lease_token=UUID(lease_token))
+        if row is None:
+            return 0
+        try:
+            with renewing_lease(self.repository, row) as lease_checkpoint:
+                plan = public_job(row).plan
+                work_dir = job_workspace_directory(
+                    self.packages.directory, job_id, generation, member_count=len(plan.members)
+                )
+                work_dir.mkdir(parents=True, exist_ok=True)
+                touch_workspace_heartbeat(work_dir)
+
+                def _cp():
+                    lease_checkpoint()
+                    touch_workspace_heartbeat(work_dir)
+                    if on_heartbeat is not None:
+                        on_heartbeat()
+
+                return self.collection.prebuild_shard(plan, work_dir, start_index, end_index, _cp)
+        except DeliveryLeaseLost:
+            current = self.repository.get_job(job_id)
+            if current["generation"] == generation and current["status"] in {"PENDING", "RUNNING"}:
+                raise EpisodeDeliveryBusy("delivery awaits lease recovery") from None
+            return 0
+
+    def finalize_workflow_delivery(self, job_id, generation, lease_token: str, *, on_heartbeat=None) -> str:
+        from uuid import UUID
+
+        from .export_workspace import cleanup_job_workspace, job_workspace_directory
+
+        row = self.repository.claim_or_rejoin(job_id, generation, lease_token=UUID(lease_token))
+        if row is None:
+            return "not_claimable"
+        work_dir = None
+        try:
+            with renewing_lease(self.repository, row) as lease_checkpoint:
+                plan = public_job(row).plan
+                work_dir = job_workspace_directory(
+                    self.packages.directory, job_id, generation, member_count=len(plan.members)
+                )
+
+                def _cp():
+                    lease_checkpoint()
+                    if on_heartbeat is not None:
+                        on_heartbeat()
+
+                self._run_finalize(row, plan, job_id, generation, work_dir, _cp)
+            cleanup_job_workspace(work_dir)
+            return "ready"
+        except DeliveryLeaseLost:
+            current = self.repository.get_job(job_id)
+            if current["generation"] == generation and current["status"] in {"PENDING", "RUNNING"}:
+                raise EpisodeDeliveryBusy("delivery awaits lease recovery") from None
+            return "cancelled"
+        except Exception as exc:
+            self._handle_terminal_error(row, exc, work_dir)
+            return "failed"
+
+    def fail_workflow_delivery(self, job_id, generation, lease_token: str, error_code: str) -> None:
+        from uuid import UUID
+
+        from .export_workspace import cleanup_job_workspace, job_workspace_directory
+
+        row = self.repository.claim_or_rejoin(job_id, generation, lease_token=UUID(lease_token))
+        if row is None:
+            return
+        plan = public_job(row).plan
+        work_dir = job_workspace_directory(
+            self.packages.directory, job_id, generation, member_count=len(plan.members)
+        )
+        with suppress(DeliveryLeaseLost):
+            self.repository.finish(row, error_code=error_code)
+        cleanup_job_workspace(work_dir)
 
     def _upload(self, path, row, checkpoint):
         try:
@@ -514,8 +696,10 @@ class EpisodeDeliveryService:
 class EpisodeDeliveryOutboxHandler:
     EVENT_TYPE = "episode.delivery.requested.v1"
 
-    def __init__(self, service):
+    def __init__(self, service, *, temporal_client=None, task_queue: str | None = None):
         self.service = service
+        self.temporal_client = temporal_client
+        self.task_queue = task_queue
 
     async def __call__(self, event):
         payload = event.payload
@@ -531,4 +715,30 @@ class EpisodeDeliveryOutboxHandler:
         ):
             raise ValueError("invalid complete Episode delivery event")
         self.service.repository.validate_event(event)
+        if self.temporal_client is not None and self.task_queue:
+            from temporalio.exceptions import WorkflowAlreadyStartedError
+
+            from hc_data_platform.workflow.delivery_workflow import (
+                EPISODE_DELIVERY_WORKFLOW,
+                EpisodeDeliveryWorkflowInput,
+            )
+
+            org, proj, region = scope_key()
+            wf_id = f"episode-delivery:{digest(scope_key())}:{payload['job_id']}:g{payload['generation']}"
+            try:
+                await self.temporal_client.start_workflow(
+                    EPISODE_DELIVERY_WORKFLOW,
+                    EpisodeDeliveryWorkflowInput(
+                        organization_id=org,
+                        project_id=proj,
+                        region_code=region,
+                        job_id=payload["job_id"],
+                        generation=payload["generation"],
+                    ),
+                    id=wf_id,
+                    task_queue=self.task_queue,
+                )
+            except WorkflowAlreadyStartedError:
+                return
+            return
         await asyncio.to_thread(self.service.generate, payload["job_id"], payload["generation"])

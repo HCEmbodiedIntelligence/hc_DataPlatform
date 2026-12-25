@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     worker_max_concurrent_activities: int = Field(default=2, ge=1, le=128)
     worker_robot_max_concurrent_activities: int | None = Field(default=None, ge=1, le=128)
     worker_control_max_concurrent_activities: int = Field(default=2, ge=1, le=32)
+    worker_export_max_concurrent_activities: int = Field(default=2, ge=1, le=32)
     ingest_max_active_per_dataset: int = Field(default=8, ge=1, le=128)
     worker_max_cached_workflows: int = Field(default=16, ge=1, le=10_000)
     outbox_scopes: tuple[str, ...] = ()

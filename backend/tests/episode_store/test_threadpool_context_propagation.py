@@ -467,6 +467,7 @@ _VERIFIED_THREADPOOL_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
         ("episode_store/validation.py", "check_video"),
         ("storage/usage_objects.py", "list_interval"),
         ("continuous_recordings/internal/mcap_native_prepare.py", "writers[topic].write"),
+        ("episode_store/export_concurrency.py", "process_fn"),
     }
 )
 

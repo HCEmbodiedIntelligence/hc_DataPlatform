@@ -234,6 +234,40 @@ class PostgresEpisodeDeliveries(PostgresEpisodeStore):
             )
             return self._get(cursor, job_id)
 
+    def claim_or_rejoin(self, job_id, generation, *, lease_token=None):
+        with self.transaction() as cursor:
+            row = self._get(cursor, job_id, lock=True)
+            if row["generation"] != generation or row["status"] in {"READY", "FAILED", "CANCELLED"}:
+                return None
+            cursor.execute("SELECT clock_timestamp()")
+            now = cursor.fetchone()[0]
+            if (
+                lease_token is not None
+                and row["lease_token"] is not None
+                and str(row["lease_token"]) == str(lease_token)
+                and row["status"] == "RUNNING"
+            ):
+                cursor.execute(
+                    f"""UPDATE episode_store.delivery_jobs
+                    SET lease_expires_at=clock_timestamp()+interval '5 minutes',
+                        updated_at=clock_timestamp()
+                    WHERE {SCOPE} AND job_id=%s AND generation=%s AND lease_token=%s""",
+                    (*scope_key(), job_id, generation, lease_token),
+                )
+                return self._get(cursor, job_id)
+            if row["lease_expires_at"] and row["lease_expires_at"] > now:
+                raise EpisodeDeliveryBusy("delivery is already leased")
+            token = lease_token if lease_token is not None else uuid4()
+            cursor.execute(
+                f"""UPDATE episode_store.delivery_jobs SET status='RUNNING',phase='verifying',
+                lease_token=%s,lease_expires_at=clock_timestamp()+interval '5 minutes',
+                attempts=attempts+1,
+                processed_bytes=0,processed_files=0,uploaded_bytes=0,updated_at=clock_timestamp()
+                WHERE {SCOPE} AND job_id=%s""",
+                (token, *scope_key(), job_id),
+            )
+            return self._get(cursor, job_id)
+
     def leased_update(self, row, update, values=()):
         with self.transaction() as cursor:
             cursor.execute(

@@ -332,6 +332,7 @@ async def serve() -> None:
         use_worker_versioning=build_id is not None,
     )
     robot_executor = None
+    export_executor = None
     if role != "media":
         _, control_activities = discover_temporal_registrations("control")
         worker = WorkerGroup(
@@ -380,6 +381,32 @@ async def serve() -> None:
                 ],
                 activity_executor=robot_executor,
                 max_concurrent_activities=robot_concurrency,
+                graceful_shutdown_timeout=timedelta(
+                    seconds=settings.worker_graceful_shutdown_seconds
+                ),
+                build_id=build_id,
+                use_worker_versioning=build_id is not None,
+            ),
+        )
+        from .delivery_workflow import (
+            DELIVERY_ACTIVITIES,
+            EpisodeDeliveryWorkflow,
+            export_task_queue,
+        )
+
+        export_concurrency = settings.worker_export_max_concurrent_activities
+        export_executor = ThreadPoolExecutor(
+            max_workers=export_concurrency, thread_name_prefix="export-act"
+        )
+        worker = WorkerGroup(
+            worker,
+            Worker(
+                client,
+                task_queue=export_task_queue(task_queue),
+                workflows=[EpisodeDeliveryWorkflow],
+                activities=list(DELIVERY_ACTIVITIES),
+                activity_executor=export_executor,
+                max_concurrent_activities=export_concurrency,
                 graceful_shutdown_timeout=timedelta(
                     seconds=settings.worker_graceful_shutdown_seconds
                 ),
@@ -627,6 +654,8 @@ async def serve() -> None:
         await runtime_config_synchronizer.stop()
         if robot_executor is not None:
             robot_executor.shutdown(wait=False, cancel_futures=True)
+        if export_executor is not None:
+            export_executor.shutdown(wait=False, cancel_futures=True)
 
 
 def main() -> None:

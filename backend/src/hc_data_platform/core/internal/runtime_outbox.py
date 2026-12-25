@@ -37,6 +37,7 @@ from hc_data_platform.verification.ports import ChunkedObjectStorageReader
 from hc_data_platform.workflow.continuous_episode_dispatch import (
     ContinuousEpisodeOutboxHandler,
 )
+from hc_data_platform.workflow.delivery_workflow import export_task_queue
 from hc_data_platform.workflow.ingest_dispatch import IngestOutboxHandler
 from hc_data_platform.workflow.ingest_plan import PostgresIngestWorkflowInputResolver
 from hc_data_platform.workflow.outbox_worker import local_project_scopes
@@ -180,7 +181,9 @@ def build_worker_outbox(
                 annotation_deliveries
             ),
             EpisodeDeliveryOutboxHandler.EVENT_TYPE: EpisodeDeliveryOutboxHandler(
-                delivery_packages.deliveries
+                delivery_packages.deliveries,
+                temporal_client=temporal_client,
+                task_queue=export_task_queue(os.getenv("HC_TEMPORAL_TASK_QUEUE", DEFAULT_TASK_QUEUE)),
             ),
             TagDerivationOutboxHandler.EVENT_TYPE: TagDerivationOutboxHandler(
                 delivery_packages.tag_derivations

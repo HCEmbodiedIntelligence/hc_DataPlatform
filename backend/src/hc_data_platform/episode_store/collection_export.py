@@ -116,6 +116,7 @@ def write_collection(
     pack_data_files=False,
     normalize_timestamps=False,
     val_split_ratio=None,
+    work_dir=None,
 ):
     """Rebuild indexes, task/subtask tables, metadata, moments and media offsets.
 
@@ -213,49 +214,47 @@ def write_collection(
             if clean_dataset
             else pq.ParquetWriter(root / "hc/collection_frames.parquet", mapping_schema)
         ) as mapping:
-            if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
-                from .normalized_export import frame_selection
-                selected_tasks = set()
-                for source in sources:
+            from .export_concurrency import adaptive_export_workers, run_adaptive_map
+
+            def _tasks_for_source(source):
+                override_instr = getattr(source, "task_instruction", None)
+                if clean_dataset and isinstance(override_instr, str) and override_instr.strip():
+                    return {override_instr.strip()}
+                if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR}:
+                    from .normalized_export import frame_selection
                     if clean_dataset:
-                        override_instr = getattr(source, "task_instruction", None)
-                        if isinstance(override_instr, str) and override_instr.strip():
-                            selected_tasks.add(override_instr.strip())
-                        elif (
+                        if (
                             uses_selected_views(source, metadata.processor_version)
                             or source.annotation_file is not None
                             or bool(getattr(source, "approved_exclusions", ()))
                         ):
-                            selected_tasks.update(row["task"] for row in frame_selection(
+                            return {row["task"] for row in frame_selection(
                                 source, split_annotations=False, apply_tag_tasks=False
-                            ).values())
-                        else:
-                            with source.package.file("meta/tasks.parquet") as path:
-                                selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
+                            ).values()}
                     elif (
                         uses_selected_views(source, metadata.processor_version)
                         or bool(getattr(source, "approved_exclusions", ()))
                     ):
-                        selected_tasks.update(row["task"] for row in frame_selection(
+                        return {row["task"] for row in frame_selection(
                             source, split_annotations=metadata.processor_version == SELECTED_PROCESSOR
-                        ).values())
-                    else:
-                        with source.package.file("meta/tasks.parquet") as path:
-                            selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
-                tasks = sorted(selected_tasks)
-            elif clean_dataset and any(
-                isinstance(getattr(s, "task_instruction", None), str) and s.task_instruction.strip()
-                for s in sources
+                        ).values()}
+                with source.package.file("meta/tasks.parquet") as path:
+                    return {row["task"] for row in pq.read_table(path).to_pylist()}
+
+            if metadata.processor_version in {SELECTED_PROCESSOR, PREVIOUS_SELECTED_PROCESSOR, LEGACY_SELECTED_PROCESSOR} or (
+                clean_dataset and any(
+                    isinstance(getattr(s, "task_instruction", None), str) and s.task_instruction.strip()
+                    for s in sources
+                )
             ):
-                selected_tasks = set()
-                for source in sources:
-                    override_instr = getattr(source, "task_instruction", None)
-                    if isinstance(override_instr, str) and override_instr.strip():
-                        selected_tasks.add(override_instr.strip())
-                    else:
-                        with source.package.file("meta/tasks.parquet") as path:
-                            selected_tasks.update(row["task"] for row in pq.read_table(path).to_pylist())
-                tasks = sorted(selected_tasks)
+                per_src_tasks = run_adaptive_map(
+                    sources,
+                    thread_fn=_tasks_for_source,
+                    cpu_bound=False,
+                    checkpoint=checkpoint,
+                    thread_name_prefix="lr-tasks",
+                )
+                tasks = sorted(set().union(*per_src_tasks)) if per_src_tasks else []
             def append_view(selection, view, source_selected):
                 nonlocal offset, subtask_offset
                 index = len(members)
@@ -298,13 +297,24 @@ def write_collection(
                 offset += episode["length"]
                 subtask_offset += len(segments)
 
-            workers = min(4, len(sources))
-            if workers <= 1:
+            from .export_lerobot_cache import open_cached_or_live_views
+
+            view_cache_dir = (Path(work_dir) / "shards" / "lerobot") if work_dir is not None else None
+            max_pool = max(1, min(len(sources), max(adaptive_export_workers(len(sources), cpu_bound=True), 8)))
+            if len(sources) <= 1:
                 for selection in sources:
                     checkpoint()
                     source_selected = selected_by_source[id(selection)]
-                    view_kwargs = {'clean_dataset': True} if clean_dataset else {}
-                    with collection_views(selection, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
+                    with open_cached_or_live_views(
+                        selection,
+                        root.parent,
+                        checkpoint,
+                        modalities,
+                        metadata.processor_version,
+                        clean_dataset=clean_dataset,
+                        cache_dir=view_cache_dir,
+                        views_fn=collection_views,
+                    ) as views:
                         for view in views:
                             append_view(selection, view, source_selected)
             else:
@@ -314,8 +324,16 @@ def write_collection(
 
                 def produce_views(sel, q: queue.Queue):
                     try:
-                        view_kwargs = {'clean_dataset': True} if clean_dataset else {}
-                        with collection_views(sel, root.parent, checkpoint, modalities, metadata.processor_version, **view_kwargs) as views:
+                        with open_cached_or_live_views(
+                            sel,
+                            root.parent,
+                            checkpoint,
+                            modalities,
+                            metadata.processor_version,
+                            clean_dataset=clean_dataset,
+                            cache_dir=view_cache_dir,
+                            views_fn=collection_views,
+                        ) as views:
                             for view in views:
                                 if abort.is_set():
                                     return
@@ -328,11 +346,16 @@ def write_collection(
                     except BaseException as exc:
                         q.put((None, exc, None))
 
-                with ThreadPoolExecutor(max_workers=workers) as pool:
+                with ThreadPoolExecutor(max_workers=max_pool, thread_name_prefix="lr-view") as pool:
                     try:
                         for idx, selection in enumerate(sources):
                             checkpoint()
-                            while next_submit < len(sources) and next_submit < idx + workers:
+                            while next_submit < len(sources):
+                                budget = adaptive_export_workers(
+                                    len(sources), inflight=len(slots), cpu_bound=True
+                                )
+                                if next_submit > idx and len(slots) >= budget:
+                                    break
                                 q = queue.Queue()
                                 fut = pool.submit(copy_context().run, produce_views, sources[next_submit], q)
                                 slots[next_submit] = (q, fut)
