@@ -94,13 +94,13 @@ class _CachedView:
                 )
         self.manifest = SimpleNamespace(files=tuple(entries.values()))
         if meta.get("has_annotation") and meta.get("annotation") is not None:
-            from hc_data_platform.annotation.subtasks import FrozenSubtasks
+            from hc_data_platform.annotation.subtasks import SubtaskBinding
 
             from .annotated_delivery import ReviewReference
 
             ann = meta["annotation"]
             self.annotation = SimpleNamespace(
-                subtasks=FrozenSubtasks.model_validate(ann["subtasks"]),
+                subtasks=SubtaskBinding.model_validate(ann["subtasks"]),
                 review=ReviewReference.model_validate(ann["review"]),
             )
 

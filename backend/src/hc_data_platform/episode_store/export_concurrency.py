@@ -179,9 +179,9 @@ def deserialize_collection_source(payload: dict[str, Any], storage: Any, cache: 
         AnnotationRevisionFile,
         RevisionFileDownload,
     )
-    from hc_data_platform.annotation.selection_models import ExportTrackSelection
+    from hc_data_platform.annotation.subtasks import SubtaskTrack
 
-    from .collection_delivery_models import ExportCameraCalibration
+    from .camera_calibration import ExportCameraCalibration
     from .collection_export import CollectionSource
     from .files import AuthorizedPackage
     from .models import CommitReceipt, PackageManifest
@@ -201,7 +201,7 @@ def deserialize_collection_source(payload: dict[str, Any], storage: Any, cache: 
             object_key=af.get("object_key"),
         )
     track = (
-        ExportTrackSelection.model_validate(payload["track"])
+        SubtaskTrack.model_validate(payload["track"])
         if payload.get("track") is not None
         else None
     )
